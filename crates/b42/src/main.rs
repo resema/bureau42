@@ -17,32 +17,43 @@ enum Command {
     /// Merge queue
     #[command(subcommand)]
     Queue(b42_queue::QueueCmd),
+    /// The Inbox: items that need the owner
+    Inbox(b42_inbox::cli::InboxArgs),
 }
 
-async fn run(cli: Cli) -> anyhow::Result<()> {
+async fn run(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
         Command::Migrate => {
             let pool = b42_store::connect_from_env().await?;
             b42_store::migrate(&pool).await?;
             println!("migrated");
+            Ok(0)
         }
-        Command::Repo(c) => c.execute(&b42_store::connect_from_env().await?).await?,
+        Command::Repo(c) => {
+            c.execute(&b42_store::connect_from_env().await?).await?;
+            Ok(0)
+        }
         Command::Queue(c) => {
             let pool = b42_store::connect_from_env().await?;
-            c.execute(&pool, &b42_queue::GhCli::default()).await?
+            c.execute(&pool, &b42_queue::GhCli::default()).await?;
+            Ok(0)
         }
+        Command::Inbox(args) => b42_inbox::cli::run(args).await,
     }
-    Ok(())
 }
 
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    if let Err(e) = run(cli).await {
-        eprintln!("b42: {e:#}");
-        let code = e
-            .downcast_ref::<b42_queue::ExitError>()
-            .map_or(1, |x| x.code);
-        std::process::exit(code);
+    match run(cli).await {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("b42: {e:#}");
+            let code = e
+                .downcast_ref::<b42_queue::ExitError>()
+                .map_or(1, |x| x.code);
+            std::process::exit(code);
+        }
     }
 }

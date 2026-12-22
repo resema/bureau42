@@ -1,0 +1,20 @@
+# bureau42 herdr plugin: the Inbox as an overlay pane (SYS-10, SYS-11).
+# Panes and actions only; no startup or event hooks.
+id = "bureau42"
+name = "bureau42"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "bureau42 Inbox: decide what needs you."
+platforms = ["macos"]
+
+[[panes]]
+id = "inbox"
+title = "b42 Inbox"
+placement = "overlay"
+command = ["b42", "inbox", "tui"]
+
+[[actions]]
+id = "open-inbox"
+title = "Open the bureau42 Inbox"
+contexts = ["workspace"]
+command = ["sh", "open-inbox.sh"]
