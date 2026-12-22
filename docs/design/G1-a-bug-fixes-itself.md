@@ -1,6 +1,7 @@
 # G1 design: a bug fixes itself
 
-Status: proposed, 2026-12-22. Goal G1 of the
+Status: decided, 2026-12-22 — the owner took every recommendation and vetoed
+no choice in §2 (ADR-0001 to ADR-0004). Goal G1 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), on v1's demo
 project `resema/bureau42-demo` (decision 8, PR #2).
 
@@ -11,8 +12,7 @@ and you are asked nothing unless something goes wrong.
 
 ## 1. What you decide
 
-Each question has options and my recommendation (**bold**). Answer in the PR;
-I then write the ADRs and settle the requirements.
+Each question has options; the **bold** one was recommended and chosen.
 
 ### Q1 — How does a bug enter?
 
@@ -104,6 +104,9 @@ Approve or change. S2, S3, S5 and S6 run in parallel after S1.
 ## 4. Full detail
 
 - Requirements: [`docs/requirements/system.md`](../requirements/system.md),
-  SYS-1 to SYS-15, all proposed.
-- ADRs: written after your answers, one per answered question that changes
-  architecture (Q1, Q2, Q4) and one for the choices in §2 you keep.
+  SYS-1 to SYS-15.
+- ADRs: [ADR-0001](../arc42/09-decisions/ADR-0001-bugs-enter-as-github-issues.md)
+  (Q1), [ADR-0002](../arc42/09-decisions/ADR-0002-a-bug-merges-on-its-ci-proof.md)
+  (Q2), [ADR-0003](../arc42/09-decisions/ADR-0003-demo-project-python-and-baseline-reset.md)
+  (Q3, Q4), [ADR-0004](../arc42/09-decisions/ADR-0004-g1-building-blocks.md) (§2).
+  Q5's slice plan stands as in the table.

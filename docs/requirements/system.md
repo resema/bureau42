@@ -5,9 +5,9 @@ cited as `v1 SYS-n`. Values marked `ASSUMPTION` are not confirmed by the owner.
 
 ## G1: a bug fixes itself
 
-Proposed 2026-12-22 in [the G1 design](../design/G1-a-bug-fixes-itself.md).
-SYS-1 and SYS-13 follow the recommended answers to Q1 and Q4 and change with
-them.
+From [the G1 design](../design/G1-a-bug-fixes-itself.md), 2026-12-22. The
+owner chose every recommended answer; SYS-1 to SYS-15 are approved when the
+design PR merges. Decisions: ADR-0001 to ADR-0004.
 
 ### SYS-1 Bug intake
 
