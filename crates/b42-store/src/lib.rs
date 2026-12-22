@@ -21,7 +21,7 @@ pub async fn connect_from_env() -> Result<PgPool> {
 /// Connect to the database at `url`.
 pub async fn connect(url: &str) -> Result<PgPool> {
     PgPoolOptions::new()
-        .max_connections(5)
+        .max_connections(10)
         .acquire_timeout(std::time::Duration::from_secs(5))
         .connect(url)
         .await
