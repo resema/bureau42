@@ -105,6 +105,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-bug",
+ "b42-herdr",
  "b42-inbox",
  "b42-queue",
  "b42-runner",
@@ -132,10 +133,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "b42-herdr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "b42-store",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "b42-inbox"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-herdr",
  "b42-store",
  "clap",
  "ratatui",
@@ -182,13 +195,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "b42-wire"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "b42-bug",
+ "b42-inbox",
+ "b42-queue",
+ "b42-runner",
+ "b42-store",
+ "base64",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "b42d"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-bug",
+ "b42-herdr",
+ "b42-inbox",
  "b42-queue",
  "b42-store",
+ "b42-wire",
  "clap",
+ "sqlx",
  "tokio",
 ]
 

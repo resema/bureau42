@@ -70,8 +70,44 @@ async fn sys11_add_calls_the_notifier_once_with_the_title() {
 }
 
 #[test]
-fn sys11_herdr_notifier_is_silent_outside_herdr() {
-    // SAFETY: only this test touches the variable, and it runs no threads.
-    unsafe { std::env::remove_var("HERDR_SOCKET_PATH") };
-    assert!(b42_inbox::HerdrNotifier::command("t", "b").is_none());
+fn sys11_herdr_notifier_is_silent_when_the_instance_is_not_running() {
+    let home = std::env::temp_dir().join(format!("b42-notify-{}", std::process::id()));
+    let n = b42_inbox::HerdrNotifier::new(b42_herdr::Herdr::at(&home).unwrap());
+    assert!(n.command("t", "b").is_none());
+}
+
+#[test]
+fn sys11_herdr_notifier_toasts_in_the_instance_only() {
+    let home = std::env::temp_dir().join(format!("b42-notify-up-{}", std::process::id()));
+    let herdr = b42_herdr::Herdr::at(&home).unwrap();
+    std::fs::create_dir_all(herdr.dir().join("herdr")).unwrap();
+    std::fs::write(herdr.socket(), "").unwrap();
+    let cmd = b42_inbox::HerdrNotifier::new(herdr.clone())
+        .command("F-7 needs you", "Is this the bug?")
+        .unwrap();
+    let args: Vec<_> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "notification",
+            "show",
+            "F-7 needs you",
+            "--body",
+            "Is this the bug?",
+            "--sound",
+            "request"
+        ]
+    );
+    let xdg = cmd
+        .get_envs()
+        .find(|(k, _)| *k == "XDG_CONFIG_HOME")
+        .unwrap();
+    assert_eq!(xdg.1.unwrap(), herdr.dir().as_os_str());
+    assert!(
+        cmd.get_envs()
+            .any(|(k, v)| k == "HERDR_SOCKET_PATH" && v.is_none())
+    );
 }

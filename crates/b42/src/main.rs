@@ -25,6 +25,14 @@ enum Command {
     /// Run one agent step by hand
     #[command(subcommand)]
     Step(StepCommand),
+    /// Start bureau42's own herdr, with the daemon in it
+    Up {
+        /// Open it in this terminal afterwards
+        #[arg(long)]
+        attach: bool,
+    },
+    /// Stop bureau42's own herdr (the daemon in it stops too)
+    Down,
     /// The bug lane
     Bug {
         #[command(subcommand)]
@@ -76,6 +84,57 @@ enum BugCommand {
 enum StepCommand {
     /// Run a step in a container (exit 0 succeeded, 1 failed, 3 same input as an earlier run)
     Run(b42_runner::cli::StepRunArgs),
+    /// Print a run's transcript as readable lines until the run ends
+    Follow { run_id: i64 },
+}
+
+/// `b42 up`: bureau42's own herdr, never the owner's.
+fn up(attach: bool) -> anyhow::Result<i32> {
+    use std::os::unix::process::CommandExt;
+    let herdr = b42_herdr::Herdr::from_env()?;
+    let exe = std::env::current_exe()?;
+    let bin_dir = exe.parent().map(std::path::Path::to_path_buf);
+    let b42d = bin_dir
+        .as_ref()
+        .map(|d| d.join("b42d"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| "b42d".into());
+    let database_url = std::env::var(b42_store::DATABASE_URL_ENV).ok();
+    if database_url.is_none() {
+        eprintln!(
+            "b42: warning: {} is not set; the daemon and the Inbox pane cannot reach the database",
+            b42_store::DATABASE_URL_ENV
+        );
+    }
+    let r = b42_herdr::instance::up(
+        &herdr,
+        &b42_herdr::instance::UpOpts {
+            b42d,
+            bin_dir,
+            database_url,
+            home: b42_herdr::home_dir(),
+        },
+    )?;
+    if r.config_written {
+        println!("wrote {}", herdr.config_file().display());
+    }
+    println!(
+        "bureau42's herdr is up ({})",
+        if r.server_started {
+            "started"
+        } else {
+            "was running"
+        }
+    );
+    if attach {
+        let err = b42_herdr::instance::attach_command(&herdr).exec();
+        anyhow::bail!("cannot start herdr: {err}");
+    }
+    println!(
+        "open it with: b42 up --attach   (or: {})",
+        b42_herdr::instance::attach_hint(&herdr)
+    );
+    Ok(0)
 }
 
 async fn run(cli: Cli) -> anyhow::Result<i32> {
@@ -97,6 +156,17 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
         Command::Step(StepCommand::Run(args)) => b42_runner::cli::run(args).await,
+        Command::Step(StepCommand::Follow { run_id }) => b42_runner::follow::run(run_id).await,
+        Command::Up { attach } => up(attach),
+        Command::Down => {
+            let herdr = b42_herdr::Herdr::from_env()?;
+            if b42_herdr::instance::down(&herdr)? {
+                println!("stopped bureau42's herdr");
+            } else {
+                println!("bureau42's herdr is not running");
+            }
+            Ok(0)
+        }
         Command::Bug { command } => {
             let pool = b42_store::connect_from_env().await?;
             match command {

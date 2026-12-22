@@ -1,0 +1,71 @@
+//! `Queue` over the `queue_entries` table the merge queue works on.
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use b42_bug::ports::*;
+use sqlx::PgPool;
+
+pub struct DbQueue {
+    pool: PgPool,
+}
+
+impl DbQueue {
+    pub fn new(pool: PgPool) -> DbQueue {
+        DbQueue { pool }
+    }
+}
+
+pub fn parse_state(s: &str) -> Result<QueueState> {
+    Ok(match s {
+        "queued" => QueueState::Queued,
+        "updating" => QueueState::Updating,
+        "checking" => QueueState::Checking,
+        "merged" => QueueState::Merged,
+        "failed" => QueueState::Failed,
+        "cancelled" => QueueState::Cancelled,
+        other => anyhow::bail!("unknown queue state {other:?}"),
+    })
+}
+
+#[async_trait]
+impl Queue for DbQueue {
+    async fn enqueue(&self, repo: &RepoRef, pr: i32, branch: &str) -> Result<i64> {
+        let id: Option<i64> = sqlx::query_scalar(
+            "insert into queue_entries (repo_id, pr_number, branch, state)
+             values ($1, $2, $3, 'queued')
+             on conflict (repo_id, pr_number)
+                 where state in ('queued', 'updating', 'checking') do nothing
+             returning id",
+        )
+        .bind(repo.id)
+        .bind(pr)
+        .bind(branch)
+        .fetch_optional(&self.pool)
+        .await?;
+        match id {
+            Some(id) => Ok(id),
+            // Already in the queue: that entry is the one to watch.
+            None => Ok(sqlx::query_scalar(
+                "select id from queue_entries where repo_id = $1 and pr_number = $2
+                 and state in ('queued', 'updating', 'checking')",
+            )
+            .bind(repo.id)
+            .bind(pr)
+            .fetch_one(&self.pool)
+            .await?),
+        }
+    }
+
+    async fn entry(&self, id: i64) -> Result<QueueEntryState> {
+        let (state, detail): (String, String) =
+            sqlx::query_as("select state, detail from queue_entries where id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?
+                .with_context(|| format!("no queue entry {id}"))?;
+        Ok(QueueEntryState {
+            state: parse_state(&state)?,
+            detail,
+        })
+    }
+}

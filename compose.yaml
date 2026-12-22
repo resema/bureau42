@@ -1,3 +1,5 @@
+name: bureau42-v2
+
 services:
   db:
     image: postgres:17

@@ -1,0 +1,28 @@
+//! Real adapters for the five ports of the bug lane (slice S4b): GitHub
+//! through `gh api` and `git`, the agent runner, the merge queue and the
+//! Inbox; and the daemon's bug loop.
+
+pub mod agent;
+pub mod daemon;
+pub mod gh;
+pub mod github;
+pub mod inbox;
+pub mod queue;
+
+use b42_bug::Ports;
+use b42_inbox::Notifier;
+use sqlx::PgPool;
+use std::sync::Arc;
+
+/// The ports of the daemon: GitHub, the Docker agent runner, the queue
+/// table and the Inbox with its toast.
+pub fn live_ports(pool: PgPool, notifier: Arc<dyn Notifier>) -> anyhow::Result<Ports> {
+    let hub = Arc::new(github::GitHub::default());
+    Ok(Ports {
+        forge: hub.clone(),
+        code: hub,
+        runner: Arc::new(agent::AgentRunner::from_env(pool.clone())?),
+        queue: Arc::new(queue::DbQueue::new(pool.clone())),
+        inbox: Arc::new(inbox::DbInbox::new(pool, notifier)),
+    })
+}

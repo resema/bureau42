@@ -162,5 +162,11 @@ pub async fn run(args: InboxArgs) -> anyhow::Result<i32> {
     }
     let pool = b42_store::connect_from_env().await?;
     let mut out = std::io::stdout();
-    execute(args.command, &pool, &crate::HerdrNotifier, &mut out).await
+    execute(
+        args.command,
+        &pool,
+        &crate::HerdrNotifier::from_env(),
+        &mut out,
+    )
+    .await
 }

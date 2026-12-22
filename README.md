@@ -36,6 +36,24 @@ export B42_TEST_DATABASE_URL=$B42_DATABASE_URL
 cargo test
 ```
 
+Run it for real, in bureau42's own herdr (the owner's herdr is not touched,
+see `herdr/README.md`):
+
+```sh
+b42 up            # start the herdr instance, with the daemon in it
+b42 up --attach   # the same, then open it in this terminal
+b42 down          # stop it
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `B42_DATABASE_URL` | none | Postgres of the daemon, the CLI and the panes |
+| `B42_HOME` | `~/.local/share/bureau42` | bureau42's home; its herdr is in `herdr/` |
+| `B42_RUNS_DIR` | `~/.local/share/bureau42/runs` | Where agent runs keep their files |
+| `B42_STEP_BUDGET_TOKENS` | `5000000` | Token budget of one agent step |
+| `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step |
+| `B42_AGENT_IMAGE` | `b42-agent:dev` | Docker image of the agent |
+
 Each test works in its own schema, so tests run in parallel. Before pushing:
 `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
 

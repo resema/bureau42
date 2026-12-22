@@ -1,0 +1,141 @@
+//! bureau42's own herdr instance (ADR-0004): every herdr call of bureau42
+//! goes through [`Herdr`], which points herdr at `$B42_HOME/herdr` and never
+//! lets it see the owner's herdr (`~/.config/herdr`, its sockets, sessions or
+//! plugins).
+
+pub mod instance;
+pub mod panes;
+
+use anyhow::{Context, Result, bail};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// What herdr sets in the environment of its panes. Inherited by a process
+/// started in the owner's herdr, and never passed on.
+pub const HERDR_VARS: [&str; 8] = [
+    "HERDR_SOCKET_PATH",
+    "HERDR_ENV",
+    "HERDR_PANE_ID",
+    "HERDR_TAB_ID",
+    "HERDR_WORKSPACE_ID",
+    "HERDR_BIN_PATH",
+    "HERDR_SESSION",
+    "HERDR_CONFIG_PATH",
+];
+
+/// bureau42's home: `$B42_HOME` or `~/.local/share/bureau42`.
+pub fn home_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("B42_HOME") {
+        return d.into();
+    }
+    let home = std::env::var_os("HOME").unwrap_or_else(|| ".".into());
+    PathBuf::from(home).join(".local/share/bureau42")
+}
+
+/// A handle on bureau42's herdr instance.
+#[derive(Debug, Clone)]
+pub struct Herdr {
+    bin: OsString,
+    /// Used as `XDG_CONFIG_HOME`: herdr keeps config, plugins, sessions and
+    /// its socket in `<dir>/herdr`.
+    dir: PathBuf,
+    /// Extra environment for processes this handle starts (the server, and
+    /// through it the panes).
+    env: Vec<(String, String)>,
+}
+
+impl Herdr {
+    /// The instance whose directory is `<home>/herdr`.
+    pub fn at(home: &Path) -> Result<Herdr> {
+        let dir = home.join("herdr");
+        if let Some(user_home) = std::env::var_os("HOME") {
+            let owners = Path::new(&user_home).join(".config");
+            if dir.starts_with(owners.join("herdr")) || dir == owners {
+                bail!(
+                    "{} would use the owner's herdr config; choose another B42_HOME",
+                    dir.display()
+                );
+            }
+        }
+        Ok(Herdr {
+            bin: "herdr".into(),
+            dir,
+            env: vec![],
+        })
+    }
+
+    /// The instance of `B42_HOME`.
+    pub fn from_env() -> Result<Herdr> {
+        Herdr::at(&home_dir())
+    }
+
+    pub fn with_bin(mut self, bin: impl Into<OsString>) -> Herdr {
+        self.bin = bin.into();
+        self
+    }
+
+    pub fn with_env(mut self, key: &str, value: &str) -> Herdr {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    /// The directory used as `XDG_CONFIG_HOME`.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where herdr reads the instance's config.
+    pub fn config_file(&self) -> PathBuf {
+        self.dir.join("herdr/config.toml")
+    }
+
+    /// The API socket of the instance's server.
+    pub fn socket(&self) -> PathBuf {
+        self.dir.join("herdr/herdr.sock")
+    }
+
+    /// `herdr <args>` for this instance: `XDG_CONFIG_HOME` set, every
+    /// `HERDR_*` removed.
+    pub fn command<I, S>(&self, args: I) -> Command
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        let mut c = Command::new(&self.bin);
+        c.args(args);
+        for v in HERDR_VARS {
+            c.env_remove(v);
+        }
+        c.env("XDG_CONFIG_HOME", &self.dir);
+        for (k, v) in &self.env {
+            c.env(k, v);
+        }
+        c
+    }
+
+    /// Run a herdr command and return its stdout; an error carries stderr
+    /// (or the JSON error herdr prints on stdout).
+    pub fn run(&self, args: &[&str]) -> Result<String> {
+        let out = self
+            .command(args)
+            .stdin(Stdio::null())
+            .output()
+            .with_context(|| format!("cannot run {}", self.bin.to_string_lossy()))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !out.status.success() {
+            bail!(
+                "herdr {}: {}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim(),
+                stdout.trim()
+            );
+        }
+        Ok(stdout)
+    }
+
+    /// Whether the instance's server answers. Never starts one.
+    pub fn running(&self) -> bool {
+        self.socket().exists() && self.run(&["workspace", "list"]).is_ok()
+    }
+}

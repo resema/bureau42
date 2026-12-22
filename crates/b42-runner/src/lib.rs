@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod error;
 pub mod fake;
+pub mod follow;
 pub mod runner;
 pub mod runtime;
 pub mod spec;
