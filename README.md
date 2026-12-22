@@ -23,3 +23,18 @@ yet. G1 ("a bug fixes itself") starts with one design PR.
 Rust: a daemon `b42d` (Postgres state, scheduler, merge queue, herdr client)
 and `b42`, a TUI shown as herdr plugin panes plus a CLI. Agents run in
 containers, one per run. See Part 4.5 of the proposal.
+
+## Develop
+
+Needs Rust 1.100.1 (`rust-toolchain.toml`) and Docker.
+
+```sh
+docker compose up -d db
+export B42_DATABASE_URL=postgres://postgres:b42dev@localhost:5442/postgres
+cargo run -p b42 -- migrate        # prints "migrated"
+export B42_TEST_DATABASE_URL=$B42_DATABASE_URL
+cargo test
+```
+
+Each test works in its own schema, so tests run in parallel. Before pushing:
+`cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.

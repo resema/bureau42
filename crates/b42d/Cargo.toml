@@ -1,0 +1,11 @@
+[package]
+name = "b42d"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+b42-store.workspace = true
+clap.workspace = true
+tokio.workspace = true
