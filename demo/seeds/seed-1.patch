@@ -1,0 +1,22 @@
+diff --git a/src/invoice/model.py b/src/invoice/model.py
+index 503cff1..b73dce1 100644
+--- a/src/invoice/model.py
++++ b/src/invoice/model.py
+@@ -1,7 +1,7 @@
+ """Invoice data model and calculations. Rates are fractions (0.19 = 19 %)."""
+ 
+ from dataclasses import dataclass, field
+-from decimal import ROUND_HALF_UP, Decimal
++from decimal import ROUND_HALF_EVEN, Decimal
+ from typing import Literal
+ 
+ CENT = Decimal("0.01")
+@@ -9,7 +9,7 @@ CENT = Decimal("0.01")
+ 
+ def round_money(value: Decimal) -> Decimal:
+     """Round to cents, halves away from zero."""
+-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
++    return value.quantize(CENT, rounding=ROUND_HALF_EVEN)
+ 
+ 
+ @dataclass(frozen=True)
