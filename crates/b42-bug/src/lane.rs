@@ -138,11 +138,29 @@ impl Lane {
         title: &str,
         text: String,
     ) -> Result<Outcome> {
+        self.raise_with(bug, resume, title, text, true).await
+    }
+
+    /// `raise`; without `retry` the only option is `drop`.
+    async fn raise_with(
+        &self,
+        bug: &mut Bug,
+        resume: State,
+        title: &str,
+        text: String,
+        retry: bool,
+    ) -> Result<Outcome> {
         let n = bug.issue_number;
+        let retry_line = if retry {
+            format!("- {RETRY}: run the step again with the text above as new input\n")
+        } else {
+            String::new()
+        };
         let body = format!(
-            "Bug #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n- {RETRY}: run the step again with the text above as new input\n- {DROP}: leave the bug stopped\n",
+            "Bug #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n{retry_line}- {DROP}: leave the bug stopped\n",
             bug.title
         );
+        let options: &[&str] = if retry { &[RETRY, DROP] } else { &[DROP] };
         let id = self
             .ports
             .inbox
@@ -150,7 +168,7 @@ impl Lane {
                 &format!("bug #{n}"),
                 &format!("Bug #{n}: {title}"),
                 &body,
-                &[RETRY, DROP],
+                options,
             )
             .await?;
         bug.inbox_item_id = Some(id);
@@ -403,8 +421,15 @@ impl Lane {
                         "CI on main failed at {merge}.\n\n{}",
                         failure_text(&failed, &log)
                     );
-                    self.raise(bug, State::Red, "CI red on main after the merge", text)
-                        .await
+                    // The fix is merged: running a step again makes no sense.
+                    self.raise_with(
+                        bug,
+                        State::Red,
+                        "CI red on main after the merge",
+                        text,
+                        false,
+                    )
+                    .await
                 }
             };
         }

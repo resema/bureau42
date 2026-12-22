@@ -209,6 +209,31 @@ async fn sys3_pending_ci_makes_the_lane_wait_without_running_anything() {
     w.db.drop().await;
 }
 
+#[tokio::test]
+async fn sys8_red_main_after_the_merge_offers_only_drop() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_fix(fix());
+    w.script_ci(red_on_new_test());
+    w.script_ci(ci_green());
+    w.fake
+        .with(|f| f.main_ci = ci_red(vec![failed_test("tests.x", "test_y")]));
+    w.drive(id).await;
+    assert_eq!(w.bug(id).await.state, "exception");
+    w.fake.with(|f| {
+        let (_, title, body, options) = f.inbox.last().unwrap();
+        assert!(title.contains("CI red on main"));
+        assert_eq!(options, &["drop"]);
+        assert!(!body.contains("retry"), "{body}");
+    });
+    // dropping it ends the bug
+    w.fake.with(|f| f.answers.insert(1, "drop".into()));
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_eq!(w.bug(id).await.detail, "dropped");
+    w.db.drop().await;
+}
+
 // ---- red proof (SYS-2, SYS-3)
 
 /// Run the lane with two bad reproduce results: one automatic retry with the
