@@ -1,0 +1,353 @@
+mod common;
+use b42_runner::fake::{FakeRuntime, FakeToken};
+use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step};
+use common::{fixture_lines, git, remote, test_db};
+use std::sync::Arc;
+use std::time::Duration;
+
+const TOKEN: &str = "sk-ant-oat01-FAKE-TOKEN-VALUE";
+
+fn request(url: &str, runs: &std::path::Path, mut spec: StepSpec) -> RunRequest {
+    spec.pack.insert("bug.md".into(), "# the bug".into());
+    RunRequest {
+        spec,
+        repo_url: url.into(),
+        base_branch: "main".into(),
+        image: "b42-agent:test".into(),
+        runs_dir: runs.into(),
+    }
+}
+
+type Row = (
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<f64>,
+    Option<f64>,
+    Option<String>,
+);
+
+async fn row(db: &common::TestDb, id: i64) -> Row {
+    sqlx::query_as(
+        "select status, exit_reason, tokens_in, tokens_out, cache_read, cache_write, \
+         plan_usage::float8, wall_s::float8, transcript_path from step_runs where id = $1",
+    )
+    .bind(id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sys9_same_input_is_refused() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    let spec = StepSpec::new(Step::Reproduce, db.bug_id, "reproduce it");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.status, "succeeded");
+    assert_eq!(rt.starts(), 1);
+
+    let err = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec.clone()),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err.downcast_ref::<RunnerError>(),
+        Some(RunnerError::SameInput { existing, .. }) if *existing == o.run_id
+    ));
+    assert_eq!(rt.starts(), 1, "the refused run must not start a container");
+    // no staging leftovers
+    let names: Vec<_> = std::fs::read_dir(runs.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+
+    // new input (a different prompt) is allowed
+    let mut other = spec;
+    other.prompt = "reproduce it, take two".into();
+    let o2 = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), other),
+    )
+    .await
+    .unwrap();
+    assert_ne!(o2.run_id, o.run_id);
+    assert_eq!(rt.starts(), 2);
+}
+
+#[tokio::test]
+async fn sys15_run_records_tokens_plan_usage_wall_and_transcript() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    let spec = StepSpec::new(Step::Reproduce, db.bug_id, "p");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    let r = row(&db, o.run_id).await;
+    assert_eq!(r.0, "succeeded");
+    assert_eq!(r.1, None);
+    assert_eq!(
+        (r.2, r.3, r.4, r.5),
+        (Some(14), Some(99), Some(151804), Some(22389))
+    );
+    assert!((r.6.unwrap() - 0.106).abs() < 0.0005);
+    assert!(r.7.is_some());
+    let tp = r.8.unwrap();
+    assert_eq!(
+        tp,
+        runs.path()
+            .join(o.run_id.to_string())
+            .join("transcript.jsonl")
+            .display()
+            .to_string()
+    );
+    assert_eq!(
+        std::fs::read_to_string(tp).unwrap().lines().count(),
+        fixture_lines().len()
+    );
+    let ended: bool =
+        sqlx::query_scalar("select ended_at is not null from step_runs where id = $1")
+            .bind(o.run_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(ended);
+}
+
+#[tokio::test]
+async fn sys2_container_gets_work_rw_context_pack_and_base_sha() {
+    let db = test_db().await;
+    let (_r, url, sha) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(vec![]);
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "fix it");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.base_sha, sha);
+    let specs = rt.specs.lock().unwrap();
+    let c = &specs[0];
+    assert_eq!(c.name, format!("b42-run-{}", o.run_id));
+    assert_eq!(
+        std::fs::read_to_string(c.context_dir.join("bug.md")).unwrap(),
+        "# the bug"
+    );
+    let prompt = &c.command[2];
+    assert!(
+        prompt.starts_with("fix it")
+            && prompt.contains("/context/*.md")
+            && prompt.contains("Do not push")
+    );
+}
+
+#[tokio::test]
+async fn sys2_result_lists_the_commits_the_agent_made() {
+    let db = test_db().await;
+    let (_r, url, sha) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mut rt = FakeRuntime::with_lines(fixture_lines());
+    rt.on_start = Some(Arc::new(|c| {
+        for (i, f) in ["a.txt", "b.txt"].iter().enumerate() {
+            std::fs::write(c.work_dir.join(f), "x").unwrap();
+            git(&c.work_dir, &["add", "-A"]);
+            git(
+                &c.work_dir,
+                &["commit", "-qm", &format!("agent commit {i}")],
+            );
+        }
+    }));
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.base_sha, sha);
+    let subjects: Vec<_> = o.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["agent commit 1", "agent commit 0"]);
+    let mut files = o.files_changed.clone();
+    files.sort();
+    assert_eq!(files, ["a.txt", "b.txt"]);
+}
+
+#[tokio::test]
+async fn sys8_budget_exceeded_kills_the_container_and_fails() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mut rt = FakeRuntime::with_lines(fixture_lines());
+    rt.hang = true;
+    let mut spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    spec.budget_tokens = 20_000; // the first message alone has ~15.8k, the second passes 20k
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rt.kills(), 1);
+    assert_eq!(
+        (o.status.as_str(), o.exit_reason.as_deref()),
+        ("failed", Some("budget"))
+    );
+    assert!(o.usage.total_tokens() > 20_000 && o.usage.turns == 2);
+    let r = row(&db, o.run_id).await;
+    assert_eq!((r.0.as_str(), r.1.as_deref()), ("failed", Some("budget")));
+}
+
+#[tokio::test]
+async fn sys8_wall_timeout_kills_the_container_and_fails() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mut rt = FakeRuntime::with_lines(vec![]);
+    rt.hang = true;
+    let mut spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    spec.wall_timeout = Duration::from_millis(150);
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rt.kills(), 1);
+    assert_eq!(
+        (o.status.as_str(), o.exit_reason.as_deref()),
+        ("failed", Some("timeout"))
+    );
+    assert!(o.wall_s >= 0.15);
+}
+
+#[tokio::test]
+async fn sys8_agent_error_on_non_zero_exit() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mut rt = FakeRuntime::with_lines(fixture_lines());
+    rt.exit_code = 2;
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rt.kills(), 0);
+    assert_eq!(
+        (o.status.as_str(), o.exit_reason.as_deref()),
+        ("failed", Some("agent-error"))
+    );
+}
+
+#[tokio::test]
+async fn sys9_a_run_that_never_started_does_not_block_a_retry() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mut rt = FakeRuntime::with_lines(vec![]);
+    rt.start_error = Some("docker is not running".into());
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    assert!(
+        run_step(
+            &db.pool,
+            &rt,
+            &FakeToken(TOKEN.into()),
+            &request(&url, runs.path(), spec.clone())
+        )
+        .await
+        .is_err()
+    );
+    let n: i64 = sqlx::query_scalar("select count(*) from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(std::fs::read_dir(runs.path()).unwrap().count(), 0);
+    let ok = FakeRuntime::with_lines(vec![]);
+    run_step(
+        &db.pool,
+        &ok,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn token_never_appears_in_errors_or_the_transcript() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+
+    let mut rt = FakeRuntime::with_lines(vec![]);
+    rt.start_error = Some(format!("docker said {TOKEN} is bad"));
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    let err = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec.clone()),
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{err:#} {err:?}");
+    assert!(
+        !text.contains(TOKEN) && text.contains("<redacted>"),
+        "{text}"
+    );
+
+    let mut rt = FakeRuntime::with_lines(vec![format!(r#"{{"type":"system","note":"{TOKEN}"}}"#)]);
+    rt.exit_code = 1;
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    let t = std::fs::read_to_string(&o.transcript_path).unwrap();
+    assert!(!t.contains(TOKEN) && t.contains("<redacted>"));
+    assert!(!format!("{o:?}").contains(TOKEN));
+}
