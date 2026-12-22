@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+b42-runner = { path = "crates/b42-runner" }
 b42-store = { path = "crates/b42-store" }
 b42-queue = { path = "crates/b42-queue" }
 anyhow = "1"

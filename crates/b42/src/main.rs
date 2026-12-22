@@ -19,6 +19,15 @@ enum Command {
     Queue(b42_queue::QueueCmd),
     /// The Inbox: items that need the owner
     Inbox(b42_inbox::cli::InboxArgs),
+    /// Run one agent step by hand
+    #[command(subcommand)]
+    Step(StepCommand),
+}
+
+#[derive(Subcommand)]
+enum StepCommand {
+    /// Run a step in a container (exit 0 succeeded, 1 failed, 3 same input as an earlier run)
+    Run(b42_runner::cli::StepRunArgs),
 }
 
 async fn run(cli: Cli) -> anyhow::Result<i32> {
@@ -39,6 +48,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
+        Command::Step(StepCommand::Run(args)) => b42_runner::cli::run(args).await,
     }
 }
 
