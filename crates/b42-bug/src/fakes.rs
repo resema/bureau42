@@ -1,0 +1,289 @@
+//! In-memory implementations of all five ports for tests. One `Fake` plays
+//! forge, code host, runner, queue and Inbox; tests script it and read back
+//! what the lane did.
+
+use crate::ports::*;
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub struct StepScript {
+    pub status: StepStatus,
+    pub commits: Vec<CommitInfo>,
+}
+
+impl StepScript {
+    pub fn ok(commits: Vec<CommitInfo>) -> StepScript {
+        StepScript {
+            status: StepStatus::Succeeded,
+            commits,
+        }
+    }
+
+    pub fn failed(reason: FailReason, detail: &str) -> StepScript {
+        StepScript {
+            status: StepStatus::Failed {
+                reason,
+                detail: detail.into(),
+            },
+            commits: vec![],
+        }
+    }
+}
+
+/// A commit touching `files`, each with its added lines. The sha is assigned
+/// by the fake runner.
+pub fn commit(message: &str, files: &[(&str, &[&str])]) -> CommitInfo {
+    CommitInfo {
+        sha: String::new(),
+        message: message.into(),
+        files: files.iter().map(|(f, _)| f.to_string()).collect(),
+        added: files
+            .iter()
+            .map(|(f, l)| (f.to_string(), l.iter().map(|s| s.to_string()).collect()))
+            .collect::<BTreeMap<_, _>>(),
+    }
+}
+
+pub fn failed_test(classname: &str, name: &str) -> FailedTest {
+    FailedTest {
+        classname: classname.into(),
+        name: name.into(),
+        message: "assert 1 == 2".into(),
+        details: "E   assert 1 == 2".into(),
+    }
+}
+
+pub fn ci_red(tests: Vec<FailedTest>) -> CiStatus {
+    CiStatus::Failure {
+        url: "https://ci/red".into(),
+        failed: tests,
+        log: String::new(),
+    }
+}
+
+pub fn ci_green() -> CiStatus {
+    CiStatus::Success {
+        url: "https://ci/green".into(),
+    }
+}
+
+pub struct FakeState {
+    pub issues: Vec<Issue>,
+    pub comments: Vec<(i32, String)>,
+    pub closed: Vec<(i32, String)>,
+    /// Content of `bureau42.toml` on the default branch.
+    pub config: Option<String>,
+    pub reproduce: VecDeque<StepScript>,
+    pub fix: VecDeque<StepScript>,
+    pub runs: Vec<StepRequest>,
+    /// CI results handed to the next pushes, in order; a push without one is
+    /// pending.
+    pub ci_for_pushes: VecDeque<CiStatus>,
+    pub ci: HashMap<String, CiStatus>,
+    pub main_ci: CiStatus,
+    /// (branch, sha, force)
+    pub pushes: Vec<(String, String, bool)>,
+    /// (title, body)
+    pub prs: Vec<(String, String)>,
+    /// Outcome of the next enqueued entries; default `Merged`.
+    pub queue_outcomes: VecDeque<QueueEntryState>,
+    pub enqueued: Vec<(i32, String)>,
+    entries: HashMap<i64, QueueEntryState>,
+    /// (subject, title, body, options)
+    pub inbox: Vec<(String, String, String, Vec<String>)>,
+    pub answers: HashMap<i64, String>,
+    last_head: String,
+    counter: u32,
+}
+
+pub struct Fake {
+    pub state: Mutex<FakeState>,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        Fake {
+            state: Mutex::new(FakeState {
+                issues: vec![],
+                comments: vec![],
+                closed: vec![],
+                config: None,
+                reproduce: VecDeque::new(),
+                fix: VecDeque::new(),
+                runs: vec![],
+                ci_for_pushes: VecDeque::new(),
+                ci: HashMap::new(),
+                main_ci: ci_green(),
+                pushes: vec![],
+                prs: vec![],
+                queue_outcomes: VecDeque::new(),
+                enqueued: vec![],
+                entries: HashMap::new(),
+                inbox: vec![],
+                answers: HashMap::new(),
+                last_head: "base0".into(),
+                counter: 0,
+            }),
+        }
+    }
+}
+
+impl Fake {
+    pub fn with<R>(&self, f: impl FnOnce(&mut FakeState) -> R) -> R {
+        f(&mut self.state.lock().unwrap())
+    }
+}
+
+#[async_trait]
+impl IssueForge for Fake {
+    async fn open_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
+        Ok(self.with(|s| s.issues.clone()))
+    }
+
+    async fn comment(&self, _repo: &RepoRef, issue: i32, body: &str) -> Result<()> {
+        self.with(|s| s.comments.push((issue, body.into())));
+        Ok(())
+    }
+
+    async fn close(&self, _repo: &RepoRef, issue: i32, comment: &str) -> Result<()> {
+        self.with(|s| s.closed.push((issue, comment.into())));
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl CodeHost for Fake {
+    async fn read_file(
+        &self,
+        _repo: &RepoRef,
+        _git_ref: &str,
+        path: &str,
+    ) -> Result<Option<String>> {
+        Ok(if path == "bureau42.toml" {
+            self.with(|s| s.config.clone())
+        } else {
+            None
+        })
+    }
+
+    async fn push_branch(
+        &self,
+        _repo: &RepoRef,
+        _dir: &Path,
+        branch: &str,
+        force: bool,
+    ) -> Result<String> {
+        Ok(self.with(|s| {
+            let sha = s.last_head.clone();
+            s.pushes.push((branch.into(), sha.clone(), force));
+            if let Some(ci) = s.ci_for_pushes.pop_front() {
+                s.ci.insert(sha.clone(), ci);
+            }
+            sha
+        }))
+    }
+
+    async fn ci_status(&self, _repo: &RepoRef, sha: &str) -> Result<CiStatus> {
+        Ok(self.with(|s| s.ci.get(sha).cloned().unwrap_or(CiStatus::Pending)))
+    }
+
+    async fn open_pr(
+        &self,
+        _repo: &RepoRef,
+        _branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<i32> {
+        Ok(self.with(|s| {
+            s.prs.push((title.into(), body.into()));
+            100 + s.prs.len() as i32
+        }))
+    }
+
+    async fn pr_merge_sha(&self, _repo: &RepoRef, _pr: i32) -> Result<Option<String>> {
+        Ok(Some("mergesha".into()))
+    }
+
+    async fn main_ci_status(&self, _repo: &RepoRef, _sha: &str) -> Result<CiStatus> {
+        Ok(self.with(|s| s.main_ci.clone()))
+    }
+}
+
+#[async_trait]
+impl StepRunner for Fake {
+    async fn run(&self, req: &StepRequest) -> Result<StepResult> {
+        self.with(|s| {
+            s.runs.push(req.clone());
+            let script = match req.step {
+                Step::Reproduce => s.reproduce.pop_front(),
+                Step::Fix => s.fix.pop_front(),
+            };
+            let Some(mut script) = script else {
+                bail!("fake: no {} script left", req.step.as_str());
+            };
+            let base_sha = s.last_head.clone();
+            for c in &mut script.commits {
+                s.counter += 1;
+                c.sha = format!("sha{}", s.counter);
+                s.last_head = c.sha.clone();
+            }
+            Ok(StepResult {
+                status: script.status,
+                repo_dir: PathBuf::from(format!("/fake/bug-{}", req.bug_id)),
+                base_sha,
+                commits: script.commits,
+            })
+        })
+    }
+}
+
+#[async_trait]
+impl Queue for Fake {
+    async fn enqueue(&self, _repo: &RepoRef, pr: i32, branch: &str) -> Result<i64> {
+        Ok(self.with(|s| {
+            let id = s.entries.len() as i64 + 1;
+            let outcome = s.queue_outcomes.pop_front().unwrap_or(QueueEntryState {
+                state: QueueState::Merged,
+                detail: String::new(),
+            });
+            s.entries.insert(id, outcome);
+            s.enqueued.push((pr, branch.into()));
+            id
+        }))
+    }
+
+    async fn entry(&self, id: i64) -> Result<QueueEntryState> {
+        self.with(|s| match s.entries.get(&id) {
+            Some(e) => Ok(e.clone()),
+            None => bail!("fake: no queue entry {id}"),
+        })
+    }
+}
+
+#[async_trait]
+impl Inbox for Fake {
+    async fn raise_exception(
+        &self,
+        subject: &str,
+        title: &str,
+        body: &str,
+        options: &[&str],
+    ) -> Result<i64> {
+        Ok(self.with(|s| {
+            s.inbox.push((
+                subject.into(),
+                title.into(),
+                body.into(),
+                options.iter().map(|o| o.to_string()).collect(),
+            ));
+            s.inbox.len() as i64
+        }))
+    }
+
+    async fn answer(&self, item: i64) -> Result<Option<String>> {
+        Ok(self.with(|s| s.answers.get(&item).cloned()))
+    }
+}

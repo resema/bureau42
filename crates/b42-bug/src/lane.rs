@@ -1,0 +1,470 @@
+//! Intake and the deterministic `tick` state machine of one bug (SYS-1 to
+//! SYS-9). A tick does at most one step of work, writes the result to
+//! `bugs`, and never blocks on an external wait: waits are polls.
+
+use crate::policy::{self, FixVerdict, Policy};
+use crate::ports::*;
+use crate::prompts;
+use crate::store::{self, Bug, State};
+use anyhow::{Context, Result};
+use sqlx::PgPool;
+use std::sync::Arc;
+
+/// The five ports of the lane.
+#[derive(Clone)]
+pub struct Ports {
+    pub forge: Arc<dyn IssueForge>,
+    pub code: Arc<dyn CodeHost>,
+    pub runner: Arc<dyn StepRunner>,
+    pub queue: Arc<dyn Queue>,
+    pub inbox: Arc<dyn Inbox>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// An external wait (CI, queue, owner answer) is not over yet.
+    Waiting,
+    /// The bug moved or did work; tick again.
+    Advanced,
+    /// Nothing more will happen: done, or dropped.
+    Stopped,
+}
+
+pub struct Lane {
+    pool: PgPool,
+    ports: Ports,
+}
+
+const RETRY: &str = "retry";
+const DROP: &str = "drop";
+const DROPPED: &str = "dropped";
+
+/// The text a failed CI run feeds back: the log tail, else the test messages.
+fn failure_text(failed: &[FailedTest], log: &str) -> String {
+    if !log.trim().is_empty() {
+        return prompts::tail(log);
+    }
+    failed
+        .iter()
+        .map(|f| format!("{}::{}: {}\n{}", f.classname, f.name, f.message, f.details))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Lane {
+    pub fn new(pool: PgPool, ports: Ports) -> Lane {
+        Lane { pool, ports }
+    }
+
+    async fn repo(&self, id: i64) -> Result<RepoRef> {
+        let (id, name, github, default_branch): (i64, String, String, String) =
+            sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .context("unknown repo")?;
+        Ok(RepoRef {
+            id,
+            name,
+            github,
+            default_branch,
+        })
+    }
+
+    async fn policy(&self, repo: &RepoRef) -> Result<Policy> {
+        let toml = self
+            .ports
+            .code
+            .read_file(repo, &repo.default_branch, "bureau42.toml")
+            .await?;
+        Policy::from_toml(toml.as_deref())
+    }
+
+    /// SYS-1: record every open `bug` issue not yet known; returns how many
+    /// were new. Safe to call repeatedly.
+    pub async fn intake(&self, repo_id: i64) -> Result<usize> {
+        let repo = self.repo(repo_id).await?;
+        let mut new = 0;
+        for i in self.ports.forge.open_bugs(&repo).await? {
+            let r = sqlx::query(
+                "insert into bugs (repo_id, issue_number, title, body, state) \
+                 values ($1, $2, $3, $4, 'recorded') on conflict (repo_id, issue_number) do nothing",
+            )
+            .bind(repo.id)
+            .bind(i.number)
+            .bind(&i.title)
+            .bind(&i.body)
+            .execute(&self.pool)
+            .await?;
+            new += r.rows_affected() as usize;
+        }
+        Ok(new)
+    }
+
+    /// Do the next unit of work for one bug.
+    pub async fn tick(&self, bug_id: i64) -> Result<Outcome> {
+        let mut bug = store::get(&self.pool, bug_id)
+            .await?
+            .with_context(|| format!("no bug {bug_id}"))?;
+        let repo = self.repo(bug.repo_id).await?;
+        let out = match bug.state()? {
+            State::Recorded => self.reproduce(&mut bug, &repo).await?,
+            State::Reproducing => self.check_red(&mut bug, &repo).await?,
+            State::Red => self.fix(&mut bug, &repo).await?,
+            State::Fixing => self.check_green(&mut bug, &repo).await?,
+            State::Green => self.open_pr(&mut bug, &repo).await?,
+            State::Queued => self.queued(&mut bug, &repo).await?,
+            State::Done => Outcome::Stopped,
+            State::Exception => self.exception(&mut bug).await?,
+        };
+        store::save(&self.pool, &bug).await?;
+        Ok(out)
+    }
+
+    fn issue(bug: &Bug) -> Issue {
+        Issue {
+            number: bug.issue_number,
+            title: bug.title.clone(),
+            body: bug.body.clone(),
+        }
+    }
+
+    /// Stop the bug and raise an Inbox item (SYS-8). `resume` is where
+    /// `retry` goes back to; `text` becomes that run's new input.
+    async fn raise(
+        &self,
+        bug: &mut Bug,
+        resume: State,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
+        let n = bug.issue_number;
+        let body = format!(
+            "Bug #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n- {RETRY}: run the step again with the text above as new input\n- {DROP}: leave the bug stopped\n",
+            bug.title
+        );
+        let id = self
+            .ports
+            .inbox
+            .raise_exception(
+                &format!("bug #{n}"),
+                &format!("Bug #{n}: {title}"),
+                &body,
+                &[RETRY, DROP],
+            )
+            .await?;
+        bug.inbox_item_id = Some(id);
+        bug.resume_state = Some(resume.as_str().into());
+        bug.detail = text;
+        bug.set_state(State::Exception);
+        Ok(Outcome::Advanced)
+    }
+
+    /// One automatic retry per phase with `text` as new input, then an
+    /// exception (SYS-6, SYS-8).
+    async fn retry_or_raise(
+        &self,
+        bug: &mut Bug,
+        resume: State,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
+        if bug.retries < 1 {
+            bug.retries += 1;
+            bug.input = Some(text);
+            bug.set_state(resume);
+            Ok(Outcome::Advanced)
+        } else {
+            self.raise(bug, resume, title, text).await
+        }
+    }
+
+    async fn step_failed(
+        &self,
+        bug: &mut Bug,
+        resume: State,
+        step: Step,
+        reason: FailReason,
+        detail: String,
+    ) -> Result<Outcome> {
+        let title = match reason {
+            FailReason::Budget => format!("{} step over budget", step.as_str()),
+            FailReason::Timeout => format!("{} step timed out", step.as_str()),
+            FailReason::SameInput => format!("{} step refused: same input", step.as_str()),
+            FailReason::AgentError => format!("{} step failed", step.as_str()),
+        };
+        match reason {
+            FailReason::AgentError => self.retry_or_raise(bug, resume, &title, detail).await,
+            _ => self.raise(bug, resume, &title, detail).await,
+        }
+    }
+
+    // recorded: run `reproduce`, check the commit, push the branch.
+    async fn reproduce(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let (prompt, pack) = prompts::reproduce(&Self::issue(bug), &policy, bug.input.as_deref());
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Reproduce,
+                bug_id: bug.id,
+                prompt,
+                context_pack: pack,
+                base_branch: repo.default_branch.clone(),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(bug, State::Recorded, Step::Reproduce, reason, detail)
+                .await;
+        }
+        let red = match policy::check_reproduce(&policy, &res.commits) {
+            Ok(r) => r,
+            Err(m) => {
+                return self
+                    .retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
+                    .await;
+            }
+        };
+        let branch = format!("bug/{}", bug.issue_number);
+        // The branch may hold an earlier reproduce attempt: replace it.
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &branch, true)
+            .await?;
+        bug.branch = Some(branch);
+        bug.red_sha = Some(sha);
+        bug.repro_files = red.files;
+        bug.repro_tests = red.tests.iter().map(|t| t.id()).collect();
+        bug.input = None;
+        bug.set_state(State::Reproducing);
+        Ok(Outcome::Advanced)
+    }
+
+    // reproducing: wait for CI on the reproduce commit (red proof, SYS-3).
+    async fn check_red(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        let sha = bug.red_sha.clone().context("reproducing without red_sha")?;
+        match self.ports.code.ci_status(repo, &sha).await? {
+            CiStatus::Pending => Ok(Outcome::Waiting),
+            CiStatus::Success { .. } => {
+                let m =
+                    "CI is green on the reproduce commit: the new tests do not fail.".to_string();
+                self.retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
+                    .await
+            }
+            CiStatus::Failure { url, failed, log } => {
+                let text = failure_text(&failed, &log);
+                match policy::check_red_ci(&failed, &bug.repro_tests) {
+                    Err(m) => {
+                        let m = format!("{m}\n\n{text}");
+                        self.retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
+                            .await
+                    }
+                    Ok(ids) => {
+                        bug.red_ci_url = Some(url);
+                        bug.failing_tests = ids;
+                        bug.input = Some(text);
+                        bug.retries = 0;
+                        bug.set_state(State::Red);
+                        Ok(Outcome::Advanced)
+                    }
+                }
+            }
+        }
+    }
+
+    // red: run `fix`, check the files, push.
+    async fn fix(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let branch = bug.branch.clone().context("red without branch")?;
+        let (prompt, pack) = prompts::fix(
+            &Self::issue(bug),
+            &policy,
+            &bug.failing_tests,
+            bug.input.as_deref().unwrap_or(""),
+        );
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Fix,
+                bug_id: bug.id,
+                prompt,
+                context_pack: pack,
+                base_branch: branch.clone(),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(bug, State::Red, Step::Fix, reason, detail)
+                .await;
+        }
+        match policy::check_fix(&policy, &res.commits, &bug.repro_files) {
+            FixVerdict::Never(m) => {
+                return self
+                    .raise(bug, State::Red, "fix touches a never path", m)
+                    .await;
+            }
+            FixVerdict::Reject(m) => {
+                return self
+                    .retry_or_raise(bug, State::Red, "fix rejected", m)
+                    .await;
+            }
+            FixVerdict::Accept => {}
+        }
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &branch, false)
+            .await?;
+        bug.green_sha = Some(sha);
+        bug.input = None;
+        bug.set_state(State::Fixing);
+        Ok(Outcome::Advanced)
+    }
+
+    // fixing: wait for CI on the fix's head (green proof, SYS-5).
+    async fn check_green(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        let sha = bug.green_sha.clone().context("fixing without green_sha")?;
+        match self.ports.code.ci_status(repo, &sha).await? {
+            CiStatus::Pending => Ok(Outcome::Waiting),
+            CiStatus::Success { url } => {
+                bug.green_ci_url = Some(url);
+                bug.set_state(State::Green);
+                Ok(Outcome::Advanced)
+            }
+            CiStatus::Failure { failed, log, .. } => {
+                let text = failure_text(&failed, &log);
+                self.retry_or_raise(bug, State::Red, "CI is red after the fix", text)
+                    .await
+            }
+        }
+    }
+
+    // green: open the pull request and enqueue it (SYS-5).
+    async fn open_pr(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        let branch = bug.branch.clone().context("green without branch")?;
+        let pr = match bug.pr_number {
+            Some(pr) => pr,
+            None => {
+                let n = bug.issue_number;
+                let body = format!(
+                    "Fixes the bug reported in #{n}.\n\nRed proof: {} (CI fails only on the added tests: {}) {}\nGreen proof: {} (CI passes) {}\n",
+                    bug.red_sha.as_deref().unwrap_or("?"),
+                    bug.repro_tests.join(", "),
+                    bug.red_ci_url.as_deref().unwrap_or(""),
+                    bug.green_sha.as_deref().unwrap_or("?"),
+                    bug.green_ci_url.as_deref().unwrap_or(""),
+                );
+                let pr = self
+                    .ports
+                    .code
+                    .open_pr(repo, &branch, &format!("Fix #{n}: {}", bug.title), &body)
+                    .await?;
+                // Persist at once: a crash after this must not open a second PR.
+                bug.pr_number = Some(pr);
+                store::save(&self.pool, bug).await?;
+                self.ports
+                    .forge
+                    .comment(repo, n, &format!("Fix proposed in #{pr}."))
+                    .await?;
+                pr
+            }
+        };
+        bug.queue_entry_id = Some(self.ports.queue.enqueue(repo, pr, &branch).await?);
+        bug.set_state(State::Queued);
+        Ok(Outcome::Advanced)
+    }
+
+    // queued: wait for the merge, then for CI on main, then close (SYS-6, SYS-7).
+    async fn queued(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        if let Some(merge) = bug.merge_sha.clone() {
+            return match self.ports.code.main_ci_status(repo, &merge).await? {
+                CiStatus::Pending => Ok(Outcome::Waiting),
+                CiStatus::Success { .. } => {
+                    let comment = format!(
+                        "Fixed in https://github.com/{}/commit/{merge} (pull request #{}).",
+                        repo.github,
+                        bug.pr_number.unwrap_or_default()
+                    );
+                    self.ports
+                        .forge
+                        .close(repo, bug.issue_number, &comment)
+                        .await?;
+                    bug.set_state(State::Done);
+                    Ok(Outcome::Stopped)
+                }
+                CiStatus::Failure { failed, log, .. } => {
+                    let text = format!(
+                        "CI on main failed at {merge}.\n\n{}",
+                        failure_text(&failed, &log)
+                    );
+                    self.raise(bug, State::Red, "CI red on main after the merge", text)
+                        .await
+                }
+            };
+        }
+        let id = bug.queue_entry_id.context("queued without queue entry")?;
+        let e = self.ports.queue.entry(id).await?;
+        match e.state {
+            QueueState::Queued | QueueState::Updating | QueueState::Checking => {
+                Ok(Outcome::Waiting)
+            }
+            QueueState::Merged => {
+                let pr = bug.pr_number.context("queued without PR")?;
+                match self.ports.code.pr_merge_sha(repo, pr).await? {
+                    Some(sha) => {
+                        bug.merge_sha = Some(sha);
+                        Ok(Outcome::Advanced)
+                    }
+                    None => Ok(Outcome::Waiting),
+                }
+            }
+            QueueState::Failed | QueueState::Cancelled => {
+                let text = format!("The merge queue ended {:?}: {}", e.state, e.detail);
+                if bug.queue_retries < 1 {
+                    // Back to the fix step once, with the queue's detail. No
+                    // further CI retry of the fix follows.
+                    bug.queue_retries += 1;
+                    bug.retries = 1;
+                    bug.input = Some(text);
+                    bug.queue_entry_id = None;
+                    bug.set_state(State::Red);
+                    Ok(Outcome::Advanced)
+                } else {
+                    self.raise(bug, State::Red, "merge queue failed", text)
+                        .await
+                }
+            }
+        }
+    }
+
+    // exception: wait for the owner's answer (SYS-8).
+    async fn exception(&self, bug: &mut Bug) -> Result<Outcome> {
+        if bug.detail == DROPPED {
+            return Ok(Outcome::Stopped);
+        }
+        let item = bug.inbox_item_id.context("exception without inbox item")?;
+        match self.ports.inbox.answer(item).await?.as_deref() {
+            Some(RETRY) => {
+                let resume = bug.resume_state.take().unwrap_or_else(|| "red".into());
+                bug.input = Some(std::mem::take(&mut bug.detail));
+                bug.retries = 0;
+                bug.queue_retries = 0;
+                bug.inbox_item_id = None;
+                bug.set_state(State::parse(&resume)?);
+                Ok(Outcome::Advanced)
+            }
+            Some(DROP) => {
+                bug.detail = DROPPED.into();
+                bug.resume_state = None;
+                Ok(Outcome::Stopped)
+            }
+            _ => Ok(Outcome::Waiting),
+        }
+    }
+}

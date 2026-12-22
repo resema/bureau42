@@ -22,6 +22,22 @@ enum Command {
     /// Run one agent step by hand
     #[command(subcommand)]
     Step(StepCommand),
+    /// The bug lane
+    Bug {
+        #[command(subcommand)]
+        command: BugCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum BugCommand {
+    /// List the recorded bugs
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one bug
+    Show { id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -49,6 +65,31 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
         Command::Step(StepCommand::Run(args)) => b42_runner::cli::run(args).await,
+        Command::Bug { command } => {
+            let pool = b42_store::connect_from_env().await?;
+            match command {
+                BugCommand::List { json } => {
+                    let bugs = b42_bug::store::list(&pool).await?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&bugs)?);
+                    } else {
+                        for b in &bugs {
+                            println!(
+                                "{}\t{}#{}\t{}\t{}",
+                                b.id, b.repo_name, b.issue_number, b.state, b.title
+                            );
+                        }
+                    }
+                }
+                BugCommand::Show { id } => {
+                    let bug = b42_bug::store::get(&pool, id)
+                        .await?
+                        .ok_or_else(|| anyhow::anyhow!("no bug {id}"))?;
+                    print!("{}", b42_bug::store::render(&bug));
+                }
+            }
+            Ok(0)
+        }
     }
 }
 
