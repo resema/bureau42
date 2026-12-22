@@ -70,3 +70,26 @@ fn sys12_b42_reports_version() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("b42 "));
 }
+
+#[test]
+fn sys13_b42_demo_reset_without_yes_exits_2() {
+    let out = Command::new(env!("CARGO_BIN_EXE_b42"))
+        .args(["demo", "reset", "--repo", "a/b"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim().lines().count(),
+        1
+    );
+}
+
+#[test]
+fn sys13_b42_demo_seed_unknown_number_exits_2() {
+    let out = Command::new(env!("CARGO_BIN_EXE_b42"))
+        .args(["demo", "seed", "9", "--repo", "a/b", "--yes"])
+        .env("B42_DEMO_REMOTE_URL", "file:///nonexistent")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

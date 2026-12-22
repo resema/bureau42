@@ -38,3 +38,10 @@ cargo test
 
 Each test works in its own schema, so tests run in parallel. Before pushing:
 `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
+
+`b42 demo reset --repo owner/name --yes` forces the demo repository's `main`
+back to its `baseline` tag, deletes its other branches, closes its open pull
+requests and `bug` issues, and clears its live state in Postgres.
+`b42 demo seed <1-3> --repo owner/name --yes` then adds one seeded bug and
+opens its issue. Both act on the real GitHub repository and need `gh` logged
+in; `reset` also needs `B42_DATABASE_URL`.

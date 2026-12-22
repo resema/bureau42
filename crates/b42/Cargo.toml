@@ -8,7 +8,9 @@ publish.workspace = true
 anyhow.workspace = true
 b42-store.workspace = true
 clap.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-sqlx.workspace = true
