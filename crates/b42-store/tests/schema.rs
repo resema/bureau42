@@ -39,7 +39,7 @@ async fn sys12_migrations_are_idempotent() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_eq!(n, 2);
+    assert_eq!(n, b42_store::MIGRATOR.migrations.len() as i64);
     db.drop().await;
 }
 

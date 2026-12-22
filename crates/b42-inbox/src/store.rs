@@ -1,0 +1,141 @@
+//! Inbox rows in Postgres.
+
+use serde::Serialize;
+use sqlx::{PgPool, Row};
+
+pub const KINDS: [&str; 4] = ["intent", "cut", "question", "exception"];
+
+/// Open items first by kind (intent, cut, exception, question), then id.
+const ORDER: &str = "order by case kind when 'intent' then 0 when 'cut' then 1 \
+                     when 'exception' then 2 else 3 end, id";
+
+const COLUMNS: &str = "id, kind, subject, title, body, options, answer, \
+    to_char(answered_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as answered_at, \
+    to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Item {
+    pub id: i64,
+    pub kind: String,
+    pub subject: String,
+    pub title: String,
+    pub body: String,
+    pub options: Vec<String>,
+    pub answer: Option<String>,
+    pub answered_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewItem {
+    pub kind: String,
+    pub subject: String,
+    pub title: String,
+    pub body: String,
+    pub options: Vec<String>,
+}
+
+impl NewItem {
+    /// Check the rules of an item before it reaches the database.
+    pub fn validate(&self) -> Result<(), String> {
+        if !KINDS.contains(&self.kind.as_str()) {
+            return Err(format!("unknown kind '{}'", self.kind));
+        }
+        if self.subject.trim().is_empty() || self.title.trim().is_empty() {
+            return Err("subject and title must not be empty".into());
+        }
+        let min = if self.kind == "exception" { 1 } else { 2 };
+        if self.options.len() < min {
+            return Err(format!(
+                "kind '{}' needs at least {min} --option",
+                self.kind
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum AnswerError {
+    /// The option is not one of the item's options (exit 2).
+    InvalidOption,
+    /// The item was already answered (exit 3).
+    AlreadyAnswered,
+    /// No such item (exit 4).
+    UnknownId,
+    Db(String),
+}
+
+impl From<sqlx::Error> for AnswerError {
+    fn from(e: sqlx::Error) -> Self {
+        AnswerError::Db(e.to_string())
+    }
+}
+
+fn item_from(row: &sqlx::postgres::PgRow) -> Result<Item, sqlx::Error> {
+    Ok(Item {
+        id: row.try_get("id")?,
+        kind: row.try_get("kind")?,
+        subject: row.try_get("subject")?,
+        title: row.try_get("title")?,
+        body: row.try_get("body")?,
+        options: row.try_get("options")?,
+        answer: row.try_get("answer")?,
+        answered_at: row.try_get("answered_at")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+pub async fn add(pool: &PgPool, item: &NewItem) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, body, options) \
+         values ($1, $2, $3, $4, $5) returning id",
+    )
+    .bind(&item.kind)
+    .bind(&item.subject)
+    .bind(&item.title)
+    .bind(&item.body)
+    .bind(&item.options)
+    .fetch_one(pool)
+    .await
+}
+
+/// Open items (or all, with `all`) in the Inbox order.
+pub async fn list(pool: &PgPool, all: bool) -> Result<Vec<Item>, sqlx::Error> {
+    let filter = if all { "" } else { "where answer is null" };
+    let sql = format!("select {COLUMNS} from inbox_items {filter} {ORDER}");
+    let rows = sqlx::query(&sql).fetch_all(pool).await?;
+    rows.iter().map(item_from).collect()
+}
+
+/// Answer an item. One `UPDATE ... WHERE answer IS NULL` decides a race.
+pub async fn answer(pool: &PgPool, id: i64, option: &str) -> Result<(), AnswerError> {
+    let won = sqlx::query(
+        "update inbox_items set answer = $2, answered_at = now() \
+         where id = $1 and answer is null and $2 = any (options)",
+    )
+    .bind(id)
+    .bind(option)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if won == 1 {
+        return Ok(());
+    }
+    let row = sqlx::query("select options, answer from inbox_items where id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else {
+        return Err(AnswerError::UnknownId);
+    };
+    let options: Vec<String> = row.try_get("options")?;
+    let answer: Option<String> = row.try_get("answer")?;
+    if !options.iter().any(|o| o == option) {
+        Err(AnswerError::InvalidOption)
+    } else if answer.is_some() {
+        Err(AnswerError::AlreadyAnswered)
+    } else {
+        Err(AnswerError::Db("answer was not stored".into()))
+    }
+}

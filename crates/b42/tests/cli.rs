@@ -93,3 +93,62 @@ fn sys13_b42_demo_seed_unknown_number_exits_2() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// A migrated private schema holding one repo and one bug; returns the URL.
+async fn schema_with_a_bug() -> (sqlx::PgPool, String, String) {
+    let schema = format!("t_bug_{}", std::process::id());
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&base_url())
+        .await
+        .unwrap();
+    admin
+        .execute(format!("create schema {schema}").as_str())
+        .await
+        .unwrap();
+    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+    let pool = b42_store::connect(&url).await.unwrap();
+    b42_store::migrate(&pool).await.unwrap();
+    pool.execute("insert into repos (name, github) values ('demo', 'o/demo')")
+        .await
+        .unwrap();
+    pool.execute(
+        "insert into bugs (repo_id, issue_number, title, state) \
+         select id, 7, 'Zero discount', 'recorded' from repos",
+    )
+    .await
+    .unwrap();
+    (admin, schema, url)
+}
+
+#[tokio::test]
+async fn sys1_b42_bug_list_and_show() {
+    let (admin, schema, url) = schema_with_a_bug().await;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_b42"))
+            .args(args)
+            .env("B42_DATABASE_URL", &url)
+            .output()
+            .unwrap()
+    };
+    let list = run(&["bug", "list"]);
+    let json = run(&["bug", "list", "--json"]);
+    let show = run(&["bug", "show", "1"]);
+    let missing = run(&["bug", "show", "99"]);
+    admin
+        .execute(format!("drop schema {schema} cascade").as_str())
+        .await
+        .unwrap();
+
+    assert!(list.status.success(), "{list:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&list.stdout).trim(),
+        "1\tdemo#7\trecorded\tZero discount"
+    );
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(v[0]["issue_number"], 7);
+    assert_eq!(v[0]["state"], "recorded");
+    let s = String::from_utf8_lossy(&show.stdout);
+    assert!(s.contains("demo#7") && s.contains("Zero discount"), "{s}");
+    assert_eq!(missing.status.code(), Some(1));
+}

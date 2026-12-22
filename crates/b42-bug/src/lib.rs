@@ -1,0 +1,13 @@
+//! The bug lane (slice S4, core): intake, reproduce, red proof, fix, green
+//! proof, merge, close. Everything outside the lane sits behind the traits in
+//! [`ports`]; [`fakes`] implements them for tests.
+
+pub mod fakes;
+pub mod junit;
+pub mod lane;
+pub mod policy;
+pub mod ports;
+pub mod prompts;
+pub mod store;
+
+pub use lane::{Lane, Outcome, Ports};
