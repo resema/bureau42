@@ -1,0 +1,182 @@
+//! `b42 up` and `b42 down`: set up, start and stop bureau42's own herdr.
+
+use crate::panes::{DAEMON_LABEL, WORKSPACE, shell_quote, workspace_id};
+use crate::{Herdr, panes};
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+/// The instance's config, written by `b42 up` when the file is missing:
+/// the toast on, and `prefix+i` for the Inbox.
+pub const CONFIG: &str = r#"# bureau42's own herdr. Written by `b42 up` when missing; edit freely.
+[ui.toast]
+delivery = "herdr"
+
+[[keys.command]]
+key = "prefix+i"
+type = "plugin_action"
+command = "bureau42.open-inbox"
+description = "bureau42 Inbox"
+"#;
+
+const PLUGIN_MANIFEST: &str = include_str!("../../../herdr/plugin/herdr-plugin.toml");
+const PLUGIN_ACTION: &str = include_str!("../../../herdr/plugin/open-inbox.sh");
+
+/// Write the config unless it exists; true when written.
+pub fn write_config_if_missing(h: &Herdr) -> Result<bool> {
+    let f = h.config_file();
+    if f.exists() {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(f.parent().context("config path has no parent")?)?;
+    std::fs::write(&f, CONFIG).with_context(|| format!("cannot write {}", f.display()))?;
+    Ok(true)
+}
+
+/// Write the plugin (this repo's `herdr/plugin`, built into the binary) to
+/// `<dir>/plugin`; returns that directory. Rewritten on every `up`.
+pub fn write_plugin(h: &Herdr) -> Result<PathBuf> {
+    let dir = h.dir().join("plugin");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("herdr-plugin.toml"), PLUGIN_MANIFEST)?;
+    std::fs::write(dir.join("open-inbox.sh"), PLUGIN_ACTION)?;
+    Ok(dir)
+}
+
+pub struct UpOpts {
+    /// What the `bureau` workspace's first pane runs.
+    pub b42d: PathBuf,
+    /// Put on `PATH` of the server and its panes, so the plugin finds `b42`.
+    pub bin_dir: Option<PathBuf>,
+    /// For the plugin pane and the panes: `B42_DATABASE_URL`.
+    pub database_url: Option<String>,
+    /// bureau42's home, passed on as `B42_HOME`.
+    pub home: PathBuf,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UpReport {
+    pub config_written: bool,
+    pub server_started: bool,
+    pub workspace_created: bool,
+    pub daemon_started: bool,
+}
+
+/// The handle used to start the server: the panes inherit its environment.
+fn server_handle(h: &Herdr, o: &UpOpts) -> Herdr {
+    let mut s = h
+        .clone()
+        .with_env("B42_HOME", &o.home.display().to_string());
+    if let Some(url) = &o.database_url {
+        s = s.with_env("B42_DATABASE_URL", url);
+    }
+    if let Some(bin) = &o.bin_dir {
+        let mut path = bin.clone().into_os_string();
+        if let Some(old) = std::env::var_os("PATH") {
+            path.push(":");
+            path.push(old);
+        }
+        s = s.with_env("PATH", &path.to_string_lossy());
+    }
+    s
+}
+
+fn start_server(s: &Herdr) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let log = std::fs::File::create(s.dir().join("server.log"))?;
+    let mut cmd = s.command(["server"]);
+    cmd.stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .process_group(0);
+    cmd.spawn().context("cannot start herdr")?;
+    for _ in 0..100 {
+        if s.running() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    anyhow::bail!(
+        "the herdr server did not come up; see {}",
+        s.dir().join("server.log").display()
+    )
+}
+
+/// Set up and start the instance: config, plugin, server, `bureau` workspace
+/// with the daemon pane. Safe to run again.
+pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
+    let mut r = UpReport::default();
+    std::fs::create_dir_all(h.dir().join("herdr"))?;
+    r.config_written = write_config_if_missing(h)?;
+    let plugin = write_plugin(h)?;
+    let s = server_handle(h, o);
+    if !s.running() {
+        start_server(&s)?;
+        r.server_started = true;
+    }
+    s.run(&["plugin", "link", &plugin.display().to_string()])?;
+    let daemon = shell_quote(&o.b42d.display().to_string());
+    match workspace_id(&s, WORKSPACE)? {
+        None => {
+            let out = s.run(&[
+                "workspace",
+                "create",
+                "--label",
+                WORKSPACE,
+                "--cwd",
+                &o.home.display().to_string(),
+                "--no-focus",
+            ])?;
+            let v: Value = serde_json::from_str(&out).context("workspace create is not JSON")?;
+            let pane = v["result"]["root_pane"]["pane_id"]
+                .as_str()
+                .context("workspace create returned no pane")?;
+            start_daemon_pane(&s, pane, &daemon)?;
+            r.workspace_created = true;
+            r.daemon_started = true;
+        }
+        Some(ws) => {
+            // After a herdr restart the panes come back as plain shells.
+            let panes = panes::list_panes(&s, &ws)?;
+            if !panes
+                .iter()
+                .any(|p| p.label.as_deref() == Some(DAEMON_LABEL))
+            {
+                let pane = panes.first().context("the bureau workspace has no pane")?;
+                start_daemon_pane(&s, &pane.id, &daemon)?;
+                r.daemon_started = true;
+            }
+        }
+    }
+    Ok(r)
+}
+
+fn start_daemon_pane(s: &Herdr, pane: &str, daemon: &str) -> Result<()> {
+    s.run(&["pane", "rename", pane, DAEMON_LABEL])?;
+    s.run(&["pane", "run", pane, daemon])?;
+    Ok(())
+}
+
+/// Stop the instance's server; false when none was running.
+pub fn down(h: &Herdr) -> Result<bool> {
+    if !h.running() {
+        return Ok(false);
+    }
+    h.run(&["server", "stop"])?;
+    Ok(true)
+}
+
+/// The command that attaches a terminal to the instance.
+pub fn attach_command(h: &Herdr) -> std::process::Command {
+    h.command::<[&str; 0], &str>([])
+}
+
+/// The line `b42 up` prints to open the instance.
+pub fn attach_hint(h: &Herdr) -> String {
+    format!(
+        "XDG_CONFIG_HOME={} herdr",
+        shell_quote(&h.dir().display().to_string())
+    )
+}

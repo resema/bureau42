@@ -40,7 +40,10 @@ impl Env {
         Command::new(env!("CARGO_BIN_EXE_b42"))
             .args(args)
             .env("B42_DATABASE_URL", &self.url)
-            .env_remove("HERDR_SOCKET_PATH")
+            .env(
+                "B42_HOME",
+                std::env::temp_dir().join("b42-inbox-test-no-herdr"),
+            )
             .output()
             .unwrap()
     }
