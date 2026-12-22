@@ -5,6 +5,7 @@
 pub mod fakes;
 pub mod junit;
 pub mod lane;
+pub mod playbook;
 pub mod policy;
 pub mod ports;
 pub mod prompts;

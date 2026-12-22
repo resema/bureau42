@@ -1,6 +1,7 @@
 //! Prompts and context packs of the two steps. They hold the issue, the test
 //! command and the failure output, and nothing from bureau42 itself.
 
+use crate::playbook;
 use crate::policy::Policy;
 use crate::ports::Issue;
 
@@ -22,34 +23,48 @@ fn issue_block(issue: &Issue) -> String {
     )
 }
 
-/// Prompt and pack of the reproduce step. `input` is the reason an earlier
-/// attempt was rejected, if any.
+/// Prompt and pack of the reproduce step (`playbooks/reproduce.md`). `input`
+/// is the reason an earlier attempt was rejected, if any.
 pub fn reproduce(
     issue: &Issue,
     policy: &Policy,
     input: Option<&str>,
 ) -> (String, Vec<(String, String)>) {
-    let mut p = format!(
-        "{}\n\nTest command: {}\nTest paths: {}\n\nWrite the smallest failing test(s) that show this bug under the test paths. Change nothing else. Commit with message `Reproduce #{}: {}`. Do not fix the bug.\n",
-        issue_block(issue),
-        policy.test_command,
-        policy.test_paths.join(", "),
-        issue.number,
-        issue.title
-    );
-    let mut pack = vec![("issue.md".to_string(), issue_block(issue))];
-    if let Some(i) = input {
-        p.push_str(&format!(
-            "\nYour previous attempt was rejected:\n{}\nTry again.\n",
-            tail(i)
-        ));
-        pack.push(("previous-attempt.txt".into(), tail(i)));
+    let block = issue_block(issue);
+    let test_paths = policy.test_paths.join(", ");
+    let n = issue.number.to_string();
+    let mut vars = vec![
+        ("issue", block.as_str()),
+        ("test", policy.test_command.as_str()),
+        ("test_paths", test_paths.as_str()),
+        ("n", n.as_str()),
+        ("title", issue.title.as_str()),
+    ];
+    let mut pack = vec![("issue.md".to_string(), block.clone())];
+    let prev = input.map(tail);
+    if let Some(t) = &prev {
+        vars.push(("previous_attempt", t.as_str()));
+        pack.push(("previous-attempt.txt".into(), t.clone()));
+    }
+    let mut p = playbook::render(
+        playbook::section(playbook::REPRODUCE, "prompt").expect("reproduce playbook"),
+        &vars,
+    )
+    .expect("reproduce playbook renders");
+    if prev.is_some() {
+        p.push_str(
+            &playbook::render(
+                playbook::section(playbook::REPRODUCE, "retry").expect("reproduce playbook"),
+                &vars,
+            )
+            .expect("reproduce playbook renders"),
+        );
     }
     (p, pack)
 }
 
-/// Prompt and pack of the fix step. `failing` are the red test ids, `output`
-/// the latest CI failure output.
+/// Prompt and pack of the fix step (`playbooks/fix.md`). `failing` are the
+/// red test ids, `output` the latest CI failure output.
 pub fn fix(
     issue: &Issue,
     policy: &Policy,
@@ -58,18 +73,24 @@ pub fn fix(
 ) -> (String, Vec<(String, String)>) {
     let ids = failing.join("\n");
     let out = tail(output);
-    let p = format!(
-        "{}\n\nTest command: {}\n\nFailing tests:\n{}\n\nCI failure output (last {} lines at most):\n{}\n\nMake these tests pass without changing any test file. Commit with message `Fix #{}: {}`.\n",
-        issue_block(issue),
-        policy.test_command,
-        ids,
-        MAX_LOG_LINES,
-        out,
-        issue.number,
-        issue.title
-    );
+    let block = issue_block(issue);
+    let n = issue.number.to_string();
+    let max = MAX_LOG_LINES.to_string();
+    let p = playbook::render(
+        playbook::section(playbook::FIX, "prompt").expect("fix playbook"),
+        &[
+            ("issue", &block),
+            ("test", &policy.test_command),
+            ("failing_tests", &ids),
+            ("max_lines", &max),
+            ("ci_output", &out),
+            ("n", &n),
+            ("title", &issue.title),
+        ],
+    )
+    .expect("fix playbook renders");
     let pack = vec![
-        ("issue.md".to_string(), issue_block(issue)),
+        ("issue.md".to_string(), block),
         ("failing-tests.txt".to_string(), ids),
         ("ci-output.txt".to_string(), out),
     ];
@@ -109,5 +130,25 @@ mod tests {
         assert!(p.contains("tests/t.py::test_a"));
         assert!(p.contains("without changing any test file"));
         assert!(p.contains("`Fix #12: Discount rounds wrongly`"));
+    }
+
+    #[test]
+    fn prompts_are_byte_equal_to_the_former_inline_text() {
+        let pol = Policy::from_toml(Some("test = \"uv run pytest\"")).unwrap();
+        let i = issue();
+        let block = format!("Bug #12: {}\n\n{}", i.title, i.body.trim());
+        let (p, _) = reproduce(&i, &pol, Some("nope"));
+        let want = format!(
+            "{block}\n\nTest command: uv run pytest\nTest paths: {}\n\nWrite the smallest failing test(s) that show this bug under the test paths. Change nothing else. Commit with message `Reproduce #12: {}`. Do not fix the bug.\n\nYour previous attempt was rejected:\nnope\nTry again.\n",
+            pol.test_paths.join(", "),
+            i.title
+        );
+        assert_eq!(p, want);
+        let (p, _) = fix(&i, &pol, &["a".into(), "b".into()], "out");
+        let want = format!(
+            "{block}\n\nTest command: uv run pytest\n\nFailing tests:\na\nb\n\nCI failure output (last 200 lines at most):\nout\n\nMake these tests pass without changing any test file. Commit with message `Fix #12: {}`.\n",
+            i.title
+        );
+        assert_eq!(p, want);
     }
 }

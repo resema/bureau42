@@ -1,0 +1,14 @@
+# Playbooks
+
+bureau42 runs one agent, in one image, through one runner. What differs
+between the steps is the playbook: a step type is a playbook.
+
+- `reproduce.md` writes the failing test for a bug.
+- `fix.md` makes that test pass.
+
+The playbook text is the whole instruction an agent gets, besides its
+context pack. It holds named placeholders such as `{issue}`; rendering
+fills them all and refuses unknown ones. Text before the first
+`<!-- section: ... -->` line is not part of the prompt.
+
+Edit a playbook through a pull request, like code.
