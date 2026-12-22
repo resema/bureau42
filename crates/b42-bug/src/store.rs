@@ -1,0 +1,169 @@
+//! The `bugs` row and its queries.
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+use sqlx::PgPool;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Recorded,
+    Reproducing,
+    Red,
+    Fixing,
+    Green,
+    Queued,
+    Done,
+    Exception,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Recorded => "recorded",
+            State::Reproducing => "reproducing",
+            State::Red => "red",
+            State::Fixing => "fixing",
+            State::Green => "green",
+            State::Queued => "queued",
+            State::Done => "done",
+            State::Exception => "exception",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<State> {
+        Ok(match s {
+            "recorded" => State::Recorded,
+            "reproducing" => State::Reproducing,
+            "red" => State::Red,
+            "fixing" => State::Fixing,
+            "green" => State::Green,
+            "queued" => State::Queued,
+            "done" => State::Done,
+            "exception" => State::Exception,
+            other => anyhow::bail!("unknown bug state {other:?}"),
+        })
+    }
+}
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize)]
+pub struct Bug {
+    pub id: i64,
+    pub repo_id: i64,
+    pub repo_name: String,
+    pub issue_number: i32,
+    pub title: String,
+    pub body: String,
+    pub state: String,
+    pub branch: Option<String>,
+    pub red_sha: Option<String>,
+    pub green_sha: Option<String>,
+    pub red_ci_url: Option<String>,
+    pub green_ci_url: Option<String>,
+    pub pr_number: Option<i32>,
+    pub queue_entry_id: Option<i64>,
+    pub inbox_item_id: Option<i64>,
+    pub merge_sha: Option<String>,
+    pub retries: i32,
+    pub queue_retries: i32,
+    pub input: Option<String>,
+    pub resume_state: Option<String>,
+    pub failing_tests: Vec<String>,
+    pub repro_files: Vec<String>,
+    pub repro_tests: Vec<String>,
+    pub detail: String,
+}
+
+impl Bug {
+    pub fn state(&self) -> Result<State> {
+        State::parse(&self.state)
+    }
+
+    pub fn set_state(&mut self, s: State) {
+        self.state = s.as_str().into();
+    }
+}
+
+const SELECT: &str = "select b.id, b.repo_id, r.name as repo_name, b.issue_number, b.title, b.body, \
+    b.state, b.branch, b.red_sha, b.green_sha, b.red_ci_url, b.green_ci_url, b.pr_number, \
+    b.queue_entry_id, b.inbox_item_id, b.merge_sha, b.retries, b.queue_retries, b.input, \
+    b.resume_state, b.failing_tests, b.repro_files, b.repro_tests, b.detail \
+    from bugs b join repos r on r.id = b.repo_id";
+
+pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Bug>> {
+    Ok(
+        sqlx::query_as::<_, Bug>(&format!("{SELECT} where b.id = $1"))
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub async fn list(pool: &PgPool) -> Result<Vec<Bug>> {
+    Ok(sqlx::query_as::<_, Bug>(&format!("{SELECT} order by b.id"))
+        .fetch_all(pool)
+        .await?)
+}
+
+pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
+    sqlx::query(
+        "update bugs set state=$2, branch=$3, red_sha=$4, green_sha=$5, red_ci_url=$6, \
+         green_ci_url=$7, pr_number=$8, queue_entry_id=$9, inbox_item_id=$10, merge_sha=$11, \
+         retries=$12, queue_retries=$13, input=$14, resume_state=$15, failing_tests=$16, \
+         repro_files=$17, repro_tests=$18, detail=$19, updated_at=now() where id=$1",
+    )
+    .bind(b.id)
+    .bind(&b.state)
+    .bind(&b.branch)
+    .bind(&b.red_sha)
+    .bind(&b.green_sha)
+    .bind(&b.red_ci_url)
+    .bind(&b.green_ci_url)
+    .bind(b.pr_number)
+    .bind(b.queue_entry_id)
+    .bind(b.inbox_item_id)
+    .bind(&b.merge_sha)
+    .bind(b.retries)
+    .bind(b.queue_retries)
+    .bind(&b.input)
+    .bind(&b.resume_state)
+    .bind(&b.failing_tests)
+    .bind(&b.repro_files)
+    .bind(&b.repro_tests)
+    .bind(&b.detail)
+    .execute(pool)
+    .await
+    .context("cannot save bug")?;
+    Ok(())
+}
+
+/// Human-readable multi-line form for `b42 bug show`.
+pub fn render(b: &Bug) -> String {
+    let mut s = format!(
+        "bug {}  {}#{}  {}\n{}\n",
+        b.id, b.repo_name, b.issue_number, b.state, b.title
+    );
+    let mut line = |k: &str, v: String| {
+        if !v.is_empty() {
+            s.push_str(&format!("{k}: {v}\n"));
+        }
+    };
+    line("branch", b.branch.clone().unwrap_or_default());
+    line("red", b.red_sha.clone().unwrap_or_default());
+    line("green", b.green_sha.clone().unwrap_or_default());
+    line(
+        "pr",
+        b.pr_number.map(|n| format!("#{n}")).unwrap_or_default(),
+    );
+    line("merge", b.merge_sha.clone().unwrap_or_default());
+    line(
+        "inbox item",
+        b.inbox_item_id.map(|n| n.to_string()).unwrap_or_default(),
+    );
+    line("tests", b.repro_tests.join(", "));
+    line(
+        "retries",
+        format!("{} (queue {})", b.retries, b.queue_retries),
+    );
+    line("detail", b.detail.clone());
+    s
+}

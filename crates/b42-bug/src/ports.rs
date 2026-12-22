@@ -1,0 +1,186 @@
+//! The ports the bug lane needs. Real adapters (GitHub, the merge queue, the
+//! agent runner, the Inbox) are wired in slice S4b; tests use `fakes`.
+
+use anyhow::Result;
+use async_trait::async_trait;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// A registered repository (a row of `repos`).
+#[derive(Debug, Clone)]
+pub struct RepoRef {
+    pub id: i64,
+    pub name: String,
+    /// `owner/name` on GitHub.
+    pub github: String,
+    pub default_branch: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    pub number: i32,
+    pub title: String,
+    pub body: String,
+}
+
+/// One failing test of a CI run, from the JUnit artifact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedTest {
+    /// JUnit `classname`, for pytest the dotted module path
+    /// (`tests.test_model`, `tests.test_model.TestX`).
+    pub classname: String,
+    /// JUnit `name`, parametrization suffix included (`test_x[1]`).
+    pub name: String,
+    pub message: String,
+    pub details: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CiStatus {
+    Pending,
+    Success {
+        url: String,
+    },
+    Failure {
+        url: String,
+        failed: Vec<FailedTest>,
+        /// Tail of the CI log; may be empty, then the test messages stand in.
+        log: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueState {
+    Queued,
+    Updating,
+    Checking,
+    Merged,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueEntryState {
+    pub state: QueueState,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Reproduce,
+    Fix,
+}
+
+impl Step {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Step::Reproduce => "reproduce",
+            Step::Fix => "fix",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StepRequest {
+    pub repo: RepoRef,
+    pub step: Step,
+    pub bug_id: i64,
+    pub prompt: String,
+    /// Files (relative path, content) handed to the agent as its context.
+    pub context_pack: Vec<(String, String)>,
+    /// Branch to start from: the default branch to reproduce, `bug/<n>` to fix.
+    pub base_branch: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailReason {
+    Budget,
+    Timeout,
+    AgentError,
+    /// The runner refused: same input as an earlier failed run (SYS-9).
+    SameInput,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepStatus {
+    Succeeded,
+    Failed { reason: FailReason, detail: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitInfo {
+    pub sha: String,
+    pub message: String,
+    /// Every path the commit touches (added, changed, deleted).
+    pub files: Vec<String>,
+    /// Added lines per file (without the leading `+`).
+    pub added: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StepResult {
+    pub status: StepStatus,
+    /// Local clone holding the commits.
+    pub repo_dir: PathBuf,
+    pub base_sha: String,
+    /// Commits on top of `base_sha`, oldest first.
+    pub commits: Vec<CommitInfo>,
+}
+
+#[async_trait]
+pub trait IssueForge: Send + Sync {
+    /// Open issues labelled `bug`.
+    async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>>;
+    async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()>;
+    /// Comment, then close.
+    async fn close(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()>;
+}
+
+#[async_trait]
+pub trait CodeHost: Send + Sync {
+    /// Content of `path` at `git_ref` on the remote, `None` when absent.
+    async fn read_file(&self, repo: &RepoRef, git_ref: &str, path: &str) -> Result<Option<String>>;
+    /// Push `HEAD` of the local clone `dir` as remote branch `branch`;
+    /// `force` replaces a branch that exists. Returns the pushed sha.
+    async fn push_branch(
+        &self,
+        repo: &RepoRef,
+        dir: &std::path::Path,
+        branch: &str,
+        force: bool,
+    ) -> Result<String>;
+    /// CI of the commit `sha` (pull request or branch run).
+    async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
+    /// Open a pull request from `branch` into the default branch.
+    async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32>;
+    /// The merge commit when the pull request is merged.
+    async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>>;
+    /// CI of the default branch at `sha`.
+    async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
+}
+
+#[async_trait]
+pub trait StepRunner: Send + Sync {
+    async fn run(&self, req: &StepRequest) -> Result<StepResult>;
+}
+
+#[async_trait]
+pub trait Queue: Send + Sync {
+    /// Put a pull request into the merge queue; returns the entry id.
+    async fn enqueue(&self, repo: &RepoRef, pr: i32, branch: &str) -> Result<i64>;
+    async fn entry(&self, id: i64) -> Result<QueueEntryState>;
+}
+
+#[async_trait]
+pub trait Inbox: Send + Sync {
+    /// Raise an item of kind `exception`; returns its id.
+    async fn raise_exception(
+        &self,
+        subject: &str,
+        title: &str,
+        body: &str,
+        options: &[&str],
+    ) -> Result<i64>;
+    /// The owner's answer, if given.
+    async fn answer(&self, item: i64) -> Result<Option<String>>;
+}
