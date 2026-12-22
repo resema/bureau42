@@ -1,2 +1,25 @@
 # bureau42
-AI driven SDLC — v2 (Rust daemon + herdr panes). v1: resema/bureau42-v1
+
+An AI-driven software delivery line: you state the intent and approve the slice
+plan; agents shape, design, build and ship it, and a daemon schedules, merges
+and reports.
+
+This is the second version. The first, with its 11-desk rail, is archived
+read-only as [resema/bureau42-v1](https://github.com/resema/bureau42-v1).
+
+## Status
+
+G0 is done: the plan, the decisions and both spikes are in
+[the proposal](docs/proposals/2026-12-22-bureau42-next.md). Nothing is built
+yet. G1 ("a bug fixes itself") starts with one design PR.
+
+| Part | What |
+| --- | --- |
+| [Proposal](docs/proposals/2026-12-22-bureau42-next.md) | Retrospective of v1 and fliessband, the approach, the owner's decisions (Part 7), spike results (Part 8), plan G0–G5 (Part 6) |
+| [spike/merge-queue](spike/merge-queue/) | The merge-queue spec and 19 black-box tests from the Rust vs Go spike; a starting point for G1's merge queue |
+
+## Planned stack
+
+Rust: a daemon `b42d` (Postgres state, scheduler, merge queue, herdr client)
+and `b42`, a TUI shown as herdr plugin panes plus a CLI. Agents run in
+containers, one per run. See Part 4.5 of the proposal.
