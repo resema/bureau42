@@ -1,0 +1,93 @@
+//! The step spec and its input hash (SYS-9).
+
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+pub const DEFAULT_EFFORT: &str = "medium";
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+pub const DEFAULT_BUDGET_TOKENS: u64 = 5_000_000;
+
+/// Appended to every prompt: where the context is and what to do with the result.
+pub const PROMPT_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
+Do your work in /work. When you are done, commit your result in /work with git. \
+Do not push.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Reproduce,
+    Fix,
+}
+
+impl Step {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Step::Reproduce => "reproduce",
+            Step::Fix => "fix",
+        }
+    }
+}
+
+impl std::str::FromStr for Step {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "reproduce" => Ok(Step::Reproduce),
+            "fix" => Ok(Step::Fix),
+            other => Err(format!("unknown step '{other}' (reproduce|fix)")),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StepSpec {
+    pub step: Step,
+    pub bug_id: i64,
+    pub model: String,
+    pub effort: String,
+    /// Stop the container when input + output + cache read + cache write exceed this.
+    pub budget_tokens: u64,
+    pub wall_timeout: Duration,
+    pub prompt: String,
+    /// Context pack: file name -> content, mounted read-only at /context.
+    pub pack: BTreeMap<String, String>,
+}
+
+impl StepSpec {
+    pub fn new(step: Step, bug_id: i64, prompt: impl Into<String>) -> Self {
+        StepSpec {
+            step,
+            bug_id,
+            model: DEFAULT_MODEL.into(),
+            effort: DEFAULT_EFFORT.into(),
+            budget_tokens: DEFAULT_BUDGET_TOKENS,
+            wall_timeout: DEFAULT_TIMEOUT,
+            prompt: prompt.into(),
+            pack: BTreeMap::new(),
+        }
+    }
+
+    /// The prompt the agent receives.
+    pub fn full_prompt(&self) -> String {
+        format!("{}{}", self.prompt, PROMPT_FOOTER)
+    }
+
+    /// SYS-9: sha256 over model, effort, prompt, pack files (sorted by name) and base sha.
+    pub fn input_hash(&self, base_sha: &str) -> String {
+        let mut h = Sha256::new();
+        let mut field = |bytes: &[u8]| {
+            h.update((bytes.len() as u64).to_le_bytes());
+            h.update(bytes);
+        };
+        field(self.model.as_bytes());
+        field(self.effort.as_bytes());
+        field(self.full_prompt().as_bytes());
+        for (name, content) in &self.pack {
+            field(name.as_bytes());
+            field(content.as_bytes());
+        }
+        field(base_sha.as_bytes());
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+}

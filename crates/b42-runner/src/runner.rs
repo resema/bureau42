@@ -1,0 +1,316 @@
+//! One step run: clone, hash, record, run the container, meter it, collect the result.
+
+use crate::error::RunnerError;
+use crate::runtime::{
+    ContainerRuntime, ContainerSpec, RunningContainer, Secret, TokenSource, claude_command,
+};
+use crate::spec::StepSpec;
+use crate::usage::{Usage, UsageTracker};
+use crate::workspace;
+use anyhow::{Context, Result};
+use sqlx::PgPool;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub struct RunRequest {
+    pub spec: StepSpec,
+    pub repo_url: String,
+    pub base_branch: String,
+    pub image: String,
+    pub runs_dir: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct Commit {
+    pub sha: String,
+    pub subject: String,
+}
+
+#[derive(Debug)]
+pub struct StepOutcome {
+    pub run_id: i64,
+    /// `succeeded` or `failed`.
+    pub status: String,
+    /// `budget`, `timeout`, `agent-error` or None.
+    pub exit_reason: Option<String>,
+    pub base_sha: String,
+    pub commits: Vec<Commit>,
+    pub files_changed: Vec<String>,
+    pub usage: Usage,
+    pub wall_s: f64,
+    pub transcript_path: PathBuf,
+    pub work_dir: PathBuf,
+    /// The tail of the container's stderr (token redacted).
+    pub agent_stderr: String,
+}
+
+/// The default runs dir: `$B42_RUNS_DIR` or `~/.local/share/bureau42/runs`.
+pub fn default_runs_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("B42_RUNS_DIR") {
+        return d.into();
+    }
+    let home = std::env::var_os("HOME").unwrap_or_else(|| ".".into());
+    PathBuf::from(home).join(".local/share/bureau42/runs")
+}
+
+fn run_unique_error(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .is_some_and(|d| d.code().as_deref() == Some("23505"))
+}
+
+fn id_cmd(flag: &str) -> Result<String> {
+    let out = std::process::Command::new("id")
+        .arg(flag)
+        .output()
+        .context("cannot run id")?;
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Run one step. Order matters: clone, hash, insert the `step_runs` row (a duplicate input
+/// is refused here, before any token read or container), then run and meter.
+pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
+    pool: &PgPool,
+    runtime: &R,
+    tokens: &T,
+    req: &RunRequest,
+) -> Result<StepOutcome> {
+    let spec = &req.spec;
+    std::fs::create_dir_all(&req.runs_dir).context("cannot create the runs dir")?;
+    let staging = req.runs_dir.join(format!(
+        ".staging-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let base_sha = match workspace::prepare(&req.repo_url, &req.base_branch, &staging.join("work"))
+    {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
+    let hash = spec.input_hash(&base_sha);
+
+    let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(
+        "insert into step_runs (bug_id, step, input_hash, status, model) \
+         values ($1, $2, $3, 'running', $4) returning id",
+    )
+    .bind(spec.bug_id)
+    .bind(spec.step.as_str())
+    .bind(&hash)
+    .bind(&spec.model)
+    .fetch_one(pool)
+    .await;
+    let run_id = match inserted {
+        Ok(id) => id,
+        Err(e) if run_unique_error(&e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            let existing: i64 = sqlx::query_scalar(
+                "select id from step_runs where bug_id = $1 and step = $2 and input_hash = $3",
+            )
+            .bind(spec.bug_id)
+            .bind(spec.step.as_str())
+            .bind(&hash)
+            .fetch_one(pool)
+            .await?;
+            return Err(RunnerError::SameInput {
+                existing,
+                bug: spec.bug_id,
+                step: spec.step.as_str().to_owned(),
+            }
+            .into());
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e).context("cannot record the step run");
+        }
+    };
+
+    let run_dir = req.runs_dir.join(run_id.to_string());
+    let mut token: Option<Secret> = None;
+    let mut started = false;
+    let res = execute(
+        pool,
+        runtime,
+        tokens,
+        req,
+        run_id,
+        &base_sha,
+        &staging,
+        &run_dir,
+        &mut token,
+        &mut started,
+    )
+    .await;
+    match res {
+        Ok(o) => Ok(o),
+        Err(e) => {
+            let msg = redact(&format!("{e:#}"), token.as_ref());
+            if started {
+                let _ = sqlx::query(
+                    "update step_runs set status = 'failed', exit_reason = 'infra', \
+                     ended_at = now() where id = $1",
+                )
+                .bind(run_id)
+                .execute(pool)
+                .await;
+            } else {
+                // The input never ran: do not let it block a retry (SYS-9).
+                let _ = sqlx::query("delete from step_runs where id = $1")
+                    .bind(run_id)
+                    .execute(pool)
+                    .await;
+                let _ = std::fs::remove_dir_all(&staging);
+                let _ = std::fs::remove_dir_all(&run_dir);
+            }
+            Err(anyhow::anyhow!("{msg}"))
+        }
+    }
+}
+
+fn redact(text: &str, token: Option<&Secret>) -> String {
+    token.map_or_else(|| text.to_owned(), |t| t.redact(text))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute<R: ContainerRuntime, T: TokenSource>(
+    pool: &PgPool,
+    runtime: &R,
+    tokens: &T,
+    req: &RunRequest,
+    run_id: i64,
+    base_sha: &str,
+    staging: &Path,
+    run_dir: &Path,
+    token_out: &mut Option<Secret>,
+    started: &mut bool,
+) -> Result<StepOutcome> {
+    let spec = &req.spec;
+    std::fs::rename(staging, run_dir).context("cannot move the workspace into the run dir")?;
+    let work_dir = run_dir.join("work");
+    let context_dir = run_dir.join("context");
+    let home_dir = run_dir.join("home");
+    std::fs::create_dir_all(&context_dir)?;
+    for (name, content) in &spec.pack {
+        anyhow::ensure!(
+            !name.is_empty() && !name.contains('/') && name != "." && name != "..",
+            "bad context file name '{name}'"
+        );
+        std::fs::write(context_dir.join(name), content)?;
+    }
+    std::fs::create_dir_all(home_dir.join(".claude"))?;
+    std::fs::write(
+        home_dir.join(".claude.json"),
+        r#"{"hasCompletedOnboarding":true,"projects":{"/work":{"hasTrustDialogAccepted":true}}}"#,
+    )?;
+
+    let token = tokens.token()?;
+    *token_out = Some(token.clone());
+    let container = ContainerSpec {
+        name: format!("b42-run-{run_id}"),
+        image: req.image.clone(),
+        work_dir: work_dir.clone(),
+        context_dir,
+        home_dir,
+        command: claude_command(&spec.full_prompt(), &spec.model, &spec.effort),
+        token: token.clone(),
+        user: format!("{}:{}", id_cmd("-u")?, id_cmd("-g")?),
+    };
+
+    let transcript_path = run_dir.join("transcript.jsonl");
+    let mut transcript = std::fs::File::create(&transcript_path)?;
+    let t0 = Instant::now();
+    let mut running = runtime.start(&container).await?;
+    *started = true;
+
+    let mut tracker = UsageTracker::new();
+    let mut reason: Option<&str> = None;
+    let deadline = tokio::time::sleep(spec.wall_timeout);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut deadline => {
+                running.kill().await?;
+                reason = Some("timeout");
+                break;
+            }
+            line = running.next_line() => match line? {
+                None => break,
+                Some(l) => {
+                    let l = token.redact(&l);
+                    writeln!(transcript, "{l}")?;
+                    tracker.feed_line(&l);
+                    if tracker.usage().total_tokens() > spec.budget_tokens {
+                        running.kill().await?;
+                        reason = Some("budget");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    transcript.flush()?;
+    let exit = running.wait().await?;
+    let wall_s = t0.elapsed().as_secs_f64();
+    if reason.is_none() && exit.code != 0 {
+        reason = Some("agent-error");
+    }
+    let agent_stderr = token.redact(&exit.stderr_tail);
+    let status = if reason.is_some() {
+        "failed"
+    } else {
+        "succeeded"
+    };
+
+    let range = format!("{base_sha}..HEAD");
+    let commits = workspace::git(&work_dir, &["log", "--format=%H%x09%s", &range])?
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(sha, subject)| Commit {
+            sha: sha.to_owned(),
+            subject: subject.to_owned(),
+        })
+        .collect();
+    let files_changed = workspace::git(&work_dir, &["diff", "--name-only", base_sha, "HEAD"])?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+
+    let usage = tracker.usage().clone();
+    sqlx::query(
+        "update step_runs set status = $2, exit_reason = $3, transcript_path = $4, \
+         tokens_in = $5, tokens_out = $6, cache_read = $7, cache_write = $8, \
+         plan_usage = $9, wall_s = $10, ended_at = now() where id = $1",
+    )
+    .bind(run_id)
+    .bind(status)
+    .bind(reason)
+    .bind(transcript_path.display().to_string())
+    .bind(usage.input as i64)
+    .bind(usage.output as i64)
+    .bind(usage.cache_read as i64)
+    .bind(usage.cache_write as i64)
+    .bind(usage.plan_usage)
+    .bind(wall_s)
+    .execute(pool)
+    .await
+    .context("cannot update the step run")?;
+
+    Ok(StepOutcome {
+        run_id,
+        status: status.to_owned(),
+        exit_reason: reason.map(str::to_owned),
+        base_sha: base_sha.to_owned(),
+        commits,
+        files_changed,
+        usage,
+        wall_s,
+        transcript_path,
+        work_dir,
+        agent_stderr,
+    })
+}
