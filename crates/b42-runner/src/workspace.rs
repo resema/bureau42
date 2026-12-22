@@ -21,10 +21,24 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+/// `git -c` options that make git ask `gh auth git-credential`.
+pub const GH_CREDENTIALS: [&str; 4] = [
+    "-c",
+    "credential.helper=",
+    "-c",
+    "credential.helper=!gh auth git-credential",
+];
+
 /// Clone `base` of `remote_url` into `dest` with depth 1, no tags, single branch.
 /// Returns the base sha. A local remote needs a `file://` URL, or git ignores the depth.
 pub fn prepare(remote_url: &str, base: &str, dest: &Path) -> Result<String> {
-    let out = Command::new("git")
+    let mut cmd = Command::new("git");
+    // A private GitHub repository: let `gh` answer for the credentials, with
+    // no change to any git config.
+    if remote_url.starts_with("https://github.com/") {
+        cmd.args(GH_CREDENTIALS);
+    }
+    let out = cmd
         .args([
             "clone",
             "--depth",
