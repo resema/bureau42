@@ -7,6 +7,9 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 b42-bug.workspace = true
+b42-runner.workspace = true
+b42-queue.workspace = true
+b42-inbox.workspace = true
 b42-store.workspace = true
 serde_json.workspace = true
 clap.workspace = true

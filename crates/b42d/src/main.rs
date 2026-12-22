@@ -11,9 +11,17 @@ async fn run() -> anyhow::Result<()> {
     println!("b42d ready");
 
     let mut term = signal(SignalKind::terminate())?;
+    let forge = b42_queue::GhCli::default();
+    let opts = b42_queue::RunOpts::default();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
+        _ = async {
+            loop {
+                b42_queue::run_all(&pool, &forge, &opts).await;
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            }
+        } => {}
     }
     pool.close().await;
     Ok(())
