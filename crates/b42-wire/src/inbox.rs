@@ -1,0 +1,58 @@
+//! `Inbox` over `inbox_items`, with the toast of a new item.
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use b42_bug::ports::Inbox;
+use b42_inbox::Notifier;
+use b42_inbox::store::{self, NewItem};
+use sqlx::PgPool;
+use std::sync::Arc;
+
+pub struct DbInbox {
+    pool: PgPool,
+    notifier: Arc<dyn Notifier>,
+}
+
+impl DbInbox {
+    pub fn new(pool: PgPool, notifier: Arc<dyn Notifier>) -> DbInbox {
+        DbInbox { pool, notifier }
+    }
+}
+
+#[async_trait]
+impl Inbox for DbInbox {
+    async fn raise_exception(
+        &self,
+        subject: &str,
+        title: &str,
+        body: &str,
+        options: &[&str],
+    ) -> Result<i64> {
+        let item = NewItem {
+            kind: "exception".into(),
+            subject: subject.into(),
+            title: title.into(),
+            body: body.into(),
+            options: options.iter().map(|o| o.to_string()).collect(),
+        };
+        item.validate().map_err(anyhow::Error::msg)?;
+        let id = store::add(&self.pool, &item).await?;
+        let (n, head, t) = (
+            self.notifier.clone(),
+            format!("{subject} needs you"),
+            title.to_owned(),
+        );
+        // The toast runs a process; keep it off the async threads.
+        let _ = tokio::task::spawn_blocking(move || n.notify(&head, &t)).await;
+        Ok(id)
+    }
+
+    async fn answer(&self, item: i64) -> Result<Option<String>> {
+        let row: Option<Option<String>> =
+            sqlx::query_scalar("select answer from inbox_items where id = $1")
+                .bind(item)
+                .fetch_optional(&self.pool)
+                .await?;
+        row.with_context(|| format!("no inbox item {item}"))
+    }
+}

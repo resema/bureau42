@@ -1,0 +1,194 @@
+//! `StepRunner` over `b42_runner::run_step`.
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use b42_bug::ports as p;
+use b42_runner::runtime::{ContainerRuntime, DockerCli, KeychainToken, TokenSource};
+use b42_runner::{RunRequest, RunnerError, StepSpec, run_step};
+use sqlx::PgPool;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+pub const BUDGET_ENV: &str = "B42_STEP_BUDGET_TOKENS";
+pub const TIMEOUT_ENV: &str = "B42_STEP_TIMEOUT_S";
+pub const IMAGE_ENV: &str = "B42_AGENT_IMAGE";
+
+pub struct AgentRunner<R, T> {
+    pub pool: PgPool,
+    pub runtime: R,
+    pub tokens: T,
+    pub image: String,
+    pub runs_dir: PathBuf,
+    pub budget_tokens: u64,
+    pub timeout: Duration,
+    /// Clone URL is `<git_base>/<owner/name>.git`.
+    pub git_base: String,
+}
+
+fn env_u64(key: &str, default: u64) -> Result<u64> {
+    match std::env::var(key) {
+        Ok(v) => v
+            .trim()
+            .parse()
+            .with_context(|| format!("{key} must be a whole number, got {v:?}")),
+        Err(_) => Ok(default),
+    }
+}
+
+impl AgentRunner<DockerCli, KeychainToken> {
+    /// Docker and the Keychain; budget and timeout from the environment.
+    pub fn from_env(pool: PgPool) -> Result<Self> {
+        Ok(AgentRunner {
+            pool,
+            runtime: DockerCli,
+            tokens: KeychainToken,
+            image: std::env::var(IMAGE_ENV).unwrap_or_else(|_| "b42-agent:dev".into()),
+            runs_dir: b42_runner::runner::default_runs_dir(),
+            budget_tokens: env_u64(BUDGET_ENV, 5_000_000)?,
+            timeout: Duration::from_secs(env_u64(TIMEOUT_ENV, 1200)?),
+            git_base: "https://github.com".into(),
+        })
+    }
+}
+
+fn spec_step(s: p::Step) -> b42_runner::Step {
+    match s {
+        p::Step::Reproduce => b42_runner::Step::Reproduce,
+        p::Step::Fix => b42_runner::Step::Fix,
+    }
+}
+
+/// The files and the added lines of `git show --format= --unified=0`.
+pub fn parse_show(text: &str) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
+    let mut files = Vec::new();
+    let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut cur: Option<String> = None;
+    let mut in_hunk = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            // `a/<path> b/<path>`
+            let path = rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_owned();
+            files.push(path.clone());
+            added.entry(path.clone()).or_default();
+            cur = Some(path);
+            in_hunk = false;
+        } else if line.starts_with("@@") {
+            in_hunk = true;
+        } else if in_hunk
+            && let Some(l) = line.strip_prefix('+')
+            && let Some(f) = &cur
+        {
+            added.entry(f.clone()).or_default().push(l.to_owned());
+        }
+    }
+    (files, added)
+}
+
+fn git_show(dir: &Path, sha: &str) -> Result<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["show", "--format=", "--unified=0", sha])
+        .output()
+        .context("cannot run git")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "git show {sha} failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The runner's commits (newest first) as the lane wants them (oldest first).
+pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p::CommitInfo>> {
+    commits
+        .iter()
+        .rev()
+        .map(|c| {
+            let (files, added) = parse_show(&git_show(dir, &c.sha)?);
+            Ok(p::CommitInfo {
+                sha: c.sha.clone(),
+                message: c.subject.clone(),
+                files,
+                added,
+            })
+        })
+        .collect()
+}
+
+impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
+    /// Run one step with this runtime (the trait impl below fixes Docker).
+    pub async fn execute(&self, req: &p::StepRequest) -> Result<p::StepResult> {
+        let mut spec = StepSpec::new(spec_step(req.step), req.bug_id, req.prompt.clone());
+        spec.budget_tokens = self.budget_tokens;
+        spec.wall_timeout = self.timeout;
+        spec.pack = req.context_pack.iter().cloned().collect();
+        let run = RunRequest {
+            spec,
+            repo_url: format!("{}/{}.git", self.git_base, req.repo.github),
+            base_branch: req.base_branch.clone(),
+            image: self.image.clone(),
+            runs_dir: self.runs_dir.clone(),
+        };
+        let failed = |reason, detail: String| p::StepResult {
+            status: p::StepStatus::Failed { reason, detail },
+            repo_dir: PathBuf::new(),
+            base_sha: String::new(),
+            commits: vec![],
+        };
+        let o = match run_step(&self.pool, &self.runtime, &self.tokens, &run).await {
+            Ok(o) => o,
+            Err(e) => {
+                return match e.downcast_ref::<RunnerError>() {
+                    Some(RunnerError::SameInput { .. }) => {
+                        Ok(failed(p::FailReason::SameInput, e.to_string()))
+                    }
+                    None => Err(e),
+                };
+            }
+        };
+        let status = if o.status == "succeeded" {
+            p::StepStatus::Succeeded
+        } else {
+            let stderr = o.agent_stderr.trim();
+            let (reason, detail) = match o.exit_reason.as_deref() {
+                Some("budget") => (
+                    p::FailReason::Budget,
+                    format!(
+                        "token budget of {} used up ({} tokens)",
+                        self.budget_tokens,
+                        o.usage.total_tokens()
+                    ),
+                ),
+                Some("timeout") => (
+                    p::FailReason::Timeout,
+                    format!("the step ran longer than {} s", self.timeout.as_secs()),
+                ),
+                _ => (
+                    p::FailReason::AgentError,
+                    if stderr.is_empty() {
+                        "the agent exited with an error".to_owned()
+                    } else {
+                        stderr.to_owned()
+                    },
+                ),
+            };
+            p::StepStatus::Failed { reason, detail }
+        };
+        Ok(p::StepResult {
+            status,
+            commits: commit_infos(&o.work_dir, &o.commits)?,
+            repo_dir: o.work_dir,
+            base_sha: o.base_sha,
+        })
+    }
+}
+
+#[async_trait]
+impl p::StepRunner for AgentRunner<DockerCli, KeychainToken> {
+    async fn run(&self, req: &p::StepRequest) -> Result<p::StepResult> {
+        self.execute(req).await
+    }
+}

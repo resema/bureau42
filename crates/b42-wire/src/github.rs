@@ -1,0 +1,336 @@
+//! `IssueForge` and `CodeHost` over `gh api` (REST) and `git`.
+
+use crate::gh::{Gh, enc};
+use anyhow::{Context, Result, anyhow, bail};
+use async_trait::async_trait;
+use b42_bug::junit::parse_junit;
+use b42_bug::ports::*;
+use b42_bug::prompts::tail;
+use b42_queue::gh::{parse_check_runs, parse_pr};
+use b42_queue::{CheckStatus, PrState};
+use base64::Engine;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use tokio::process::Command;
+
+/// The artifact the CI of a repository uploads its JUnit report as.
+pub const JUNIT_ARTIFACT: &str = "junit";
+
+pub struct GitHub {
+    pub gh: Gh,
+    /// Where git pushes to: `<git_base>/<owner/name>.git`.
+    pub git_base: String,
+}
+
+impl Default for GitHub {
+    fn default() -> Self {
+        GitHub {
+            gh: Gh::default(),
+            git_base: "https://github.com".into(),
+        }
+    }
+}
+
+/// `git push` with `gh` as credential helper, so no git config changes.
+pub fn push_args(url: &str, branch: &str, force: bool) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-c",
+        "credential.helper=",
+        "-c",
+        "credential.helper=!gh auth git-credential",
+        "push",
+    ]
+    .map(String::from)
+    .into();
+    if force {
+        a.push("--force".into());
+    }
+    a.push(url.into());
+    a.push(format!("HEAD:refs/heads/{branch}"));
+    a
+}
+
+fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            all_xml(&p, out);
+        } else if p.extension().is_some_and(|x| x == "xml") {
+            out.push(p);
+        }
+    }
+}
+
+impl GitHub {
+    pub fn new(gh: Gh, git_base: &str) -> GitHub {
+        GitHub {
+            gh,
+            git_base: git_base.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    async fn api(&self, method: &str, path: &str, f: &[(&str, &str)]) -> Result<Value> {
+        self.gh.api(method, path, f).await.map_err(|e| anyhow!(e))
+    }
+
+    /// CI of `sha`: check-runs; on a failure, the workflow run's JUnit
+    /// artifact and the tail of its failed log.
+    async fn ci(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
+        let g = &repo.github;
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/commits/{sha}/check-runs?per_page=100"),
+                &[],
+            )
+            .await?;
+        match parse_check_runs(&v) {
+            CheckStatus::Pending => Ok(CiStatus::Pending),
+            CheckStatus::Success => Ok(CiStatus::Success {
+                url: v["check_runs"][0]["html_url"].as_str().map_or_else(
+                    || format!("https://github.com/{g}/commit/{sha}"),
+                    String::from,
+                ),
+            }),
+            CheckStatus::Failure(names) => self.failure(repo, sha, &names).await,
+        }
+    }
+
+    async fn failure(&self, repo: &RepoRef, sha: &str, names: &[String]) -> Result<CiStatus> {
+        let g = &repo.github;
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/actions/runs?head_sha={sha}&per_page=20"),
+                &[],
+            )
+            .await?;
+        let runs = v["workflow_runs"].as_array().cloned().unwrap_or_default();
+        let run = runs
+            .iter()
+            .find(|r| r["conclusion"].as_str() == Some("failure"))
+            .or(runs.first());
+        let Some(run) = run else {
+            return Ok(CiStatus::Failure {
+                url: format!("https://github.com/{g}/commit/{sha}/checks"),
+                failed: vec![],
+                log: format!("Failing checks: {}", names.join(", ")),
+            });
+        };
+        let id = run["id"]
+            .as_i64()
+            .context("workflow run without id")?
+            .to_string();
+        let url = run["html_url"].as_str().unwrap_or_default().to_owned();
+
+        let mut failed = Vec::new();
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().display().to_string();
+        match self
+            .gh
+            .run(&[
+                "run",
+                "download",
+                &id,
+                "-R",
+                g,
+                "-n",
+                JUNIT_ARTIFACT,
+                "-D",
+                &dir,
+            ])
+            .await
+        {
+            Ok(_) => {
+                let mut files = Vec::new();
+                all_xml(tmp.path(), &mut files);
+                files.sort();
+                for f in files {
+                    match std::fs::read_to_string(&f).map(|x| parse_junit(&x)) {
+                        Ok(Ok(mut t)) => failed.append(&mut t),
+                        Ok(Err(e)) => eprintln!("b42d: junit {}: {e:#}", f.display()),
+                        Err(e) => eprintln!("b42d: junit {}: {e}", f.display()),
+                    }
+                }
+            }
+            // A run without the artifact (it died before the tests) has none.
+            Err(e) => eprintln!("b42d: no junit artifact for run {id}: {e}"),
+        }
+        let log = match self
+            .gh
+            .run(&["run", "view", &id, "-R", g, "--log-failed"])
+            .await
+        {
+            Ok(l) => tail(&l),
+            Err(e) => {
+                eprintln!("b42d: no log for run {id}: {e}");
+                String::new()
+            }
+        };
+        Ok(CiStatus::Failure { url, failed, log })
+    }
+}
+
+#[async_trait]
+impl IssueForge for GitHub {
+    async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
+        let v = self
+            .api(
+                "GET",
+                &format!(
+                    "repos/{}/issues?labels=bug&state=open&per_page=100",
+                    repo.github
+                ),
+                &[],
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            // The issues API lists pull requests too.
+            .filter(|i| i.get("pull_request").is_none())
+            .filter_map(|i| {
+                Some(Issue {
+                    number: i32::try_from(i["number"].as_i64()?).ok()?,
+                    title: i["title"].as_str()?.to_owned(),
+                    body: i["body"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()> {
+        self.api(
+            "POST",
+            &format!("repos/{}/issues/{issue}/comments", repo.github),
+            &[("body", body)],
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn close(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()> {
+        self.comment(repo, issue, comment).await?;
+        self.api(
+            "PATCH",
+            &format!("repos/{}/issues/{issue}", repo.github),
+            &[("state", "closed"), ("state_reason", "completed")],
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl CodeHost for GitHub {
+    async fn read_file(&self, repo: &RepoRef, git_ref: &str, path: &str) -> Result<Option<String>> {
+        let p = format!(
+            "repos/{}/contents/{}?ref={}",
+            repo.github,
+            enc(path),
+            enc(git_ref)
+        );
+        let Some(v) = self.gh.api_opt(&p).await? else {
+            return Ok(None);
+        };
+        let b64: String = v["content"]
+            .as_str()
+            .context("contents answer without content")?
+            .split_whitespace()
+            .collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .context("contents are not base64")?;
+        Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
+    }
+
+    async fn push_branch(
+        &self,
+        repo: &RepoRef,
+        dir: &Path,
+        branch: &str,
+        force: bool,
+    ) -> Result<String> {
+        let url = format!("{}/{}.git", self.git_base, repo.github);
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(push_args(&url, branch, force))
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await
+            .context("cannot run git")?;
+        if !out.status.success() {
+            bail!(
+                "git push of {branch} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        let head = Command::new("git")
+            .current_dir(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .await
+            .context("cannot run git")?;
+        Ok(String::from_utf8_lossy(&head.stdout).trim().to_owned())
+    }
+
+    async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
+        self.ci(repo, sha).await
+    }
+
+    async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32> {
+        let g = &repo.github;
+        let made = self
+            .gh
+            .api(
+                "POST",
+                &format!("repos/{g}/pulls"),
+                &[
+                    ("title", title),
+                    ("head", branch),
+                    ("base", &repo.default_branch),
+                    ("body", body),
+                ],
+            )
+            .await;
+        match made {
+            Ok(v) => Ok(i32::try_from(
+                v["number"].as_i64().context("pull without number")?,
+            )?),
+            Err(e) if e.http == Some(422) && e.text.contains("already exists") => {
+                // An earlier attempt opened it: use that one.
+                let owner = g.split('/').next().unwrap_or_default();
+                let v = self
+                    .api(
+                        "GET",
+                        &format!("repos/{g}/pulls?head={owner}:{}&state=open", enc(branch)),
+                        &[],
+                    )
+                    .await?;
+                let n = v[0]["number"]
+                    .as_i64()
+                    .context("no open pull request found")?;
+                Ok(i32::try_from(n)?)
+            }
+            Err(e) => Err(anyhow!(e)),
+        }
+    }
+
+    async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>> {
+        let v = self
+            .api("GET", &format!("repos/{}/pulls/{pr}", repo.github), &[])
+            .await?;
+        Ok(match parse_pr(&v)?.state {
+            PrState::Merged { sha } => Some(sha),
+            _ => None,
+        })
+    }
+
+    async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
+        self.ci(repo, sha).await
+    }
+}

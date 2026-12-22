@@ -12,11 +12,15 @@ b42-bug = { path = "crates/b42-bug" }
 b42-runner = { path = "crates/b42-runner" }
 b42-store = { path = "crates/b42-store" }
 b42-queue = { path = "crates/b42-queue" }
+b42-herdr = { path = "crates/b42-herdr" }
+b42-wire = { path = "crates/b42-wire" }
 anyhow = "1"
 async-trait = "0.1"
 globset = "0.4"
 quick-xml = "0.37"
 serde_json = "1"
+tempfile = "3"
+base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 clap = { version = "4", features = ["derive"] }

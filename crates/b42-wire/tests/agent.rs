@@ -1,0 +1,234 @@
+mod common;
+
+use b42_bug::ports::*;
+use b42_runner::fake::{FakeRuntime, FakeToken};
+use b42_wire::agent::{AgentRunner, parse_show};
+use common::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+const USAGE: &str = include_str!("../../b42-runner/tests/fixtures/spike_usage.stream.jsonl");
+
+struct World {
+    db: TestDb,
+    root: std::path::PathBuf,
+    base: String,
+    req: StepRequest,
+}
+
+async fn world(name: &str) -> World {
+    let db = TestDb::migrated().await;
+    let repo_id = db.repo("demo", "o/r").await;
+    let bug_id: i64 = sqlx::query_scalar(
+        "insert into bugs (repo_id, issue_number, title, state) values ($1, 7, 't', 'recorded') returning id",
+    )
+    .bind(repo_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let root = tmp(name);
+    let (base, _bare, _clone) = remote_and_clone(&root);
+    let req = StepRequest {
+        repo: RepoRef {
+            id: repo_id,
+            name: "demo".into(),
+            github: "o/r".into(),
+            default_branch: "main".into(),
+        },
+        step: Step::Reproduce,
+        bug_id,
+        prompt: "write a test".into(),
+        context_pack: vec![("issue.md".into(), "Bug #7".into())],
+        base_branch: "main".into(),
+    };
+    World {
+        db,
+        root,
+        base,
+        req,
+    }
+}
+
+fn runner(w: &World, rt: FakeRuntime) -> AgentRunner<FakeRuntime, FakeToken> {
+    AgentRunner {
+        pool: w.db.pool.clone(),
+        runtime: rt,
+        tokens: FakeToken("sk-test-secret".into()),
+        image: "img".into(),
+        runs_dir: w.root.join("runs"),
+        budget_tokens: 5_000_000,
+        timeout: Duration::from_secs(60),
+        git_base: w.base.clone(),
+    }
+}
+
+fn commit_in_work(spec: &b42_runner::ContainerSpec, steps: &[(&str, Option<&str>, &str)]) {
+    for (file, content, msg) in steps {
+        let p = spec.work_dir.join(file);
+        match content {
+            Some(c) => {
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(&p, c).unwrap();
+            }
+            None => std::fs::remove_file(&p).unwrap(),
+        }
+        git(&spec.work_dir, &["add", "-A"]);
+        git(&spec.work_dir, &["commit", "-m", msg]);
+    }
+}
+
+#[tokio::test]
+async fn a_succeeded_step_returns_its_commits_oldest_first_with_files_and_added_lines() {
+    let w = world("agent-ok").await;
+    let rt = FakeRuntime {
+        lines: vec![r#"{"type":"result","subtype":"success"}"#.into()],
+        on_start: Some(Arc::new(|spec| {
+            commit_in_work(
+                spec,
+                &[
+                    (
+                        "tests/test_x.py",
+                        Some("def test_x():\n    assert False\n"),
+                        "Reproduce #7: t",
+                    ),
+                    ("a.txt", None, "drop a"),
+                ],
+            );
+        })),
+        ..Default::default()
+    };
+    let res = runner(&w, rt).execute(&w.req).await.unwrap();
+    assert_eq!(res.status, StepStatus::Succeeded);
+    assert_eq!(res.commits.len(), 2);
+    let c0 = &res.commits[0];
+    assert_eq!(c0.message, "Reproduce #7: t");
+    assert_eq!(c0.files, ["tests/test_x.py"]);
+    assert_eq!(
+        c0.added["tests/test_x.py"],
+        ["def test_x():", "    assert False"]
+    );
+    assert_eq!(res.commits[1].files, ["a.txt"]);
+    assert!(res.commits[1].added["a.txt"].is_empty());
+    assert_eq!(
+        git(&res.repo_dir, &["rev-parse", "HEAD"]),
+        res.commits[1].sha
+    );
+    assert_eq!(
+        git(&res.repo_dir, &["rev-parse", &format!("{}^", c0.sha)]),
+        res.base_sha
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn the_step_runs_with_the_model_effort_budget_and_timeout_of_the_runner() {
+    let w = world("agent-spec").await;
+    let rt = FakeRuntime::with_lines(vec![r#"{"type":"result","subtype":"success"}"#.into()]);
+    let r = runner(&w, rt.clone());
+    r.execute(&w.req).await.unwrap();
+    let spec = rt.specs.lock().unwrap()[0].clone();
+    let cmd = spec.command.join(" ");
+    assert!(cmd.contains("--model claude-sonnet-5-5"), "{cmd}");
+    assert!(cmd.contains("--effort medium"), "{cmd}");
+    assert_eq!(spec.image, "img");
+    let (model,): (String,) = sqlx::query_as("select model from step_runs")
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(model, "claude-sonnet-5-5");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn budget_timeout_and_agent_error_map_to_the_ports_reasons() {
+    let cases: [(&str, FakeRuntime, u64, u64); 3] = [
+        (
+            "budget",
+            FakeRuntime::with_lines(USAGE.lines().map(String::from).collect()),
+            10,
+            60_000,
+        ),
+        (
+            "timeout",
+            FakeRuntime {
+                hang: true,
+                ..Default::default()
+            },
+            5_000_000,
+            100,
+        ),
+        (
+            "error",
+            FakeRuntime {
+                exit_code: 1,
+                ..Default::default()
+            },
+            5_000_000,
+            60_000,
+        ),
+    ];
+    for (name, rt, budget, timeout_ms) in cases {
+        let w = world(&format!("agent-{name}")).await;
+        let mut r = runner(&w, rt);
+        r.budget_tokens = budget;
+        r.timeout = Duration::from_millis(timeout_ms);
+        let res = r.execute(&w.req).await.unwrap();
+        let StepStatus::Failed { reason, detail } = &res.status else {
+            panic!("{name}: expected a failure, got {:?}", res.status);
+        };
+        let want = match name {
+            "budget" => FailReason::Budget,
+            "timeout" => FailReason::Timeout,
+            _ => FailReason::AgentError,
+        };
+        assert_eq!(*reason, want, "{name}: {detail}");
+        assert!(!detail.is_empty());
+        w.db.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn sys9_the_same_input_twice_is_a_same_input_failure_and_starts_nothing() {
+    let w = world("agent-same").await;
+    let rt = FakeRuntime::with_lines(vec![r#"{"type":"result","subtype":"success"}"#.into()]);
+    let r = runner(&w, rt.clone());
+    r.execute(&w.req).await.unwrap();
+    let res = r.execute(&w.req).await.unwrap();
+    let StepStatus::Failed { reason, detail } = res.status else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(reason, FailReason::SameInput);
+    assert!(detail.contains("same input"), "{detail}");
+    assert_eq!(rt.starts(), 1);
+    w.db.drop().await;
+}
+
+#[test]
+fn parse_show_reads_files_from_headers_and_added_lines_from_hunks() {
+    let text = "\
+diff --git a/tests/t.py b/tests/t.py
+new file mode 100644
+index 0000000..e69de29
+--- /dev/null
++++ b/tests/t.py
+@@ -0,0 +1,3 @@
++def test():
+++ looks like a header
++    assert False
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-gone
+diff --git a/img.png b/img.png
+Binary files differ
+";
+    let (files, added) = parse_show(text);
+    assert_eq!(files, ["tests/t.py", "old.txt", "img.png"]);
+    assert_eq!(
+        added["tests/t.py"],
+        ["def test():", "+ looks like a header", "    assert False"]
+    );
+    assert!(added["old.txt"].is_empty() && added["img.png"].is_empty());
+}

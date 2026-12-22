@@ -6,7 +6,12 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+b42-bug.workspace = true
+b42-herdr.workspace = true
+b42-inbox.workspace = true
 b42-queue.workspace = true
 b42-store.workspace = true
+b42-wire.workspace = true
 clap.workspace = true
+sqlx.workspace = true
 tokio.workspace = true
