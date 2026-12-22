@@ -13,3 +13,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+b42-inbox = { path = "crates/b42-inbox" }
+ratatui = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
