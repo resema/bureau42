@@ -84,8 +84,22 @@ name = "b42"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-queue",
  "b42-store",
  "clap",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
+name = "b42-queue"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "b42-store",
+ "clap",
+ "serde_json",
  "sqlx",
  "tokio",
 ]
@@ -104,6 +118,7 @@ name = "b42d"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-queue",
  "b42-store",
  "clap",
  "tokio",
