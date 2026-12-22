@@ -1,0 +1,12 @@
+services:
+  db:
+    image: postgres:17
+    ports:
+      - "5442:5432"
+    environment:
+      POSTGRES_PASSWORD: ${B42_DB_PASSWORD:-b42dev}
+    volumes:
+      - b42-pgdata:/var/lib/postgresql/data
+
+volumes:
+  b42-pgdata:
