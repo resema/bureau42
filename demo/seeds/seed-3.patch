@@ -1,0 +1,13 @@
+diff --git a/src/invoice/render.py b/src/invoice/render.py
+index 7191c7d..47cba30 100644
+--- a/src/invoice/render.py
++++ b/src/invoice/render.py
+@@ -6,7 +6,7 @@ from invoice.model import Invoice
+ 
+ 
+ def _percent(rate: Decimal) -> str:
+-    return format((rate * 100).normalize(), "f")
++    return format(rate * 100, ".0f")
+ 
+ 
+ def render(invoice: Invoice) -> str:

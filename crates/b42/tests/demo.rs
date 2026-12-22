@@ -1,0 +1,415 @@
+//! SYS-13: `b42 demo reset` and `b42 demo seed` against a local bare remote,
+//! a fake forge and a private Postgres schema.
+
+use b42::Refused;
+use b42::demo::{self, CLOSE_COMMENT};
+use b42::forge::FakeForge;
+use b42::git::Remote;
+use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const REPO: &str = "resema/bureau42-demo";
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+const IDENT: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Test"),
+    ("GIT_AUTHOR_EMAIL", "test@example.com"),
+    ("GIT_COMMITTER_NAME", "Test"),
+    ("GIT_COMMITTER_EMAIL", "test@example.com"),
+];
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .envs(IDENT)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// A bare remote built from the real demo baseline files, with an annotated
+/// `baseline` tag (unless `tag` is false), and a work clone to push from.
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    bare: PathBuf,
+    work: PathBuf,
+    baseline: String,
+}
+
+impl Fixture {
+    fn new(tag: bool) -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("remote.git");
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&bare).unwrap();
+        git(
+            &bare,
+            &["init", "--bare", "--quiet", "--initial-branch=main"],
+        );
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/demo-baseline");
+        copy_dir(&fixtures, &work);
+        git(&work, &["init", "--quiet", "--initial-branch=main"]);
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "--quiet", "-m", "baseline"]);
+        let baseline = git(&work, &["rev-parse", "HEAD"]);
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&work, &["push", "--quiet", "origin", "main"]);
+        if tag {
+            git(&work, &["tag", "-a", "baseline", "-m", "baseline"]);
+            git(&work, &["push", "--quiet", "origin", "baseline"]);
+        }
+        Fixture {
+            _tmp: tmp,
+            bare,
+            work,
+            baseline,
+        }
+    }
+
+    fn remote(&self) -> Remote {
+        let mut r = Remote::new(format!("file://{}", self.bare.display()));
+        r.env = IDENT
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        r
+    }
+
+    fn bare(&self, args: &[&str]) -> String {
+        git(&self.bare, args)
+    }
+
+    /// Commit a file on `branch` in the work clone and push it.
+    fn push_commit(&self, branch: &str, file: &str) {
+        git(&self.work, &["checkout", "--quiet", "-B", branch, "main"]);
+        std::fs::write(self.work.join(file), "x").unwrap();
+        git(&self.work, &["add", "-A"]);
+        git(&self.work, &["commit", "--quiet", "-m", file]);
+        git(
+            &self.work,
+            &["push", "--quiet", "--force", "origin", branch],
+        );
+        git(&self.work, &["checkout", "--quiet", "main"]);
+    }
+}
+
+struct Db {
+    pool: PgPool,
+    admin: PgPool,
+    schema: String,
+}
+
+impl Db {
+    async fn new() -> Db {
+        let base = std::env::var("B42_TEST_DATABASE_URL").expect("B42_TEST_DATABASE_URL");
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let schema = format!("t_demo_{}_{}", std::process::id(), n);
+        let admin = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&base)
+            .await
+            .unwrap();
+        admin
+            .execute(format!("create schema {schema}").as_str())
+            .await
+            .unwrap();
+        let url = format!("{base}?options=-csearch_path%3D{schema}");
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&url)
+            .await
+            .unwrap();
+        b42_store::migrate(&pool).await.unwrap();
+        Db {
+            pool,
+            admin,
+            schema,
+        }
+    }
+
+    async fn count(&self, table: &str) -> i64 {
+        sqlx::query_scalar(&format!("select count(*) from {table}"))
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn drop(self) {
+        self.pool.close().await;
+        self.admin
+            .execute(format!("drop schema {} cascade", self.schema).as_str())
+            .await
+            .unwrap();
+    }
+
+    /// Two repos, each with a bug, a step run, a queue entry and an inbox item.
+    async fn populate(&self) {
+        for (name, issue) in [(REPO, 1), ("other/repo", 2)] {
+            sqlx::query("insert into repos (name, github) values ($1, $1)")
+                .bind(name)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            let repo_id: i64 = sqlx::query_scalar("select id from repos where name = $1")
+                .bind(name)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+            let bug_id: i64 = sqlx::query_scalar(
+                "insert into bugs (repo_id, issue_number, title, state) \
+                 values ($1, $2, 't', 'recorded') returning id",
+            )
+            .bind(repo_id)
+            .bind(issue)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "insert into step_runs (bug_id, step, input_hash, status) \
+                 values ($1, 'fix', 'h', 'running')",
+            )
+            .bind(bug_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "insert into queue_entries (repo_id, pr_number, branch, state) \
+                 values ($1, 5, 'b', 'queued')",
+            )
+            .bind(repo_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "insert into inbox_items (kind, subject, title, options, repo_id) \
+                 values ('question', 's', 't', '{ok}', $1)",
+            )
+            .bind(repo_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+}
+
+fn is_refusal(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Refused>().is_some()
+}
+
+#[tokio::test]
+async fn sys13_reset_forces_main_to_baseline() {
+    let fx = Fixture::new(true);
+    fx.push_commit("main", "extra1.txt");
+    fx.push_commit("main", "extra2.txt");
+    assert_ne!(fx.bare(&["rev-parse", "main"]), fx.baseline);
+    let db = Db::new().await;
+    let line = demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(fx.bare(&["rev-parse", "main"]), fx.baseline);
+    assert!(
+        line.starts_with(&format!("reset {REPO}: main at {}", &fx.baseline[..7])),
+        "{line}"
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys13_reset_deletes_other_branches_but_keeps_tags() {
+    let fx = Fixture::new(true);
+    fx.push_commit("feature", "a.txt");
+    fx.push_commit("fix/x", "b.txt");
+    git(&fx.work, &["tag", "v1"]);
+    git(&fx.work, &["push", "--quiet", "origin", "v1"]);
+    let db = Db::new().await;
+    let line = demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(fx.bare(&["branch", "--format=%(refname:short)"]), "main");
+    let tags = fx.bare(&["tag", "--list"]);
+    assert_eq!(tags.lines().collect::<Vec<_>>(), ["baseline", "v1"]);
+    assert!(line.contains("2 branches deleted"), "{line}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys13_reset_closes_open_prs_and_bug_issues_only() {
+    let fx = Fixture::new(true);
+    let forge = FakeForge::default();
+    let pr = forge.add_pr();
+    let bug = forge.add_issue(&["bug"]);
+    let plain = forge.add_issue(&[]);
+    let other = forge.add_issue(&["question"]);
+    let db = Db::new().await;
+    let line = demo::reset(&fx.remote(), &forge, &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert!(forge.open_prs().is_empty());
+    let open: Vec<u64> = forge
+        .issues()
+        .iter()
+        .filter(|i| i.open)
+        .map(|i| i.number)
+        .collect();
+    assert_eq!(open, [plain, other]);
+    let mut commented = forge.comments();
+    commented.sort();
+    assert_eq!(
+        commented,
+        [
+            (pr, CLOSE_COMMENT.to_string()),
+            (bug, CLOSE_COMMENT.to_string())
+        ]
+    );
+    assert!(line.ends_with("1 PR and 1 issue closed"), "{line}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys13_reset_removes_only_that_repos_live_state() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    for t in ["bugs", "step_runs", "queue_entries", "inbox_items"] {
+        assert_eq!(db.count(t).await, 1, "{t}");
+    }
+    assert_eq!(db.count("repos").await, 2);
+    let left: String =
+        sqlx::query_scalar("select r.name from bugs b join repos r on r.id = b.repo_id")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, "other/repo");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys13_reset_refuses_without_yes() {
+    let fx = Fixture::new(true);
+    fx.push_commit("main", "extra.txt");
+    let head = fx.bare(&["rev-parse", "main"]);
+    let db = Db::new().await;
+    let e = demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, false)
+        .await
+        .unwrap_err();
+    assert!(is_refusal(&e), "{e:#}");
+    assert_eq!(fx.bare(&["rev-parse", "main"]), head);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys13_reset_refuses_without_baseline_tag() {
+    let fx = Fixture::new(false);
+    fx.push_commit("feature", "a.txt");
+    let forge = FakeForge::default();
+    forge.add_pr();
+    let db = Db::new().await;
+    let e = demo::reset(&fx.remote(), &forge, &db.pool, REPO, true)
+        .await
+        .unwrap_err();
+    assert!(is_refusal(&e), "{e:#}");
+    assert!(e.to_string().contains("baseline"));
+    assert_eq!(fx.bare(&["branch", "--list", "feature"]).trim(), "feature");
+    assert_eq!(forge.open_prs().len(), 1);
+    db.drop().await;
+}
+
+#[test]
+fn sys13_seed_refuses_when_main_is_not_baseline() {
+    let fx = Fixture::new(true);
+    fx.push_commit("main", "extra.txt");
+    let forge = FakeForge::default();
+    let e = demo::seed(&fx.remote(), &forge, REPO, 1, true).unwrap_err();
+    assert!(is_refusal(&e), "{e:#}");
+    assert!(e.to_string().contains("b42 demo reset"));
+    assert!(forge.issues().is_empty());
+}
+
+#[test]
+fn sys13_seed_refuses_unknown_seed_and_missing_yes() {
+    let fx = Fixture::new(true);
+    let forge = FakeForge::default();
+    assert!(is_refusal(
+        &demo::seed(&fx.remote(), &forge, REPO, 4, true).unwrap_err()
+    ));
+    assert!(is_refusal(
+        &demo::seed(&fx.remote(), &forge, REPO, 0, true).unwrap_err()
+    ));
+    assert!(is_refusal(
+        &demo::seed(&fx.remote(), &forge, REPO, 1, false).unwrap_err()
+    ));
+    assert_eq!(fx.bare(&["rev-parse", "main"]), fx.baseline);
+}
+
+#[test]
+fn sys13_seed_applies_each_patch_and_commits_demo_start() {
+    for n in 1..=3 {
+        let fx = Fixture::new(true);
+        demo::seed(&fx.remote(), &FakeForge::default(), REPO, n, true)
+            .unwrap_or_else(|e| panic!("seed {n}: {e:#}"));
+        assert_eq!(
+            fx.bare(&["log", "-1", "--format=%s", "main"]),
+            "Demo start",
+            "seed {n}"
+        );
+        assert_eq!(fx.bare(&["rev-parse", "main^"]), fx.baseline, "seed {n}");
+        assert_eq!(fx.bare(&["rev-list", "--count", "main"]), "2", "seed {n}");
+    }
+}
+
+#[test]
+fn sys13_seed_opens_a_bug_issue_with_the_seed_title() {
+    let fx = Fixture::new(true);
+    let forge = FakeForge::default();
+    let line = demo::seed(&fx.remote(), &forge, REPO, 2, true).unwrap();
+    let issues = forge.issues();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].labels, ["bug"]);
+    assert_eq!(
+        issues[0].title,
+        "Fixed discount over three or more VAT rates loses a cent"
+    );
+    assert!(
+        issues[0]
+            .body
+            .starts_with("I have an invoice with three items")
+    );
+    assert!(forge.labels().contains(&"bug".to_string()));
+    assert!(line.contains(&format!("#{}", issues[0].number)));
+    assert!(line.contains(&format!("https://github.com/{REPO}/issues/")));
+}
+
+#[test]
+fn sys13_seed_commit_does_not_hint_at_the_bug() {
+    let fx = Fixture::new(true);
+    demo::seed(&fx.remote(), &FakeForge::default(), REPO, 3, true).unwrap();
+    assert_eq!(fx.bare(&["log", "-1", "--format=%B", "main"]), "Demo start");
+}
+
+#[test]
+fn sys13_remote_url_maps_repo_to_github() {
+    // Only meaningful when the override is unset, as in CI.
+    if std::env::var("B42_DEMO_REMOTE_URL").is_err() {
+        assert_eq!(demo::remote_url("a/b"), "https://github.com/a/b.git");
+    }
+}
