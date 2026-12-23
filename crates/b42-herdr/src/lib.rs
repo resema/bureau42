@@ -117,11 +117,20 @@ impl Herdr {
     /// Run a herdr command and return its stdout; an error carries stderr
     /// (or the JSON error herdr prints on stdout).
     pub fn run(&self, args: &[&str]) -> Result<String> {
-        let out = self
-            .command(args)
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| format!("cannot run {}", self.bin.to_string_lossy()))?;
+        let mut tries = 1;
+        let out = loop {
+            let out = self.command(args).stdin(Stdio::null()).output();
+            match &out {
+                // ETXTBSY: a just-written fake script can be briefly busy on
+                // Linux while another thread forks; retry, see b42-gh.
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 5 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                _ => break out,
+            }
+        };
+        let out = out.with_context(|| format!("cannot run {}", self.bin.to_string_lossy()))?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         if !out.status.success() {
             bail!(
