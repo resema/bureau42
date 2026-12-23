@@ -75,12 +75,18 @@ All are fixed and merged.
 
 ## Open
 
-- **Toast and `prefix+i` on screen:** waiting for the owner's check. Inbox
-  item #1 was raised by hand for it. No seed needed the owner, so the lane
-  raised no item.
-- **The lane waits forever when no CI run appears** for a pushed commit (the
-  `bug/**` problem above). It should raise an exception after a timeout, as the
-  merge queue does.
-- **Intake uses a bug id on every pass**, even when it inserts nothing (ids are
-  not contiguous). This is harmless.
-- **Three small `gh` helpers** (queue, demo, wire) should become one.
+Nothing.
+
+## Closed after G1
+
+- **Toast and `prefix+i` on screen:** the owner saw the Inbox and `prefix+i`.
+  The toast showed once its tab was not the active one: herdr hides a toast
+  while its own tab is active (toast test 3, 2026-12-23). How "needs you"
+  reaches the owner is Q1 of the UI design (PR #14).
+- **The lane waited forever when no CI run appeared:** it now raises an
+  exception after `ci_timeout` (default 30 minutes, `ci_timeout_minutes` in
+  `bureau42.toml`), PR #17. The wait on `main` CI after the merge got the
+  same timeout in PR #20; waiting in line in the merge queue has none, by
+  design.
+- **Intake used a bug id on every pass:** fixed, PR #15.
+- **Three small `gh` helpers** became one, the `b42-gh` crate, PR #16.
