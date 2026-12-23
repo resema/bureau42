@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bureau42 board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0F1115}
+a{color:#8DB8FF}a:hover{color:#B7D1FF}
+button{font:inherit;cursor:pointer}
+textarea{font:inherit}
+</style>
+</helmet>
+<div style="min-height: 820px; background: #0F1115; color: #E6E8EB; font-family: Inter, system-ui, sans-serif; font-size: 14px; box-sizing: border-box; padding: 24px">
+<div style="max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div style="display: flex; align-items: baseline; gap: 12px">
+<h1 style="margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em">bureau42</h1>
+<span style="color: #9AA3AE; font-size: 13px">demo repo · Tue 23 Dec</span>
+</div>
+<div style="display: flex; align-items: center; gap: 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #9AA3AE">
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #5BC98C"></span>daemon ok · last pass 08:29:40</span>
+<span>3 shipped · 0.22 pu today</span>
+</div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+
+<section style="background: #171A21; border: 1px solid #262B35; border-radius: 10px; padding: 16px">
+<h2 style="margin: 0 0 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #F2A541">Needs you · 2</h2>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{ needs }}" as="item" hint-placeholder-count="2">
+<button onClick="{{ item.pick }}" style="display: flex; gap: 12px; align-items: center; text-align: left; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px; color: #E6E8EB; font-size: 14px; background: {{ item.bg }}; border: 1px solid {{ item.border }}">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #9AA3AE; width: 72px; flex: none">{{ item.ref }}</span>
+<span style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: {{ item.kindColor }}; width: 76px; flex: none">{{ item.kind }}</span>
+<span style="flex: 1; min-width: 0">{{ item.title }}</span>
+<span style="color: #9AA3AE; font-size: 12px; flex: none">{{ item.age }}</span>
+</button>
+</sc-for>
+</div>
+</section>
+
+<section style="background: #171A21; border: 1px solid #262B35; border-radius: 10px; padding: 16px">
+<h2 style="margin: 0 0 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #8DB8FF">Running · 4</h2>
+<div style="display: flex; flex-direction: column; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+<sc-for list="{{ running }}" as="r" hint-placeholder-count="4">
+<div style="display: flex; gap: 16px; align-items: center; padding: 8px 4px; border-top: 1px solid #222731">
+<span style="width: 10px; height: 10px; border-radius: 50%; flex: none; background: {{ r.dot }}"></span>
+<span style="width: 72px; flex: none; color: #9AA3AE">{{ r.ref }}</span>
+<span style="width: 88px; flex: none">{{ r.step }}</span>
+<span style="flex: 1; min-width: 0; color: #C3C9D1">{{ r.what }}</span>
+<span style="width: 56px; flex: none; text-align: right; color: #9AA3AE">{{ r.time }}</span>
+<a href="#" style="width: 64px; flex: none; text-align: right; font-size: 12px">{{ r.link }}</a>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section style="background: #171A21; border: 1px solid #262B35; border-radius: 10px; padding: 16px">
+<h2 style="margin: 0 0 12px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #5BC98C">Shipped today · 3</h2>
+<div style="display: flex; flex-direction: column; font-size: 13px">
+<sc-for list="{{ shipped }}" as="s" hint-placeholder-count="3">
+<div style="display: flex; gap: 16px; align-items: center; padding: 8px 4px; border-top: 1px solid #222731">
+<span style="color: #5BC98C; flex: none" aria-hidden="true">✓</span>
+<span style="width: 72px; flex: none; font-family: 'JetBrains Mono', monospace; color: #9AA3AE">{{ s.ref }}</span>
+<span style="flex: 1; min-width: 0">{{ s.title }}</span>
+<span style="width: 64px; flex: none; color: #9AA3AE; text-align: right">{{ s.time }}</span>
+<a href="#" style="width: 56px; flex: none; text-align: right">{{ s.pr }}</a>
+<span style="width: 64px; flex: none; font-family: 'JetBrains Mono', monospace; color: #9AA3AE; text-align: right">{{ s.sha }}</span>
+</div>
+</sc-for>
+</div>
+</section>
+</div>
+
+<aside style="flex: 1 1 380px; min-width: 0; background: #171A21; border: 1px solid #3A3220; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; gap: 10px; align-items: baseline">
+<span style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: {{ sel.kindColor }}">{{ sel.kind }}</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #9AA3AE">{{ sel.ref }} · {{ sel.age }}</span>
+</div>
+<h3 style="margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35">{{ sel.question }}</h3>
+<p style="margin: 0; color: #C3C9D1; line-height: 1.55; white-space: pre-line">{{ sel.detail }}</p>
+<a href="#" style="font-size: 13px">{{ sel.linkText }}</a>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9AA3AE">Note for the agent{{ noteHint }}
+<textarea rows="3" value="{{ note }}" onChange="{{ setNote }}" placeholder="What should change?" style="background: #0F1115; color: #E6E8EB; border: 1px solid #2E3440; border-radius: 6px; padding: 10px; resize: vertical; font-size: 14px"></textarea>
+</label>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ sel.options }}" as="o" hint-placeholder-count="3">
+<button onClick="{{ o.answer }}" disabled="{{ o.disabled }}" style="min-height: 44px; padding: 0 18px; border-radius: 8px; font-size: 14px; font-weight: 500; background: {{ o.bg }}; color: {{ o.fg }}; border: 1px solid {{ o.border }}; opacity: {{ o.opacity }}">{{ o.label }}</button>
+</sc-for>
+</div>
+<sc-if value="{{ answered }}" hint-placeholder-val="{{ false }}">
+<p style="margin: 0; font-size: 13px; color: #5BC98C">{{ answered }}</p>
+</sc-if>
+</aside>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { picked: 'f21', note: '', answered: '' }; }
+  renderVals() {
+    const amber = '#F2A541', red = '#FF7A6B';
+    const needs = [
+      { id: 'f21', ref: 'demo#21', kind: 'T1 intent', kindColor: amber, title: 'Feature "gift wrapping": approve the intent?', age: '4 min',
+        question: 'Gift wrapping: is this what you meant?',
+        detail: 'Shape read the issue and wrote the intent:\nAdd a gift-wrapping option to checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo: given a basket of 100.00, when gift wrapping is chosen, then the total is 114.28.',
+        linkText: 'Open design PR #22 →', options: ['approve', 'send back', 'drop'] },
+      { id: 'b16', ref: 'demo#16', kind: 'exception', kindColor: red, title: 'CI red after retry', age: '12 min',
+        question: 'Fix for demo#16 is still red after one retry.',
+        detail: 'Test vat::odd_rates fails on the fix commit 9c1e2aa. The agent tried twice.',
+        linkText: 'Open run 31 transcript →', options: ['retry', 'drop'] }
+    ];
+    const sel = needs.find((n) => n.id === this.state.picked) || needs[0];
+    const noteless = this.state.note.trim() === '';
+    return {
+      needs: needs.map((n) => ({ ...n,
+        pick: () => this.setState({ picked: n.id, note: '', answered: '' }),
+        bg: n.id === sel.id ? '#2A2416' : 'transparent',
+        border: n.id === sel.id ? '#5A4720' : 'transparent' })),
+      sel: { ...sel, options: sel.options.map((label, i) => ({ label,
+        disabled: label === 'send back' && noteless,
+        bg: i === 0 ? '#F2A541' : 'transparent', fg: i === 0 ? '#1A1306' : '#E6E8EB',
+        border: i === 0 ? '#F2A541' : '#3A4150', opacity: label === 'send back' && noteless ? 0.45 : 1,
+        answer: () => this.setState({ answered: 'Answered "' + label + '"' + (noteless ? '' : ' with a note') + '. The item leaves the list on the next refresh.' }) })) },
+      note: this.state.note,
+      noteHint: sel.options.includes('send back') ? ' (needed for send back)' : ' (optional)',
+      setNote: (e) => this.setState({ note: e.target.value }),
+      answered: this.state.answered,
+      running: [
+        { dot: '#8DB8FF', ref: 'demo#17', step: 'fix', what: 'run 34 · 0.02 pu', time: '0:41', link: 'follow' },
+        { dot: '#8DB8FF', ref: 'demo#21', step: 'Shape', what: 'run 35 · 0.05 pu · feature', time: '1:35', link: 'follow' },
+        { dot: '#6B7380', ref: 'demo#18', step: 'waiting', what: 'CI on 5b6f9a5', time: '3:10', link: 'CI' },
+        { dot: '#6B7380', ref: 'queue', step: 'PR #19', what: 'CI on main', time: '1:02', link: 'CI' }
+      ],
+      shipped: [
+        { ref: 'demo#10', title: 'Rounding of exact halves', time: '3.5 min', pr: 'PR #11', sha: '5dc864b' },
+        { ref: 'demo#12', title: 'Discount loses a cent', time: '3 min', pr: 'PR #13', sha: 'aebd86f' },
+        { ref: 'demo#14', title: 'Odd VAT rates rounded', time: '3 min', pr: 'PR #15', sha: 'b25bcb1' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
