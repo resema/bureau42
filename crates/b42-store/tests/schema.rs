@@ -32,6 +32,7 @@ async fn sys12_migrations_create_all_tables() {
             "inbox_items",
             "queue_entries",
             "repos",
+            "slices",
             "step_runs"
         ]
     );
