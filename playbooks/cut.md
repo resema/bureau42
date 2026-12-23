@@ -1,0 +1,26 @@
+<!-- markdownlint-disable MD013 MD041 -->
+<!-- section: prompt -->
+{issue}
+
+You are the Cut step of a feature (issue #{n}). The design is done: the working directory is a clone of the target repository on the branch `feature/{n}`, with the feature's design document at `docs/features/{n}/feature.md` and the arc42 sections and ADRs that Design added. Cut the feature into slices that can be built one after the other, and write the plan. You cannot ask questions: whatever you cannot know, write down as an assumption. Do not run spikes: no experiments, no prototypes, no measurements. Decide from what you read.
+
+Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the owner's note if there is one). Then write exactly one file, `docs/features/{n}/slices.toml`, and change nothing else. It holds one `[[slice]]` table per slice with these keys, all required:
+
+- `id`: a short unique name, for example `s1` or `csv-writer`. Letters, digits, `-`, `_` and `.` only.
+- `title`: one line.
+- `after`: the ids of the slices that must be built first. Use `[]` for a slice that depends on none. The links must not form a cycle and must name only slices in this file.
+- `paths`: the globs of the files this slice may touch, for example `["src/export/**", "tests/test_export.py"]`. At least one. Keep them narrow: two slices that can run side by side must not share paths.
+- `spec`: an outline of what the slice builds and how to tell that it is done, in a few lines, in terms of the feature's acceptance demo and the requirements it cites.
+
+Cut thin: each slice should be small enough to build and review on its own, and the last slice should make the acceptance demo of `feature.md` pass. Do not change code, requirements, arc42, ADRs or the feature's design document.
+
+Commit once, with message `Cut #{n}: {title}`. Do not push.
+<!-- section: retry -->
+
+This is a rerun, or the owner left a note. The previous result of this step (empty if it left no commit):
+{previous_attempt}
+
+The owner's note, or the reason the last result was rejected:
+{owner_note}
+
+Take the note as the correction. Keep what it does not touch. Add your commit on top of the branch as it is; do not rewrite earlier commits.

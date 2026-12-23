@@ -87,7 +87,7 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(BUG_EVERY).await;
             }
         } => {}
-        // SYS-17 to SYS-20: Shape and T1; Design and later are not wired yet.
+        // SYS-17 to SYS-24: Shape, T1, Design, Cut, T2 and the plan load.
         _ = async {
             loop {
                 if let Err(e) = features.pass().await {

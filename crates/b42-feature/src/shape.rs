@@ -13,7 +13,7 @@ use crate::store::{self, Feature};
 use anyhow::{Context, Result, bail};
 use b42_bug::playbook;
 use b42_bug::ports::{
-    CodeHost, CommitInfo, FailReason, IssueForge, RepoRef, Step, StepRequest, StepRunner,
+    CodeHost, CommitInfo, FailReason, IssueForge, Queue, RepoRef, Step, StepRequest, StepRunner,
     StepStatus,
 };
 use b42_pack::{DEFAULT_LIMIT, Inputs, Layout, build_pack};
@@ -36,6 +36,8 @@ pub struct Ports {
     pub runner: Arc<dyn StepRunner>,
     pub inbox: Arc<dyn FeatureInbox>,
     pub host: Arc<dyn DesignHost>,
+    /// The merge queue the design pull request goes into (SYS-24).
+    pub queue: Arc<dyn Queue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +46,7 @@ pub enum Outcome {
     Waiting,
     /// The feature moved or did work; tick again.
     Advanced,
-    /// Nothing more happens in this slice: `designed` (Cut is F5), `dropped`
-    /// and the later states.
+    /// Nothing more happens: `planned` and `dropped`.
     Stopped,
 }
 
@@ -224,8 +225,11 @@ impl FeatureLane {
             State::Idea => self.shape(&mut f, &repo).await?,
             State::Shaped => self.intent(&mut f, &repo).await?,
             State::IntentOk => self.design(&mut f, &repo).await?,
+            State::Designed => self.cut(&mut f, &repo).await?,
+            State::Cut => self.t2(&mut f, &repo).await?,
+            State::CutOk => self.merge_plan(&mut f, &repo).await?,
             State::Exception => self.exception(&mut f, &repo).await?,
-            // Cut comes in a later slice.
+            // `planned` and `dropped` are final.
             _ => Outcome::Stopped,
         };
         store::save(&self.pool, &f).await?;
@@ -386,7 +390,7 @@ impl FeatureLane {
         Ok(Outcome::Advanced)
     }
 
-    fn pr_url(repo: &RepoRef, pr: i32) -> String {
+    pub(crate) fn pr_url(repo: &RepoRef, pr: i32) -> String {
         format!("https://github.com/{}/pull/{pr}", repo.github)
     }
 
@@ -452,7 +456,7 @@ impl FeatureLane {
 
     /// SYS-20: close the pull request and the issue, then `dropped`. The
     /// state changes last, so a failed close is tried again.
-    async fn drop_feature(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+    pub(crate) async fn drop_feature(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let n = f.issue_number;
         if let Some(pr) = f.pr_number {
             self.ports
@@ -488,6 +492,7 @@ impl FeatureLane {
                     Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
                     None => detail,
                 });
+                f.queue_entry_id = None;
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(resume)?;

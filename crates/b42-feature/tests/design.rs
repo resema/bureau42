@@ -71,6 +71,7 @@ async fn world() -> World {
             runner: fake.clone(),
             inbox: design.clone(),
             host: design.clone(),
+            queue: fake.clone(),
         },
     );
     World {
@@ -86,6 +87,10 @@ impl World {
     async fn drive(&self) -> Outcome {
         for _ in 0..30 {
             let o = self.lane.tick(self.id).await.unwrap();
+            // `designed` is where Design ends; Cut has its own tests (cut.rs).
+            if self.feature().await.state().unwrap() == State::Designed {
+                return Outcome::Stopped;
+            }
             if o != Outcome::Advanced {
                 return o;
             }
@@ -189,19 +194,6 @@ async fn sys21_design_takes_intent_ok_to_designed_on_the_same_pr() {
         );
     });
     w.design.with(|d| assert!(d.items.is_empty()));
-    w.db.drop().await;
-}
-
-#[tokio::test]
-async fn sys21_a_ticked_designed_feature_starts_no_second_run() {
-    let w = world().await;
-    w.script(good());
-    w.drive().await;
-    for _ in 0..3 {
-        assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Stopped);
-    }
-    assert_eq!(w.runs().len(), 1);
-    w.fake.with(|s| assert_eq!(s.pushes.len(), 1));
     w.db.drop().await;
 }
 

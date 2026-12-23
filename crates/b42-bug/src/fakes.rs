@@ -82,6 +82,9 @@ pub struct FakeState {
     pub fix: VecDeque<StepScript>,
     pub shape: VecDeque<StepScript>,
     pub design: VecDeque<StepScript>,
+    pub cut: VecDeque<StepScript>,
+    /// What `pr_files` reports for every pull request.
+    pub pr_files: Vec<String>,
     pub runs: Vec<StepRequest>,
     /// CI results handed to the next pushes, in order; a push without one is
     /// pending.
@@ -120,6 +123,8 @@ impl Default for Fake {
                 fix: VecDeque::new(),
                 shape: VecDeque::new(),
                 design: VecDeque::new(),
+                cut: VecDeque::new(),
+                pr_files: vec![],
                 runs: vec![],
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
@@ -193,6 +198,10 @@ impl CodeHost for Fake {
         }))
     }
 
+    async fn pr_files(&self, _repo: &RepoRef, _pr: i32) -> Result<Vec<String>> {
+        Ok(self.with(|s| s.pr_files.clone()))
+    }
+
     async fn push_branch(
         &self,
         _repo: &RepoRef,
@@ -246,6 +255,7 @@ impl StepRunner for Fake {
                 Step::Fix => s.fix.pop_front(),
                 Step::Shape => s.shape.pop_front(),
                 Step::Design => s.design.pop_front(),
+                Step::Cut => s.cut.pop_front(),
             };
             let Some(mut script) = script else {
                 bail!("fake: no {} script left", req.step.as_str());

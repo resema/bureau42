@@ -55,6 +55,7 @@ async fn world() -> World {
             runner: fake.clone(),
             inbox: design.clone(),
             host: design.clone(),
+            queue: fake.clone(),
         },
     );
     World {
@@ -71,6 +72,10 @@ impl World {
     async fn drive(&self) -> Outcome {
         for _ in 0..30 {
             let o = self.lane.tick(self.id).await.unwrap();
+            // `designed` is where Design ends; Cut has its own tests (cut.rs).
+            if self.feature().await.state().unwrap() == State::Designed {
+                return Outcome::Stopped;
+            }
             if o != Outcome::Advanced {
                 return o;
             }

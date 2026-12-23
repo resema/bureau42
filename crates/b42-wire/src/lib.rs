@@ -38,7 +38,8 @@ pub fn live_feature_ports(
         forge: hub.clone(),
         code: hub.clone(),
         runner: Arc::new(agent::AgentRunner::from_env(pool.clone())?),
-        inbox: Arc::new(inbox::DbInbox::new(pool, notifier)),
+        inbox: Arc::new(inbox::DbInbox::new(pool.clone(), notifier)),
         host: hub,
+        queue: Arc::new(queue::DbQueue::new(pool)),
     })
 }

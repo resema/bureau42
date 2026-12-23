@@ -59,6 +59,7 @@ fn spec_step(s: p::Step) -> b42_runner::Step {
         p::Step::Fix => b42_runner::Step::Fix,
         p::Step::Shape => b42_runner::Step::Shape,
         p::Step::Design => b42_runner::Step::Design,
+        p::Step::Cut => b42_runner::Step::Cut,
     }
 }
 
@@ -123,8 +124,8 @@ pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p:
 impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
     /// Run one step with this runtime (the trait impl below fixes Docker).
     pub async fn execute(&self, req: &p::StepRequest) -> Result<p::StepResult> {
-        // Shape and Design are a feature's steps: `bug_id` of the request is the feature id.
-        let mut spec = if matches!(req.step, p::Step::Shape | p::Step::Design) {
+        // Shape, Design and Cut are a feature's steps: `bug_id` of the request is the feature id.
+        let mut spec = if matches!(req.step, p::Step::Shape | p::Step::Design | p::Step::Cut) {
             StepSpec::for_feature(spec_step(req.step), req.bug_id, req.prompt.clone())
         } else {
             StepSpec::new(spec_step(req.step), req.bug_id, req.prompt.clone())

@@ -71,6 +71,7 @@ pub enum Step {
     Fix,
     Shape,
     Design,
+    Cut,
 }
 
 impl Step {
@@ -80,6 +81,7 @@ impl Step {
             Step::Fix => "fix",
             Step::Shape => "shape",
             Step::Design => "design",
+            Step::Cut => "cut",
         }
     }
 }
@@ -88,7 +90,7 @@ impl Step {
 pub struct StepRequest {
     pub repo: RepoRef,
     pub step: Step,
-    /// The bug's id; for `Step::Shape` and `Step::Design` the feature's id.
+    /// The bug's id; for `Step::Shape`, `Step::Design` and `Step::Cut` the feature's id.
     pub bug_id: i64,
     pub prompt: String,
     /// Files (relative path, content) handed to the agent as its context.
@@ -157,6 +159,8 @@ pub trait CodeHost: Send + Sync {
         branch: &str,
         force: bool,
     ) -> Result<String>;
+    /// Paths the pull request changes against its base branch (all pages).
+    async fn pr_files(&self, repo: &RepoRef, pr: i32) -> Result<Vec<String>>;
     /// CI of the commit `sha` (pull request or branch run).
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
     /// Open a pull request from `branch` into the default branch.
