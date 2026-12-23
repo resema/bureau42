@@ -8,7 +8,9 @@ use crate::prompts;
 use crate::store::{self, Bug, State};
 use anyhow::{Context, Result};
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// The five ports of the lane.
 #[derive(Clone)]
@@ -33,6 +35,11 @@ pub enum Outcome {
 pub struct Lane {
     pool: PgPool,
     ports: Ports,
+    /// Time source; tests replace it to drive the CI timeout.
+    now: Arc<dyn Fn() -> Instant + Send + Sync>,
+    /// When each (bug, commit) was first seen waiting for CI. Lost on a
+    /// restart, which only restarts the wait.
+    ci_waits: Mutex<HashMap<(i64, String), Instant>>,
 }
 
 const RETRY: &str = "retry";
@@ -53,7 +60,18 @@ fn failure_text(failed: &[FailedTest], log: &str) -> String {
 
 impl Lane {
     pub fn new(pool: PgPool, ports: Ports) -> Lane {
-        Lane { pool, ports }
+        Lane {
+            pool,
+            ports,
+            now: Arc::new(Instant::now),
+            ci_waits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Replace the time source (tests).
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Instant + Send + Sync>) -> Lane {
+        self.now = now;
+        self
     }
 
     async fn repo(&self, id: i64) -> Result<RepoRef> {
@@ -209,6 +227,36 @@ impl Lane {
         }
     }
 
+    /// CI of `sha` is still pending (or no run exists yet): wait, until the
+    /// policy's `ci_timeout` has passed since the first look, then raise an
+    /// exception like the merge queue's "timed out waiting for checks".
+    async fn ci_pending(
+        &self,
+        bug: &mut Bug,
+        repo: &RepoRef,
+        sha: &str,
+        resume: State,
+        what: &str,
+    ) -> Result<Outcome> {
+        let timeout = self.policy(repo).await?.ci_timeout;
+        let now = (self.now)();
+        let first = {
+            let mut waits = self.ci_waits.lock().unwrap();
+            // An older commit of this bug is no longer waited on.
+            waits.retain(|(id, s), _| *id != bug.id || s == sha);
+            *waits.entry((bug.id, sha.to_string())).or_insert(now)
+        };
+        if now.saturating_duration_since(first) < timeout {
+            return Ok(Outcome::Waiting);
+        }
+        self.ci_waits
+            .lock()
+            .unwrap()
+            .remove(&(bug.id, sha.to_string()));
+        let text = format!("timed out waiting for CI on the {what} commit {sha}");
+        self.raise(bug, resume, "CI did not finish", text).await
+    }
+
     // recorded: run `reproduce`, check the commit, push the branch.
     async fn reproduce(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let policy = self.policy(repo).await?;
@@ -258,7 +306,10 @@ impl Lane {
     async fn check_red(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let sha = bug.red_sha.clone().context("reproducing without red_sha")?;
         match self.ports.code.ci_status(repo, &sha).await? {
-            CiStatus::Pending => Ok(Outcome::Waiting),
+            CiStatus::Pending => {
+                self.ci_pending(bug, repo, &sha, State::Recorded, "reproduce")
+                    .await
+            }
             CiStatus::Success { .. } => {
                 let m =
                     "CI is green on the reproduce commit: the new tests do not fail.".to_string();
@@ -341,7 +392,7 @@ impl Lane {
     async fn check_green(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let sha = bug.green_sha.clone().context("fixing without green_sha")?;
         match self.ports.code.ci_status(repo, &sha).await? {
-            CiStatus::Pending => Ok(Outcome::Waiting),
+            CiStatus::Pending => self.ci_pending(bug, repo, &sha, State::Red, "fix").await,
             CiStatus::Success { url } => {
                 bug.green_ci_url = Some(url);
                 bug.set_state(State::Green);

@@ -5,6 +5,7 @@ use crate::ports::{CommitInfo, FailedTest};
 use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
+use std::time::Duration;
 
 /// ASSUMPTION: when `bureau42.toml` has no `tests` key, the test paths are
 /// `tests/**` (the demo project's layout). The owner has not confirmed this.
@@ -12,16 +13,26 @@ pub const DEFAULT_TEST_PATHS: &[&str] = &["tests/**"];
 /// ASSUMPTION: fallback when `bureau42.toml` has no `test` key.
 pub const DEFAULT_TEST_COMMAND: &str = "pytest --junitxml=junit.xml";
 
+/// ASSUMPTION: how long the lane waits for CI on a pushed commit before it
+/// raises an exception. No doc fixes the value; it matches the merge queue's
+/// default check timeout (`b42_queue::RunOpts`, 30 minutes). The owner has not
+/// confirmed this.
+pub const DEFAULT_CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
 #[derive(Debug, Deserialize, Default)]
 struct RawConfig {
     test: Option<String>,
     tests: Option<Vec<String>>,
     never: Option<Vec<String>>,
+    /// Minutes.
+    ci_timeout_minutes: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Policy {
     pub test_command: String,
+    /// Give up on pending CI for a pushed commit after this long.
+    pub ci_timeout: Duration,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
     tests: GlobSet,
@@ -49,6 +60,9 @@ impl Policy {
         let never = raw.never.unwrap_or_default();
         Ok(Policy {
             test_command: raw.test.unwrap_or_else(|| DEFAULT_TEST_COMMAND.into()),
+            ci_timeout: raw
+                .ci_timeout_minutes
+                .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
             tests: globs(&test_paths)?,
             never_set: globs(&never)?,
             test_paths,
