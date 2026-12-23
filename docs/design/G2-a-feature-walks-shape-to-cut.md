@@ -1,6 +1,7 @@
 # G2 design: a feature walks Shape → Cut with two touches
 
-Status: for decision, 2026-12-23. Goal G2 of the
+Status: decided, 2026-12-23. The owner took every recommendation and vetoed
+no choice in §2 (ADR-0005 to ADR-0008). Goal G2 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), with the flow
 of Part 4.2 and principles 4.1 (5, 6, 7). The UI side is in PR #14
 ([UI design](UI-bureau-herdr.md)); this document assumes its recommended
@@ -16,7 +17,7 @@ G2 ends at a merged slice plan. Building the slices is G3.
 
 ## 1. What you decide
 
-Each question has options; the **bold** one is recommended.
+Each question has options; the **bold** one was recommended and chosen.
 
 ### Q1 — How does a feature enter?
 
@@ -94,10 +95,9 @@ Approve or change. U1, F1 and F2 can run in parallel.
 | A send-back keeps the PR and adds a commit; drop closes the PR and the issue | No lost history; SYS-9 refuses a rerun without your note |
 | T2 auto-passes when the feature adds no ADR and no slice's paths match a `never:` path in `bureau42.toml` | Decision 5, settled; checked by the daemon on the PR's diff and `slices.toml`, not by an agent |
 | Shape, Design and Cut are playbooks for the one agent image (`playbooks/shape.md`, `design.md`, `cut.md`); fresh session per step | Owner, 2026-12-22 (agents are playbooks; fresh sessions) |
-| Sonnet at high effort for all three steps, a token budget each. ASSUMPTION: high effort is needed for writing documents; F7 measures it | ADR-0040's model per step; 4.4 token budget |
+| Sonnet at medium effort for all three steps, a token budget each (owner, 2026-12-23, after F7: medium wrote usable documents) | ADR-0040's model per step; 4.4 token budget |
 | A feature with no runnable acceptance scenario cannot pass T1: Shape must write it as Given/When/Then that a test can check, and the daemon rejects the step otherwise | Principle 6 |
 | Requirement IDs continue in `docs/requirements/system.md` of the target repo (SYS-n). StR start at StR-1 in the demo repo | One numbering per repo, as in G1 |
-| G2's own SYS and ADRs are written after your answers, in this PR | Decision-first: no detail before the decisions it rests on |
 
 ## 3. How it works
 
@@ -120,6 +120,10 @@ Approve or change. U1, F1 and F2 can run in parallel.
 
 ## 4. Full detail
 
-To be written after the decisions: SYS for the feature lane in
-`docs/requirements/system.md`, and ADRs for Q2, Q3 and Q5 in
-`docs/arc42/09-decisions/`.
+- Requirements: [`docs/requirements/system.md`](../requirements/system.md),
+  SYS-16 to SYS-29.
+- ADRs: [ADR-0005](../arc42/09-decisions/ADR-0005-shape-is-one-agent-step.md)
+  (Q2), [ADR-0006](../arc42/09-decisions/ADR-0006-t1-and-t2-answered-in-the-inbox.md)
+  (Q3), [ADR-0007](../arc42/09-decisions/ADR-0007-slice-plan-as-slices-toml.md)
+  (Q5), [ADR-0008](../arc42/09-decisions/ADR-0008-g2-building-blocks.md) (Q1,
+  Q4, Q6, §2 and the UI design). Q7's slice plan stands as in the table.

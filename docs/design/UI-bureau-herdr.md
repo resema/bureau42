@@ -1,6 +1,7 @@
 # UI design: bureau42 in its own herdr
 
-Status: for decision, 2026-12-23. Builds on Part 5 of the
+Status: decided, 2026-12-23. The owner took every recommendation (Q1 A,
+Q2 B, Q3 B, Q4 A, Q5 A, Q6 B). Builds on Part 5 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (UI concept, versions A,
 B, C), which was never discussed. G1 is now done, so this document starts from
 what G1 showed on screen
@@ -11,7 +12,7 @@ running, and what just shipped, without opening a terminal command.
 
 ## 1. What you decide
 
-Each question has options; the **bold** one is recommended.
+Each question has options; the **bold** one was recommended and chosen.
 
 ### Q1 — How does "something needs you" reach you?
 
