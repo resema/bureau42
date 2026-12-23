@@ -28,6 +28,7 @@ async fn sys12_migrations_create_all_tables() {
         names,
         [
             "bugs",
+            "feature_ids",
             "features",
             "inbox_items",
             "queue_entries",

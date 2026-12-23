@@ -538,11 +538,20 @@ async fn sys27_reset_removes_only_that_repos_feature_rows() {
     .execute(&db.pool)
     .await
     .unwrap();
+    // And a reserved ID block (ids_): it goes with the feature too.
+    sqlx::query(
+        "insert into feature_ids (feature_id, kind, first, count) \
+         select id, 'SYS', 1, 10 from features",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
     demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
         .await
         .unwrap();
     assert_eq!(db.count("features").await, 1);
     assert_eq!(db.count("slices").await, 1);
+    assert_eq!(db.count("feature_ids").await, 1);
     let left: String =
         sqlx::query_scalar("select r.github from features f join repos r on r.id = f.repo_id")
             .fetch_one(&db.pool)

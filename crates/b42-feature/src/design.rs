@@ -7,6 +7,7 @@
 //! Failures follow Shape: a rejected result or an agent error is rerun once
 //! with the reason as new input, then an `exception` item (SYS-9).
 
+use crate::ids::Block;
 use crate::shape::{FeatureLane, Outcome, branch, feature_md};
 use crate::state::State;
 use crate::store::{self, Feature};
@@ -32,7 +33,7 @@ fn section_of(path: &str) -> Option<(u32, &str)> {
 }
 
 /// The number of an ADR file name `ADR-nnnn-<slug>.md`.
-fn adr_number(name: &str) -> Option<u32> {
+pub(crate) fn adr_number(name: &str) -> Option<u32> {
     if !name.ends_with(".md") || !name.starts_with("ADR-") {
         return None;
     }
@@ -46,17 +47,17 @@ fn adr_number(name: &str) -> Option<u32> {
 pub const NO_CHANGE: &str = "no arc42 change";
 
 /// Check what Design committed (SYS-21). `existing` are the file names in the
-/// ADR folder before the run.
-pub fn check_design(commits: &[CommitInfo], existing: &[String]) -> Result<(), String> {
+/// ADR folder before the run; `block` is the feature's reserved ADR range:
+/// new ADRs are numbered consecutively from its first number.
+pub fn check_design(
+    commits: &[CommitInfo],
+    existing: &[String],
+    block: Block,
+) -> Result<(), String> {
     if commits.is_empty() {
         return Err("Design left no commit.".into());
     }
     let adr_dir = Layout::default().adr_dir;
-    let max = existing
-        .iter()
-        .filter_map(|n| adr_number(n))
-        .max()
-        .unwrap_or(0);
     let mut bad: Vec<String> = Vec::new();
     let mut new: Vec<u32> = Vec::new();
     let mut seen = 0;
@@ -111,11 +112,23 @@ pub fn check_design(commits: &[CommitInfo], existing: &[String]) -> Result<(), S
     }
     new.sort_unstable();
     for (i, n) in new.iter().enumerate() {
-        let want = max + 1 + i as u32;
+        let want = block.first + i as u32;
+        if !block.contains(*n) {
+            return Err(format!(
+                "A new ADR has the number {n:04}, outside the numbers reserved for this \
+                 feature: {:04} to {:04}. Number new ADRs in {adr_dir} consecutively from {:04}.",
+                block.first,
+                block.last(),
+                block.first
+            ));
+        }
         if *n != want {
             return Err(format!(
-                "A new ADR has the number {n:04}. The next free number is {want:04}: one more \
-                 than the highest ADR in {adr_dir}, then one more for each further ADR."
+                "A new ADR has the number {n:04}. The next number in this feature's range \
+                 {:04} to {:04} is {want:04}: start at {:04}, then one more for each further ADR.",
+                block.first,
+                block.last(),
+                block.first
             ));
         }
     }
@@ -124,9 +137,12 @@ pub fn check_design(commits: &[CommitInfo], existing: &[String]) -> Result<(), S
 
 /// Prompt of the Design step: the `prompt` section, plus `retry` when there
 /// is a note or a rejection to act on.
-fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>) -> String {
+fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>, adr: Block) -> String {
     let n = f.issue_number.to_string();
+    let (adr_from, adr_to) = (format!("{:04}", adr.first), format!("{:04}", adr.last()));
     let vars = [
+        ("adr_from", adr_from.as_str()),
+        ("adr_to", adr_to.as_str()),
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
@@ -160,6 +176,7 @@ impl FeatureLane {
         let br = branch(n);
         let layout = Layout::default();
         let code = &self.ports.code;
+        let adr = self.adr_block(f, repo).await?;
 
         // The documents the feature may cite, as the design branch has them.
         let mut docs = BTreeMap::new();
@@ -195,7 +212,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Design,
                 bug_id: f.id,
-                prompt: prompt(f, &issue_block, previous.as_deref()),
+                prompt: prompt(f, &issue_block, previous.as_deref(), adr),
                 context_pack: pack.files(),
                 base_branch: br.clone(),
             })
@@ -212,7 +229,7 @@ impl FeatureLane {
                 _ => self.raise(f, "Design", title, detail).await,
             };
         }
-        if let Err(m) = check_design(&res.commits, &adrs) {
+        if let Err(m) = check_design(&res.commits, &adrs, adr) {
             return self.retry_or_raise(f, "Design", "Design rejected", m).await;
         }
         // The branch holds the reviewed draft: only add, never force.
@@ -241,6 +258,11 @@ mod tests {
         vec![commit("Design #1: t", &f)]
     }
 
+    /// The feature's ADR range: 0009 to 0013, after ADR-0007 and ADR-0008.
+    fn block() -> Block {
+        Block { first: 9, count: 5 }
+    }
+
     fn existing() -> Vec<String> {
         vec!["ADR-0007-a.md".into(), "ADR-0008-b.md".into()]
     }
@@ -253,7 +275,7 @@ mod tests {
             "docs/arc42/09-decisions/ADR-0009-csv.md",
             "docs/arc42/09-decisions/ADR-0010-more.md",
         ]);
-        assert_eq!(check_design(&ok, &existing()), Ok(()));
+        assert_eq!(check_design(&ok, &existing(), block()), Ok(()));
     }
 
     #[test]
@@ -267,33 +289,73 @@ mod tests {
             "docs/arc42/05-x/../../../etc/passwd",
             "docs/arc42/09-decisions/README.md",
         ] {
-            let e = check_design(&c(&[p]), &existing()).unwrap_err();
+            let e = check_design(&c(&[p]), &existing(), block()).unwrap_err();
             assert!(e.contains(p), "{p}: {e}");
         }
     }
 
     #[test]
-    fn sys21_an_existing_adr_is_not_edited_and_numbers_are_the_next_free() {
-        let e = check_design(&c(&["docs/arc42/09-decisions/ADR-0008-b.md"]), &existing());
+    fn sys21_an_existing_adr_is_not_edited_and_numbers_run_from_the_range_start() {
+        let e = check_design(
+            &c(&["docs/arc42/09-decisions/ADR-0008-b.md"]),
+            &existing(),
+            block(),
+        );
         assert!(e.unwrap_err().contains("existing ADR"));
-        let e = check_design(&c(&["docs/arc42/09-decisions/ADR-0012-x.md"]), &existing());
-        assert!(e.unwrap_err().contains("next free number is 0009"));
+        let e = check_design(
+            &c(&["docs/arc42/09-decisions/ADR-0020-x.md"]),
+            &existing(),
+            block(),
+        );
+        assert!(e.unwrap_err().contains("outside the numbers reserved"));
+        let e = check_design(
+            &c(&["docs/arc42/09-decisions/ADR-0010-x.md"]),
+            &existing(),
+            block(),
+        );
+        assert!(e.unwrap_err().contains("is 0009"));
         let e = check_design(
             &c(&["docs/arc42/09-decisions/ADR-0008-new.md"]),
             &existing(),
+            block(),
         );
         assert!(e.is_err());
-        assert!(check_design(&[], &existing()).is_err());
+        assert!(check_design(&[], &existing(), block()).is_err());
+    }
+
+    #[test]
+    fn ids_adrs_must_lie_in_the_range_and_start_at_its_first_number() {
+        // Another feature holds 0009 to 0013: this one reserved 0014 to 0018,
+        // although ADR-0008 is the highest file (gaps are allowed).
+        let b = Block {
+            first: 14,
+            count: 5,
+        };
+        let adr = |n: &str| format!("docs/arc42/09-decisions/ADR-{n}-x.md");
+        let ok = c(&[&adr("0014"), &adr("0015")]);
+        assert_eq!(check_design(&ok, &existing(), b), Ok(()));
+        // Not from the range start, and a hole between two new ADRs.
+        assert!(check_design(&c(&[&adr("0015")]), &existing(), b).is_err());
+        assert!(check_design(&c(&[&adr("0014"), &adr("0016")]), &existing(), b).is_err());
+        // Max + 1 of the folder is no longer the rule, and past the end fails.
+        let e = check_design(&c(&[&adr("0009")]), &existing(), b).unwrap_err();
+        assert!(e.contains("0014 to 0018"), "{e}");
+        let six = c(&["14", "15", "16", "17", "18", "19"]
+            .map(|n| adr(&format!("00{n}")))
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>());
+        assert!(check_design(&six, &existing(), b).is_err());
     }
 
     #[test]
     fn sys21_an_empty_commit_saying_no_arc42_change_passes_and_nothing_else_empty_does() {
         let none: &[(&str, &[&str])] = &[];
         let ok = vec![commit("Design #1: no arc42 change", none)];
-        assert_eq!(check_design(&ok, &existing()), Ok(()));
+        assert_eq!(check_design(&ok, &existing(), block()), Ok(()));
         let silent = vec![commit("Design #1: t", none)];
         assert!(
-            check_design(&silent, &existing())
+            check_design(&silent, &existing(), block())
                 .unwrap_err()
                 .contains(NO_CHANGE)
         );
@@ -301,7 +363,7 @@ mod tests {
             commit("Design #1: no arc42 change", none),
             commit("Design #1: no arc42 change", none),
         ];
-        assert!(check_design(&two, &existing()).is_err());
+        assert!(check_design(&two, &existing(), block()).is_err());
     }
 
     #[test]
@@ -310,6 +372,8 @@ mod tests {
             let out = playbook::render(
                 playbook::section(DESIGN, s).unwrap(),
                 &[
+                    ("adr_from", "0009"),
+                    ("adr_to", "0013"),
                     ("issue", "Feature #1: t"),
                     ("n", "1"),
                     ("title", "t"),

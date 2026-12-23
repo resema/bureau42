@@ -7,6 +7,7 @@
 //! forge ports, the same one-rerun-then-exception rule, the same "a retry
 //! needs new input" (SYS-9).
 
+use crate::ids::{self, Block};
 use crate::ports::{DesignHost, FeatureInbox};
 use crate::state::State;
 use crate::store::{self, Feature};
@@ -130,8 +131,15 @@ pub fn check_demo(text: &str) -> Result<(), String> {
 
 /// Check what Shape committed (SYS-17, SYS-18). `file` is the text of
 /// feature.md as the clone holds it, when it can be read; else the lines the
-/// commits added stand in.
-pub fn check_shape(issue: i32, commits: &[CommitInfo], file: Option<String>) -> Result<(), String> {
+/// commits added stand in. `str_block` and `sys_block` are the feature's
+/// reserved StR and SYS ranges: no heading may lie outside them.
+pub fn check_shape(
+    issue: i32,
+    commits: &[CommitInfo],
+    file: Option<String>,
+    str_block: Block,
+    sys_block: Block,
+) -> Result<(), String> {
     if commits.is_empty() {
         return Err("Shape left no commit.".into());
     }
@@ -148,6 +156,7 @@ pub fn check_shape(issue: i32, commits: &[CommitInfo], file: Option<String>) -> 
             outside.join(", ")
         ));
     }
+    ids::check_ranges(commits, str_block, sys_block)?;
     let path = feature_md(issue);
     let text = file.unwrap_or_else(|| {
         commits
@@ -165,10 +174,21 @@ pub fn check_shape(issue: i32, commits: &[CommitInfo], file: Option<String>) -> 
 }
 
 /// Prompt of the Shape step: the `prompt` section, plus `retry` on a rerun.
-fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>) -> String {
+fn prompt(
+    f: &Feature,
+    issue_block: &str,
+    previous: Option<&str>,
+    (str_block, sys_block): (Block, Block),
+) -> String {
     let n = f.issue_number.to_string();
     let rerun = previous.is_some() || f.input.is_some();
+    let (str_from, str_to) = (str_block.first.to_string(), str_block.last().to_string());
+    let (sys_from, sys_to) = (sys_block.first.to_string(), sys_block.last().to_string());
     let vars = [
+        ("str_from", str_from.as_str()),
+        ("str_to", str_to.as_str()),
+        ("sys_from", sys_from.as_str()),
+        ("sys_to", sys_to.as_str()),
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
@@ -300,6 +320,8 @@ impl FeatureLane {
     async fn shape(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let n = f.issue_number;
         let br = branch(n);
+        // The StR and SYS numbers of this feature, reserved once.
+        let blocks = self.shape_blocks(f, repo).await?;
         // A pull request means the branch exists: a send-back or an exception
         // retry. Shape builds on it and adds a commit.
         let on_branch = f.pr_number.is_some();
@@ -339,7 +361,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Shape,
                 bug_id: f.id,
-                prompt: prompt(f, &issue_block, previous.as_deref()),
+                prompt: prompt(f, &issue_block, previous.as_deref(), blocks),
                 context_pack: pack.files(),
                 base_branch: base,
             })
@@ -357,7 +379,7 @@ impl FeatureLane {
             };
         }
         let file = std::fs::read_to_string(res.repo_dir.join(feature_md(n))).ok();
-        if let Err(m) = check_shape(n, &res.commits, file) {
+        if let Err(m) = check_shape(n, &res.commits, file, blocks.0, blocks.1) {
             return self.retry_or_raise(f, "Shape", "Shape rejected", m).await;
         }
         // The branch may hold an earlier first attempt: replace it. With a
@@ -542,6 +564,10 @@ mod tests {
             let out = playbook::render(
                 playbook::section(SHAPE, s).unwrap(),
                 &[
+                    ("str_from", "1"),
+                    ("str_to", "10"),
+                    ("sys_from", "6"),
+                    ("sys_to", "15"),
                     ("issue", "Feature #1: t"),
                     ("n", "1"),
                     ("title", "t"),
