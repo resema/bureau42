@@ -60,6 +60,18 @@ impl std::fmt::Display for GhError {
 
 impl std::error::Error for GhError {}
 
+/// Spawn attempts when the binary is briefly busy (see `is_text_file_busy`).
+const SPAWN_TRIES: u32 = 5;
+const SPAWN_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// ETXTBSY: on Linux, exec of a file fails while any process still holds it
+/// open for writing. A script written and run at once can hit this when a
+/// concurrent fork (another thread) briefly inherits the write fd before its
+/// own exec closes it. It clears within milliseconds, so spawn is retried.
+pub fn is_text_file_busy(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::ExecutableFileBusy
+}
+
 /// `gh: Not Found (HTTP 404)` -> 404.
 pub fn http_status(stderr: &str) -> Option<u16> {
     let i = stderr.rfind("(HTTP ")? + 6;
@@ -130,7 +142,17 @@ impl Gh {
         let mut c = Command::new(&self.bin);
         c.args(args).envs(self.env.iter().map(|(k, v)| (k, v)));
         c.stdin(Stdio::null());
-        let out = c.output().await;
+        let mut tries = 1;
+        let out = loop {
+            let out = c.output().await;
+            match &out {
+                Err(e) if is_text_file_busy(e) && tries < SPAWN_TRIES => {
+                    tries += 1;
+                    tokio::time::sleep(SPAWN_RETRY_PAUSE).await;
+                }
+                _ => break out,
+            }
+        };
         self.finish(args, out)
     }
 
@@ -139,7 +161,17 @@ impl Gh {
         let mut c = StdCommand::new(&self.bin);
         c.args(args).envs(self.env.iter().map(|(k, v)| (k, v)));
         c.stdin(Stdio::null());
-        let out = c.output();
+        let mut tries = 1;
+        let out = loop {
+            let out = c.output();
+            match &out {
+                Err(e) if is_text_file_busy(e) && tries < SPAWN_TRIES => {
+                    tries += 1;
+                    std::thread::sleep(SPAWN_RETRY_PAUSE);
+                }
+                _ => break out,
+            }
+        };
         self.finish(args, out)
     }
 
@@ -217,6 +249,18 @@ mod tests {
                 "head=bug/7"
             ]
         );
+    }
+
+    #[test]
+    fn only_text_file_busy_is_retried() {
+        assert!(is_text_file_busy(&std::io::Error::from(
+            std::io::ErrorKind::ExecutableFileBusy
+        )));
+        assert!(!is_text_file_busy(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
+        #[cfg(target_os = "linux")]
+        assert!(is_text_file_busy(&std::io::Error::from_raw_os_error(26)));
     }
 
     #[test]
