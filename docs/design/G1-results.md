@@ -75,8 +75,7 @@ All are fixed and merged.
 
 ## Open
 
-- **The waits on `main` CI and in the merge-queue step** still have no timeout
-  of their own (found while fixing the lane, PR #17).
+Nothing.
 
 ## Closed after G1
 
@@ -86,6 +85,8 @@ All are fixed and merged.
   reaches the owner is Q1 of the UI design (PR #14).
 - **The lane waited forever when no CI run appeared:** it now raises an
   exception after `ci_timeout` (default 30 minutes, `ci_timeout_minutes` in
-  `bureau42.toml`), PR #17.
+  `bureau42.toml`), PR #17. The wait on `main` CI after the merge got the
+  same timeout in PR #20; waiting in line in the merge queue has none, by
+  design.
 - **Intake used a bug id on every pass:** fixed, PR #15.
 - **Three small `gh` helpers** became one, the `b42-gh` crate, PR #16.
