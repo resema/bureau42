@@ -42,6 +42,9 @@ fn adr_number(name: &str) -> Option<u32> {
     }
 }
 
+/// The message of Design's empty commit when a feature needs no arc42 change.
+pub const NO_CHANGE: &str = "no arc42 change";
+
 /// Check what Design committed (SYS-21). `existing` are the file names in the
 /// ADR folder before the run.
 pub fn check_design(commits: &[CommitInfo], existing: &[String]) -> Result<(), String> {
@@ -95,7 +98,16 @@ pub fn check_design(commits: &[CommitInfo], existing: &[String]) -> Result<(), S
         ));
     }
     if seen == 0 {
-        return Err("Design changed no file.".into());
+        // The owner's rule (2026-12-23): an ADR only for a real decision. A
+        // feature that needs no arc42 change ends with one empty commit that
+        // says so, instead of an ADR that only records "no change".
+        if commits.len() == 1 && commits[0].message.contains(NO_CHANGE) {
+            return Ok(());
+        }
+        return Err(format!(
+            "Design changed no file. If the feature needs no arc42 change, make \
+             one empty commit whose message contains \"{NO_CHANGE}\"."
+        ));
     }
     new.sort_unstable();
     for (i, n) in new.iter().enumerate() {
@@ -272,6 +284,24 @@ mod tests {
         );
         assert!(e.is_err());
         assert!(check_design(&[], &existing()).is_err());
+    }
+
+    #[test]
+    fn sys21_an_empty_commit_saying_no_arc42_change_passes_and_nothing_else_empty_does() {
+        let none: &[(&str, &[&str])] = &[];
+        let ok = vec![commit("Design #1: no arc42 change", none)];
+        assert_eq!(check_design(&ok, &existing()), Ok(()));
+        let silent = vec![commit("Design #1: t", none)];
+        assert!(
+            check_design(&silent, &existing())
+                .unwrap_err()
+                .contains(NO_CHANGE)
+        );
+        let two = vec![
+            commit("Design #1: no arc42 change", none),
+            commit("Design #1: no arc42 change", none),
+        ];
+        assert!(check_design(&two, &existing()).is_err());
     }
 
     #[test]
