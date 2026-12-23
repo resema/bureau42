@@ -22,8 +22,9 @@ All of it under `$B42_HOME/herdr` (default
   delivery = "herdr"` and `prefix+i` bound to `bureau42.open-inbox`.
   An existing file is left alone.
 - Writes the plugin (this folder's `plugin/`, built into `b42`) to
-  `plugin/` and links it: the Inbox overlay (`b42 inbox`, run with `exec` so
-  `q` ends the pane; `prefix+i` focuses an open one instead of opening another).
+  `plugin/` and links it: the Inbox overlay (`b42 inbox`; `q` ends the pane).
+  `prefix+i` focuses an open Inbox instead of opening another, and closes an
+  Inbox pane that a herdr restart left as a plain shell.
 - Starts the instance's server when it is not running, with
   `B42_DATABASE_URL`, `B42_HOME` and the folder of `b42` on `PATH`, so
   the plugin pane finds `b42` and the database.

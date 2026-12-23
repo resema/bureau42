@@ -37,12 +37,14 @@ case "$1 $2" in
   "workspace list") cat "{ws}" ;;
   "pane list") cat "{panes}" ;;
   "pane split") echo '{{"result":{{"pane":{{"pane_id":"w1:p9"}}}}}}' ;;
+  "pane process-info") cat "{root}/proc-$4.json" 2>/dev/null || echo '{{"result":{{}}}}' ;;
   *) echo '{{"result":{{}}}}' ;;
 esac
 "#,
         log = log.display(),
         ws = root.join("ws.json").display(),
         panes = root.join("panes.json").display(),
+        root = root.display(),
     );
     let bin = root.join("herdr");
     std::fs::write(&bin, script).unwrap();
