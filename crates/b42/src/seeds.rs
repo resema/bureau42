@@ -53,3 +53,31 @@ fn parse(md: &str, n: u32) -> Result<(String, String)> {
     };
     Ok((title, body.trim().to_string()))
 }
+
+/// One prepared feature idea: the issue a product person would file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureIdea {
+    pub n: u32,
+    pub title: String,
+    pub body: String,
+}
+
+const FEATURES: [&str; 3] = [
+    include_str!("../../../demo/seeds/features/feature-1.md"),
+    include_str!("../../../demo/seeds/features/feature-2.md"),
+    include_str!("../../../demo/seeds/features/feature-3.md"),
+];
+
+/// Feature idea `n` (1-based). The first line of its file is the title, the
+/// rest the body. An unknown `n` is a refusal.
+pub fn feature_idea(n: u32) -> Result<FeatureIdea> {
+    let Some(text) = n.checked_sub(1).and_then(|i| FEATURES.get(i as usize)) else {
+        return crate::refuse(format!("there is no feature idea {n}; ideas are 1 to 3"));
+    };
+    let (title, body) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
+    Ok(FeatureIdea {
+        n,
+        title: title.trim().to_string(),
+        body: body.trim().to_string(),
+    })
+}

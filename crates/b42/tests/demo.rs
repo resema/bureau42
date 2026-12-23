@@ -485,3 +485,79 @@ async fn sys13_a_bug_and_a_feature_with_the_same_id_keep_their_own_runs_and_rese
     assert_eq!(left, [(Some(2), None), (None, Some(2))]);
     db.drop().await;
 }
+
+#[tokio::test]
+async fn sys27_reset_closes_feature_issues_and_feature_prs() {
+    let fx = Fixture::new(true);
+    let forge = FakeForge::default();
+    let feature_pr = forge.add_pr();
+    let bug = forge.add_issue(&["bug"]);
+    let feature = forge.add_issue(&["feature"]);
+    let plain = forge.add_issue(&[]);
+    let db = Db::new().await;
+    let line = demo::reset(&fx.remote(), &forge, &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert!(forge.open_prs().is_empty());
+    assert_eq!(forge.closed_prs(), [feature_pr]);
+    let open: Vec<u64> = forge
+        .issues()
+        .iter()
+        .filter(|i| i.open)
+        .map(|i| i.number)
+        .collect();
+    assert_eq!(open, [plain]);
+    let mut commented: Vec<u64> = forge.comments().iter().map(|c| c.0).collect();
+    commented.sort();
+    assert_eq!(commented, [feature_pr, bug, feature]);
+    assert!(line.ends_with("1 PR and 2 issues closed"), "{line}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys27_reset_removes_only_that_repos_feature_rows() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    for (name, issue) in [(REPO, 7), ("other/repo", 8)] {
+        sqlx::query(
+            "insert into features (repo_id, issue_number, title) \
+             select id, $2, 't' from repos where github = $1",
+        )
+        .bind(name)
+        .bind(issue)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(db.count("features").await, 1);
+    let left: String =
+        sqlx::query_scalar("select r.github from features f join repos r on r.id = f.repo_id")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, "other/repo");
+    db.drop().await;
+}
+
+#[test]
+fn sys27_seed_feature_opens_a_feature_issue_with_the_idea_text() {
+    let forge = FakeForge::default();
+    let line = demo::seed_feature(&forge, REPO, 3).unwrap();
+    let issues = forge.issues();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].labels, ["feature"]);
+    assert_eq!(
+        issues[0].title,
+        "Show the percentage on a percent discount line"
+    );
+    assert!(issues[0].body.contains("**Acceptance demo:**"));
+    assert!(forge.labels().contains(&"feature".to_string()));
+    assert!(line.contains(&format!("https://github.com/{REPO}/issues/")));
+    assert!(is_refusal(
+        &demo::seed_feature(&FakeForge::default(), REPO, 9).unwrap_err()
+    ));
+}

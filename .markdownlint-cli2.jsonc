@@ -3,5 +3,5 @@
     "MD013": { "line_length": 80, "tables": false, "code_blocks": false }
   },
   "globs": ["**/*.md"],
-  "ignores": ["CLAUDE.md", "spike/**"]
+  "ignores": ["CLAUDE.md", "spike/**", "demo/seeds/features/feature-*.md"]
 }

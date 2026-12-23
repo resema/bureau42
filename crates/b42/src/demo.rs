@@ -1,4 +1,4 @@
-//! `b42 demo reset` and `b42 demo seed` (SYS-13).
+//! `b42 demo reset`, `b42 demo seed` (SYS-13) and `b42 demo seed-feature` (SYS-27).
 
 use crate::forge::Forge;
 use crate::git::Remote;
@@ -9,6 +9,7 @@ use sqlx::PgPool;
 pub const CLOSE_COMMENT: &str = "Closed by b42 demo reset.";
 pub const SEED_COMMIT_MESSAGE: &str = "Demo start";
 const BUG_LABEL: &str = "bug";
+const FEATURE_LABEL: &str = crate::feature::FEATURE_LABEL;
 
 /// The remote URL for `owner/name`; `B42_DEMO_REMOTE_URL` overrides it (tests).
 pub fn remote_url(repo: &str) -> String {
@@ -57,11 +58,15 @@ pub async fn reset(
     for n in &prs {
         forge.close_pr(repo, *n, CLOSE_COMMENT)?;
     }
-    let issues = forge.list_open_issues_with_label(repo, BUG_LABEL)?;
+    // Every open PR is closed, so the design PRs of `feature/*` branches are
+    // covered; their branches went with the branch deletion above.
+    let mut issues = forge.list_open_issues_with_label(repo, BUG_LABEL)?;
+    issues.extend(forge.list_open_issues_with_label(repo, FEATURE_LABEL)?);
     for n in &issues {
         forge.close_issue(repo, *n, CLOSE_COMMENT)?;
     }
 
+    // Live state goes last: only after GitHub is clean.
     clear_live_state(pool, repo).await?;
 
     Ok(format!(
@@ -73,7 +78,7 @@ pub async fn reset(
     ))
 }
 
-/// Remove the repo's step runs, bugs, queue entries and inbox items; keep the repo row.
+/// Remove the repo's step runs, bugs, features, queue entries and inbox items; keep the repo row.
 /// `repo` is `owner/name`, the registered repo's `github`, not its short name.
 pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
     let mut tx = pool.begin().await.context("database")?;
@@ -88,6 +93,7 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
         "delete from step_runs where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
         "delete from bugs where repo_id in (select id from repos where github = $1)",
+        "delete from features where repo_id in (select id from repos where github = $1)",
         "delete from queue_entries where repo_id in (select id from repos where github = $1)",
     ] {
         sqlx::query(sql)
@@ -123,4 +129,16 @@ pub fn seed(remote: &Remote, forge: &dyn Forge, repo: &str, n: u32, yes: bool) -
     forge.ensure_label(repo, BUG_LABEL)?;
     let issue = forge.create_issue(repo, &seed.title, &seed.body, BUG_LABEL)?;
     Ok(format!("seed {n}: issue #{} {}", issue.number, issue.url))
+}
+
+/// File prepared feature idea `n` as an issue labelled `feature`. Returns the output line.
+pub fn seed_feature(forge: &dyn Forge, repo: &str, n: u32) -> Result<String> {
+    let idea = seeds::feature_idea(n)?;
+    check_repo_name(repo)?;
+    forge.ensure_label(repo, FEATURE_LABEL)?;
+    let issue = forge.create_issue(repo, &idea.title, &idea.body, FEATURE_LABEL)?;
+    Ok(format!(
+        "seed-feature {n}: issue #{} {}",
+        issue.number, issue.url
+    ))
 }

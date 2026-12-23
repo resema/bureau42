@@ -66,8 +66,8 @@ struct Target {
 
 #[derive(Subcommand)]
 enum DemoCommand {
-    /// Force main back to the `baseline` tag, close PRs and bug issues, delete
-    /// other branches, clear the repo's live state
+    /// Force main back to the `baseline` tag, close PRs and bug and feature
+    /// issues, delete other branches, clear the repo's live state
     Reset(Target),
     /// Introduce seeded bug N on the baseline and open its issue
     Seed {
@@ -75,6 +75,14 @@ enum DemoCommand {
         n: u32,
         #[command(flatten)]
         target: Target,
+    },
+    /// File prepared feature idea N as an issue labelled `feature`
+    SeedFeature {
+        /// Idea number, 1 to 3
+        n: u32,
+        /// The demo repository `owner/name`; default: the only registered repository
+        #[arg(long)]
+        repo: Option<String>,
     },
 }
 
@@ -253,7 +261,35 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             println!("{}", demo::seed(&remote, &GhCli, &t.repo, n, t.yes)?);
             Ok(0)
         }
+        Command::Demo {
+            command: DemoCommand::SeedFeature { n, repo },
+        } => {
+            // Refuse an unknown idea before the repo lookup or any gh call.
+            b42::seeds::feature_idea(n)?;
+            let repo = resolve_repo(repo).await?;
+            demo::check_repo_name(&repo)?;
+            println!("{}", demo::seed_feature(&GhCli, &repo, n)?);
+            Ok(0)
+        }
     }
+}
+
+/// `--repo`, or the only registered repository.
+async fn resolve_repo(repo: Option<String>) -> anyhow::Result<String> {
+    if let Some(r) = repo {
+        return Ok(r);
+    }
+    let pool = b42_store::connect_from_env().await?;
+    let mut repos: Vec<String> = sqlx::query_scalar("select github from repos order by id")
+        .fetch_all(&pool)
+        .await?;
+    if repos.len() != 1 {
+        return b42::refuse(format!(
+            "{} repositories are registered; pass --repo owner/name",
+            repos.len()
+        ));
+    }
+    Ok(repos.remove(0))
 }
 
 async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
@@ -274,23 +310,7 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
             Ok(0)
         }
         (None, Some(text)) => {
-            let repo = match args.repo {
-                Some(r) => r,
-                None => {
-                    let pool = b42_store::connect_from_env().await?;
-                    let mut repos: Vec<String> =
-                        sqlx::query_scalar("select github from repos order by id")
-                            .fetch_all(&pool)
-                            .await?;
-                    if repos.len() != 1 {
-                        return b42::refuse(format!(
-                            "{} repositories are registered; pass --repo owner/name",
-                            repos.len()
-                        ));
-                    }
-                    repos.remove(0)
-                }
-            };
+            let repo = resolve_repo(args.repo).await?;
             let issue = b42::feature::open(&GhCli, &repo, &text)?;
             println!("feature: issue #{} {}", issue.number, issue.url);
             Ok(0)
