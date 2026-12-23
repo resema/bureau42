@@ -1,6 +1,6 @@
 //! An in-memory forge for tests.
 
-use crate::ports::FeatureForge;
+use crate::ports::{Answer, DesignHost, FeatureForge, FeatureInbox};
 use anyhow::Result;
 use async_trait::async_trait;
 use b42_bug::ports::{Issue, RepoRef};
@@ -45,5 +45,86 @@ impl FeatureForge for FakeForge {
             .filter(|i| i.open && i.labels.iter().any(|l| l == "feature"))
             .map(|i| i.issue.clone())
             .collect())
+    }
+}
+
+/// An in-memory Inbox and design host for tests: records what the lane
+/// raised, hands out scripted answers, notes the pull requests it closed.
+#[derive(Default)]
+pub struct FakeDesign {
+    state: Mutex<DesignState>,
+}
+
+#[derive(Default)]
+pub struct DesignState {
+    /// (kind, subject, title, body, options); item id = index + 1.
+    pub items: Vec<(String, String, String, String, Vec<String>)>,
+    pub answers: std::collections::HashMap<i64, Answer>,
+    /// (pr, comment)
+    pub closed_prs: Vec<(i32, String)>,
+}
+
+impl FakeDesign {
+    pub fn with<R>(&self, f: impl FnOnce(&mut DesignState) -> R) -> R {
+        f(&mut self.state.lock().unwrap())
+    }
+
+    /// Items of one kind raised so far, with their ids.
+    pub fn of_kind(&self, kind: &str) -> Vec<i64> {
+        self.with(|s| {
+            s.items
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| i.0 == kind)
+                .map(|(n, _)| n as i64 + 1)
+                .collect()
+        })
+    }
+
+    pub fn answer(&self, item: i64, option: &str, note: Option<&str>) {
+        self.with(|s| {
+            s.answers.insert(
+                item,
+                Answer {
+                    option: option.into(),
+                    note: note.map(str::to_owned),
+                },
+            )
+        });
+    }
+}
+
+#[async_trait]
+impl FeatureInbox for FakeDesign {
+    async fn raise(
+        &self,
+        kind: &str,
+        subject: &str,
+        title: &str,
+        body: &str,
+        options: &[&str],
+    ) -> Result<i64> {
+        Ok(self.with(|s| {
+            s.items.push((
+                kind.into(),
+                subject.into(),
+                title.into(),
+                body.into(),
+                options.iter().map(|o| (*o).to_owned()).collect(),
+            ));
+            s.items.len() as i64
+        }))
+    }
+
+    async fn answer(&self, item: i64) -> Result<Option<Answer>> {
+        Ok(self.with(|s| s.answers.get(&item).cloned()))
+    }
+}
+
+#[async_trait]
+impl DesignHost for FakeDesign {
+    async fn close_pr(&self, _repo: &RepoRef, pr: i32, comment: &str) -> Result<()> {
+        self.with(|s| s.closed_prs.push((pr, comment.into())));
+        Ok(())
     }
 }

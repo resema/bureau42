@@ -150,6 +150,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "b42-bug",
+ "b42-pack",
  "b42-store",
  "serde",
  "sqlx",

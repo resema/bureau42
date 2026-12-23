@@ -177,6 +177,7 @@ async fn sys10_list_json_has_the_documented_keys() {
             "created_at",
             "id",
             "kind",
+            "note",
             "options",
             "subject",
             "title"
@@ -305,5 +306,61 @@ async fn sys10_tui_render_once_empty_says_nothing_needs_you() {
     assert!(text.contains("Inbox — 0 open"));
     assert!(text.contains("Nothing needs you."));
     assert_eq!(text.lines().count(), 6);
+    e.drop().await;
+}
+
+#[tokio::test]
+async fn sys20_send_back_without_a_note_is_refused_with_exit_2() {
+    let e = Env::new().await;
+    let id = e
+        .add(
+            "intent",
+            "feature #3",
+            "t",
+            &["approve", "send back", "drop"],
+        )
+        .to_string();
+    assert_eq!(
+        code(&e.b42(&["inbox", "answer", &id, "send back"])),
+        Some(2)
+    );
+    // A blank note is no note.
+    let blank = ["inbox", "answer", &id, "send back", "--note", "  "];
+    assert_eq!(code(&e.b42(&blank)), Some(2));
+    // Nothing was written: the item is still open.
+    assert_eq!(out_str(&e.b42(&["inbox", "list"])).lines().count(), 1);
+    e.drop().await;
+}
+
+#[tokio::test]
+async fn sys20_an_answer_keeps_its_note() {
+    let e = Env::new().await;
+    let id = e
+        .add(
+            "intent",
+            "feature #3",
+            "t",
+            &["approve", "send back", "drop"],
+        )
+        .to_string();
+    let args = ["inbox", "answer", &id, "send back", "--note", "Also TSV"];
+    assert_eq!(code(&e.b42(&args)), Some(0));
+    let all = out_str(&e.b42(&["inbox", "list", "--all", "--json"]));
+    let v: serde_json::Value = serde_json::from_str(&all).unwrap();
+    assert_eq!(
+        (v[0]["answer"].as_str(), v[0]["note"].as_str()),
+        (Some("send back"), Some("Also TSV"))
+    );
+
+    // `approve` takes a note too, but does not need one.
+    let id = e
+        .add(
+            "intent",
+            "feature #4",
+            "t",
+            &["approve", "send back", "drop"],
+        )
+        .to_string();
+    assert_eq!(code(&e.b42(&["inbox", "answer", &id, "approve"])), Some(0));
     e.drop().await;
 }

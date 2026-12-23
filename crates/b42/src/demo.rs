@@ -85,6 +85,8 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
                    where r.github = $1 and b.inbox_item_id is not null)",
         "delete from step_runs where bug_id in \
          (select b.id from bugs b join repos r on r.id = b.repo_id where r.github = $1)",
+        "delete from step_runs where feature_id in \
+         (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
         "delete from bugs where repo_id in (select id from repos where github = $1)",
         "delete from queue_entries where repo_id in (select id from repos where github = $1)",
     ] {

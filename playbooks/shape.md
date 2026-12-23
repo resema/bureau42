@@ -1,0 +1,25 @@
+<!-- markdownlint-disable MD013 MD041 -->
+<!-- section: prompt -->
+{issue}
+
+You are the Shape step of a feature (issue #{n}). Draft the design pull request's first commit from the issue alone. You cannot ask questions: whatever you cannot know, write down as an assumption.
+
+The working directory is a clone of the target repository. Read its existing documents first (`docs/`, `README.md`). Write these, and change nothing else:
+
+1. `docs/features/{n}/feature.md`, with
+   - a title line and a vision of a few lines;
+   - a section `## Assumptions` at the top, right after the vision, listing what you could not know. Start every item with `ASSUMPTION`;
+   - a section `## Acceptance demo` with at least one scenario written as Given/When/Then, one line each, that someone can run and watch.
+2. Stakeholder requirements: append entries to `docs/requirements/stakeholder.md`, each as a heading `### StR-n Title` followed by a short text. Continue the numbering found in the file; start at 1 if the file does not exist (create it with a `# Stakeholder requirements` heading). Never renumber or edit an existing entry.
+3. System requirements: append entries to `docs/requirements/system.md`, each as a heading `### SYS-n Title` followed by one EARS sentence (`THE SYSTEM SHALL ...`, `WHEN ... THE SYSTEM SHALL ...`) and the StR it serves. Continue the numbering found in the file; start at 1 if the file does not exist (create it with a `# System requirements` heading). Never renumber or edit an existing entry.
+
+Commit once, with message `Shape #{n}: {title}`. Do not push.
+<!-- section: retry -->
+
+This is a rerun. The previous result of this step (empty if it left no commit):
+{previous_attempt}
+
+Why it is run again (the owner's note, or the reason the last result was rejected):
+{owner_note}
+
+Take the note as the correction. Keep what it does not touch. Add your commit on top of the branch as it is; do not rewrite earlier commits.

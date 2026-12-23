@@ -9,3 +9,35 @@ pub trait FeatureForge: Send + Sync {
     /// Open issues (not pull requests) labelled `feature`.
     async fn open_features(&self, repo: &RepoRef) -> Result<Vec<Issue>>;
 }
+
+/// The owner's answer to an Inbox item: one of its options and the note that
+/// went with it (SYS-20).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub option: String,
+    pub note: Option<String>,
+}
+
+/// The Inbox as the feature lane uses it: items of kind `intent` (T1) and
+/// `exception`, answers with their note.
+#[async_trait]
+pub trait FeatureInbox: Send + Sync {
+    /// Raise an item; returns its id.
+    async fn raise(
+        &self,
+        kind: &str,
+        subject: &str,
+        title: &str,
+        body: &str,
+        options: &[&str],
+    ) -> Result<i64>;
+    /// The owner's answer, if given.
+    async fn answer(&self, item: i64) -> Result<Option<Answer>>;
+}
+
+/// What the design pull request needs beyond the bug lane's `CodeHost`.
+#[async_trait]
+pub trait DesignHost: Send + Sync {
+    /// Comment on the pull request, then close it without merging.
+    async fn close_pr(&self, repo: &RepoRef, pr: i32, comment: &str) -> Result<()>;
+}

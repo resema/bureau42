@@ -346,3 +346,17 @@ impl b42_feature::FeatureForge for GitHub {
         self.open_issues(repo, "feature").await
     }
 }
+
+#[async_trait]
+impl b42_feature::DesignHost for GitHub {
+    async fn close_pr(&self, repo: &RepoRef, pr: i32, comment: &str) -> Result<()> {
+        self.comment(repo, pr, comment).await?;
+        self.api(
+            "PATCH",
+            &format!("repos/{}/pulls/{pr}", repo.github),
+            &[("state", "closed")],
+        )
+        .await?;
+        Ok(())
+    }
+}

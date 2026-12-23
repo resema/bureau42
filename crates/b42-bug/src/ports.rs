@@ -69,6 +69,7 @@ pub struct QueueEntryState {
 pub enum Step {
     Reproduce,
     Fix,
+    Shape,
 }
 
 impl Step {
@@ -76,6 +77,7 @@ impl Step {
         match self {
             Step::Reproduce => "reproduce",
             Step::Fix => "fix",
+            Step::Shape => "shape",
         }
     }
 }
@@ -84,6 +86,7 @@ impl Step {
 pub struct StepRequest {
     pub repo: RepoRef,
     pub step: Step,
+    /// The bug's id; for `Step::Shape` the feature's id.
     pub bug_id: i64,
     pub prompt: String,
     /// Files (relative path, content) handed to the agent as its context.

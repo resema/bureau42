@@ -1,0 +1,534 @@
+//! The Shape step of a feature and the T1 intent (SYS-17 to SYS-20, SYS-25,
+//! SYS-26). A tick does at most one unit of work for one feature, writes the
+//! result to `features`, and never blocks on an external wait: the owner's
+//! answer is a poll.
+//!
+//! It follows the bug lane (`b42_bug::Lane`): the same runner, code host and
+//! forge ports, the same one-rerun-then-exception rule, the same "a retry
+//! needs new input" (SYS-9).
+
+use crate::ports::{DesignHost, FeatureInbox};
+use crate::state::State;
+use crate::store::{self, Feature};
+use anyhow::{Context, Result, bail};
+use b42_bug::playbook;
+use b42_bug::ports::{
+    CodeHost, CommitInfo, FailReason, IssueForge, RepoRef, Step, StepRequest, StepRunner,
+    StepStatus,
+};
+use b42_pack::{DEFAULT_LIMIT, Inputs, Layout, build_pack};
+use sqlx::PgPool;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub const SHAPE: &str = include_str!("../../../playbooks/shape.md");
+
+pub const APPROVE: &str = "approve";
+pub const SEND_BACK: &str = "send back";
+pub const DROP: &str = "drop";
+const RETRY: &str = "retry";
+
+/// The ports of the feature lane.
+#[derive(Clone)]
+pub struct Ports {
+    pub forge: Arc<dyn IssueForge>,
+    pub code: Arc<dyn CodeHost>,
+    pub runner: Arc<dyn StepRunner>,
+    pub inbox: Arc<dyn FeatureInbox>,
+    pub host: Arc<dyn DesignHost>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The owner has not answered yet.
+    Waiting,
+    /// The feature moved or did work; tick again.
+    Advanced,
+    /// Nothing more happens in this slice: `intent-ok` (Design is F4),
+    /// `dropped` and the later states.
+    Stopped,
+}
+
+pub struct FeatureLane {
+    pool: PgPool,
+    ports: Ports,
+}
+
+fn branch(issue: i32) -> String {
+    format!("feature/{issue}")
+}
+
+fn feature_md(issue: i32) -> String {
+    format!("docs/features/{issue}/feature.md")
+}
+
+/// SYS-17: the paths Shape may touch.
+fn allowed_path(issue: i32, path: &str) -> bool {
+    if path.split('/').any(|p| p == "..") {
+        return false;
+    }
+    path.starts_with(&format!("docs/features/{issue}/"))
+        || path == "docs/requirements/stakeholder.md"
+        || path == "docs/requirements/system.md"
+}
+
+/// Does the line open a scenario step `word` (Given, When, Then)? Bullets,
+/// numbers and bold marks in front are skipped.
+fn starts_step(line: &str, word: &str) -> bool {
+    let t = line
+        .trim_start_matches(|c: char| c.is_whitespace() || "-*>_#".contains(c))
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+        .trim_start_matches(|c: char| c.is_whitespace() || "*_".contains(c));
+    let Some(head) = t.get(..word.len()) else {
+        return false;
+    };
+    head.eq_ignore_ascii_case(word)
+        && !t[word.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric())
+}
+
+/// SYS-18: the `## Acceptance demo` section of `text` has a Given, a When and
+/// a Then.
+pub fn check_demo(text: &str) -> Result<(), String> {
+    let mut in_demo = false;
+    let mut found = false;
+    let (mut given, mut when, mut then) = (false, false, false);
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("## ") || t == "##" {
+            in_demo = t[2..].trim().eq_ignore_ascii_case("acceptance demo");
+            found |= in_demo;
+            continue;
+        }
+        if in_demo {
+            given |= starts_step(t, "given");
+            when |= starts_step(t, "when");
+            then |= starts_step(t, "then");
+        }
+    }
+    if !found {
+        return Err("feature.md has no `## Acceptance demo` section.".into());
+    }
+    let missing: Vec<&str> = [("Given", given), ("When", when), ("Then", then)]
+        .into_iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(w, _)| w)
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The Acceptance demo has no scenario in Given/When/Then form: missing {}. \
+             Write at least one scenario with a Given, a When and a Then line.",
+            missing.join(", ")
+        ))
+    }
+}
+
+/// Check what Shape committed (SYS-17, SYS-18). `file` is the text of
+/// feature.md as the clone holds it, when it can be read; else the lines the
+/// commits added stand in.
+pub fn check_shape(issue: i32, commits: &[CommitInfo], file: Option<String>) -> Result<(), String> {
+    if commits.is_empty() {
+        return Err("Shape left no commit.".into());
+    }
+    let outside: Vec<&str> = commits
+        .iter()
+        .flat_map(|c| c.files.iter())
+        .map(String::as_str)
+        .filter(|f| !allowed_path(issue, f))
+        .collect();
+    if !outside.is_empty() {
+        return Err(format!(
+            "The commit touches files Shape may not touch: {}. Only docs/features/{issue}/, \
+             docs/requirements/stakeholder.md and docs/requirements/system.md are allowed.",
+            outside.join(", ")
+        ));
+    }
+    let path = feature_md(issue);
+    let text = file.unwrap_or_else(|| {
+        commits
+            .iter()
+            .filter_map(|c| c.added.get(&path))
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    if text.trim().is_empty() {
+        return Err(format!("{path} is missing or empty."));
+    }
+    check_demo(&text)
+}
+
+/// Prompt of the Shape step: the `prompt` section, plus `retry` on a rerun.
+fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>) -> String {
+    let n = f.issue_number.to_string();
+    let rerun = previous.is_some() || f.input.is_some();
+    let vars = [
+        ("issue", issue_block),
+        ("n", n.as_str()),
+        ("title", f.title.as_str()),
+        (
+            "previous_attempt",
+            previous.unwrap_or("(none: the earlier attempt left no commit)"),
+        ),
+        ("owner_note", f.input.as_deref().unwrap_or("(none)")),
+    ];
+    let mut p = playbook::render(
+        playbook::section(SHAPE, "prompt").expect("shape playbook"),
+        &vars,
+    )
+    .expect("shape playbook renders");
+    if rerun {
+        p.push_str(
+            &playbook::render(
+                playbook::section(SHAPE, "retry").expect("shape playbook"),
+                &vars,
+            )
+            .expect("shape playbook renders"),
+        );
+    }
+    p
+}
+
+impl FeatureLane {
+    pub fn new(pool: PgPool, ports: Ports) -> FeatureLane {
+        FeatureLane { pool, ports }
+    }
+
+    async fn repo(&self, id: i64) -> Result<RepoRef> {
+        let (id, name, github, default_branch): (i64, String, String, String) =
+            sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .context("unknown repo")?;
+        Ok(RepoRef {
+            id,
+            name,
+            github,
+            default_branch,
+        })
+    }
+
+    /// Do the next unit of work for one feature.
+    pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
+        let mut f = store::get(&self.pool, feature_id)
+            .await?
+            .with_context(|| format!("no feature {feature_id}"))?;
+        let repo = self.repo(f.repo_id).await?;
+        let out = match f.state()? {
+            State::Idea => self.shape(&mut f, &repo).await?,
+            State::Shaped => self.intent(&mut f, &repo).await?,
+            State::Exception => self.exception(&mut f, &repo).await?,
+            // Design and Cut come in later slices.
+            _ => Outcome::Stopped,
+        };
+        store::save(&self.pool, &f).await?;
+        Ok(out)
+    }
+
+    fn subject(f: &Feature) -> String {
+        format!("feature #{}", f.issue_number)
+    }
+
+    /// Stop the feature and raise an Inbox exception. `retry` goes back to
+    /// `idea` with `text` as the next run's new input.
+    async fn raise(&self, f: &mut Feature, title: &str, text: String) -> Result<Outcome> {
+        let n = f.issue_number;
+        let body = format!(
+            "Feature #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n\
+             - {RETRY}: run Shape again with the text above as new input\n\
+             - {DROP}: close the pull request and the issue\n",
+            f.title
+        );
+        let id = self
+            .ports
+            .inbox
+            .raise(
+                "exception",
+                &Self::subject(f),
+                &format!("Feature #{n}: {title}"),
+                &body,
+                &[RETRY, DROP],
+            )
+            .await?;
+        f.inbox_item_id = Some(id);
+        f.detail = text;
+        f.transition(State::Exception)?;
+        Ok(Outcome::Advanced)
+    }
+
+    /// One automatic rerun with `text` as new input, then an exception
+    /// (SYS-9, SYS-18).
+    async fn retry_or_raise(&self, f: &mut Feature, title: &str, text: String) -> Result<Outcome> {
+        if f.retries < 1 {
+            f.retries += 1;
+            // Keep the owner's note of a send-back: the rerun still needs it.
+            let rejected = format!("Your previous attempt was rejected:\n{text}");
+            f.input = Some(match f.input.take() {
+                Some(prior) => format!("{prior}\n\n{rejected}"),
+                None => rejected,
+            });
+            Ok(Outcome::Advanced)
+        } else {
+            self.raise(f, title, text).await
+        }
+    }
+
+    // idea: run Shape, check the commit, push, open the design pull request.
+    async fn shape(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let n = f.issue_number;
+        let br = branch(n);
+        // A pull request means the branch exists: a send-back or an exception
+        // retry. Shape builds on it and adds a commit.
+        let on_branch = f.pr_number.is_some();
+        let base = if on_branch {
+            br.clone()
+        } else {
+            repo.default_branch.clone()
+        };
+
+        let layout = Layout::default();
+        let mut docs = BTreeMap::new();
+        for path in [&layout.sys_file, &layout.str_file] {
+            if let Some(t) = self.ports.code.read_file(repo, &base, path).await? {
+                docs.insert(path.clone(), t);
+            }
+        }
+        let previous = if on_branch {
+            self.ports.code.read_file(repo, &br, &feature_md(n)).await?
+        } else {
+            None
+        };
+        let issue_block = format!("Feature #{n}: {}\n\n{}", f.title, f.body.trim());
+        let pack = build_pack(&Inputs {
+            issue: &issue_block,
+            docs: &docs,
+            layout,
+            previous: previous.as_deref(),
+            note: f.input.as_deref(),
+            limit: DEFAULT_LIMIT,
+        });
+        eprintln!("b42: feature {} (#{n}) shape: {}", f.id, pack.listing());
+
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Shape,
+                bug_id: f.id,
+                prompt: prompt(f, &issue_block, previous.as_deref()),
+                context_pack: pack.files(),
+                base_branch: base,
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            let title = match reason {
+                FailReason::Budget => "Shape step over budget",
+                FailReason::Timeout => "Shape step timed out",
+                FailReason::SameInput => "Shape step refused: same input",
+                FailReason::AgentError => "Shape step failed",
+            };
+            return match reason {
+                FailReason::AgentError => self.retry_or_raise(f, title, detail).await,
+                _ => self.raise(f, title, detail).await,
+            };
+        }
+        let file = std::fs::read_to_string(res.repo_dir.join(feature_md(n))).ok();
+        if let Err(m) = check_shape(n, &res.commits, file) {
+            return self.retry_or_raise(f, "Shape rejected", m).await;
+        }
+        // The branch may hold an earlier first attempt: replace it. With a
+        // pull request it holds the owner's reviewed draft: only add.
+        self.ports
+            .code
+            .push_branch(repo, &res.repo_dir, &br, !on_branch)
+            .await?;
+        if !on_branch {
+            let body = format!(
+                "Design for #{n}.\n\nDrafted by the Shape step (SYS-17). Answer at T1 in the \
+                 Inbox; reviews on this pull request are not read (ADR-0006).\n"
+            );
+            let pr = self
+                .ports
+                .code
+                .open_pr(repo, &br, &format!("Design #{n}: {}", f.title), &body)
+                .await?;
+            // Persist at once: a crash after this must not open a second PR.
+            f.pr_number = Some(pr);
+            store::save(&self.pool, f).await?;
+            self.ports
+                .forge
+                .comment(repo, n, &format!("Design proposed in #{pr}."))
+                .await?;
+        }
+        f.input = None;
+        f.retries = 0;
+        f.transition(State::Shaped)?;
+        Ok(Outcome::Advanced)
+    }
+
+    fn pr_url(repo: &RepoRef, pr: i32) -> String {
+        format!("https://github.com/{}/pull/{pr}", repo.github)
+    }
+
+    // shaped: raise T1 once, then wait for the answer (SYS-19, SYS-20).
+    async fn intent(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let n = f.issue_number;
+        let pr = f.pr_number.context("shaped without a pull request")?;
+        let Some(item) = f.inbox_item_id else {
+            let body = format!(
+                "Feature #{n} \"{}\" is shaped. Read the design pull request: {}\n\n\
+                 Options:\n\
+                 - {APPROVE}: go on to Design\n\
+                 - {SEND_BACK}: run Shape again; needs a note\n\
+                 - {DROP}: close the pull request and the issue\n",
+                f.title,
+                Self::pr_url(repo, pr)
+            );
+            let id = self
+                .ports
+                .inbox
+                .raise(
+                    "intent",
+                    &Self::subject(f),
+                    &format!("Intent of feature #{n}: {}", f.title),
+                    &body,
+                    &[APPROVE, SEND_BACK, DROP],
+                )
+                .await?;
+            // Persist at once: a crash after this must not raise a second item.
+            f.inbox_item_id = Some(id);
+            store::save(&self.pool, f).await?;
+            return Ok(Outcome::Waiting);
+        };
+        let Some(a) = self.ports.inbox.answer(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match a.option.as_str() {
+            APPROVE => {
+                f.inbox_item_id = None;
+                f.transition(State::IntentOk)?;
+                Ok(Outcome::Advanced)
+            }
+            SEND_BACK => {
+                let note = a
+                    .note
+                    .filter(|t| !t.trim().is_empty())
+                    .context("`send back` answered without a note")?;
+                // The note is the next run's new input (SYS-9, SYS-20).
+                f.input = Some(note);
+                f.retries = 0;
+                f.inbox_item_id = None;
+                f.transition(State::Idea)?;
+                Ok(Outcome::Advanced)
+            }
+            DROP => self.drop_feature(f, repo).await,
+            other => bail!("unknown answer {other:?} to the intent of feature {}", f.id),
+        }
+    }
+
+    /// SYS-20: close the pull request and the issue, then `dropped`. The
+    /// state changes last, so a failed close is tried again.
+    async fn drop_feature(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let n = f.issue_number;
+        if let Some(pr) = f.pr_number {
+            self.ports
+                .host
+                .close_pr(repo, pr, "Dropped by the owner.")
+                .await?;
+        }
+        self.ports
+            .forge
+            .close(repo, n, "Dropped by the owner.")
+            .await?;
+        f.inbox_item_id = None;
+        f.transition(State::Dropped)?;
+        Ok(Outcome::Stopped)
+    }
+
+    // exception: wait for the owner's answer.
+    async fn exception(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let item = f.inbox_item_id.context("exception without inbox item")?;
+        let Some(a) = self.ports.inbox.answer(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match a.option.as_str() {
+            RETRY => {
+                let resume = f
+                    .resume_state
+                    .as_deref()
+                    .map(State::parse)
+                    .transpose()?
+                    .unwrap_or(State::Idea);
+                let detail = std::mem::take(&mut f.detail);
+                f.input = Some(match a.note.filter(|t| !t.trim().is_empty()) {
+                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
+                    None => detail,
+                });
+                f.retries = 0;
+                f.inbox_item_id = None;
+                f.transition(resume)?;
+                Ok(Outcome::Advanced)
+            }
+            DROP => self.drop_feature(f, repo).await,
+            other => bail!(
+                "unknown answer {other:?} to the exception of feature {}",
+                f.id
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str =
+        "# F\n\n## Acceptance demo\n\n- Given a list\n- When I export\n- Then I get a CSV\n";
+
+    #[test]
+    fn sys18_a_demo_with_given_when_then_passes() {
+        assert!(check_demo(GOOD).is_ok());
+        assert!(check_demo("## Acceptance demo\n**Given** x\n**When** y\n1. Then z\n").is_ok());
+    }
+
+    #[test]
+    fn sys18_a_demo_without_a_scenario_or_section_is_rejected() {
+        assert!(check_demo("# F\n\n## Acceptance demo\n\nIt works.\n").is_err());
+        assert!(check_demo("# F\n\n## Assumptions\n- Given a list\n- When x\n- Then y\n").is_err());
+        let e = check_demo("## Acceptance demo\nGiven a\nWhen b\n").unwrap_err();
+        assert!(e.contains("missing Then"), "{e}");
+        // `Whenever` is not `When`.
+        assert!(check_demo("## Acceptance demo\nGiven a\nWhenever b\nThen c\n").is_err());
+    }
+
+    #[test]
+    fn sys18_steps_outside_the_demo_section_do_not_count() {
+        let t = "Given a\nWhen b\nThen c\n## Acceptance demo\nnothing\n";
+        assert!(check_demo(t).is_err());
+    }
+
+    #[test]
+    fn sys17_the_shape_playbook_renders_with_no_placeholder_left() {
+        for s in ["prompt", "retry"] {
+            let out = playbook::render(
+                playbook::section(SHAPE, s).unwrap(),
+                &[
+                    ("issue", "Feature #1: t"),
+                    ("n", "1"),
+                    ("title", "t"),
+                    ("previous_attempt", "old"),
+                    ("owner_note", "note"),
+                ],
+            )
+            .unwrap();
+            assert!(!out.contains("{n}") && !out.contains("{title}"), "{out}");
+        }
+    }
+}

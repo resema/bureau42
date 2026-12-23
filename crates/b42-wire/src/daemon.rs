@@ -9,9 +9,11 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
-/// Advisory lock of a repository's lane. The namespace (`:bug`) differs from
-/// the merge queue's (`:queue`).
-const LOCK_KEY: &str = "hashtext(current_schema() || ':bug'), $1";
+/// Advisory lock of a repository's lane. The namespaces (`:bug`, `:feature`)
+/// differ from each other and from the merge queue's (`:queue`).
+fn lock_key(ns: &str) -> String {
+    format!("hashtext(current_schema() || ':{ns}'), $1")
+}
 
 /// A tick that keeps advancing stops after this many, until the next pass.
 const MAX_TICKS_PER_BUG: usize = 8;
@@ -79,16 +81,28 @@ impl BugLoop {
 /// Intake, then tick every bug that is not done or dropped. Returns without
 /// work when another process holds the repository's lane.
 pub async fn run_lane(pool: &PgPool, lane: &Lane, repo: i64) -> Result<()> {
+    with_lane_lock(pool, "bug", repo, lane_locked(pool, lane, repo)).await
+}
+
+/// Run `work` while holding the lane lock `ns` of `repo`; returns without
+/// work when another process holds it.
+pub async fn with_lane_lock(
+    pool: &PgPool,
+    ns: &str,
+    repo: i64,
+    work: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    let key = lock_key(ns);
     let mut lock = pool.acquire().await?;
-    let got: bool = sqlx::query_scalar(&format!("select pg_try_advisory_lock({LOCK_KEY})"))
+    let got: bool = sqlx::query_scalar(&format!("select pg_try_advisory_lock({key})"))
         .bind(repo as i32)
         .fetch_one(&mut *lock)
         .await?;
     if !got {
         return Ok(());
     }
-    let result = lane_locked(pool, lane, repo).await;
-    let unlocked = sqlx::query_scalar::<_, bool>(&format!("select pg_advisory_unlock({LOCK_KEY})"))
+    let result = work.await;
+    let unlocked = sqlx::query_scalar::<_, bool>(&format!("select pg_advisory_unlock({key})"))
         .bind(repo as i32)
         .fetch_one(&mut *lock)
         .await;

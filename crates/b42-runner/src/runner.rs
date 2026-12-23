@@ -94,11 +94,16 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     };
     let hash = spec.input_hash(&base_sha);
 
-    let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(
-        "insert into step_runs (bug_id, step, input_hash, status, model) \
-         values ($1, $2, $3, 'running', $4) returning id",
-    )
-    .bind(spec.bug_id)
+    // A run belongs to a feature (Shape) or to a bug; each has its own column.
+    let (owner_col, owner_id) = match spec.feature_id {
+        Some(f) => ("feature_id", f),
+        None => ("bug_id", spec.bug_id),
+    };
+    let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
+        "insert into step_runs ({owner_col}, step, input_hash, status, model) \
+         values ($1, $2, $3, 'running', $4) returning id"
+    ))
+    .bind(owner_id)
     .bind(spec.step.as_str())
     .bind(&hash)
     .bind(&spec.model)
@@ -108,17 +113,17 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
         Ok(id) => id,
         Err(e) if run_unique_error(&e) => {
             let _ = std::fs::remove_dir_all(&staging);
-            let existing: i64 = sqlx::query_scalar(
-                "select id from step_runs where bug_id = $1 and step = $2 and input_hash = $3",
-            )
-            .bind(spec.bug_id)
+            let existing: i64 = sqlx::query_scalar(&format!(
+                "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3"
+            ))
+            .bind(owner_id)
             .bind(spec.step.as_str())
             .bind(&hash)
             .fetch_one(pool)
             .await?;
             return Err(RunnerError::SameInput {
                 existing,
-                bug: spec.bug_id,
+                bug: owner_id,
                 step: spec.step.as_str().to_owned(),
             }
             .into());

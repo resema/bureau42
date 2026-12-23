@@ -76,8 +76,11 @@ pub struct FakeState {
     pub closed: Vec<(i32, String)>,
     /// Content of `bureau42.toml` on the default branch.
     pub config: Option<String>,
+    /// Other files of the target repo by path, whatever the ref (feature lane).
+    pub files: HashMap<String, String>,
     pub reproduce: VecDeque<StepScript>,
     pub fix: VecDeque<StepScript>,
+    pub shape: VecDeque<StepScript>,
     pub runs: Vec<StepRequest>,
     /// CI results handed to the next pushes, in order; a push without one is
     /// pending.
@@ -111,8 +114,10 @@ impl Default for Fake {
                 comments: vec![],
                 closed: vec![],
                 config: None,
+                files: HashMap::new(),
                 reproduce: VecDeque::new(),
                 fix: VecDeque::new(),
+                shape: VecDeque::new(),
                 runs: vec![],
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
@@ -162,11 +167,13 @@ impl CodeHost for Fake {
         _git_ref: &str,
         path: &str,
     ) -> Result<Option<String>> {
-        Ok(if path == "bureau42.toml" {
-            self.with(|s| s.config.clone())
-        } else {
-            None
-        })
+        Ok(self.with(|s| {
+            if path == "bureau42.toml" {
+                s.config.clone()
+            } else {
+                s.files.get(path).cloned()
+            }
+        }))
     }
 
     async fn push_branch(
@@ -220,6 +227,7 @@ impl StepRunner for Fake {
             let script = match req.step {
                 Step::Reproduce => s.reproduce.pop_front(),
                 Step::Fix => s.fix.pop_front(),
+                Step::Shape => s.shape.pop_front(),
             };
             let Some(mut script) = script else {
                 bail!("fake: no {} script left", req.step.as_str());

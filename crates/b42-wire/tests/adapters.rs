@@ -72,7 +72,7 @@ async fn sys8_an_exception_is_raised_with_a_toast_and_the_answer_is_read_back() 
     assert_eq!(rec.0.lock().unwrap()[0].0, "bug #7 needs you");
     assert_eq!(inbox.answer(id).await.unwrap(), None);
 
-    b42_inbox::store::answer(&db.pool, id, "retry")
+    b42_inbox::store::answer(&db.pool, id, "retry", None)
         .await
         .unwrap();
     assert_eq!(inbox.answer(id).await.unwrap().as_deref(), Some("retry"));
@@ -83,5 +83,37 @@ async fn sys8_an_exception_is_raised_with_a_toast_and_the_answer_is_read_back() 
         .unwrap();
     assert_eq!(kind, "exception");
     assert!(inbox.answer(9999).await.is_err());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys20_the_feature_inbox_raises_an_intent_and_reads_the_answer_with_its_note() {
+    use b42_feature::FeatureInbox;
+    let db = TestDb::migrated().await;
+    let rec = Arc::new(Rec::default());
+    let inbox = DbInbox::new(db.pool.clone(), rec.clone());
+    let id = inbox
+        .raise(
+            "intent",
+            "feature #3",
+            "Intent of feature #3: Export",
+            "see the pull request",
+            &["approve", "send back", "drop"],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rec.0.lock().unwrap()[0].0, "feature #3 needs you");
+    assert_eq!(FeatureInbox::answer(&inbox, id).await.unwrap(), None);
+    // The store refuses `send back` without a note.
+    let no_note = b42_inbox::store::answer(&db.pool, id, "send back", None).await;
+    assert_eq!(no_note, Err(b42_inbox::store::AnswerError::NoteRequired));
+    b42_inbox::store::answer(&db.pool, id, "send back", Some(" Also TSV "))
+        .await
+        .unwrap();
+    let a = FeatureInbox::answer(&inbox, id).await.unwrap().unwrap();
+    assert_eq!(
+        (a.option.as_str(), a.note.as_deref()),
+        ("send back", Some("Also TSV"))
+    );
     db.drop().await;
 }

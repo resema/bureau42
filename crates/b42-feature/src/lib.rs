@@ -10,9 +10,11 @@
 pub mod fakes;
 pub mod intake;
 pub mod ports;
+pub mod shape;
 pub mod state;
 pub mod store;
 
 pub use intake::{intake, intake_all};
-pub use ports::FeatureForge;
+pub use ports::{Answer, DesignHost, FeatureForge, FeatureInbox};
+pub use shape::{FeatureLane, Outcome, Ports};
 pub use state::State;

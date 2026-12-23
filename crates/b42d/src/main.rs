@@ -54,6 +54,17 @@ async fn run() -> anyhow::Result<()> {
     let bugs =
         b42_wire::daemon::BugLoop::new(pool.clone(), b42_bug::Lane::new(pool.clone(), ports));
 
+    let features = b42_wire::features::FeatureLoop::new(
+        pool.clone(),
+        b42_feature::FeatureLane::new(
+            pool.clone(),
+            b42_wire::live_feature_ports(
+                pool.clone(),
+                Arc::new(b42_inbox::HerdrNotifier::from_env()),
+            )?,
+        ),
+    );
+
     let mut term = signal(SignalKind::terminate())?;
     let forge = b42_queue::GhCli::default();
     let opts = b42_queue::RunOpts::default();
@@ -76,7 +87,16 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(BUG_EVERY).await;
             }
         } => {}
-        // SYS-16: feature intake only; Shape and later are not wired yet.
+        // SYS-17 to SYS-20: Shape and T1; Design and later are not wired yet.
+        _ = async {
+            loop {
+                if let Err(e) = features.pass().await {
+                    eprintln!("b42d: feature loop: {e:#}");
+                }
+                tokio::time::sleep(FEATURE_EVERY).await;
+            }
+        } => {}
+        // SYS-16: feature intake.
         _ = async {
             let hub = b42_wire::github::GitHub::default();
             loop {
