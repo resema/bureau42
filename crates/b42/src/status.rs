@@ -16,7 +16,8 @@ const BUDGET: Duration = Duration::from_secs(2);
 pub struct Status {
     /// Inbox items without an answer.
     pub needs_you: i64,
-    /// Bugs done and features planned today.
+    /// Bugs done today. Features ship only from G3 on (a planned feature is
+    /// designed, not shipped).
     pub shipped_today: i64,
     /// Plan usage of the step runs of today's shipped bugs, in pu.
     pub cost_pu: f64,
@@ -51,11 +52,6 @@ pub async fn read(pool: &PgPool) -> Result<Status> {
     )
     .fetch_one(pool)
     .await?;
-    let features: i64 = sqlx::query_scalar(
-        "select count(*) from features where state = 'planned' and updated_at >= date_trunc('day', now())",
-    )
-    .fetch_one(pool)
-    .await?;
     let cost_pu: f64 = sqlx::query_scalar(
         "select coalesce(sum(r.plan_usage), 0)::float8 from step_runs r
          join bugs b on b.id = r.bug_id
@@ -65,7 +61,7 @@ pub async fn read(pool: &PgPool) -> Result<Status> {
     .await?;
     Ok(Status {
         needs_you,
-        shipped_today: bugs + features,
+        shipped_today: bugs,
         cost_pu,
     })
 }
