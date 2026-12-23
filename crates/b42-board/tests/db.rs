@@ -1,0 +1,321 @@
+//! The queries behind `b42 board` and `b42 steps`, on a private schema.
+
+mod common;
+
+use b42_board::db::{load_board, load_steps};
+use b42_board::steps::StepLine;
+use common::TestDb;
+
+async fn seed(db: &TestDb) {
+    db.exec("insert into repos (name, github) values ('demo', 'o/demo')")
+        .await
+        .unwrap();
+}
+
+async fn bug(db: &TestDb, n: i32, state: &str) {
+    db.exec(&format!(
+        "insert into bugs (repo_id, issue_number, title, state) \
+         select id, {n}, 'bug {n}', '{state}' from repos"
+    ))
+    .await
+    .unwrap();
+}
+
+async fn run(db: &TestDb, owner: &str, issue: i32, step: &str, status: &str) {
+    let (col, table) = if owner == "bug" {
+        ("bug_id", "bugs")
+    } else {
+        ("feature_id", "features")
+    };
+    db.exec(&format!(
+        "insert into step_runs ({col}, step, input_hash, status) \
+         select id, '{step}', 'h-{step}-{status}', '{status}' from {table} where issue_number = {issue}"
+    ))
+    .await
+    .unwrap();
+}
+
+fn line<'a>(lane: &'a [StepLine], label: &str) -> &'a StepLine {
+    lane.iter().find(|s| s.label == label).unwrap()
+}
+
+fn refs(l: &StepLine) -> Vec<String> {
+    l.items.iter().map(|i| i.reference.clone()).collect()
+}
+
+#[tokio::test]
+async fn u4_needs_you_lists_open_items_with_the_holder_reference_and_skips_answered() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) values \
+         ('exception', 'bug #16', 'Bug #16: CI red', '{retry,drop}'), \
+         ('intent', 'feature #21', 'gift wrapping', '{approve,\"send back\",drop}'), \
+         ('question', 'loose', 'a question', '{yes,no}')",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options, answer, answered_at) \
+         values ('question', 'old', 'answered', '{yes}', 'yes', now())",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, inbox_item_id) \
+         select r.id, 16, 't', 'exception', i.id from repos r, inbox_items i \
+         where i.subject = 'bug #16'",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state, inbox_item_id) \
+         select r.id, 21, 't', 'shaped', i.id from repos r, inbox_items i \
+         where i.subject = 'feature #21'",
+    )
+    .await
+    .unwrap();
+
+    let v = load_board(&db.pool).await.unwrap();
+    let got: Vec<_> = v
+        .needs_you
+        .iter()
+        .map(|n| (n.reference.as_str(), n.kind.as_str()))
+        .collect();
+    // Inbox order: intent, cut, exception, question.
+    assert_eq!(
+        got,
+        [
+            ("demo#21", "intent"),
+            ("demo#16", "exception"),
+            ("loose", "question")
+        ]
+    );
+    assert_eq!(v.needs_you[0].options, ["approve", "send back", "drop"]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u4_running_has_runs_then_ci_waits_then_queue_entries() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    bug(&db, 17, "fixing").await;
+    bug(&db, 18, "fixing").await;
+    db.exec("update bugs set red_sha = '5b6f9a5e1234' where issue_number = 18")
+        .await
+        .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title) \
+         select id, 23, 'VAT inside gross' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status, started_at, plan_usage) \
+         select id, 'fix', 'h1', 'running', now() - interval '41 seconds', 0.02 \
+         from bugs where issue_number = 17",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into step_runs (feature_id, step, input_hash, status, started_at) \
+         select id, 'shape', 'h2', 'running', now() - interval '95 seconds' from features",
+    )
+    .await
+    .unwrap();
+    run(&db, "bug", 17, "reproduce", "succeeded").await;
+    db.exec(
+        "insert into queue_entries (repo_id, pr_number, branch, state) \
+         select id, 19, 'bug/19', 'checking' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into queue_entries (repo_id, pr_number, branch, state) \
+         select id, 20, 'bug/20', 'merged' from repos",
+    )
+    .await
+    .unwrap();
+
+    let v = load_board(&db.pool).await.unwrap();
+    let got: Vec<_> = v
+        .running
+        .iter()
+        .map(|r| (r.reference.as_str(), r.step.as_str(), r.run_id.is_some()))
+        .collect();
+    // The feature run started 95 s ago, the bug run 41 s ago: oldest first
+    // would be wrong, newest first is the order.
+    assert_eq!(
+        got,
+        [
+            ("demo#17", "fix", true),
+            ("demo#23", "shape", true),
+            ("demo#18", "waiting for CI", false),
+            ("queue", "PR #19", false),
+        ],
+        "{:?}",
+        v.running
+    );
+    let fix = &v.running[0];
+    assert!((40..50).contains(&fix.elapsed_secs), "{}", fix.elapsed_secs);
+    assert_eq!(fix.cost_pu, Some(0.02));
+    assert_eq!(v.running[1].note, "VAT inside gross");
+    assert_eq!(v.running[2].note, "on 5b6f9a5");
+    assert_eq!(v.running[3].note, "CI on main");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u4_shipped_today_has_pr_sha_duration_and_total_cost() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, pr_number, merge_sha, \
+                           created_at, updated_at) \
+         select id, 10, 'rounding of exact halves', 'done', 11, '5dc864b9999', \
+                now() - interval '3 minutes 30 seconds', now() from repos",
+    )
+    .await
+    .unwrap();
+    // Shipped two days ago: not shown.
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, created_at, updated_at) \
+         select id, 9, 'old', 'done', now() - interval '2 days', now() - interval '2 days' \
+         from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status, plan_usage) \
+         select id, s, 'h' || s, 'succeeded', 0.11 \
+         from bugs, unnest(array['reproduce','fix']) s where issue_number = 10",
+    )
+    .await
+    .unwrap();
+
+    let v = load_board(&db.pool).await.unwrap();
+    assert_eq!(v.shipped_today.len(), 1);
+    let s = &v.shipped_today[0];
+    assert_eq!(
+        (
+            s.reference.as_str(),
+            s.title.as_str(),
+            s.pr,
+            s.commit.as_str()
+        ),
+        ("demo#10", "rounding of exact halves", 11, "5dc864b")
+    );
+    assert!((s.minutes - 3.5).abs() < 0.11, "{}", s.minutes);
+    assert!(
+        (v.shipped_cost_pu - 0.22).abs() < 1e-9,
+        "{}",
+        v.shipped_cost_pu
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u4_empty_database_gives_an_empty_panel() {
+    let db = TestDb::migrated().await;
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(v.needs_you.is_empty() && v.running.is_empty() && v.shipped_today.is_empty());
+    assert_eq!(v.shipped_cost_pu, 0.0);
+    assert!(!v.daemon.alive);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u4_daemon_line_follows_the_newest_write() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    bug(&db, 1, "recorded").await;
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(v.daemon.alive);
+    assert!(
+        v.daemon.detail.starts_with("last activity "),
+        "{}",
+        v.daemon.detail
+    );
+    db.exec("update bugs set updated_at = now() - interval '1 hour'")
+        .await
+        .unwrap();
+    assert!(!load_board(&db.pool).await.unwrap().daemon.alive);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u5_steps_place_features_and_bugs_and_light_open_inbox_items() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) values \
+         ('intent', 'feature #21', 'gift wrapping', '{approve,drop}'), \
+         ('exception', 'bug #16', 'x', '{retry,drop}')",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state, inbox_item_id) \
+         select r.id, n, 't', st, \
+                case when n = 21 then (select id from inbox_items where subject = 'feature #21') end \
+         from repos r, (values (25, 'idea'), (23, 'idea'), (21, 'shaped'), \
+                               (20, 'planned'), (19, 'dropped')) v(n, st)",
+    )
+    .await
+    .unwrap();
+    run(&db, "feature", 23, "shape", "running").await;
+    bug(&db, 17, "fixing").await;
+    bug(&db, 18, "fixing").await;
+    bug(&db, 14, "recorded").await;
+    run(&db, "bug", 17, "fix", "running").await;
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, resume_state, inbox_item_id) \
+         select r.id, 16, 't', 'exception', 'red', i.id from repos r, inbox_items i \
+         where i.subject = 'bug #16'",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, updated_at) \
+         select id, 3, 'old', 'done', now() - interval '2 days' from repos",
+    )
+    .await
+    .unwrap();
+    bug(&db, 10, "done").await;
+
+    let v = load_steps(&db.pool).await.unwrap();
+    assert_eq!(refs(line(&v.features, "idea")), ["demo#25"]);
+    assert_eq!(refs(line(&v.features, "shape")), ["demo#23"]);
+    assert_eq!(refs(line(&v.features, "T1")), ["demo#21"]);
+    assert!(line(&v.features, "T1").needs_you());
+    assert_eq!(refs(line(&v.features, "planned")), ["demo#20"]);
+    assert!(!line(&v.features, "planned").needs_you());
+    assert_eq!(refs(line(&v.bugs, "intake")), ["demo#14"]);
+    assert_eq!(refs(line(&v.bugs, "fix")), ["demo#16", "demo#17"]);
+    assert!(line(&v.bugs, "fix").needs_you());
+    assert_eq!(refs(line(&v.bugs, "CI")), ["demo#18"]);
+    assert_eq!(refs(line(&v.bugs, "shipped")), ["demo#10"]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u5_an_answered_inbox_item_no_longer_lights_its_step() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options, answer, answered_at) \
+         values ('intent', 'feature #21', 't', '{approve}', 'approve', now())",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state, inbox_item_id) \
+         select r.id, 21, 't', 'shaped', i.id from repos r, inbox_items i",
+    )
+    .await
+    .unwrap();
+    let v = load_steps(&db.pool).await.unwrap();
+    assert!(!line(&v.features, "T1").needs_you());
+    assert_eq!(line(&v.features, "T1").items.len(), 1);
+    db.drop().await;
+}

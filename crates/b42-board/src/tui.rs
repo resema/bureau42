@@ -1,104 +1,306 @@
-//! The interactive Board: redraws every 2 s, `q` quits.
+//! The interactive panes: redraw and reload every 2 s (SYS-28), `q` quits.
 
-use crate::model::BoardView;
-use crate::render::Screen;
+use crate::model::{App, BoardView, Key};
+use crate::steps::StepsView;
 use ratatui::{
     Terminal,
+    buffer::Buffer,
     crossterm::{
         event::{self, Event, KeyCode, KeyEventKind},
         execute,
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
+    layout::Rect,
     prelude::CrosstermBackend,
+    widgets::Widget,
 };
 use std::time::{Duration, Instant};
 
 pub const REFRESH: Duration = Duration::from_secs(2);
 
-/// Run until `q`. `load` is called at start and every [`REFRESH`].
-pub fn run(mut load: impl FnMut() -> anyhow::Result<BoardView>) -> anyhow::Result<()> {
-    let mut view = load()?;
+/// What the loop needs of a pane.
+pub trait Pane {
+    type Data;
+    fn draw(&self, area: Rect, buf: &mut Buffer);
+    fn set_data(&mut self, data: Self::Data);
+    /// `true` to quit.
+    fn key(&mut self, key: Key) -> bool;
+    /// Shown in the pane when a refresh failed.
+    fn set_error(&mut self, _error: Option<String>) {}
+}
+
+impl Pane for App {
+    type Data = BoardView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::render::Screen(self).render(area, buf);
+    }
+    fn set_data(&mut self, data: BoardView) {
+        App::set_data(self, data);
+    }
+    fn key(&mut self, key: Key) -> bool {
+        App::key(self, key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        if let Some(e) = error {
+            self.message = Some(e);
+        }
+    }
+}
+
+/// The steps pane has no keys but `q`.
+pub struct StepsPane(pub StepsView);
+
+impl Pane for StepsPane {
+    type Data = StepsView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::steps_render::Screen(&self.0).render(area, buf);
+    }
+    fn set_data(&mut self, data: StepsView) {
+        self.0 = data;
+    }
+    fn key(&mut self, key: Key) -> bool {
+        key == Key::Quit
+    }
+}
+
+fn map_key(code: KeyCode) -> Option<Key> {
+    Some(match code {
+        KeyCode::Char('q') | KeyCode::Esc => Key::Quit,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Char(c @ '1'..='9') => Key::Digit(c),
+        KeyCode::Up | KeyCode::Char('k') => Key::Up,
+        KeyCode::Down | KeyCode::Char('j') => Key::Down,
+        KeyCode::Enter => Key::Enter,
+        _ => return None,
+    })
+}
+
+/// Run until `q`. `load` is called every [`REFRESH`]; a failed refresh keeps
+/// the old data and says so in the pane.
+pub fn run<P: Pane>(
+    mut pane: P,
+    mut load: impl FnMut() -> anyhow::Result<P::Data>,
+) -> anyhow::Result<()> {
     enable_raw_mode()?;
     execute!(std::io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
-    let result = event_loop(&mut terminal, &mut view, &mut load);
+    let result = event_loop(&mut terminal, &mut pane, &mut load);
     disable_raw_mode()?;
     execute!(std::io::stdout(), LeaveAlternateScreen)?;
     result
 }
 
-fn event_loop(
+fn event_loop<P: Pane>(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
-    view: &mut BoardView,
-    load: &mut impl FnMut() -> anyhow::Result<BoardView>,
+    pane: &mut P,
+    load: &mut impl FnMut() -> anyhow::Result<P::Data>,
 ) -> anyhow::Result<()> {
-    let mut last = Instant::now();
+    let mut last = Instant::now() - REFRESH;
     loop {
-        terminal.draw(|f| f.render_widget(Screen(view), f.area()))?;
+        if last.elapsed() >= REFRESH {
+            match load() {
+                Ok(d) => pane.set_data(d),
+                Err(e) => pane.set_error(Some(format!("refresh failed: {e:#}"))),
+            }
+            last = Instant::now();
+        }
+        terminal.draw(|f| {
+            let area = f.area();
+            pane.draw(area, f.buffer_mut());
+        })?;
         let wait = REFRESH.saturating_sub(last.elapsed());
         if event::poll(wait.min(Duration::from_millis(250)))?
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
-            && matches!(key.code, KeyCode::Char('q') | KeyCode::Esc)
+            && let Some(k) = map_key(key.code)
+            && pane.key(k)
         {
             return Ok(());
-        }
-        if last.elapsed() >= REFRESH {
-            *view = load()?;
-            last = Instant::now();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{demo, render};
+    use crate::model::App;
+    use crate::{demo, render, steps_render};
+
+    const SIZES: [(u16, u16); 2] = [(60, 30), (40, 30)];
+
+    fn check_fits(text: &str, w: u16, h: u16) {
+        assert_eq!(text.lines().count(), h as usize, "{text}");
+        assert!(
+            text.lines().all(|l| l.chars().count() <= w as usize),
+            "too wide:\n{text}"
+        );
+    }
 
     #[test]
-    fn demo_screen_shows_every_section_and_item() {
-        let text = render::frame_text(&demo::view(), 100, 30);
-        for want in [
-            "NEEDS YOU",
-            "RUNNING",
-            "SHIPPED TODAY",
-            "demo#21",
-            "intent:",
-            "[approve]",
-            "demo#16",
-            "exception: CI red after retry",
-            "[retry] [drop]",
-            "demo#17",
-            "fixing",
-            "run 34",
-            "0:41",
-            "Shape",
-            "3 shipped · 0.22 pu",
-            "rounding of exact halves",
-            "discount loses a cent",
-            "odd VAT rates rounded",
-            "PR #15",
-            "b25bcb1",
-            "daemon ●",
-            "q quit",
-        ] {
-            assert!(text.contains(want), "missing {want:?} in:\n{text}");
+    fn demo_panel_needs_view_shows_both_items_and_the_footer() {
+        for (w, h) in SIZES {
+            let text = render::frame_text(&App::new(demo::board()), w, h);
+            check_fits(&text, w, h);
+            for want in [
+                "needs you 2",
+                "running 4",
+                "shipped 3",
+                "needs you · 2",
+                "◆ demo#21",
+                "gift wrapping",
+                "T1 intent",
+                "4m",
+                "demo#16",
+                "CI red after retry",
+                "exception",
+                "enter answer · tab view · prefix+i",
+                "daemon ● last pass ok 18:29:40",
+            ] {
+                assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
+            }
         }
-        assert_eq!(text.lines().count(), 30);
-        assert!(text.lines().all(|l| l.chars().count() <= 100));
     }
 
     #[test]
-    fn empty_view_says_so() {
-        let text = render::frame_text(&Default::default(), 100, 30);
-        assert!(text.contains("nothing needs you"));
-        assert!(text.contains("nothing runs"));
-        assert!(text.contains("nothing yet"));
+    fn demo_panel_running_and_shipped_views() {
+        for (w, h) in SIZES {
+            let mut app = App::new(demo::board());
+            app.key(crate::model::Key::Tab);
+            let text = render::frame_text(&app, w, h);
+            check_fits(&text, w, h);
+            for want in [
+                "running · 4",
+                "shape · run 35",
+                "fix · run 34",
+                "waiting for CI",
+                "PR #19",
+            ] {
+                assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
+            }
+            app.key(crate::model::Key::Tab);
+            let text = render::frame_text(&app, w, h);
+            check_fits(&text, w, h);
+            for want in [
+                "shipped today · 3 · 0.22 pu",
+                "✓ demo#10",
+                "rounding of exact halves",
+                "PR #11",
+                "5dc864b",
+            ] {
+                assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
+            }
+        }
     }
 
     #[test]
-    fn writes_screen_snapshot_when_asked() {
-        if let Ok(path) = std::env::var("B42_BOARD_SNAPSHOT") {
-            std::fs::write(path, render::frame_text(&demo::view(), 100, 30)).unwrap();
+    fn enter_shows_the_answer_command_in_the_footer() {
+        let mut app = App::new(demo::board());
+        app.key(crate::model::Key::Enter);
+        let text = render::frame_text(&app, 60, 30);
+        assert!(
+            text.contains("answer: b42 inbox answer 21 approve|send back|drop"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn empty_panel_says_so_in_each_view() {
+        let mut app = App::new(Default::default());
+        for want in [
+            "nothing needs you",
+            "nothing runs",
+            "nothing shipped yet today",
+        ] {
+            let text = render::frame_text(&app, 40, 30);
+            assert!(text.contains(want), "{text}");
+            app.key(crate::model::Key::Tab);
+        }
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_the_selection() {
+        let mut data = demo::board();
+        data.needs_you = (0..30)
+            .map(|i| crate::model::NeedsYou {
+                id: i,
+                reference: format!("demo#{i}"),
+                kind: "question".into(),
+                title: "q".into(),
+                options: vec!["yes".into()],
+                age_secs: 0,
+            })
+            .collect();
+        let mut app = App::new(data);
+        for _ in 0..29 {
+            app.key(crate::model::Key::Down);
+        }
+        let text = render::frame_text(&app, 40, 30);
+        assert!(text.contains("demo#29"), "{text}");
+        assert!(!text.contains("demo#0 "), "{text}");
+    }
+
+    #[test]
+    fn demo_steps_screen_shows_both_lanes() {
+        for (w, h) in SIZES {
+            let text = steps_render::frame_text(&demo::steps(), w, h);
+            check_fits(&text, w, h);
+            for want in [
+                "features",
+                "bugs",
+                "idea",
+                "shape",
+                "◆ T1",
+                "design",
+                "◆ T2",
+                "planned",
+                "demo#21",
+                "intake",
+                "reproduce",
+                "CI",
+                "queue",
+                "shipped",
+                "demo#17 demo#16",
+                "demo#20",
+            ] {
+                assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn steps_screen_lights_only_steps_that_need_you() {
+        let area = ratatui::layout::Rect::new(0, 0, 60, 30);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(steps_render::Screen(&demo::steps()), area, &mut buf);
+        let bg_of = |label: &str| {
+            let text = render::buffer_text(&buf, area);
+            let y = text.lines().position(|l| l.contains(label)).unwrap() as u16;
+            buf[(5, y)].bg
+        };
+        assert_eq!(bg_of("◆ T1"), render::SELECTED);
+        assert_eq!(bg_of("design"), ratatui::style::Color::Reset);
+        assert_eq!(bg_of("demo#17"), render::SELECTED);
+    }
+
+    #[test]
+    fn writes_screen_snapshots_when_asked() {
+        if let Ok(dir) = std::env::var("B42_BOARD_SNAPSHOT_DIR") {
+            let mut app = App::new(demo::board());
+            std::fs::write(
+                format!("{dir}/panel-needs.txt"),
+                render::frame_text(&app, 60, 30),
+            )
+            .unwrap();
+            app.key(crate::model::Key::Tab);
+            std::fs::write(
+                format!("{dir}/panel-running.txt"),
+                render::frame_text(&app, 60, 30),
+            )
+            .unwrap();
+            std::fs::write(
+                format!("{dir}/steps.txt"),
+                steps_render::frame_text(&demo::steps(), 60, 30),
+            )
+            .unwrap();
         }
     }
 }
