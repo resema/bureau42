@@ -280,3 +280,15 @@ async fn ci_failure_without_a_workflow_run_names_the_failing_checks() {
     assert_eq!(url, "https://github.com/o/r/commit/eee/checks");
     assert_eq!(log, "Failing checks: rust");
 }
+
+#[tokio::test]
+async fn sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests() {
+    let (h, _f) = hub(FakeGh::new("features").route(
+        "GET repos/o/r/issues?labels=feature&state=open&per_page=100",
+        ISSUES,
+    ));
+    let got = b42_feature::FeatureForge::open_features(&h, &repo())
+        .await
+        .unwrap();
+    assert_eq!(got.iter().map(|i| i.number).collect::<Vec<_>>(), [7, 9]);
+}

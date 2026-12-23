@@ -1,0 +1,16 @@
+[package]
+name = "b42-feature"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+b42-bug.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+b42-store.workspace = true
+tokio.workspace = true

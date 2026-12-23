@@ -65,6 +65,33 @@ fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 impl GitHub {
+    /// Open issues (not pull requests) with `label`.
+    async fn open_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Issue>> {
+        let v = self
+            .api(
+                "GET",
+                &format!(
+                    "repos/{}/issues?labels={label}&state=open&per_page=100",
+                    repo.github
+                ),
+                &[],
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            // The issues API lists pull requests too.
+            .filter(|i| i.get("pull_request").is_none())
+            .filter_map(|i| {
+                Some(Issue {
+                    number: i32::try_from(i["number"].as_i64()?).ok()?,
+                    title: i["title"].as_str()?.to_owned(),
+                    body: i["body"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect())
+    }
+
     pub fn new(gh: Gh, git_base: &str) -> GitHub {
         GitHub {
             gh,
@@ -177,29 +204,7 @@ impl GitHub {
 #[async_trait]
 impl IssueForge for GitHub {
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
-        let v = self
-            .api(
-                "GET",
-                &format!(
-                    "repos/{}/issues?labels=bug&state=open&per_page=100",
-                    repo.github
-                ),
-                &[],
-            )
-            .await?;
-        Ok(v.as_array()
-            .into_iter()
-            .flatten()
-            // The issues API lists pull requests too.
-            .filter(|i| i.get("pull_request").is_none())
-            .filter_map(|i| {
-                Some(Issue {
-                    number: i32::try_from(i["number"].as_i64()?).ok()?,
-                    title: i["title"].as_str()?.to_owned(),
-                    body: i["body"].as_str().unwrap_or_default().to_owned(),
-                })
-            })
-            .collect())
+        self.open_issues(repo, "bug").await
     }
 
     async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()> {
@@ -332,5 +337,12 @@ impl CodeHost for GitHub {
 
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         self.ci(repo, sha).await
+    }
+}
+
+#[async_trait]
+impl b42_feature::FeatureForge for GitHub {
+    async fn open_features(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
+        self.open_issues(repo, "feature").await
     }
 }

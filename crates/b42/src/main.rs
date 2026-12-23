@@ -44,6 +44,9 @@ enum Command {
         #[command(subcommand)]
         command: BugCommand,
     },
+    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them
+    #[command(args_conflicts_with_subcommands = true)]
+    Feature(FeatureArgs),
     /// Reset or seed the demo repository on GitHub (needs `gh` logged in)
     Demo {
         #[command(subcommand)]
@@ -72,6 +75,26 @@ enum DemoCommand {
         n: u32,
         #[command(flatten)]
         target: Target,
+    },
+}
+
+#[derive(Args)]
+struct FeatureArgs {
+    #[command(subcommand)]
+    command: Option<FeatureCommand>,
+    /// The idea, in a sentence or more; the first line becomes the issue title
+    text: Option<String>,
+    /// The repository `owner/name`; default: the only registered repository
+    #[arg(long)]
+    repo: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum FeatureCommand {
+    /// List the recorded features
+    List {
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -205,6 +228,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
+        Command::Feature(args) => feature(args).await,
         Command::Demo {
             command: DemoCommand::Reset(t),
         } => {
@@ -229,6 +253,49 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             println!("{}", demo::seed(&remote, &GhCli, &t.repo, n, t.yes)?);
             Ok(0)
         }
+    }
+}
+
+async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
+    match (args.command, args.text) {
+        (Some(FeatureCommand::List { json }), _) => {
+            let pool = b42_store::connect_from_env().await?;
+            let fs = b42_feature::store::list(&pool).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&fs)?);
+            } else {
+                for f in &fs {
+                    println!(
+                        "{}\t{}#{}\t{}\t{}",
+                        f.id, f.repo_name, f.issue_number, f.state, f.title
+                    );
+                }
+            }
+            Ok(0)
+        }
+        (None, Some(text)) => {
+            let repo = match args.repo {
+                Some(r) => r,
+                None => {
+                    let pool = b42_store::connect_from_env().await?;
+                    let mut repos: Vec<String> =
+                        sqlx::query_scalar("select github from repos order by id")
+                            .fetch_all(&pool)
+                            .await?;
+                    if repos.len() != 1 {
+                        return b42::refuse(format!(
+                            "{} repositories are registered; pass --repo owner/name",
+                            repos.len()
+                        ));
+                    }
+                    repos.remove(0)
+                }
+            };
+            let issue = b42::feature::open(&GhCli, &repo, &text)?;
+            println!("feature: issue #{} {}", issue.number, issue.url);
+            Ok(0)
+        }
+        (None, None) => b42::refuse("give the feature text, or `list`"),
     }
 }
 
