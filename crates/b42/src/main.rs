@@ -20,9 +20,15 @@ enum Command {
     /// Merge queue
     #[command(subcommand)]
     Queue(b42_queue::QueueCmd),
-    /// The Board: what needs you, what runs, what shipped today
+    /// The bureau42 panel: needs you, running, shipped today (reads Postgres)
     Board {
-        /// Show fake data (the real data is not wired yet)
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+    },
+    /// The steps panel: both lanes with their steps, counts and items (reads Postgres)
+    Steps {
+        /// Show fake data, no database
         #[arg(long)]
         demo: bool,
     },
@@ -174,6 +180,12 @@ fn up(attach: bool) -> anyhow::Result<i32> {
     Ok(0)
 }
 
+/// Run a future from the panes' blocking event loop. The loop runs on a
+/// runtime worker, so it must step out of the scheduler first.
+fn block<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
+}
+
 async fn run(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
         Command::Migrate => {
@@ -192,10 +204,26 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
         Command::Board { demo } => {
-            if !demo {
-                return b42::refuse("not wired yet; use --demo");
+            if demo {
+                let app = b42_board::model::App::new(b42_board::demo::board());
+                b42_board::tui::run(app, || Ok(b42_board::demo::board()))?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                // A first read that fails is an error; later ones show in the pane.
+                let app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
+                b42_board::tui::run(app, || block(b42_board::db::load_board(&pool)))?;
             }
-            b42_board::tui::run(|| Ok(b42_board::demo::view()))?;
+            Ok(0)
+        }
+        Command::Steps { demo } => {
+            if demo {
+                let pane = b42_board::tui::StepsPane(b42_board::demo::steps());
+                b42_board::tui::run(pane, || Ok(b42_board::demo::steps()))?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                let pane = b42_board::tui::StepsPane(b42_board::db::load_steps(&pool).await?);
+                b42_board::tui::run(pane, || block(b42_board::db::load_steps(&pool)))?;
+            }
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,

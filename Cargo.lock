@@ -125,7 +125,12 @@ name = "b42-board"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-bug",
+ "b42-feature",
+ "b42-store",
  "ratatui",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]

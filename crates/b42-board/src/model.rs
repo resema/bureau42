@@ -1,4 +1,5 @@
-//! The data the Board screen shows. No database types: a reader fills it.
+//! The data of the bureau42 panel and the pure functions that turn it into
+//! rows. No database types: [`crate::db`] or [`crate::demo`] fills it.
 
 /// One screen's worth of data.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -11,43 +12,38 @@ pub struct BoardView {
     pub daemon: DaemonStatus,
 }
 
-/// An Inbox item that waits for the owner.
+/// An open Inbox item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NeedsYou {
-    /// What it is about, e.g. `demo#16`.
-    pub subject: String,
-    /// The Inbox kind, e.g. `exception`, `intent`.
+    /// The inbox item id (`b42 inbox answer <id> ...`).
+    pub id: i64,
+    /// What it is about, e.g. `demo#21`.
+    pub reference: String,
+    /// The Inbox kind: `intent`, `cut`, `question`, `exception`.
     pub kind: String,
     pub title: String,
-    /// The answers offered, shown as `[option]`.
     pub options: Vec<String>,
+    pub age_secs: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunState {
-    /// An agent step is running.
-    Active,
-    /// Waiting for something outside (CI, a merge).
-    Waiting,
-}
-
+/// A step run that works, or a wait on something outside (CI, the queue).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Running {
-    pub subject: String,
-    /// The step or phase, e.g. `fixing`, `red`, `Shape`.
-    pub phase: String,
-    pub state: RunState,
+    pub reference: String,
+    /// The step (`shape`, `fix`) or what is awaited (`waiting for CI`).
+    pub step: String,
+    /// `Some` for a step run, `None` for a wait.
     pub run_id: Option<i64>,
-    /// Elapsed seconds of the current run.
-    pub elapsed_secs: Option<u32>,
+    /// Seconds since the run started, or since the wait began.
+    pub elapsed_secs: u64,
     pub cost_pu: Option<f64>,
-    /// Free text, e.g. what it waits for.
+    /// Free text, e.g. `on 5b6f9a5`.
     pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shipped {
-    pub subject: String,
+    pub reference: String,
     pub title: String,
     /// Minutes from start to merge.
     pub minutes: f64,
@@ -58,7 +54,397 @@ pub struct Shipped {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DaemonStatus {
     pub alive: bool,
-    /// Wall-clock time of the last pass, `HH:MM:SS`.
-    pub last_pass: String,
-    pub last_result: String,
+    /// The text after the dot, e.g. `last pass ok 18:29:40`.
+    pub detail: String,
+}
+
+/// The three views of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    #[default]
+    Needs,
+    Running,
+    Shipped,
+}
+
+impl View {
+    pub const ALL: [View; 3] = [View::Needs, View::Running, View::Shipped];
+
+    pub fn next(self) -> View {
+        match self {
+            View::Needs => View::Running,
+            View::Running => View::Shipped,
+            View::Shipped => View::Needs,
+        }
+    }
+
+    /// `1`, `2`, `3`.
+    pub fn from_digit(c: char) -> Option<View> {
+        match c {
+            '1' => Some(View::Needs),
+            '2' => Some(View::Running),
+            '3' => Some(View::Shipped),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Needs => "needs you",
+            View::Running => "running",
+            View::Shipped => "shipped",
+        }
+    }
+}
+
+/// The colour role of a row; the renderer maps it to a colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// T1, T2 (the owner's touches).
+    Touch,
+    /// An exception.
+    Alert,
+    /// A question.
+    Info,
+    Done,
+    Dim,
+    Plain,
+}
+
+/// One entry of a view, ready to draw on two lines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub icon: char,
+    pub tone: Tone,
+    pub reference: String,
+    pub title: String,
+    /// Shown in the row's tone before `sub` (the Inbox kind).
+    pub kind: Option<String>,
+    pub sub: String,
+    /// The inbox item of a needs-you row.
+    pub inbox_id: Option<i64>,
+}
+
+/// `4m`, `2h`, `3d`; `now` under a minute.
+pub fn age(secs: u64) -> String {
+    match secs {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{}m", secs / 60),
+        3600..=86399 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86400),
+    }
+}
+
+/// `1:35`.
+pub fn mmss(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// `3 min`, `3.5 min`.
+pub fn minutes(m: f64) -> String {
+    if m.fract() == 0.0 {
+        format!("{m:.0} min")
+    } else {
+        format!("{m:.1} min")
+    }
+}
+
+/// The Inbox kind as the owner knows it: intent is T1, cut is T2.
+pub fn kind_label(kind: &str) -> String {
+    match kind {
+        "intent" => "T1 intent".into(),
+        "cut" => "T2 cut".into(),
+        other => other.into(),
+    }
+}
+
+fn kind_tone(kind: &str) -> Tone {
+    match kind {
+        "intent" | "cut" => Tone::Touch,
+        "exception" => Tone::Alert,
+        _ => Tone::Info,
+    }
+}
+
+impl BoardView {
+    pub fn count(&self, view: View) -> usize {
+        match view {
+            View::Needs => self.needs_you.len(),
+            View::Running => self.running.len(),
+            View::Shipped => self.shipped_today.len(),
+        }
+    }
+
+    /// The heading above a view's rows.
+    pub fn title(&self, view: View) -> String {
+        match view {
+            View::Needs => format!("needs you · {}", self.needs_you.len()),
+            View::Running => format!("running · {}", self.running.len()),
+            View::Shipped => format!(
+                "shipped today · {} · {:.2} pu",
+                self.shipped_today.len(),
+                self.shipped_cost_pu
+            ),
+        }
+    }
+
+    /// What an empty view says.
+    pub fn empty_text(view: View) -> &'static str {
+        match view {
+            View::Needs => "nothing needs you",
+            View::Running => "nothing runs",
+            View::Shipped => "nothing shipped yet today",
+        }
+    }
+
+    pub fn rows(&self, view: View) -> Vec<Row> {
+        match view {
+            View::Needs => self
+                .needs_you
+                .iter()
+                .map(|n| Row {
+                    icon: '◆',
+                    tone: kind_tone(&n.kind),
+                    reference: n.reference.clone(),
+                    title: n.title.clone(),
+                    kind: Some(kind_label(&n.kind)),
+                    sub: age(n.age_secs),
+                    inbox_id: Some(n.id),
+                })
+                .collect(),
+            View::Running => self
+                .running
+                .iter()
+                .map(|r| {
+                    let (icon, title, sub) = match r.run_id {
+                        Some(id) => {
+                            let mut sub = mmss(r.elapsed_secs);
+                            if let Some(c) = r.cost_pu {
+                                sub.push_str(&format!(" · {c:.2} pu"));
+                            }
+                            if !r.note.is_empty() {
+                                sub = format!("{} · {sub}", r.note);
+                            }
+                            ('●', format!("{} · run {id}", r.step), sub)
+                        }
+                        None => {
+                            let mut sub = r.note.clone();
+                            if !sub.is_empty() {
+                                sub.push_str(" · ");
+                            }
+                            sub.push_str(&age(r.elapsed_secs));
+                            ('○', r.step.clone(), sub)
+                        }
+                    };
+                    Row {
+                        icon,
+                        tone: if r.run_id.is_some() {
+                            Tone::Touch
+                        } else {
+                            Tone::Dim
+                        },
+                        reference: r.reference.clone(),
+                        title,
+                        kind: None,
+                        sub,
+                        inbox_id: None,
+                    }
+                })
+                .collect(),
+            View::Shipped => self
+                .shipped_today
+                .iter()
+                .map(|s| Row {
+                    icon: '✓',
+                    tone: Tone::Done,
+                    reference: s.reference.clone(),
+                    title: s.title.clone(),
+                    kind: None,
+                    sub: format!("{} · PR #{} · {}", minutes(s.minutes), s.pr, s.commit),
+                    inbox_id: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// The command that answers the needs-you item at `index`. `b42 inbox`
+    /// has no way to open on one item yet, so the panel names the command
+    /// instead of running it.
+    pub fn answer_command(&self, index: usize) -> Option<String> {
+        let n = self.needs_you.get(index)?;
+        Some(format!("b42 inbox answer {} {}", n.id, n.options.join("|")))
+    }
+}
+
+/// The panel's interactive state: which view, which row, a transient note.
+#[derive(Debug, Clone, Default)]
+pub struct App {
+    pub data: BoardView,
+    pub view: View,
+    pub selected: usize,
+    /// Shown in the footer instead of the key hint, until the next key.
+    pub message: Option<String>,
+}
+
+impl App {
+    pub fn new(data: BoardView) -> App {
+        App {
+            data,
+            ..App::default()
+        }
+    }
+
+    /// New data from a refresh; the selection stays inside the list.
+    pub fn set_data(&mut self, data: BoardView) {
+        self.data = data;
+        self.clamp();
+    }
+
+    fn clamp(&mut self) {
+        let n = self.data.count(self.view);
+        self.selected = self.selected.min(n.saturating_sub(1));
+    }
+
+    fn switch(&mut self, view: View) {
+        if view != self.view {
+            self.view = view;
+            self.selected = 0;
+        }
+    }
+
+    /// Handle one key. Returns `true` when the panel should quit.
+    pub fn key(&mut self, key: Key) -> bool {
+        self.message = None;
+        match key {
+            Key::Quit => return true,
+            Key::Tab => self.switch(self.view.next()),
+            Key::Digit(c) => {
+                if let Some(v) = View::from_digit(c) {
+                    self.switch(v);
+                }
+            }
+            Key::Down => {
+                self.selected =
+                    (self.selected + 1).min(self.data.count(self.view).saturating_sub(1))
+            }
+            Key::Up => self.selected = self.selected.saturating_sub(1),
+            Key::Enter => {
+                if self.view == View::Needs
+                    && let Some(cmd) = self.data.answer_command(self.selected)
+                {
+                    self.message = Some(format!("answer: {cmd}"));
+                }
+            }
+        }
+        self.clamp();
+        false
+    }
+}
+
+/// The keys the panel knows, independent of the terminal library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Quit,
+    Tab,
+    Digit(char),
+    Up,
+    Down,
+    Enter,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn age_and_duration_formats() {
+        assert_eq!(age(5), "now");
+        assert_eq!(age(240), "4m");
+        assert_eq!(age(7200), "2h");
+        assert_eq!(age(3 * 86400), "3d");
+        assert_eq!(mmss(95), "1:35");
+        assert_eq!(minutes(3.0), "3 min");
+        assert_eq!(minutes(3.5), "3.5 min");
+    }
+
+    #[test]
+    fn needs_rows_carry_kind_tone_and_age() {
+        let rows = demo::board().rows(View::Needs);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].reference, "demo#21");
+        assert_eq!(rows[0].kind.as_deref(), Some("T1 intent"));
+        assert_eq!(rows[0].tone, Tone::Touch);
+        assert_eq!(rows[0].sub, "4m");
+        assert_eq!(rows[1].tone, Tone::Alert);
+        assert_eq!(rows[1].inbox_id, Some(16));
+        assert_eq!(kind_label("cut"), "T2 cut");
+        assert_eq!(kind_tone("cut"), Tone::Touch);
+        assert_eq!(kind_tone("question"), Tone::Info);
+    }
+
+    #[test]
+    fn running_rows_tell_runs_from_waits() {
+        let rows = demo::board().rows(View::Running);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(
+            (rows[0].icon, rows[0].title.as_str()),
+            ('●', "shape · run 35")
+        );
+        assert_eq!(rows[0].sub, "VAT inside gross · 1:35 · 0.05 pu");
+        assert_eq!(
+            (rows[2].icon, rows[2].title.as_str()),
+            ('○', "waiting for CI")
+        );
+        assert_eq!(rows[2].sub, "on 5b6f9a5 · 3m");
+    }
+
+    #[test]
+    fn shipped_title_has_count_and_cost() {
+        let b = demo::board();
+        assert_eq!(b.title(View::Shipped), "shipped today · 3 · 0.22 pu");
+        assert_eq!(b.title(View::Needs), "needs you · 2");
+        assert_eq!(b.rows(View::Shipped)[0].sub, "3.5 min · PR #11 · 5dc864b");
+    }
+
+    #[test]
+    fn enter_names_the_answer_command_of_the_selected_item() {
+        let mut app = App::new(demo::board());
+        app.key(Key::Down);
+        app.key(Key::Enter);
+        assert_eq!(
+            app.message.as_deref(),
+            Some("answer: b42 inbox answer 16 retry|drop")
+        );
+        app.key(Key::Up);
+        assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn tab_and_digits_switch_views_and_reset_the_selection() {
+        let mut app = App::new(demo::board());
+        app.key(Key::Down);
+        app.key(Key::Tab);
+        assert_eq!((app.view, app.selected), (View::Running, 0));
+        app.key(Key::Digit('3'));
+        assert_eq!(app.view, View::Shipped);
+        app.key(Key::Tab);
+        assert_eq!(app.view, View::Needs);
+        app.key(Key::Digit('x'));
+        assert_eq!(app.view, View::Needs);
+        // Enter outside needs-you does nothing.
+        app.key(Key::Digit('2'));
+        app.key(Key::Enter);
+        assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn selection_stays_inside_a_shrinking_list() {
+        let mut app = App::new(demo::board());
+        app.key(Key::Down);
+        app.set_data(BoardView::default());
+        assert_eq!(app.selected, 0);
+        app.key(Key::Down);
+        assert_eq!(app.selected, 0);
+    }
 }
