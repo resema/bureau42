@@ -10,6 +10,7 @@
 pub mod cut;
 pub mod design;
 pub mod fakes;
+pub mod ids;
 pub mod intake;
 pub mod ports;
 pub mod shape;

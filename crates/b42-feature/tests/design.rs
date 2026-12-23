@@ -280,7 +280,7 @@ async fn sys21_a_new_adr_gets_the_next_free_number() {
     assert_eq!(w.drive().await, Outcome::Waiting);
     assert_eq!(w.feature().await.state().unwrap(), State::Exception);
     let note = pack_file(&w.runs()[1], "30-owner-note.md").unwrap();
-    assert!(note.contains("next free number is 0009"), "{note}");
+    assert!(note.contains("is 0009"), "{note}");
     w.design
         .with(|d| assert!(d.items[0].3.contains("existing ADR"), "{}", d.items[0].3));
     // The owner retries; the next run is good.
@@ -365,5 +365,28 @@ async fn sys21_the_owners_t1_note_goes_to_design_in_the_pack() {
         "Prefer the existing writer"
     );
     assert_eq!(w.feature().await.input, None);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn ids_design_reserves_an_adr_block_after_the_folder_and_rejects_outside_it() {
+    let w = world().await;
+    // ADR-0007 and ADR-0008 exist: the block is 0009 to 0013, reserved once.
+    w.script(StepScript::ok(vec![commit(
+        "Design #3: Export as CSV",
+        &[(&format!("{ADR_DIR}/ADR-0014-x.md"), &["# x"])],
+    )]));
+    w.script(good());
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    let note = pack_file(&w.runs()[1], "30-owner-note.md").unwrap();
+    assert!(note.contains("0009 to 0013"), "{note}");
+    assert!(w.runs()[0].prompt.contains("ADR-0009 to ADR-0013"));
+    let rows: Vec<(String, i32, i32)> =
+        sqlx::query_as("select kind, first, count from feature_ids where feature_id = $1")
+            .bind(w.id)
+            .fetch_all(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [("ADR".into(), 9, 5)]);
     w.db.drop().await;
 }

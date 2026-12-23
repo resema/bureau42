@@ -94,6 +94,8 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
         "delete from slices where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
+        "delete from feature_ids where feature_id in \
+         (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
         "delete from bugs where repo_id in (select id from repos where github = $1)",
         "delete from features where repo_id in (select id from repos where github = $1)",
         "delete from queue_entries where repo_id in (select id from repos where github = $1)",
