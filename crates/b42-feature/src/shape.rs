@@ -26,7 +26,7 @@ pub const SHAPE: &str = include_str!("../../../playbooks/shape.md");
 pub const APPROVE: &str = "approve";
 pub const SEND_BACK: &str = "send back";
 pub const DROP: &str = "drop";
-const RETRY: &str = "retry";
+pub(crate) const RETRY: &str = "retry";
 
 /// The ports of the feature lane.
 #[derive(Clone)]
@@ -44,21 +44,21 @@ pub enum Outcome {
     Waiting,
     /// The feature moved or did work; tick again.
     Advanced,
-    /// Nothing more happens in this slice: `intent-ok` (Design is F4),
-    /// `dropped` and the later states.
+    /// Nothing more happens in this slice: `designed` (Cut is F5), `dropped`
+    /// and the later states.
     Stopped,
 }
 
 pub struct FeatureLane {
-    pool: PgPool,
-    ports: Ports,
+    pub(crate) pool: PgPool,
+    pub(crate) ports: Ports,
 }
 
-fn branch(issue: i32) -> String {
+pub(crate) fn branch(issue: i32) -> String {
     format!("feature/{issue}")
 }
 
-fn feature_md(issue: i32) -> String {
+pub(crate) fn feature_md(issue: i32) -> String {
     format!("docs/features/{issue}/feature.md")
 }
 
@@ -199,7 +199,7 @@ impl FeatureLane {
         FeatureLane { pool, ports }
     }
 
-    async fn repo(&self, id: i64) -> Result<RepoRef> {
+    pub(crate) async fn repo(&self, id: i64) -> Result<RepoRef> {
         let (id, name, github, default_branch): (i64, String, String, String) =
             sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
                 .bind(id)
@@ -223,25 +223,32 @@ impl FeatureLane {
         let out = match f.state()? {
             State::Idea => self.shape(&mut f, &repo).await?,
             State::Shaped => self.intent(&mut f, &repo).await?,
+            State::IntentOk => self.design(&mut f, &repo).await?,
             State::Exception => self.exception(&mut f, &repo).await?,
-            // Design and Cut come in later slices.
+            // Cut comes in a later slice.
             _ => Outcome::Stopped,
         };
         store::save(&self.pool, &f).await?;
         Ok(out)
     }
 
-    fn subject(f: &Feature) -> String {
+    pub(crate) fn subject(f: &Feature) -> String {
         format!("feature #{}", f.issue_number)
     }
 
     /// Stop the feature and raise an Inbox exception. `retry` goes back to
     /// `idea` with `text` as the next run's new input.
-    async fn raise(&self, f: &mut Feature, title: &str, text: String) -> Result<Outcome> {
+    pub(crate) async fn raise(
+        &self,
+        f: &mut Feature,
+        step: &str,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
         let n = f.issue_number;
         let body = format!(
             "Feature #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n\
-             - {RETRY}: run Shape again with the text above as new input\n\
+             - {RETRY}: run {step} again with the text above as new input\n\
              - {DROP}: close the pull request and the issue\n",
             f.title
         );
@@ -264,7 +271,13 @@ impl FeatureLane {
 
     /// One automatic rerun with `text` as new input, then an exception
     /// (SYS-9, SYS-18).
-    async fn retry_or_raise(&self, f: &mut Feature, title: &str, text: String) -> Result<Outcome> {
+    pub(crate) async fn retry_or_raise(
+        &self,
+        f: &mut Feature,
+        step: &str,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
         if f.retries < 1 {
             f.retries += 1;
             // Keep the owner's note of a send-back: the rerun still needs it.
@@ -275,7 +288,7 @@ impl FeatureLane {
             });
             Ok(Outcome::Advanced)
         } else {
-            self.raise(f, title, text).await
+            self.raise(f, step, title, text).await
         }
     }
 
@@ -335,13 +348,13 @@ impl FeatureLane {
                 FailReason::AgentError => "Shape step failed",
             };
             return match reason {
-                FailReason::AgentError => self.retry_or_raise(f, title, detail).await,
-                _ => self.raise(f, title, detail).await,
+                FailReason::AgentError => self.retry_or_raise(f, "Shape", title, detail).await,
+                _ => self.raise(f, "Shape", title, detail).await,
             };
         }
         let file = std::fs::read_to_string(res.repo_dir.join(feature_md(n))).ok();
         if let Err(m) = check_shape(n, &res.commits, file) {
-            return self.retry_or_raise(f, "Shape rejected", m).await;
+            return self.retry_or_raise(f, "Shape", "Shape rejected", m).await;
         }
         // The branch may hold an earlier first attempt: replace it. With a
         // pull request it holds the owner's reviewed draft: only add.
@@ -412,6 +425,10 @@ impl FeatureLane {
         };
         match a.option.as_str() {
             APPROVE => {
+                // ASSUMPTION: a note on `approve` goes to Design as the owner's
+                // T1 note (SYS-25); the docs do not say what an approve note is for.
+                f.input = a.note.filter(|t| !t.trim().is_empty());
+                f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(State::IntentOk)?;
                 Ok(Outcome::Advanced)

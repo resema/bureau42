@@ -1,0 +1,23 @@
+<!-- markdownlint-disable MD013 MD041 -->
+<!-- section: prompt -->
+{issue}
+
+You are the Design step of a feature (issue #{n}). The owner has approved the intent in the design pull request: the working directory is a clone of the target repository on the branch `feature/{n}`, with the feature's design document at `docs/features/{n}/feature.md`. Add the architecture that the feature needs. You cannot ask questions: whatever you cannot know, write down as an assumption. Do not run spikes: no experiments, no prototypes, no measurements. Decide from what you read.
+
+Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the owner's note if there is one), then the existing arc42 documents under `docs/arc42/`. Write these, and change nothing else:
+
+1. The arc42 sections that this feature changes, among sections 3 to 9 (`docs/arc42/03-*` to `docs/arc42/09-*`). Edit or add only the sections the feature touches; leave the others as they are. Do not touch sections 1, 2, 10, 11 and 12.
+2. A new ADR for each decision that is hard to reverse or that the existing ADRs do not cover, as `docs/arc42/09-decisions/ADR-nnnn-<slug>.md`. The number is the next free one: one more than the highest ADR number in that folder, then one more again for a second ADR. Never edit or renumber an existing ADR; if a decision replaces one, write a new ADR that says so. Mark everything the owner has not confirmed as `ASSUMPTION`.
+
+Do not change code, requirements (`docs/requirements/`) or the feature's design document. If the feature needs no arc42 change, write a new ADR that says why.
+
+Commit once, with message `Design #{n}: {title}`. Do not push.
+<!-- section: retry -->
+
+This is a rerun, or the owner left a note. The previous result of this step (empty if it left no commit):
+{previous_attempt}
+
+The owner's note, or the reason the last result was rejected:
+{owner_note}
+
+Take the note as the correction. Keep what it does not touch. Add your commit on top of the branch as it is; do not rewrite earlier commits.
