@@ -28,4 +28,5 @@ clap = { version = "4", features = ["derive"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "process"] }
 b42-inbox = { path = "crates/b42-inbox" }
+b42-board = { path = "crates/b42-board" }
 ratatui = "0.29"

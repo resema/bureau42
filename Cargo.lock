@@ -104,6 +104,7 @@ name = "b42"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-board",
  "b42-bug",
  "b42-gh",
  "b42-herdr",
@@ -116,6 +117,14 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "b42-board"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ratatui",
 ]
 
 [[package]]

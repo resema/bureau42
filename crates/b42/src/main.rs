@@ -20,6 +20,12 @@ enum Command {
     /// Merge queue
     #[command(subcommand)]
     Queue(b42_queue::QueueCmd),
+    /// The Board: what needs you, what runs, what shipped today
+    Board {
+        /// Show fake data (the real data is not wired yet)
+        #[arg(long)]
+        demo: bool,
+    },
     /// The Inbox: items that need the owner
     Inbox(b42_inbox::cli::InboxArgs),
     /// Run one agent step by hand
@@ -152,6 +158,13 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         Command::Queue(c) => {
             let pool = b42_store::connect_from_env().await?;
             c.execute(&pool, &b42_queue::GhCli::default()).await?;
+            Ok(0)
+        }
+        Command::Board { demo } => {
+            if !demo {
+                return b42::refuse("not wired yet; use --demo");
+            }
+            b42_board::tui::run(|| Ok(b42_board::demo::view()))?;
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
