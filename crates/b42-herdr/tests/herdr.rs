@@ -121,6 +121,7 @@ fn a_missing_pane_is_opened_with_the_follow_command_and_only_that_one() {
             "workspace list",
             "workspace list",
             "pane list --workspace w2",
+            "pane process-info --pane w2:p2",
             "pane split w2:p1 --direction down --no-focus",
             "pane rename w1:p9 run-8",
             "pane run w1:p9 '/bin/b42' step follow 8",
@@ -171,4 +172,39 @@ fn the_follow_command_quotes_the_path() {
         panes::follow_command(Path::new("/a b/it's/b42"), 3),
         "'/a b/it'\\''s/b42' step follow 3"
     );
+}
+
+#[test]
+fn the_panes_find_the_owners_gh_login() {
+    let gh = |a: Option<&str>, b: Option<&str>, c: Option<&str>| {
+        instance::gh_config_dir(a.map(Into::into), b.map(Into::into), c.map(Into::into))
+    };
+    assert_eq!(gh(Some("/g"), Some("/x"), Some("/h")), Some("/g".into()));
+    assert_eq!(gh(None, Some("/x"), Some("/h")), Some("/x/gh".into()));
+    assert_eq!(
+        gh(Some(""), Some(""), Some("/h")),
+        Some("/h/.config/gh".into())
+    );
+    assert_eq!(gh(None, None, None), None);
+}
+
+#[test]
+fn the_instance_panes_use_a_plain_sh() {
+    assert!(
+        instance::CONFIG
+            .contains("[terminal]\ndefault_shell = \"/bin/sh\"\nshell_mode = \"non_login\"")
+    );
+}
+
+#[test]
+fn a_restored_pane_is_told_apart_from_a_running_program() {
+    let info = |argv: &str| {
+        format!(r#"{{"result":{{"process_info":{{"foreground_processes":[{{"argv":{argv}}}]}}}}}}"#)
+    };
+    let sh = panes::parse_foreground(&info(r#"["/bin/sh"]"#)).unwrap();
+    let d = panes::parse_foreground(&info(r#"["/x/release/b42d"]"#)).unwrap();
+    let f = panes::parse_foreground(&info(r#"["/x/b42","step","follow","7"]"#)).unwrap();
+    assert!(!panes::is_daemon(&sh[0]) && panes::is_daemon(&d[0]));
+    assert!(panes::is_follow(&f[0], 7) && !panes::is_follow(&f[0], 8));
+    assert!(!panes::is_follow(&sh[0], 7) && !panes::is_follow(&d[0], 7));
 }

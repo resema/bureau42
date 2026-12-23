@@ -94,9 +94,23 @@ pub fn ensure_run_panes(h: &Herdr, running: &[i64], b42: &Path) -> Result<Vec<i6
         return Ok(vec![]);
     };
     let panes = list_panes(h, &ws)?;
+    // After a herdr restart a run pane comes back with its label but as a
+    // plain shell: start the follower in it again.
+    let mut done = vec![];
+    for run in running {
+        let label = run_label(*run);
+        if let Some(p) = panes
+            .iter()
+            .find(|p| p.label.as_deref() == Some(label.as_str()))
+            && !pane_runs(h, &p.id, |argv| is_follow(argv, *run))
+        {
+            h.run(&["pane", "run", &p.id, &follow_command(b42, *run)])?;
+            done.push(*run);
+        }
+    }
     let missing = missing_runs(running, &panes);
     if missing.is_empty() {
-        return Ok(missing);
+        return Ok(done);
     }
     let target = panes
         .iter()
@@ -121,7 +135,57 @@ pub fn ensure_run_panes(h: &Herdr, running: &[i64], b42: &Path) -> Result<Vec<i6
         h.run(&["pane", "rename", &id, &run_label(*run)])?;
         h.run(&["pane", "run", &id, &follow_command(b42, *run)])?;
     }
-    Ok(missing)
+    done.extend(missing);
+    Ok(done)
+}
+
+/// The argv of each foreground process of a `pane process-info` answer.
+pub fn parse_foreground(json: &str) -> Result<Vec<Vec<String>>> {
+    let v: Value = serde_json::from_str(json).context("pane process-info is not JSON")?;
+    let procs = v["result"]["process_info"]["foreground_processes"]
+        .as_array()
+        .context("pane process-info has no foreground processes")?;
+    Ok(procs
+        .iter()
+        .map(|p| {
+            p["argv"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect())
+}
+
+/// True when a foreground process of `pane` matches. When herdr cannot say,
+/// true: better no restart than a second daemon.
+pub fn pane_runs(h: &Herdr, pane: &str, matches: impl Fn(&[String]) -> bool) -> bool {
+    match h
+        .run(&["pane", "process-info", "--pane", pane])
+        .and_then(|out| parse_foreground(&out))
+    {
+        Ok(procs) => procs.iter().any(|argv| matches(argv)),
+        Err(_) => true,
+    }
+}
+
+fn program_is(argv: &[String], name: &str) -> bool {
+    argv.first()
+        .and_then(|a| Path::new(a).file_name())
+        .is_some_and(|f| f == name)
+}
+
+/// The process is the daemon.
+pub fn is_daemon(argv: &[String]) -> bool {
+    program_is(argv, "b42d")
+}
+
+/// The process is `b42 step follow <run>`.
+pub fn is_follow(argv: &[String], run: i64) -> bool {
+    program_is(argv, "b42") && argv[1..] == ["step", "follow", run.to_string().as_str()]
 }
 
 /// Runs whose step is running now.
