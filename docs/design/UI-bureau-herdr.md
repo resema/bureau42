@@ -26,7 +26,13 @@ herdr reported the first one as `shown`. It reported the next as
 | **B. macOS notification (`delivery = "system"`)** | Seen even when bureau42's herdr is not open. herdr's docs say it goes "through the current foreground attached Herdr client", so a client must still be attached |
 | C. Both, through a small `b42` notifier | The daemon calls macOS directly (`osascript`), and sends the herdr toast as well |
 
-The recommendation is open until the toast test with a second tab is done.
+**Toast test, 2026-12-23:** the owner was attached, with a second tab
+(`toast-test`) focused and the daemon's tab in the background. herdr reported
+"Toast test 3" as `shown`, and the owner saw it on screen. So a herdr toast
+works, but herdr hides it while the daemon's tab is the active one. That
+explains why G1's first toast was not seen. With option B of Q2 (Board and
+Runs tabs), the daemon's tab is in the background most of the time.
+
 ASSUMPTION: B needs an attached client, as the docs say for terminal and
 system delivery. If so, only C reaches you when bureau42's herdr is closed.
 
