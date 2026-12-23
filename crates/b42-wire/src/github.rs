@@ -301,7 +301,7 @@ impl CodeHost for GitHub {
             Ok(v) => Ok(i32::try_from(
                 v["number"].as_i64().context("pull without number")?,
             )?),
-            Err(e) if e.http == Some(422) && e.text.contains("already exists") => {
+            Err(e) if e.http == Some(422) && e.to_string().contains("already exists") => {
                 // An earlier attempt opened it: use that one.
                 let owner = g.split('/').next().unwrap_or_default();
                 let v = self

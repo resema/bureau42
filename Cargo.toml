@@ -14,6 +14,7 @@ b42-store = { path = "crates/b42-store" }
 b42-queue = { path = "crates/b42-queue" }
 b42-herdr = { path = "crates/b42-herdr" }
 b42-wire = { path = "crates/b42-wire" }
+b42-gh = { path = "crates/b42-gh" }
 anyhow = "1"
 async-trait = "0.1"
 globset = "0.4"
