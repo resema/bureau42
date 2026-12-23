@@ -317,12 +317,16 @@ impl FeatureLane {
             }
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
+        let left = if left_out.is_empty() {
+            "nothing left out".to_owned()
+        } else {
+            format!("left out for size: {}", left_out.join(", "))
+        };
         eprintln!(
-            "b42: feature {} (#{n}) cut: {}; {} files, {used} chars, left out for size: {}",
+            "b42: feature {} (#{n}) cut: {}\n  in all: {} files, {used} chars; {left}",
             f.id,
             pack.listing(),
             files.len(),
-            left_out.join(", ")
         );
 
         let res = self
