@@ -8,8 +8,8 @@ pub fn view() -> BoardView {
             NeedsYou {
                 subject: "demo#21".into(),
                 kind: "intent".into(),
-                title: "T1: feature \"gift wrapping\" shaped; approve the intent?".into(),
-                options: vec!["approve".into(), "revise".into(), "drop".into()],
+                title: "T1: feature \"gift wrapping\": approve the intent?".into(),
+                options: vec!["approve".into(), "send back".into(), "drop".into()],
             },
             NeedsYou {
                 subject: "demo#16".into(),
@@ -36,6 +36,24 @@ pub fn view() -> BoardView {
                 elapsed_secs: Some(95),
                 cost_pu: Some(0.05),
                 note: "feature".into(),
+            },
+            Running {
+                subject: "demo#18".into(),
+                phase: "red".into(),
+                state: RunState::Waiting,
+                run_id: None,
+                elapsed_secs: None,
+                cost_pu: None,
+                note: "waiting for CI on 5b6f9a5".into(),
+            },
+            Running {
+                subject: "queue".into(),
+                phase: "PR #19".into(),
+                state: RunState::Waiting,
+                run_id: None,
+                elapsed_secs: None,
+                cost_pu: None,
+                note: "CI on main".into(),
             },
         ],
         shipped_today: vec![

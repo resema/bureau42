@@ -92,7 +92,10 @@ impl Widget for Screen<'_> {
                 text.push_str(&format!("  {c:.2} pu"));
             }
             if !r.note.is_empty() {
-                text.push_str(&format!("  {}", r.note));
+                // A waiting line has no run columns: its note starts where
+                // an active line's `run` column does.
+                let sep = if r.run_id.is_some() { "  " } else { " " };
+                text.push_str(&format!("{sep}{}", r.note));
             }
             line(buf, &text, plain);
         }
