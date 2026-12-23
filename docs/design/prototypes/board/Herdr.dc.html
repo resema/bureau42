@@ -36,7 +36,7 @@ textarea{font:inherit}
 <sc-if value="{{ sideOpen }}" hint-placeholder-val="{{ false }}">
 <button onClick="{{ toggleSide }}" style="color: #7A82A8; text-align: right">« prefix+b</button>
 <div style="color: #7A82A8">spaces</div>
-<div style="margin-top: 10px; background: #24283B; padding: 0 4px"><span style="color: #E0AF68">●</span> <b>bureau</b> <span style="color: #E0AF68">2 need you</span><br><span style="color: #7A82A8">  main · daemon ok</span></div>
+<div style="margin-top: 10px; background: #24283B; padding: 0 4px"><span style="color: #E0AF68">●</span> <b>bureau</b> <span style="color: #E0AF68">3 need you</span><br><span style="color: #7A82A8">  main · daemon ok</span></div>
 <div style="padding: 0 4px"><span style="color: #E0AF68">●</span> <b>demo</b><br><span style="color: #7A82A8">  main · 2 running</span></div>
 <span style="flex: 1"></span>
 <div style="display: flex; justify-content: space-between; color: #7A82A8; border-bottom: 1px solid #24283B; padding-bottom: 6px"><span>new</span><span>menu</span></div>
@@ -56,7 +56,7 @@ textarea{font:inherit}
 <span style="padding: 0 10px; color: #7A82A8">+</span>
 <sc-if value="{{ onPlan }}" hint-placeholder-val="{{ false }}"><button onClick="{{ toggleChat }}" style="padding: 0 10px; color: #7AA2F7">{{ chatLabel }}</button></sc-if>
 <span style="flex: 1"></span>
-<span style="color: #7A82A8">daemon <span style="color: #9ECE6A">●</span> 18:29 · <span style="color: #E0AF68">2 need you</span> · 3 shipped 0.22 pu</span>
+<span style="color: #7A82A8">daemon <span style="color: #9ECE6A">●</span> 18:29 · <span style="color: #E0AF68">3 need you</span> · 3 shipped 0.22 pu</span>
 </div>
 
 <sc-if value="{{ onBoard }}" hint-placeholder-val="{{ true }}">
@@ -199,7 +199,11 @@ class Component extends DCLogic {
         options: ['approve', 'send back', 'drop'] },
       { ref: 'demo#16', kind: 'exception', color: R, title: 'CI red after retry', sub: 'retry or drop · 12m', age: '12m',
         question: 'The fix for demo#16 is still red after one retry.', link: 'runs/31',
-        detail: 'vat::odd_rates fails on fix commit 9c1e2aa.\nThe agent tried twice.', options: ['retry', 'drop'] }
+        detail: 'vat::odd_rates fails on fix commit 9c1e2aa.\nThe agent tried twice.', options: ['retry', 'drop'] },
+      { ref: 'PR #29', kind: 'decision', color: '#BB9AF7', title: 'Q2: may the board chat act?', sub: 'design decision · 1 of 3 open', age: '2m',
+        question: 'Q2 of 3 in PR #29: may the board chat act?', link: 'docs/design/UI-board-in-herdr.md',
+        detail: 'A  explain only: reads state, never changes anything\nB  act on your yes: answers an item or retries only after you say yes (recommended)\nC  act freely: answers inbox items itself\n\nYour answer and note are committed to the PR as the decision.',
+        options: ['B (recommended)', 'A', 'C'] }
     ];
     const lists = {
       needs: needs.map((n) => ({ icon: '◆', dot: n.color, ref: n.ref, fg: n.color, title: n.title, sub: n.sub })),
@@ -261,7 +265,7 @@ class Component extends DCLogic {
       { ref: 'demo#23', title: 'VAT inside gross', color: B, segs: [seg(2, 1, 'shape', 'run'), seg(3, 1, '◆ T1', 'est'), seg(5, 4, 'design · cut · build', 'est')] },
       { ref: 'demo#25', title: 'discount percentage', color: D, segs: [seg(6, 4, 'idea · not started', 'est')] }
     ];
-    const titles = { needs: 'needs you · 2', running: 'running · 4', shipped: 'shipped today · 3 · 0.22 pu' };
+    const titles = { needs: 'needs you · 3', running: 'running · 4', shipped: 'shipped today · 3 · 0.22 pu' };
     const sel = needs[s.picked], noteless = s.note.trim() === '';
     const tab = (id, label) => ({ label, go: () => this.setState({ tab: id }), bg: s.tab === id ? B : 'transparent', fg: s.tab === id ? '#16161E' : D });
     const view = (id, label) => ({ label, go: () => this.setState({ view: id }), bg: s.view === id ? '#24283B' : 'transparent', fg: s.view === id ? '#C0CAF5' : D });
@@ -290,7 +294,7 @@ class Component extends DCLogic {
       epics: epics.map((e, i) => ({ ...e, bg: i === s.epic ? '#283457' : 'transparent', pick: () => this.setState({ epic: i }) })),
       epic: { ...epics[s.epic], empty: epics[s.epic].stories.length === 0 },
       onBoard: s.tab === 'board', onRuns: s.tab === 'runs',
-      views: [view('needs', 'needs you 2'), view('running', 'running 4'), view('shipped', 'shipped 3')],
+      views: [view('needs', 'needs you 3'), view('running', 'running 4'), view('shipped', 'shipped 3')],
       viewTitle: titles[s.view],
       rows: lists[s.view].map((r, i) => ({ ...r, bg: s.view === 'needs' && i === s.picked ? '#283457' : 'transparent',
         pick: () => s.view === 'needs' ? this.setState({ picked: i, note: '', answered: '' }) : this.setState({ tab: 'runs' }) })),
@@ -300,7 +304,7 @@ class Component extends DCLogic {
         answer: () => (label === 'send back' && noteless) ? null : this.setState({ answered: label + ' ✓' }) })) },
       note: s.note, setNote: (e) => this.setState({ note: e.target.value }), answered: s.answered,
       agents: [
-        { icon: '◆', dot: Y, name: 'inbox', kind: 'b42', state: '2 need you', stateColor: Y, where: 'bureau' },
+        { icon: '◆', dot: Y, name: 'inbox', kind: 'b42', state: '3 need you', stateColor: Y, where: 'bureau' },
         { icon: '●', dot: Y, name: 'run-35', kind: 'claude', state: 'working', stateColor: Y, where: 'shape demo#23' },
         { icon: '●', dot: Y, name: 'run-34', kind: 'claude', state: 'working', stateColor: Y, where: 'fix demo#17' },
         { icon: '○', dot: D, name: 'run-33', kind: 'claude', state: 'done', stateColor: G, where: 'fix demo#14' },
@@ -315,12 +319,12 @@ class Component extends DCLogic {
         { name: 'run-33 · fix demo#14 · done, closes in 4m', agent: 'run-33', mode: 'done · a message reopens it as a new run',  border: '#3B4261', head: 'Sonnet · ended ok',  lines: ['== session ended: ok', 'transcript: runs/33'] }
       ],
       legend: [
-        { title: 'spaces', how: 'The bureau row shows "2 need you" and the daemon state via workspace metadata tokens, re-reported every pass.' },
+        { title: 'spaces', how: 'The bureau row shows "3 need you" and the daemon state via workspace metadata tokens, re-reported every pass.' },
         { title: 'agents', how: 'Collapsed by default to herdr\'s compact rail (prefix+b opens it; » here). Each run is a named agent pane (run-35, run-34). Sorted by priority, so working and waiting come first. The inbox appears as its own row.' },
         { title: 'tab bar', how: 'Tabs 1 board and 2 runs. tab_bar_right runs b42 status --line: daemon, need-you count, shipped and cost.' },
         { title: 'bureau42 panel', how: 'A side panel in the style of the Sidebar pane: three views (needs you, running, shipped) instead of one long list.' },
         { title: 'steps panel', how: 'A separate, simple panel: each lane as its steps, a count and the items at each. T1 and T2 are marked; a step holding something for you is lit.' },
-        { title: 'inbox pane', how: 'Lower left, under the bureau42 panel. The selected item, its detail and a prompt-style note line; keys a / s / d answer. prefix+i still opens it as a popup from any tab.' },
+        { title: 'inbox pane', how: 'Also walks you through design decisions: each open question of a decision PR is an item, answered here and committed to the PR. Lower left, under the bureau42 panel. The selected item, its detail and a prompt-style note line; keys a / s / d answer. prefix+i still opens it as a popup from any tab.' },
         { title: 'chat pane', how: 'A Claude session in bureau42 (ASSUMPTION, new): ask about runs and the queue; it answers inbox items only with your yes. ' },
         { title: 'daemon pane', how: 'b42d log, as today.' },
         { title: 'plan tab', how: 'Ideas become epics (one feature each). Cut splits an epic into stories (slices.toml) with their order and size; each story becomes one build PR. A roadmap below places each epic on the next two weeks. Plan is a G4 tab in the UI decision; drawn here to agree on it early.' },

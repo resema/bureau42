@@ -1,8 +1,9 @@
 # UI design: the board in herdr
 
 Status: for decision. The owner accepted the click dummy on 2026-12-23
-("the clickdummy is nice, proceed with this"). The questions in §3 are still
-open. Click dummy source: [prototypes/board](prototypes/board/README.md).
+("the clickdummy is nice, proceed with this") and decided Q1 and Q4 and the
+layout through comments on the canvas. Q2, Q3, Q5 and Q6 are open. Click
+dummy source: [prototypes/board](prototypes/board/README.md).
 
 This replaces the `b42 board` pane of [UI-bureau-herdr](UI-bureau-herdr.md)
 Q4 A. The owner looked at the `b42 board --demo` prototype (PR #23) and found
@@ -19,11 +20,11 @@ own parts, styled on the owner's herdr.
 | Sidebar, collapsed | Status dots only, by default | `sidebar_collapsed_mode = "compact"`, `prefix+b` |
 | Tab bar | Tabs `1 board`, `2 runs`, `3 plan`; on the right: daemon, need-you count, shipped, cost | `tab_bar_right` command entry: `b42 status --line` |
 | board: bureau42 panel | Three views: needs you, running, shipped | a pane running `b42 board` |
-| board: inbox pane | The selected item, a note line, `[a]` approve `[s]` send back `[d]` drop | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
+| board: inbox pane | Lower left. The selected item, a note line, `[a]` approve `[s]` send back `[d]` drop; also design decisions (Q6) | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
 | board: chat pane | A Claude session that reads bureau42's state and runs `b42` | a pane running `claude` in `~/dev/bureau42` |
-| board: steps panel | Both lanes, each step with its count and items; T1 and T2 marked | a pane running `b42 steps` |
+| board: steps panel | A separate, simple panel: both lanes, each step with its count and items; T1 and T2 marked | a pane running `b42 steps` |
 | board: daemon pane | The `b42d` log | as today (UI Q5 A) |
-| runs tab | One chat window per run, titled on its border | SYS-29; see Q1 |
+| runs tab | One interactive chat window per run, titled on its border | SYS-29; Q1 |
 | plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
 | Toast | A new inbox item, when you are on another tab | `[ui.toast]` (UI Q1) |
 
@@ -45,16 +46,20 @@ every pass, so a restart loses them for one pass only.
 
 ## 3. What you decide
 
-### Q1: Are run panes interactive?
+### Q1: Are run panes interactive? Decided: A
 
-Runs today are `claude -p` (one shot) in a container; the pane follows the
-transcript. ADR-0005 makes Shape one step, not a conversation.
+The owner chose interactive run panes on the canvas, 2026-12-23.
 
 | Option | Means |
 | --- | --- |
-| A. Interactive runs | Interactive claude in the container, attached to the pane. herdr sees working, blocked, done. A run you typed into is no longer reproducible from its input; what you type is kept in its transcript. Changes ADR-0005 and UI Q3 |
-| B. Read-only, as decided | Follow panes; questions go to the board chat |
-| **C. Read-only, reopen on demand** | As B, plus a key that reopens a run as an interactive session in its container, for follow-up |
+| **A. Interactive runs (decided)** | Interactive claude in the container, attached to the pane. herdr sees working, blocked, done. The run goes on by itself if nobody types. A run you typed into is no longer reproducible from its input; what you type is kept in its transcript and counts as input |
+| B. Read-only, as decided before | Follow panes; questions go to the board chat |
+| C. Read-only, reopen on demand | As B, plus a key that reopens a run as an interactive session |
+
+Consequences: this amends ADR-0005 (one step, not a conversation) and UI Q3.
+A step still ends by itself: it commits and exits. A new ADR records the
+change once PR #22 (ADR-0005) is merged. ASSUMPTION: the runner keeps the
+headless path for CI tests and adds the interactive one for real runs.
 
 ### Q2: May the board chat act?
 
@@ -67,7 +72,9 @@ transcript. ADR-0005 makes Shape one step, not a conversation.
 ### Q3: When does the plan tab come?
 
 UI Q2 B placed a Plan tab in G4. G2 already writes `slices.toml` and loads
-the slices into Postgres, so epics and stories exist from G2 on.
+the slices into Postgres, so epics and stories exist from G2 on. Its content
+is decided on the canvas: epics, their stories, a roadmap with the goals as
+milestones, and a chat on the right that can be hidden. Open is only when.
 
 | Option | Means |
 | --- | --- |
@@ -75,17 +82,32 @@ the slices into Postgres, so epics and stories exist from G2 on.
 | **B. Epics and stories in G2, roadmap after G3** | The plan tab lists features and their slices from G2. The roadmap needs time estimates, which nothing measures before F7 and G3 |
 | C. All in G2 | Including the roadmap, with estimates marked `ASSUMPTION` |
 
-### Q4: Sidebar
+### Q4: Sidebar. Decided: A
+
+The owner asked to collapse the agents view; herdr collapses the whole
+sidebar, so A.
 
 | Option | Means |
 | --- | --- |
-| **A. Collapsed rail by default** | Status dots only; `prefix+b` opens spaces and agents |
+| **A. Collapsed rail by default (decided)** | Status dots only; `prefix+b` opens spaces and agents |
 | B. Spaces open, agents hidden | Not offered by herdr 0.9.5 as far as its config shows (`ASSUMPTION`) |
 
 ### Q5: G2's demo date
 
 The roadmap shows goals as milestones. G2 has no date; the click dummy shows
 We 30 as a placeholder (`ASSUMPTION`).
+
+### Q6: Do decisions come to you in the inbox?
+
+Today the inbox carries T1, T2 and exceptions. Design decisions such as this
+document's questions live only in the pull request on GitHub.
+
+| Option | Means |
+| --- | --- |
+| A. GitHub only | As today: you read the decision PR |
+| **B. One inbox item per open question** | Kind `decision`: the question, the options with the recommended one first, a link to the document. Your answer and note are committed to the PR's document. The PR still merges only on your say |
+
+The click dummy shows B: `PR #29 · decision · Q2: may the board chat act?`.
 
 ## 4. Proposed slices
 
@@ -100,8 +122,9 @@ any order.
 | U5 | `b42 steps`, the steps panel | none |
 | U6 | `b42 inbox` as a pane with the note line, beside the popup | none |
 | U7 | `b42 up` lays out the board tab: panel, inbox, chat, steps, daemon | U4 to U6 |
-| U8 | Runs tab after Q1 | Q1 |
-| U9 | Plan tab after Q3 | Q3, F5 |
+| U8 | Runs tab: interactive run panes (Q1 A), runner change | ADR for Q1 |
+| U9 | Plan tab | Q3, F5 |
+| U10 | Decision items in the inbox | Q6 |
 
 U1 phase 2 (real data in the old board pane) is dropped.
 
