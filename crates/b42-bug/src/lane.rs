@@ -227,6 +227,27 @@ impl Lane {
         }
     }
 
+    /// Has the wait for CI on `sha` run past the policy's `ci_timeout`? The
+    /// first look starts the clock; an expired wait is forgotten.
+    async fn ci_wait_expired(&self, bug: &Bug, repo: &RepoRef, sha: &str) -> Result<bool> {
+        let timeout = self.policy(repo).await?.ci_timeout;
+        let now = (self.now)();
+        let first = {
+            let mut waits = self.ci_waits.lock().unwrap();
+            // An older commit of this bug is no longer waited on.
+            waits.retain(|(id, s), _| *id != bug.id || s == sha);
+            *waits.entry((bug.id, sha.to_string())).or_insert(now)
+        };
+        if now.saturating_duration_since(first) < timeout {
+            return Ok(false);
+        }
+        self.ci_waits
+            .lock()
+            .unwrap()
+            .remove(&(bug.id, sha.to_string()));
+        Ok(true)
+    }
+
     /// CI of `sha` is still pending (or no run exists yet): wait, until the
     /// policy's `ci_timeout` has passed since the first look, then raise an
     /// exception like the merge queue's "timed out waiting for checks".
@@ -238,21 +259,9 @@ impl Lane {
         resume: State,
         what: &str,
     ) -> Result<Outcome> {
-        let timeout = self.policy(repo).await?.ci_timeout;
-        let now = (self.now)();
-        let first = {
-            let mut waits = self.ci_waits.lock().unwrap();
-            // An older commit of this bug is no longer waited on.
-            waits.retain(|(id, s), _| *id != bug.id || s == sha);
-            *waits.entry((bug.id, sha.to_string())).or_insert(now)
-        };
-        if now.saturating_duration_since(first) < timeout {
+        if !self.ci_wait_expired(bug, repo, sha).await? {
             return Ok(Outcome::Waiting);
         }
-        self.ci_waits
-            .lock()
-            .unwrap()
-            .remove(&(bug.id, sha.to_string()));
         let text = format!("timed out waiting for CI on the {what} commit {sha}");
         self.raise(bug, resume, "CI did not finish", text).await
     }
@@ -445,7 +454,15 @@ impl Lane {
     async fn queued(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         if let Some(merge) = bug.merge_sha.clone() {
             return match self.ports.code.main_ci_status(repo, &merge).await? {
-                CiStatus::Pending => Ok(Outcome::Waiting),
+                CiStatus::Pending => {
+                    if !self.ci_wait_expired(bug, repo, &merge).await? {
+                        return Ok(Outcome::Waiting);
+                    }
+                    // The fix is merged: no step to retry.
+                    let text = format!("timed out waiting for CI on main at {merge}");
+                    self.raise_with(bug, State::Red, "CI did not finish on main", text, false)
+                        .await
+                }
                 CiStatus::Success { .. } => {
                     let comment = format!(
                         "Fixed in https://github.com/{}/commit/{merge} (pull request #{}).",
@@ -476,6 +493,8 @@ impl Lane {
                 }
             };
         }
+        // No timeout for the queue-entry states below: waiting in line is
+        // legitimate, and the merge queue times out its own checks.
         let id = bug.queue_entry_id.context("queued without queue entry")?;
         let e = self.ports.queue.entry(id).await?;
         match e.state {

@@ -864,3 +864,39 @@ async fn sys5_no_ci_run_on_the_fix_raises_an_exception_that_retries_the_fix() {
     assert_eq!(bug.resume_state.as_deref(), Some("red"));
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys7_ci_on_main_that_never_finishes_raises_an_exception_without_retry() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_fix(fix());
+    w.script_ci(red_on_new_test());
+    w.script_ci(ci_green());
+    w.fake.with(|f| f.main_ci = CiStatus::Pending);
+    assert_eq!(w.drive(id).await, Outcome::Waiting);
+    assert_eq!(w.bug(id).await.state, "queued");
+    w.advance(CI_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+    assert_eq!(w.bug(id).await.state, "queued");
+    assert!(w.fake.with(|f| f.inbox.is_empty()));
+
+    w.advance(Duration::from_secs(1));
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Advanced);
+    assert_eq!(w.bug(id).await.state, "exception");
+    w.fake.with(|f| {
+        assert_eq!(f.inbox.len(), 1);
+        let (_, title, body, options) = f.inbox.last().unwrap();
+        assert!(title.contains("CI did not finish on main"), "{title}");
+        assert!(
+            body.contains("timed out waiting for CI on main at"),
+            "{body}"
+        );
+        assert_eq!(options, &["drop"]);
+        assert!(!body.contains("retry"), "{body}");
+        assert!(f.closed.is_empty());
+    });
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+    assert_eq!(w.fake.with(|f| f.inbox.len()), 1);
+    w.db.drop().await;
+}
