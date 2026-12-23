@@ -486,7 +486,6 @@ async fn sys13_a_bug_and_a_feature_with_the_same_id_keep_their_own_runs_and_rese
     db.drop().await;
 }
 
-
 #[tokio::test]
 async fn sys27_reset_closes_feature_issues_and_feature_prs() {
     let fx = Fixture::new(true);
