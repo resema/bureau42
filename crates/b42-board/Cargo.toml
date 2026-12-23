@@ -1,0 +1,9 @@
+[package]
+name = "b42-board"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ratatui.workspace = true
