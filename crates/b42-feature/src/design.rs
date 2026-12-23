@@ -22,7 +22,7 @@ pub const DESIGN: &str = include_str!("../../../playbooks/design.md");
 /// ASSUMPTION: the arc42 folders are `docs/arc42/NN-<name>/` (as
 /// `09-decisions` is) or files `docs/arc42/NN-<name>.md`; the section is the
 /// two-digit prefix. Only the docs fix `09-decisions`.
-fn section_of(path: &str) -> Option<(u32, &str)> {
+pub(crate) fn section_of(path: &str) -> Option<(u32, &str)> {
     let rest = path.strip_prefix("docs/arc42/")?;
     let (head, tail) = rest.split_once('/').unwrap_or((rest, ""));
     let digits = head.get(..2)?;
@@ -215,6 +215,7 @@ impl FeatureLane {
                 prompt: prompt(f, &issue_block, previous.as_deref(), adr),
                 context_pack: pack.files(),
                 base_branch: br.clone(),
+                merge_branch: None,
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {

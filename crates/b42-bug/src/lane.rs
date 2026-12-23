@@ -280,6 +280,7 @@ impl Lane {
                 prompt,
                 context_pack: pack,
                 base_branch: repo.default_branch.clone(),
+                merge_branch: None,
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -366,6 +367,7 @@ impl Lane {
                 prompt,
                 context_pack: pack,
                 base_branch: branch.clone(),
+                merge_branch: None,
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {

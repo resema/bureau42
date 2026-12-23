@@ -21,6 +21,7 @@ pub enum Step {
     Shape,
     Design,
     Cut,
+    Rebase,
 }
 
 impl Step {
@@ -31,6 +32,7 @@ impl Step {
             Step::Shape => "shape",
             Step::Design => "design",
             Step::Cut => "cut",
+            Step::Rebase => "rebase",
         }
     }
 }
@@ -44,8 +46,9 @@ impl std::str::FromStr for Step {
             "shape" => Ok(Step::Shape),
             "design" => Ok(Step::Design),
             "cut" => Ok(Step::Cut),
+            "rebase" => Ok(Step::Rebase),
             other => Err(format!(
-                "unknown step '{other}' (reproduce|fix|shape|design|cut)"
+                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase)"
             )),
         }
     }
@@ -55,7 +58,7 @@ impl std::str::FromStr for Step {
 pub struct StepSpec {
     pub step: Step,
     pub bug_id: i64,
-    /// Set for a feature's step (Shape, Design, Cut): the run belongs to this feature and
+    /// Set for a feature's step (Shape, Design, Cut, Rebase): the run belongs to this feature and
     /// `bug_id` is not used.
     pub feature_id: Option<i64>,
     pub model: String,

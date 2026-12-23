@@ -13,6 +13,7 @@ fn request(url: &str, runs: &std::path::Path, mut spec: StepSpec) -> RunRequest 
         spec,
         repo_url: url.into(),
         base_branch: "main".into(),
+        merge_branch: None,
         image: "b42-agent:test".into(),
         runs_dir: runs.into(),
     }

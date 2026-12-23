@@ -60,3 +60,39 @@ pub fn prepare(remote_url: &str, base: &str, dest: &Path) -> Result<String> {
     }
     git(dest, &["rev-parse", "HEAD"])
 }
+
+/// Make the head of `branch` of `remote_url` available in the clone `dir` as
+/// `origin/<branch>`, with the history `git merge` needs: the depth-1 clone is made whole
+/// first, since a shallow clone and a shallow branch have no merge base. Returns the sha.
+/// Used by the Rebase step, which merges the default branch into a feature branch.
+pub fn fetch_merge_head(remote_url: &str, dir: &Path, branch: &str) -> Result<String> {
+    let run = |args: &[&str]| -> Result<()> {
+        let mut cmd = Command::new("git");
+        if remote_url.starts_with("https://github.com/") {
+            cmd.args(GH_CREDENTIALS);
+        }
+        let out = cmd
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .context("cannot run git")?;
+        if !out.status.success() {
+            bail!(
+                "git {} failed: {}",
+                args.first().unwrap_or(&""),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    };
+    if git(dir, &["rev-parse", "--is-shallow-repository"])? == "true" {
+        run(&["fetch", "--unshallow", "--no-tags", "origin"])?;
+    }
+    let spec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+    run(&["fetch", "--no-tags", "origin", &spec])?;
+    git(
+        dir,
+        &["rev-parse", &format!("refs/remotes/origin/{branch}")],
+    )
+}

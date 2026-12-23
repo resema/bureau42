@@ -263,6 +263,7 @@ mod tests {
                 .iter()
                 .map(|(f, l)| (f.to_string(), l.iter().map(|s| s.to_string()).collect()))
                 .collect::<BTreeMap<_, _>>(),
+            parents: vec![],
         }
     }
 

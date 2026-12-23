@@ -65,6 +65,7 @@ pub async fn run(args: StepRunArgs) -> Result<i32> {
         spec,
         repo_url: args.repo_url,
         base_branch: args.base,
+        merge_branch: None,
         image: args.image,
         runs_dir: default_runs_dir(),
     };

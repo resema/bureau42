@@ -9,6 +9,8 @@ between the steps is the playbook: a step type is a playbook.
 - `design.md` adds the arc42 sections and ADRs of a feature to its design
   pull request.
 - `cut.md` cuts a designed feature into slices and writes its `slices.toml`.
+- `rebase.md` merges the default branch into a feature's design pull request
+  when the merge queue finds a conflict, keeping both sides.
 
 The playbook text is the whole instruction an agent gets, besides its
 context pack. It holds named placeholders such as `{issue}`; rendering

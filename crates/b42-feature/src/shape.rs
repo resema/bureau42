@@ -65,7 +65,7 @@ pub(crate) fn feature_md(issue: i32) -> String {
 }
 
 /// SYS-17: the paths Shape may touch.
-fn allowed_path(issue: i32, path: &str) -> bool {
+pub(crate) fn allowed_path(issue: i32, path: &str) -> bool {
     if path.split('/').any(|p| p == "..") {
         return false;
     }
@@ -364,6 +364,7 @@ impl FeatureLane {
                 prompt: prompt(f, &issue_block, previous.as_deref(), blocks),
                 context_pack: pack.files(),
                 base_branch: base,
+                merge_branch: None,
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -515,6 +516,8 @@ impl FeatureLane {
                     None => detail,
                 });
                 f.queue_entry_id = None;
+                // A retried feature may be rebased again on its next conflict.
+                f.rebased = false;
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(resume)?;
