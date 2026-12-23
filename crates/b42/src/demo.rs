@@ -74,26 +74,25 @@ pub async fn reset(
 }
 
 /// Remove the repo's step runs, bugs, queue entries and inbox items; keep the repo row.
+/// `repo` is `owner/name`, the registered repo's `github`, not its short name.
 pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
     let mut tx = pool.begin().await.context("database")?;
-    let id: Option<i64> = sqlx::query_scalar("select id from repos where name = $1")
-        .bind(repo)
-        .fetch_optional(&mut *tx)
-        .await
-        .context("database")?;
-    if let Some(id) = id {
-        for sql in [
-            "delete from step_runs where bug_id in (select id from bugs where repo_id = $1)",
-            "delete from bugs where repo_id = $1",
-            "delete from queue_entries where repo_id = $1",
-            "delete from inbox_items where repo_id = $1",
-        ] {
-            sqlx::query(sql)
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .context("database")?;
-        }
+    // The lane's Inbox items carry no repo_id; they hang off their bug, so
+    // they go before the bugs.
+    for sql in [
+        "delete from inbox_items where repo_id in (select id from repos where github = $1) \
+         or id in (select b.inbox_item_id from bugs b join repos r on r.id = b.repo_id \
+                   where r.github = $1 and b.inbox_item_id is not null)",
+        "delete from step_runs where bug_id in \
+         (select b.id from bugs b join repos r on r.id = b.repo_id where r.github = $1)",
+        "delete from bugs where repo_id in (select id from repos where github = $1)",
+        "delete from queue_entries where repo_id in (select id from repos where github = $1)",
+    ] {
+        sqlx::query(sql)
+            .bind(repo)
+            .execute(&mut *tx)
+            .await
+            .context("database")?;
     }
     tx.commit().await.context("database")?;
     Ok(())
