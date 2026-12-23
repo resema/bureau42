@@ -63,33 +63,32 @@ pub fn run_text(step: &str, reference: &str) -> String {
     format!("{step} {reference}")
 }
 
-/// The arguments of `herdr workspace report-metadata`.
-/// ASSUMPTION: the workspace id is positional and `--source` exists (the
-/// design only records `--token NAME=VALUE`); an empty value clears a token.
+/// The arguments of `herdr workspace report-metadata` (herdr 0.9.5 `--help`:
+/// the workspace id is positional, `--source` is required). An empty value
+/// clears the token with `--clear-token`.
 pub fn workspace_args(workspace: &str, name: &str, value: &str) -> Vec<String> {
-    vec![
-        "workspace".into(),
-        "report-metadata".into(),
-        workspace.into(),
-        "--source".into(),
-        SOURCE.into(),
-        "--token".into(),
-        format!("{name}={value}"),
-    ]
+    metadata_args("workspace", workspace, name, value)
 }
 
-/// The arguments of `herdr pane report-metadata`. ASSUMPTION: as for
-/// [`workspace_args`], the pane id is positional.
+/// The arguments of `herdr pane report-metadata`; as [`workspace_args`].
 pub fn pane_args(pane: &str, name: &str, value: &str) -> Vec<String> {
-    vec![
-        "pane".into(),
+    metadata_args("pane", pane, name, value)
+}
+
+fn metadata_args(kind: &str, id: &str, name: &str, value: &str) -> Vec<String> {
+    let mut v: Vec<String> = vec![
+        kind.into(),
         "report-metadata".into(),
-        pane.into(),
+        id.into(),
         "--source".into(),
         SOURCE.into(),
-        "--token".into(),
-        format!("{name}={value}"),
-    ]
+    ];
+    if value.is_empty() {
+        v.extend(["--clear-token".into(), name.into()]);
+    } else {
+        v.extend(["--token".into(), format!("{name}={value}")]);
+    }
+    v
 }
 
 /// What the database says now; `at` is the time of this pass's heartbeat.

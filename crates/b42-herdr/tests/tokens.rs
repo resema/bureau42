@@ -71,10 +71,9 @@ fn u3_no_open_inbox_item_clears_the_needs_token() {
     let root = tmp("tok-clear");
     let f = fake(&root, WORKSPACES, PANES, true);
     tokens::report(&f.herdr, &snap(0, &[]));
-    assert!(
-        tails(&f)
-            .contains(&"workspace report-metadata w2 --source b42 --token b42_needs=".to_string())
-    );
+    assert!(tails(&f).contains(
+        &"workspace report-metadata w2 --source b42 --clear-token b42_needs".to_string()
+    ));
     assert!(!tails(&f).iter().any(|c| c.starts_with("pane ")));
 }
 
