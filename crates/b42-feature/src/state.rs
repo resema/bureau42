@@ -1,0 +1,155 @@
+//! The feature states and the one rule for moving between them.
+
+use anyhow::Result;
+
+/// The states of ADR-0008.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Idea,
+    Shaped,
+    IntentOk,
+    Designed,
+    Cut,
+    CutOk,
+    Planned,
+    Exception,
+    Dropped,
+}
+
+impl State {
+    pub const ALL: [State; 9] = [
+        State::Idea,
+        State::Shaped,
+        State::IntentOk,
+        State::Designed,
+        State::Cut,
+        State::CutOk,
+        State::Planned,
+        State::Exception,
+        State::Dropped,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Idea => "idea",
+            State::Shaped => "shaped",
+            State::IntentOk => "intent-ok",
+            State::Designed => "designed",
+            State::Cut => "cut",
+            State::CutOk => "cut-ok",
+            State::Planned => "planned",
+            State::Exception => "exception",
+            State::Dropped => "dropped",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<State> {
+        State::ALL
+            .into_iter()
+            .find(|x| x.as_str() == s)
+            .ok_or_else(|| anyhow::anyhow!("unknown feature state {s:?}"))
+    }
+
+    /// The next state on the way to `planned`; `None` from `planned`,
+    /// `exception` and `dropped`.
+    pub fn next(self) -> Option<State> {
+        Some(match self {
+            State::Idea => State::Shaped,
+            State::Shaped => State::IntentOk,
+            State::IntentOk => State::Designed,
+            State::Designed => State::Cut,
+            State::Cut => State::CutOk,
+            State::CutOk => State::Planned,
+            State::Planned | State::Exception | State::Dropped => return None,
+        })
+    }
+
+    /// `planned` and `dropped` are final.
+    pub fn is_final(self) -> bool {
+        matches!(self, State::Planned | State::Dropped)
+    }
+}
+
+/// Whether a feature in `from` may move to `to`. `resume` is the state it
+/// was in when the exception was raised (only read when `from` is
+/// `exception`).
+///
+/// The rule:
+/// - one step forward along `idea -> shaped -> intent-ok -> designed -> cut
+///   -> cut-ok -> planned`, never a step back or a skip;
+/// - from any state that is not final, to `exception` or `dropped`;
+/// - from `exception`, back to `resume` or to `dropped`;
+/// - nothing leaves `planned` or `dropped`.
+///
+/// ASSUMPTION: no send-back (`shaped -> idea`, `cut -> intent-ok`); a feature
+/// that needs another Shape or Design run goes through `exception`. Add the
+/// edges here when the owner wants them.
+pub fn allowed(from: State, to: State, resume: Option<State>) -> bool {
+    if from.is_final() {
+        return false;
+    }
+    match (from, to) {
+        (State::Exception, State::Dropped) => true,
+        (State::Exception, State::Exception) => false,
+        (State::Exception, to) => resume == Some(to),
+        (_, State::Exception | State::Dropped) => true,
+        (from, to) => from.next() == Some(to),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use State::*;
+
+    #[test]
+    fn strings_round_trip() {
+        for s in State::ALL {
+            assert_eq!(State::parse(s.as_str()).unwrap(), s);
+        }
+        assert!(State::parse("shape").is_err());
+    }
+
+    #[test]
+    fn sys16_forward_steps_are_allowed() {
+        let path = [Idea, Shaped, IntentOk, Designed, Cut, CutOk, Planned];
+        for w in path.windows(2) {
+            assert!(allowed(w[0], w[1], None), "{:?} -> {:?}", w[0], w[1]);
+        }
+    }
+
+    #[test]
+    fn sys16_skips_and_steps_back_are_forbidden() {
+        assert!(!allowed(Idea, IntentOk, None));
+        assert!(!allowed(Idea, Planned, None));
+        assert!(!allowed(Shaped, Idea, None));
+        assert!(!allowed(Cut, IntentOk, None));
+        assert!(!allowed(Idea, Idea, None));
+    }
+
+    #[test]
+    fn sys16_any_open_state_goes_to_exception_or_dropped() {
+        for s in [Idea, Shaped, IntentOk, Designed, Cut, CutOk] {
+            assert!(allowed(s, Exception, None), "{s:?}");
+            assert!(allowed(s, Dropped, None), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn sys16_exception_returns_only_to_where_it_was_raised_or_drops() {
+        assert!(allowed(Exception, Designed, Some(Designed)));
+        assert!(!allowed(Exception, Cut, Some(Designed)));
+        assert!(!allowed(Exception, Designed, None));
+        assert!(allowed(Exception, Dropped, Some(Designed)));
+        assert!(allowed(Exception, Dropped, None));
+        assert!(!allowed(Exception, Exception, Some(Exception)));
+    }
+
+    #[test]
+    fn sys16_final_states_have_no_way_out() {
+        for to in State::ALL {
+            assert!(!allowed(Planned, to, Some(to)), "planned -> {to:?}");
+            assert!(!allowed(Dropped, to, Some(to)), "dropped -> {to:?}");
+        }
+    }
+}

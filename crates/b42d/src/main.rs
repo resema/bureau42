@@ -9,6 +9,7 @@ use tokio::signal::unix::{SignalKind, signal};
 struct Cli {}
 
 const BUG_EVERY: Duration = Duration::from_secs(30);
+const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
 
 /// `b42` next to this binary, else the one on `PATH`.
@@ -73,6 +74,16 @@ async fn run() -> anyhow::Result<()> {
                     eprintln!("b42d: bug loop: {e:#}");
                 }
                 tokio::time::sleep(BUG_EVERY).await;
+            }
+        } => {}
+        // SYS-16: feature intake only; Shape and later are not wired yet.
+        _ = async {
+            let hub = b42_wire::github::GitHub::default();
+            loop {
+                if let Err(e) = b42_feature::intake_all(&pool, &hub).await {
+                    eprintln!("b42d: feature intake: {e:#}");
+                }
+                tokio::time::sleep(FEATURE_EVERY).await;
             }
         } => {}
         _ = pane_loop(pool.clone()) => {}

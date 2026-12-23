@@ -106,6 +106,7 @@ dependencies = [
  "anyhow",
  "b42-board",
  "b42-bug",
+ "b42-feature",
  "b42-gh",
  "b42-herdr",
  "b42-inbox",
@@ -140,6 +141,19 @@ dependencies = [
  "sqlx",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "b42-feature"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "b42-bug",
+ "b42-store",
+ "serde",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]
@@ -226,6 +240,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "b42-bug",
+ "b42-feature",
  "b42-gh",
  "b42-inbox",
  "b42-queue",
@@ -244,6 +259,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-bug",
+ "b42-feature",
  "b42-herdr",
  "b42-inbox",
  "b42-queue",
