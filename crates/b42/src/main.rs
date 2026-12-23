@@ -32,6 +32,12 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
+    /// One status line for herdr's tab bar; never fails
+    Status {
+        /// Print the single line (the only form so far)
+        #[arg(long)]
+        line: bool,
+    },
     /// The Inbox: items that need the owner
     Inbox(b42_inbox::cli::InboxArgs),
     /// Run one agent step by hand
@@ -224,6 +230,10 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pane = b42_board::tui::StepsPane(b42_board::db::load_steps(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_steps(&pool)))?;
             }
+            Ok(0)
+        }
+        Command::Status { line: _ } => {
+            println!("{}", b42::status::line().await);
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,

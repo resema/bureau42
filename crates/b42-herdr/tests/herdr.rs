@@ -208,3 +208,85 @@ fn a_restored_pane_is_told_apart_from_a_running_program() {
     assert!(panes::is_follow(&f[0], 7) && !panes::is_follow(&f[0], 8));
     assert!(!panes::is_follow(&sh[0], 7) && !panes::is_follow(&d[0], 7));
 }
+
+fn parsed(text: &str) -> toml::Table {
+    text.parse().unwrap()
+}
+
+fn assert_look(t: &toml::Table) {
+    let ui = t["ui"].as_table().unwrap();
+    assert_eq!(ui["sidebar_start_collapsed"].as_bool(), Some(true));
+    assert_eq!(ui["sidebar_collapsed_mode"].as_str(), Some("compact"));
+    assert_eq!(ui["agent_panel_sort"].as_str(), Some("priority"));
+    let right = ui["tab_bar_right"].as_array().unwrap();
+    assert_eq!(right.len(), 1);
+    assert_eq!(right[0]["type"].as_str(), Some("command"));
+    assert_eq!(right[0]["command"].as_str(), Some("b42 status --line"));
+    let rows = |k: &str| -> Vec<Vec<String>> {
+        ui["sidebar"][k]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                r.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_str().unwrap().to_string())
+                    .collect()
+            })
+            .collect()
+    };
+    assert_eq!(
+        rows("spaces"),
+        vec![
+            vec!["state_icon", "workspace", "$b42_needs"],
+            vec!["$b42_state"]
+        ]
+    );
+    assert_eq!(
+        rows("agents"),
+        vec![vec!["state_icon", "agent"], vec!["$b42_run"]]
+    );
+}
+
+#[test]
+fn u2_a_new_config_has_the_look_and_keeps_the_old_settings() {
+    let h = Herdr::at(&tmp("u2-new")).unwrap();
+    assert!(instance::write_config_if_missing(&h).unwrap());
+    let t = parsed(&std::fs::read_to_string(h.config_file()).unwrap());
+    assert_look(&t);
+    assert_eq!(t["ui"]["toast"]["delivery"].as_str(), Some("herdr"));
+    assert_eq!(t["terminal"]["default_shell"].as_str(), Some("/bin/sh"));
+    let keys = t["keys"]["command"].as_array().unwrap();
+    assert_eq!(keys.len(), 1, "one mechanism for prefix+i");
+    assert_eq!(keys[0]["key"].as_str(), Some("prefix+i"));
+    assert_eq!(keys[0]["command"].as_str(), Some("bureau42.open-inbox"));
+    // Already there: nothing to add.
+    assert!(!instance::add_ui_if_missing(&h).unwrap());
+}
+
+#[test]
+fn u2_an_old_config_gets_the_look_once_and_keeps_its_lines() {
+    let h = Herdr::at(&tmp("u2-old")).unwrap();
+    std::fs::create_dir_all(h.config_file().parent().unwrap()).unwrap();
+    let old = "# mine\n[ui.toast]\ndelivery = \"herdr\"\n\n[[keys.command]]\nkey = \"prefix+i\"\ntype = \"plugin_action\"\ncommand = \"bureau42.open-inbox\"";
+    std::fs::write(h.config_file(), old).unwrap();
+    assert!(instance::add_ui_if_missing(&h).unwrap());
+    let text = std::fs::read_to_string(h.config_file()).unwrap();
+    assert!(text.starts_with(old));
+    assert_look(&parsed(&text));
+    assert!(!instance::add_ui_if_missing(&h).unwrap());
+    assert_eq!(std::fs::read_to_string(h.config_file()).unwrap(), text);
+}
+
+#[test]
+fn u2_a_config_that_defines_ui_itself_is_left_alone() {
+    let h = Herdr::at(&tmp("u2-own")).unwrap();
+    std::fs::create_dir_all(h.config_file().parent().unwrap()).unwrap();
+    std::fs::write(h.config_file(), "[ui]\nagent_panel_sort = \"name\"\n").unwrap();
+    assert!(!instance::add_ui_if_missing(&h).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(h.config_file()).unwrap(),
+        "[ui]\nagent_panel_sort = \"name\"\n"
+    );
+}

@@ -5,6 +5,7 @@ pub mod feature;
 pub mod forge;
 pub mod git;
 pub mod seeds;
+pub mod status;
 
 /// A refusal: the command was not run because a precondition does not hold.
 /// The binary exits with 2 for it and with 1 for any other error.
