@@ -5,7 +5,8 @@ use b42_bug::ports::*;
 use b42_bug::store::{self, Bug};
 use b42_bug::{Lane, Outcome, Ports};
 use common::TestDb;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const ISSUE: i32 = 7;
 const TEST_FILE: &str = "tests/test_model.py";
@@ -15,6 +16,8 @@ struct World {
     fake: Arc<Fake>,
     lane: Lane,
     repo_id: i64,
+    /// Time the lane's clock has run ahead of its start.
+    elapsed: Arc<Mutex<Duration>>,
 }
 
 async fn world() -> World {
@@ -35,6 +38,8 @@ async fn world() -> World {
     .fetch_one(&db.pool)
     .await
     .unwrap();
+    let elapsed = Arc::new(Mutex::new(Duration::ZERO));
+    let (start, e) = (Instant::now(), elapsed.clone());
     let lane = Lane::new(
         db.pool.clone(),
         Ports {
@@ -44,16 +49,23 @@ async fn world() -> World {
             queue: fake.clone(),
             inbox: fake.clone(),
         },
-    );
+    )
+    .with_clock(Arc::new(move || start + *e.lock().unwrap()));
     World {
         db,
         fake,
         lane,
         repo_id,
+        elapsed,
     }
 }
 
 impl World {
+    /// Move the lane's clock forward.
+    fn advance(&self, by: Duration) {
+        *self.elapsed.lock().unwrap() += by;
+    }
+
     /// Intake, and the id of the one bug.
     async fn bug_id(&self) -> i64 {
         self.lane.intake(self.repo_id).await.unwrap();
@@ -785,5 +797,70 @@ async fn sys2_prompts_hold_the_issue_and_the_test_command_and_nothing_of_bureau4
                 .contains("tests/test_model.py::test_zero_discount")
         );
     });
+    w.db.drop().await;
+}
+
+// ---- CI timeout (the lane does not wait forever for a CI run)
+
+const CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+#[tokio::test]
+async fn sys3_no_ci_run_raises_an_exception_after_the_timeout_and_the_lane_stops_waiting() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    // No CI result is ever scripted: the push stays pending.
+    assert_eq!(w.drive(id).await, Outcome::Waiting);
+    w.advance(CI_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+    assert_eq!(w.bug(id).await.state, "reproducing");
+    assert!(w.fake.with(|f| f.inbox.is_empty()));
+
+    w.advance(Duration::from_secs(1));
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Advanced);
+    let bug = w.bug(id).await;
+    assert_eq!(bug.state, "exception");
+    assert_eq!(bug.resume_state.as_deref(), Some("recorded"));
+    w.fake.with(|f| {
+        assert_eq!(f.inbox.len(), 1);
+        assert!(f.inbox[0].2.contains("timed out waiting for CI"));
+    });
+    // An exception waits for the owner; nothing else is raised.
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+    assert_eq!(w.fake.with(|f| f.inbox.len()), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys3_a_ci_run_that_appears_before_the_timeout_takes_the_normal_path() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    assert_eq!(w.drive(id).await, Outcome::Waiting);
+    w.advance(CI_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+
+    let red_sha = w.bug(id).await.red_sha.unwrap();
+    w.fake.with(|f| f.ci.insert(red_sha, red_on_new_test()));
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Advanced);
+    assert_eq!(w.bug(id).await.state, "red");
+    assert!(w.fake.with(|f| f.inbox.is_empty()));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys5_no_ci_run_on_the_fix_raises_an_exception_that_retries_the_fix() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_ci(red_on_new_test());
+    w.script_fix(fix());
+    assert_eq!(w.drive(id).await, Outcome::Waiting);
+    assert_eq!(w.bug(id).await.state, "fixing");
+    w.advance(CI_TIMEOUT);
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Advanced);
+    let bug = w.bug(id).await;
+    assert_eq!(bug.state, "exception");
+    assert_eq!(bug.resume_state.as_deref(), Some("red"));
     w.db.drop().await;
 }
