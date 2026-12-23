@@ -104,6 +104,33 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Bug>> {
         .await?)
 }
 
+/// Insert a `recorded` bug unless the issue is already known; returns whether
+/// a row was inserted. `on conflict do nothing` alone would still draw an
+/// identity value for every skipped row and leave gaps in `bugs.id`, so the
+/// `where not exists` keeps a skipped issue from touching the sequence (the
+/// `on conflict` is only the backstop for a concurrent writer).
+pub async fn insert_new(
+    pool: &PgPool,
+    repo_id: i64,
+    issue_number: i32,
+    title: &str,
+    body: &str,
+) -> Result<bool> {
+    let r = sqlx::query(
+        "insert into bugs (repo_id, issue_number, title, body, state) \
+         select $1, $2, $3, $4, 'recorded' \
+         where not exists (select 1 from bugs where repo_id = $1 and issue_number = $2) \
+         on conflict (repo_id, issue_number) do nothing",
+    )
+    .bind(repo_id)
+    .bind(issue_number)
+    .bind(title)
+    .bind(body)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
     sqlx::query(
         "update bugs set state=$2, branch=$3, red_sha=$4, green_sha=$5, red_ci_url=$6, \
