@@ -162,12 +162,14 @@ impl Db {
     /// Two repos, each with a bug, a step run, a queue entry and an inbox item.
     async fn populate(&self) {
         for (name, issue) in [(REPO, 1), ("other/repo", 2)] {
-            sqlx::query("insert into repos (name, github) values ($1, $1)")
+            // As registered for real: a short name, the GitHub repo apart.
+            sqlx::query("insert into repos (name, github) values ($1, $2)")
+                .bind(format!("short-{issue}"))
                 .bind(name)
                 .execute(&self.pool)
                 .await
                 .unwrap();
-            let repo_id: i64 = sqlx::query_scalar("select id from repos where name = $1")
+            let repo_id: i64 = sqlx::query_scalar("select id from repos where github = $1")
                 .bind(name)
                 .fetch_one(&self.pool)
                 .await
@@ -202,6 +204,16 @@ impl Db {
                  values ('question', 's', 't', '{ok}', $1)",
             )
             .bind(repo_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+            // A lane exception: no repo_id, linked from the bug.
+            sqlx::query(
+                "with i as (insert into inbox_items (kind, subject, title, options) \
+                 values ('exception', 's', 't', '{retry,drop}') returning id) \
+                 update bugs set inbox_item_id = (select id from i) where id = $1",
+            )
+            .bind(bug_id)
             .execute(&self.pool)
             .await
             .unwrap();
@@ -290,12 +302,17 @@ async fn sys13_reset_removes_only_that_repos_live_state() {
     demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
         .await
         .unwrap();
-    for t in ["bugs", "step_runs", "queue_entries", "inbox_items"] {
+    for t in ["bugs", "step_runs", "queue_entries"] {
         assert_eq!(db.count(t).await, 1, "{t}");
     }
+    assert_eq!(
+        db.count("inbox_items").await,
+        2,
+        "the other repo's two items"
+    );
     assert_eq!(db.count("repos").await, 2);
     let left: String =
-        sqlx::query_scalar("select r.name from bugs b join repos r on r.id = b.repo_id")
+        sqlx::query_scalar("select r.github from bugs b join repos r on r.id = b.repo_id")
             .fetch_one(&db.pool)
             .await
             .unwrap();
