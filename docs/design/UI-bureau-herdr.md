@@ -1,0 +1,147 @@
+# UI design: bureau42 in its own herdr
+
+Status: for decision, 2026-12-23. Builds on Part 5 of the
+[proposal](../proposals/2026-12-22-bureau42-next.md) (UI concept, versions A,
+B, C), which was never discussed. G1 is now done, so this document starts from
+what G1 showed on screen
+([G1 results](G1-results.md)).
+
+**The aim:** one look at bureau42's herdr tells you what needs you, what is
+running, and what just shipped, without opening a terminal command.
+
+## 1. What you decide
+
+Each question has options; the **bold** one is recommended.
+
+### Q1 — How does "something needs you" reach you?
+
+G1 sends a herdr toast for every new Inbox item. On screen you saw no toast.
+herdr reported the first one as `shown`. It reported the next as
+`no_foreground_client`, because no client was attached. The docs say only
+"Herdr suppresses popups for the active tab."
+
+| Option | Means |
+| --- | --- |
+| A. In-app herdr toast | Seen only while bureau42's herdr is open on screen, and perhaps not on the active tab |
+| **B. macOS notification (`delivery = "system"`)** | Seen even when bureau42's herdr is not open. herdr's docs say it goes "through the current foreground attached Herdr client", so a client must still be attached |
+| C. Both, through a small `b42` notifier | The daemon calls macOS directly (`osascript`), and sends the herdr toast as well |
+
+**Toast test, 2026-12-23:** the owner was attached, with a second tab
+(`toast-test`) focused and the daemon's tab in the background. herdr reported
+"Toast test 3" as `shown`, and the owner saw it on screen. So a herdr toast
+works, but herdr hides it while the daemon's tab is the active one. That
+explains why G1's first toast was not seen. With option B of Q2 (Board and
+Runs tabs), the daemon's tab is in the background most of the time.
+
+ASSUMPTION: B needs an attached client, as the docs say for terminal and
+system delivery. If so, only C reaches you when bureau42's herdr is closed.
+
+### Q2 — The overall shape
+
+Today, G1 has one `bureau` workspace with one tab. That tab holds the daemon
+pane, and every agent run splits a new pane below it. Run panes are never
+closed, so they get smaller with each run. The Inbox is the `prefix+i` overlay.
+
+| Option | Means |
+| --- | --- |
+| A. Part 5's recommendation as written | Four group tabs (Decide, Plan, Build, Ship), a workspace per feature, overlays |
+| **B. Grow tabs with the goals** | Only tabs that have content: G2 adds **Board** and **Runs**. Build, the feature workspace (G3) and Plan (G4) come with their goals. Decide stays the `prefix+i` overlay |
+| C. One tab, all panes | As G1 today |
+
+A would build Plan and Ship tabs with nothing in them until G4. B keeps Part
+5's structure but builds a tab only when its goal needs it.
+
+### Q3 — Where do agent runs show?
+
+| Option | Means |
+| --- | --- |
+| A. Split below the daemon (G1 today) | Simple; panes shrink, nothing closes |
+| **B. A Runs tab, closed when done** | One pane per running step, as a grid. Each pane closes 10 minutes after its run ends, and the run's transcript stays in `runs/<id>` and is listed on the Board |
+| C. Only on demand | No panes; `enter` on the Board opens a run's follow pane |
+
+From G3, a feature's runs move into its feature workspace (Part 5, version B).
+
+### Q4 — The overview
+
+| Option | Means |
+| --- | --- |
+| **A. A `b42 board` pane** | A ratatui pane on the Board tab: what needs you, what runs, and what shipped today, read from Postgres and refreshed every 2 s |
+| B. herdr sidebar tokens | `report_metadata` tokens on workspaces. Dropped from G1 by you; tokens are lost on a herdr restart (spike) |
+| C. CLI only | `b42 bug list`, `b42 queue status` |
+
+### Q5 — Where does the daemon run?
+
+| Option | Means |
+| --- | --- |
+| **A. In a pane, as today** | Its log is visible; `b42 up` restarts it after a herdr restart (fixed in #11) |
+| B. As a macOS launchd service | Runs without herdr; the Board shows its last log lines. A herdr restart never stops it |
+
+A for G2: it already works. B becomes worth it when bureau42 must run while
+herdr is closed (G5, self-hosting).
+
+### Q6 — How do you review the screens before they are built?
+
+| Option | Means |
+| --- | --- |
+| A. Text mock-ups only (this document) | As G1 |
+| **B. Text mock-ups, then a prototype** | `b42 board --demo`, with fake data in bureau42's herdr, looked at by you before the real data is wired in (prototype-first, Part 5) |
+| C. Build directly | Change it after G2 |
+
+## 2. Text mock-ups (recommended options)
+
+### Board tab
+
+```text
+┌ bureau ─ Board │ Runs │ 1 ────────────────────────────────────────────────┐
+│ NEEDS YOU                                                  prefix+i       │
+│ ▸ demo#16  exception: CI red after retry          [retry] [drop]          │
+│                                                                           │
+│ RUNNING                                                                   │
+│ ● demo#17  fixing     run 34   0:41   0.02 pu                             │
+│ ◐ demo#18  red        waiting for CI on 5b6f9a5                           │
+│ ◐ queue    PR #19     CI on main                                          │
+│                                                                           │
+│ SHIPPED TODAY                                       3 bugs · 0.22 pu      │
+│ ✓ demo#10  rounding of exact halves     3.5 min   PR #11  5dc864b         │
+│ ✓ demo#12  discount loses a cent        3 min     PR #13  aebd86f         │
+│ ✓ demo#14  odd VAT rates rounded        3 min     PR #15  b25bcb1         │
+│                                                                           │
+│ daemon ● 08:29:40  last pass ok                                           │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+`enter` on a running line opens its follow pane in the Runs tab. On a shipped
+line, `enter` shows the PR and the red and green proof links.
+
+### Runs tab
+
+```text
+┌ bureau ─ Board │ Runs │ 1 ────────────────────────────────────────────────┐
+│ run 34 · demo#17 fix            │ run 35 · demo#19 reproduce               │
+│ == session started              │ == session started                       │
+│ -> Bash  cat /context/*.md      │ -> Bash  git ls-files                    │
+│ -> Bash  sed -n 60,80p model.py │                                          │
+│ > Changed round_money to …      │                                          │
+└─────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+## 3. What it costs
+
+- **Board pane:** a new ratatui TUI in `b42`, the same stack as the Inbox TUI.
+  It reads existing tables; it needs no new data except a daemon heartbeat row.
+- **Runs tab:** `b42-herdr`'s pane manager places panes in a second tab and
+  closes them after the run ends. herdr has `tab create` and `pane close`
+  (verified with the CLI).
+- **Notification (C):** about 30 lines in `b42-inbox`'s notifier.
+- **Proposed placement:** this is the first slice of G2, before the Shape step.
+  G2's T1/T2 items appear in "needs you" without further UI work.
+
+## 4. Facts this rests on
+
+- G1's screen, run panes, Inbox overlay and `b42 up` behaviour: G1 results,
+  PRs #10 and #11.
+- herdr 0.9.5: tabs, workspaces, `pane split`/`close`, `notification show`
+  and its reasons, `[ui.toast] delivery` (off, herdr, terminal, system). Source:
+  herdr's CLI help and its docs (configuration, CLI reference, socket API).
+- Panes keep their labels but lose their programs on a herdr restart: herdr
+  pane spike, Part 8.2.
