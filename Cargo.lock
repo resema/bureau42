@@ -105,6 +105,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-bug",
+ "b42-gh",
  "b42-herdr",
  "b42-inbox",
  "b42-queue",
@@ -130,6 +131,16 @@ dependencies = [
  "sqlx",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "b42-gh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -163,6 +174,7 @@ name = "b42-queue"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-gh",
  "b42-store",
  "clap",
  "serde_json",
@@ -201,6 +213,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "b42-bug",
+ "b42-gh",
  "b42-inbox",
  "b42-queue",
  "b42-runner",

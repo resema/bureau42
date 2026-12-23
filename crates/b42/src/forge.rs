@@ -1,7 +1,7 @@
 //! The GitHub side of the demo commands, behind a trait.
 
-use anyhow::{Context, Result, bail};
-use std::process::Command;
+use anyhow::{Context, Result};
+use b42_gh::Gh;
 use std::sync::Mutex;
 
 /// An issue that was just created.
@@ -26,21 +26,15 @@ pub struct GhCli;
 
 impl GhCli {
     fn gh(args: &[&str]) -> Result<String> {
-        let out = Command::new("gh")
-            .args(args)
-            .output()
-            .context("cannot run gh (is it installed?)")?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let line = err.lines().rev().find(|l| !l.trim().is_empty());
-            bail!(
+        Gh::default().run_blocking(args).map_err(|e| match e.spawn {
+            Some(_) => anyhow::anyhow!("cannot run gh (is it installed?)"),
+            None => anyhow::anyhow!(
                 "gh {} {} failed: {}",
                 args[0],
                 args[1],
-                line.unwrap_or("no message")
-            );
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+                e.last_line().unwrap_or("no message")
+            ),
+        })
     }
 
     fn numbers(json: &str) -> Result<Vec<u64>> {

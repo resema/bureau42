@@ -19,9 +19,7 @@ fn hub(f: FakeGh) -> (GitHub, FakeGh) {
     let (bin, f) = f.build();
     (
         GitHub::new(
-            Gh {
-                bin: bin.display().to_string(),
-            },
+            Gh::with_bin(bin.display().to_string()),
             "https://github.com",
         ),
         f,

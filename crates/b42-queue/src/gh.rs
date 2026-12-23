@@ -2,12 +2,12 @@
 
 use crate::forge::*;
 use anyhow::{Context, Result, anyhow, bail};
+use b42_gh::{Gh, GhError};
 use serde_json::Value;
 use std::time::Duration;
-use tokio::process::Command;
 
 pub struct GhCli {
-    pub bin: String,
+    pub gh: Gh,
     /// How long `update_branch` waits for GitHub to move the head.
     pub update_wait: Duration,
 }
@@ -15,15 +15,10 @@ pub struct GhCli {
 impl Default for GhCli {
     fn default() -> Self {
         GhCli {
-            bin: "gh".into(),
+            gh: Gh::default(),
             update_wait: Duration::from_secs(60),
         }
     }
-}
-
-struct ApiError {
-    http: Option<u16>,
-    text: String,
 }
 
 impl GhCli {
@@ -31,7 +26,7 @@ impl GhCli {
     async fn api(&self, method: &str, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
         self.try_api(method, path, fields)
             .await
-            .map_err(|e| anyhow!("gh api {method} {path}: {}", e.text.trim()))
+            .map_err(|e| anyhow!("gh api {method} {path}: {}", e.detail().trim()))
     }
 
     async fn try_api(
@@ -39,33 +34,9 @@ impl GhCli {
         method: &str,
         path: &str,
         fields: &[(&str, &str)],
-    ) -> std::result::Result<Value, ApiError> {
-        let mut c = Command::new(&self.bin);
-        c.args(["api", "-X", method, path]);
-        for (k, v) in fields {
-            c.arg("-f").arg(format!("{k}={v}"));
-        }
-        let out = c.output().await.map_err(|e| ApiError {
-            http: None,
-            text: format!("cannot run {}: {e}", self.bin),
-        })?;
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if out.status.success() {
-            return Ok(serde_json::from_str(&stdout).unwrap_or(Value::Null));
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let text = format!("{stderr}{stdout}");
-        Err(ApiError {
-            http: parse_http_status(&stderr),
-            text,
-        })
+    ) -> std::result::Result<Value, GhError> {
+        self.gh.api(method, path, fields).await
     }
-}
-
-/// `gh: Head branch was modified (HTTP 409)` -> 409.
-fn parse_http_status(stderr: &str) -> Option<u16> {
-    let i = stderr.rfind("(HTTP ")? + 6;
-    stderr.get(i..i + 3)?.parse().ok()
 }
 
 pub fn parse_pr(v: &Value) -> Result<PrInfo> {
@@ -151,10 +122,10 @@ impl QueueForge for GhCli {
             )
             .await;
         if let Err(e) = put {
-            if e.http == Some(422) && e.text.to_lowercase().contains("conflict") {
+            if e.http == Some(422) && e.detail().to_lowercase().contains("conflict") {
                 return Ok(UpdateResult::Conflict);
             }
-            bail!("gh api PUT update-branch: {}", e.text.trim());
+            bail!("gh api PUT update-branch: {}", e.detail().trim());
         }
         // GitHub answers 202: the merge happens in the background.
         let start = std::time::Instant::now();
@@ -197,7 +168,7 @@ impl QueueForge for GhCli {
                     .to_string(),
             )),
             Err(e) if e.http == Some(409) => Ok(MergeResult::HeadChanged),
-            Err(e) => bail!("gh api PUT merge: {}", e.text.trim()),
+            Err(e) => bail!("gh api PUT merge: {}", e.detail().trim()),
         }
     }
 }
@@ -206,15 +177,6 @@ impl QueueForge for GhCli {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn http_status_is_read_from_stderr() {
-        assert_eq!(
-            parse_http_status("gh: Head branch was modified (HTTP 409)"),
-            Some(409)
-        );
-        assert_eq!(parse_http_status("boom"), None);
-    }
 
     #[test]
     fn check_runs_failure_beats_pending_and_empty_is_pending() {
