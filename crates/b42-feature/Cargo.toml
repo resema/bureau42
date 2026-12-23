@@ -8,6 +8,7 @@ publish.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 b42-bug.workspace = true
+b42-pack.workspace = true
 serde.workspace = true
 sqlx.workspace = true
 

@@ -36,8 +36,14 @@ pub enum InboxCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Answer an item with one of its options
-    Answer { id: i64, option: String },
+    /// Answer an item with one of its options; `send back` needs a note
+    Answer {
+        id: i64,
+        option: String,
+        /// Free text that goes with the answer (SYS-20)
+        #[arg(long)]
+        note: Option<String>,
+    },
     /// Open items as a Markdown summary
     Batch,
     /// Interactive list of open items
@@ -118,22 +124,28 @@ pub async fn execute(
             }
             Ok(0)
         }
-        InboxCommand::Answer { id, option } => match store::answer(pool, id, &option).await {
-            Ok(()) => Ok(0),
-            Err(AnswerError::InvalidOption) => {
-                eprintln!("b42: '{option}' is not an option of #{id}");
-                Ok(EXIT_INVALID)
+        InboxCommand::Answer { id, option, note } => {
+            match store::answer(pool, id, &option, note.as_deref()).await {
+                Ok(()) => Ok(0),
+                Err(AnswerError::NoteRequired) => {
+                    eprintln!("b42: '{option}' needs a note: add --note \"...\"");
+                    Ok(EXIT_INVALID)
+                }
+                Err(AnswerError::InvalidOption) => {
+                    eprintln!("b42: '{option}' is not an option of #{id}");
+                    Ok(EXIT_INVALID)
+                }
+                Err(AnswerError::AlreadyAnswered) => {
+                    eprintln!("b42: #{id} is already answered");
+                    Ok(EXIT_ANSWERED)
+                }
+                Err(AnswerError::UnknownId) => {
+                    eprintln!("b42: no item #{id}");
+                    Ok(EXIT_UNKNOWN)
+                }
+                Err(AnswerError::Db(e)) => Err(anyhow::anyhow!(e)),
             }
-            Err(AnswerError::AlreadyAnswered) => {
-                eprintln!("b42: #{id} is already answered");
-                Ok(EXIT_ANSWERED)
-            }
-            Err(AnswerError::UnknownId) => {
-                eprintln!("b42: no item #{id}");
-                Ok(EXIT_UNKNOWN)
-            }
-            Err(AnswerError::Db(e)) => Err(anyhow::anyhow!(e)),
-        },
+        }
         InboxCommand::Batch => {
             let items = store::list(pool, false).await?;
             write!(out, "{}", render::batch(&items))?;

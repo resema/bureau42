@@ -18,6 +18,7 @@ Do not push.";
 pub enum Step {
     Reproduce,
     Fix,
+    Shape,
 }
 
 impl Step {
@@ -25,6 +26,7 @@ impl Step {
         match self {
             Step::Reproduce => "reproduce",
             Step::Fix => "fix",
+            Step::Shape => "shape",
         }
     }
 }
@@ -35,7 +37,8 @@ impl std::str::FromStr for Step {
         match s {
             "reproduce" => Ok(Step::Reproduce),
             "fix" => Ok(Step::Fix),
-            other => Err(format!("unknown step '{other}' (reproduce|fix)")),
+            "shape" => Ok(Step::Shape),
+            other => Err(format!("unknown step '{other}' (reproduce|fix|shape)")),
         }
     }
 }
@@ -44,6 +47,9 @@ impl std::str::FromStr for Step {
 pub struct StepSpec {
     pub step: Step,
     pub bug_id: i64,
+    /// Set for a feature's step (Shape): the run belongs to this feature and
+    /// `bug_id` is not used.
+    pub feature_id: Option<i64>,
     pub model: String,
     pub effort: String,
     /// Stop the container when input + output + cache read + cache write exceed this.
@@ -59,12 +65,21 @@ impl StepSpec {
         StepSpec {
             step,
             bug_id,
+            feature_id: None,
             model: DEFAULT_MODEL.into(),
             effort: DEFAULT_EFFORT.into(),
             budget_tokens: DEFAULT_BUDGET_TOKENS,
             wall_timeout: DEFAULT_TIMEOUT,
             prompt: prompt.into(),
             pack: BTreeMap::new(),
+        }
+    }
+
+    /// A step of feature `feature_id`.
+    pub fn for_feature(step: Step, feature_id: i64, prompt: impl Into<String>) -> Self {
+        StepSpec {
+            feature_id: Some(feature_id),
+            ..StepSpec::new(step, 0, prompt)
         }
     }
 

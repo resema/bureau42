@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 b42-bug = { path = "crates/b42-bug" }
 b42-feature = { path = "crates/b42-feature" }
+b42-pack = { path = "crates/b42-pack" }
 b42-runner = { path = "crates/b42-runner" }
 b42-store = { path = "crates/b42-store" }
 b42-queue = { path = "crates/b42-queue" }

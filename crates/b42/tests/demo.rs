@@ -430,3 +430,58 @@ fn sys13_remote_url_maps_repo_to_github() {
         assert_eq!(demo::remote_url("a/b"), "https://github.com/a/b.git");
     }
 }
+
+#[tokio::test]
+async fn sys13_a_bug_and_a_feature_with_the_same_id_keep_their_own_runs_and_reset_removes_both() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    // One feature per repo: ids 1 and 2, the same numbers as the bugs.
+    for issue in [1, 2] {
+        sqlx::query(
+            "insert into features (repo_id, issue_number, title) \
+             select id, 7, 'f' from repos where name = $1",
+        )
+        .bind(format!("short-{issue}"))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let ids: Vec<(i64, i64)> = sqlx::query_as(
+        "select b.id, f.id from bugs b join features f on f.repo_id = b.repo_id order by b.id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(ids, [(1, 1), (2, 2)]);
+    // The same input hash for the same numeric id: each keeps its own run.
+    for f in [1, 2] {
+        sqlx::query(
+            "insert into step_runs (feature_id, step, input_hash, status) \
+             values ($1, 'shape', 'h', 'running')",
+        )
+        .bind(f)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    assert_eq!(db.count("step_runs").await, 4);
+    // Exactly one owner, and no second run with the same input per kind.
+    let both = "insert into step_runs (bug_id, feature_id, step, input_hash, status) \
+                values (1, 1, 'shape', 'x', 'running')";
+    assert!(sqlx::query(both).execute(&db.pool).await.is_err());
+    let dup = "insert into step_runs (feature_id, step, input_hash, status) \
+               values (1, 'shape', 'h', 'running')";
+    assert!(sqlx::query(dup).execute(&db.pool).await.is_err());
+
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    let left: Vec<(Option<i64>, Option<i64>)> =
+        sqlx::query_as("select bug_id, feature_id from step_runs order by id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, [(Some(2), None), (None, Some(2))]);
+    db.drop().await;
+}

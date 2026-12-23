@@ -9,7 +9,7 @@ pub const KINDS: [&str; 4] = ["intent", "cut", "question", "exception"];
 const ORDER: &str = "order by case kind when 'intent' then 0 when 'cut' then 1 \
                      when 'exception' then 2 else 3 end, id";
 
-const COLUMNS: &str = "id, kind, subject, title, body, options, answer, \
+const COLUMNS: &str = "id, kind, subject, title, body, options, answer, note, \
     to_char(answered_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as answered_at, \
     to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at";
 
@@ -22,6 +22,7 @@ pub struct Item {
     pub body: String,
     pub options: Vec<String>,
     pub answer: Option<String>,
+    pub note: Option<String>,
     pub answered_at: Option<String>,
     pub created_at: String,
 }
@@ -63,6 +64,8 @@ pub enum AnswerError {
     AlreadyAnswered,
     /// No such item (exit 4).
     UnknownId,
+    /// `send back` needs a note (exit 2, SYS-20).
+    NoteRequired,
     Db(String),
 }
 
@@ -81,6 +84,7 @@ fn item_from(row: &sqlx::postgres::PgRow) -> Result<Item, sqlx::Error> {
         body: row.try_get("body")?,
         options: row.try_get("options")?,
         answer: row.try_get("answer")?,
+        note: row.try_get("note")?,
         answered_at: row.try_get("answered_at")?,
         created_at: row.try_get("created_at")?,
     })
@@ -108,14 +112,29 @@ pub async fn list(pool: &PgPool, all: bool) -> Result<Vec<Item>, sqlx::Error> {
     rows.iter().map(item_from).collect()
 }
 
-/// Answer an item. One `UPDATE ... WHERE answer IS NULL` decides a race.
-pub async fn answer(pool: &PgPool, id: i64, option: &str) -> Result<(), AnswerError> {
+/// The option that sends a step back (SYS-20); it needs a note.
+pub const SEND_BACK: &str = "send back";
+
+/// Answer an item, with an optional note. One `UPDATE ... WHERE answer IS
+/// NULL` decides a race. `send back` without a (non-blank) note is refused
+/// before anything is written.
+pub async fn answer(
+    pool: &PgPool,
+    id: i64,
+    option: &str,
+    note: Option<&str>,
+) -> Result<(), AnswerError> {
+    let note = note.map(str::trim).filter(|n| !n.is_empty());
+    if option == SEND_BACK && note.is_none() {
+        return Err(AnswerError::NoteRequired);
+    }
     let won = sqlx::query(
-        "update inbox_items set answer = $2, answered_at = now() \
+        "update inbox_items set answer = $2, note = $3, answered_at = now() \
          where id = $1 and answer is null and $2 = any (options)",
     )
     .bind(id)
     .bind(option)
+    .bind(note)
     .execute(pool)
     .await?
     .rows_affected();

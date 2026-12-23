@@ -56,3 +56,42 @@ impl Inbox for DbInbox {
         row.with_context(|| format!("no inbox item {item}"))
     }
 }
+
+#[async_trait]
+impl b42_feature::FeatureInbox for DbInbox {
+    async fn raise(
+        &self,
+        kind: &str,
+        subject: &str,
+        title: &str,
+        body: &str,
+        options: &[&str],
+    ) -> Result<i64> {
+        let item = NewItem {
+            kind: kind.into(),
+            subject: subject.into(),
+            title: title.into(),
+            body: body.into(),
+            options: options.iter().map(|o| o.to_string()).collect(),
+        };
+        item.validate().map_err(anyhow::Error::msg)?;
+        let id = store::add(&self.pool, &item).await?;
+        let (n, head, t) = (
+            self.notifier.clone(),
+            format!("{subject} needs you"),
+            title.to_owned(),
+        );
+        let _ = tokio::task::spawn_blocking(move || n.notify(&head, &t)).await;
+        Ok(id)
+    }
+
+    async fn answer(&self, item: i64) -> Result<Option<b42_feature::Answer>> {
+        let row: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("select answer, note from inbox_items where id = $1")
+                .bind(item)
+                .fetch_optional(&self.pool)
+                .await?;
+        let (answer, note) = row.with_context(|| format!("no inbox item {item}"))?;
+        Ok(answer.map(|option| b42_feature::Answer { option, note }))
+    }
+}

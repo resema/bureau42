@@ -220,8 +220,13 @@ async fn event_loop(
             (Some(o), KeyCode::Enter) => {
                 let item = &state.items[state.selected];
                 let (id, choice) = (item.id, item.options[o].clone());
-                state.message = match store::answer(pool, id, &choice).await {
+                state.message = match store::answer(pool, id, &choice, None).await {
                     Ok(()) => format!("#{id}: {choice}"),
+                    Err(AnswerError::NoteRequired) => {
+                        format!(
+                            "#{id}: '{choice}' needs a note: b42 inbox answer {id} '{choice}' --note \"...\""
+                        )
+                    }
                     Err(AnswerError::AlreadyAnswered) => format!("#{id} was already answered"),
                     Err(e) => format!("#{id}: {e:?}"),
                 };

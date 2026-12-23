@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod daemon;
+pub mod features;
 pub mod gh;
 pub mod github;
 pub mod inbox;
@@ -24,5 +25,20 @@ pub fn live_ports(pool: PgPool, notifier: Arc<dyn Notifier>) -> anyhow::Result<P
         runner: Arc::new(agent::AgentRunner::from_env(pool.clone())?),
         queue: Arc::new(queue::DbQueue::new(pool.clone())),
         inbox: Arc::new(inbox::DbInbox::new(pool, notifier)),
+    })
+}
+
+/// The ports of the feature lane: the same GitHub, runner and Inbox.
+pub fn live_feature_ports(
+    pool: PgPool,
+    notifier: Arc<dyn Notifier>,
+) -> anyhow::Result<b42_feature::Ports> {
+    let hub = Arc::new(github::GitHub::default());
+    Ok(b42_feature::Ports {
+        forge: hub.clone(),
+        code: hub.clone(),
+        runner: Arc::new(agent::AgentRunner::from_env(pool.clone())?),
+        inbox: Arc::new(inbox::DbInbox::new(pool, notifier)),
+        host: hub,
     })
 }
