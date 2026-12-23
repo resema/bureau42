@@ -328,6 +328,8 @@ impl App {
                     (self.selected + 1).min(self.data.count(self.view).saturating_sub(1))
             }
             Key::Up => self.selected = self.selected.saturating_sub(1),
+            Key::Esc => return true,
+            Key::Char(_) | Key::Backspace => {}
             Key::Enter => {
                 if self.view == View::Needs
                     && let Some(cmd) = self.data.answer_command(self.selected)
@@ -350,6 +352,11 @@ pub enum Key {
     Up,
     Down,
     Enter,
+    /// Esc: quits a pane, cancels a note being edited.
+    Esc,
+    /// A letter key, for the inbox pane's answers and its note line.
+    Char(char),
+    Backspace,
 }
 
 #[cfg(test)]

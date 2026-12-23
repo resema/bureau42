@@ -11,7 +11,8 @@ platforms = ["macos"]
 id = "inbox"
 title = "b42 Inbox"
 placement = "overlay"
-command = ["b42", "inbox", "tui"]
+# `exec`: the pane's shell becomes the Inbox, so `q` ends the pane.
+command = ["exec", "b42", "inbox"]
 
 [[actions]]
 id = "open-inbox"

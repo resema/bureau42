@@ -7,6 +7,8 @@
 
 pub mod db;
 pub mod demo;
+pub mod inbox;
+pub mod inbox_render;
 pub mod model;
 pub mod render;
 pub mod steps;

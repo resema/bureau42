@@ -192,6 +192,12 @@ fn block<T>(f: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
+fn block_answer(
+    f: impl std::future::Future<Output = Result<(), b42_inbox::AnswerError>>,
+) -> Result<(), b42_inbox::AnswerError> {
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
+}
+
 async fn run(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
         Command::Migrate => {
@@ -234,6 +240,35 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Status { line: _ } => {
             println!("{}", b42::status::line().await);
+            Ok(0)
+        }
+        Command::Inbox(args) if args.command.is_none() => {
+            use b42_board::inbox::{Answerer, InboxPane};
+            if args.demo {
+                // Answers only hide the item for this run; nothing is stored.
+                let gone = std::rc::Rc::new(std::cell::RefCell::new(Vec::<i64>::new()));
+                let hide = gone.clone();
+                let answer: Answerer = Box::new(move |id, _, _| {
+                    hide.borrow_mut().push(id);
+                    Ok(())
+                });
+                let pane = InboxPane::new(b42_board::demo::inbox(), answer);
+                b42_board::tui::run(pane, move || {
+                    let mut items = b42_board::demo::inbox();
+                    items.retain(|i| !gone.borrow().contains(&i.id));
+                    Ok(items)
+                })?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                let items = b42_board::db::load_inbox(&pool).await?;
+                // The same call as `b42 inbox answer`.
+                let p = pool.clone();
+                let answer: Answerer = Box::new(move |id, option, note| {
+                    block_answer(b42_inbox::store::answer(&p, id, option, note))
+                });
+                let pane = InboxPane::new(items, answer);
+                b42_board::tui::run(pane, || block(b42_board::db::load_inbox(&pool)))?;
+            }
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,

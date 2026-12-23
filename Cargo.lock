@@ -127,6 +127,7 @@ dependencies = [
  "anyhow",
  "b42-bug",
  "b42-feature",
+ "b42-inbox",
  "b42-store",
  "ratatui",
  "sqlx",

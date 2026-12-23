@@ -27,6 +27,14 @@ pub trait Pane {
     fn key(&mut self, key: Key) -> bool;
     /// Shown in the pane when a refresh failed.
     fn set_error(&mut self, _error: Option<String>) {}
+    /// `true` while a text line takes every key (the inbox pane's note).
+    fn editing(&self) -> bool {
+        false
+    }
+    /// Letters this pane answers to, besides the common keys.
+    fn letters(&self) -> &'static str {
+        ""
+    }
 }
 
 impl Pane for App {
@@ -59,13 +67,24 @@ impl Pane for StepsPane {
         self.0 = data;
     }
     fn key(&mut self, key: Key) -> bool {
-        key == Key::Quit
+        matches!(key, Key::Quit | Key::Esc)
     }
 }
 
-fn map_key(code: KeyCode) -> Option<Key> {
+fn map_key(code: KeyCode, editing: bool, letters: &str) -> Option<Key> {
+    if editing {
+        return Some(match code {
+            KeyCode::Char(c) => Key::Char(c),
+            KeyCode::Backspace => Key::Backspace,
+            KeyCode::Enter => Key::Enter,
+            KeyCode::Esc => Key::Esc,
+            _ => return None,
+        });
+    }
     Some(match code {
-        KeyCode::Char('q') | KeyCode::Esc => Key::Quit,
+        KeyCode::Char(c) if letters.contains(c) => Key::Char(c),
+        KeyCode::Char('q') => Key::Quit,
+        KeyCode::Esc => Key::Esc,
         KeyCode::Tab => Key::Tab,
         KeyCode::Char(c @ '1'..='9') => Key::Digit(c),
         KeyCode::Up | KeyCode::Char('k') => Key::Up,
@@ -112,7 +131,7 @@ fn event_loop<P: Pane>(
         if event::poll(wait.min(Duration::from_millis(250)))?
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
-            && let Some(k) = map_key(key.code)
+            && let Some(k) = map_key(key.code, pane.editing(), pane.letters())
             && pane.key(k)
         {
             return Ok(());

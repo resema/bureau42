@@ -290,3 +290,58 @@ fn u2_a_config_that_defines_ui_itself_is_left_alone() {
         "[ui]\nagent_panel_sort = \"name\"\n"
     );
 }
+
+/// Run the plugin's `open-inbox.sh` against a fake herdr that prints `panes`
+/// for `pane list`; returns the calls it made.
+fn open_inbox_calls(name: &str, panes: &str) -> Vec<String> {
+    let root = common::tmp(name);
+    let f = common::fake(&root, "{}", panes, true);
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../herdr/plugin/open-inbox.sh"
+    );
+    let bin = root.join("herdr");
+    let st = std::process::Command::new("sh")
+        .arg(script)
+        .env("HERDR_BIN_PATH", &bin)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    f.calls()
+        .iter()
+        .map(|c| c.split(" :: ").nth(1).unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn prefix_i_opens_the_inbox_when_none_is_open() {
+    let calls = open_inbox_calls(
+        "inbox-none",
+        r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d"}]}}"#,
+    );
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0], "pane list");
+    assert!(calls[1].starts_with("plugin pane open --plugin bureau42 --entrypoint inbox"));
+}
+
+#[test]
+fn prefix_i_focuses_the_open_inbox_instead_of_opening_another() {
+    let calls = open_inbox_calls(
+        "inbox-open",
+        r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d"},{"pane_id":"w2:p4","label":"b42 Inbox"}]}}"#,
+    );
+    assert_eq!(calls, vec!["pane list", "pane focus w2:p4"]);
+}
+
+#[test]
+fn the_inbox_entrypoint_execs_the_program_so_q_ends_the_pane() {
+    let manifest = include_str!("../../../herdr/plugin/herdr-plugin.toml");
+    let t: toml::Table = manifest.parse().unwrap();
+    let cmd: Vec<&str> = t["panes"][0]["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(cmd, ["exec", "b42", "inbox"]);
+}

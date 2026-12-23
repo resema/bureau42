@@ -1,6 +1,7 @@
 //! Reads the two views from Postgres (SYS-28). Read-only: nothing here
 //! writes. The state-to-step mapping lives in [`crate::steps`].
 
+use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use sqlx::{PgPool, Row};
@@ -14,6 +15,39 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_cost_pu: shipped_cost(pool).await?,
         daemon: daemon(pool).await?,
     })
+}
+
+/// The open inbox items with their bodies, in the Inbox order.
+pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
+    let rows = sqlx::query(
+        "select i.id, i.kind, i.title, i.body, i.options, \
+                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, \
+                         i.subject) as reference, \
+                extract(epoch from now() - i.created_at)::float8 as age \
+         from inbox_items i \
+         left join bugs b on b.inbox_item_id = i.id \
+         left join repos rb on rb.id = b.repo_id \
+         left join features f on f.inbox_item_id = i.id \
+         left join repos rf on rf.id = f.repo_id \
+         where i.answer is null \
+         order by case i.kind when 'intent' then 0 when 'cut' then 1 \
+                  when 'exception' then 2 else 3 end, i.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(InboxItem {
+                id: r.try_get("id")?,
+                reference: r.try_get("reference")?,
+                kind: r.try_get("kind")?,
+                title: r.try_get("title")?,
+                body: r.try_get("body")?,
+                options: r.try_get("options")?,
+                age_secs: secs(r.try_get("age")?),
+            })
+        })
+        .collect()
 }
 
 /// Both lanes, as of now.
