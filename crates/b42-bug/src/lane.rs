@@ -86,17 +86,9 @@ impl Lane {
         let repo = self.repo(repo_id).await?;
         let mut new = 0;
         for i in self.ports.forge.open_bugs(&repo).await? {
-            let r = sqlx::query(
-                "insert into bugs (repo_id, issue_number, title, body, state) \
-                 values ($1, $2, $3, $4, 'recorded') on conflict (repo_id, issue_number) do nothing",
-            )
-            .bind(repo.id)
-            .bind(i.number)
-            .bind(&i.title)
-            .bind(&i.body)
-            .execute(&self.pool)
-            .await?;
-            new += r.rows_affected() as usize;
+            if store::insert_new(&self.pool, repo.id, i.number, &i.title, &i.body).await? {
+                new += 1;
+            }
         }
         Ok(new)
     }

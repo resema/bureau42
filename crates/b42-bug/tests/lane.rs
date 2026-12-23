@@ -122,6 +122,31 @@ async fn sys1_intake_records_open_bug_issues_once() {
 }
 
 #[tokio::test]
+async fn sys1_intake_without_new_issues_uses_no_bug_id() {
+    let w = world().await;
+    let first = w.bug_id().await;
+    for _ in 0..3 {
+        assert_eq!(w.lane.intake(w.repo_id).await.unwrap(), 0);
+    }
+    w.fake.with(|s| {
+        s.issues.push(Issue {
+            number: ISSUE + 1,
+            title: "Second".into(),
+            body: String::new(),
+        })
+    });
+    assert_eq!(w.lane.intake(w.repo_id).await.unwrap(), 1);
+    let ids: Vec<i64> = store::list(&w.db.pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(ids, vec![first, first + 1]);
+    w.db.drop().await;
+}
+
+#[tokio::test]
 async fn sys1_intake_leaves_a_later_state_alone() {
     let w = world().await;
     let id = w.bug_id().await;
