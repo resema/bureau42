@@ -274,10 +274,14 @@ async fn a_rebase_step_gets_the_default_branch_head_and_returns_its_merge_commit
             let out = std::process::Command::new("git")
                 .arg("-C")
                 .arg(d)
+                .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
                 .args(["merge", "--no-commit", "origin/main"])
                 .output()
                 .unwrap();
-            assert!(!out.status.success(), "a conflict was expected");
+            // A real conflict, not a merge that failed to start (CI has no
+            // git identity of its own).
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains("CONFLICT"), "a conflict was expected: {said}");
             std::fs::write(d.join("a.txt"), "a\nmain\nfeature\n").unwrap();
             git(d, &["add", "-A"]);
             git(d, &["commit", "-m", "Merge main"]);
