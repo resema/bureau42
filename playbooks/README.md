@@ -6,6 +6,8 @@ between the steps is the playbook: a step type is a playbook.
 - `reproduce.md` writes the failing test for a bug.
 - `fix.md` makes that test pass.
 - `shape.md` drafts the vision, requirements and acceptance demo of a feature.
+- `design.md` adds the arc42 sections and ADRs of a feature to its design
+  pull request.
 
 The playbook text is the whole instruction an agent gets, besides its
 context pack. It holds named placeholders such as `{issue}`; rendering

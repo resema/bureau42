@@ -81,6 +81,7 @@ pub struct FakeState {
     pub reproduce: VecDeque<StepScript>,
     pub fix: VecDeque<StepScript>,
     pub shape: VecDeque<StepScript>,
+    pub design: VecDeque<StepScript>,
     pub runs: Vec<StepRequest>,
     /// CI results handed to the next pushes, in order; a push without one is
     /// pending.
@@ -118,6 +119,7 @@ impl Default for Fake {
                 reproduce: VecDeque::new(),
                 fix: VecDeque::new(),
                 shape: VecDeque::new(),
+                design: VecDeque::new(),
                 runs: vec![],
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
@@ -176,6 +178,21 @@ impl CodeHost for Fake {
         }))
     }
 
+    async fn list_dir(&self, _repo: &RepoRef, _git_ref: &str, dir: &str) -> Result<Vec<String>> {
+        let prefix = format!("{}/", dir.trim_end_matches('/'));
+        Ok(self.with(|s| {
+            let mut v: Vec<String> = s
+                .files
+                .keys()
+                .filter_map(|k| k.strip_prefix(&prefix))
+                .filter(|rest| !rest.contains('/'))
+                .map(str::to_owned)
+                .collect();
+            v.sort();
+            v
+        }))
+    }
+
     async fn push_branch(
         &self,
         _repo: &RepoRef,
@@ -228,6 +245,7 @@ impl StepRunner for Fake {
                 Step::Reproduce => s.reproduce.pop_front(),
                 Step::Fix => s.fix.pop_front(),
                 Step::Shape => s.shape.pop_front(),
+                Step::Design => s.design.pop_front(),
             };
             let Some(mut script) = script else {
                 bail!("fake: no {} script left", req.step.as_str());

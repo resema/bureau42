@@ -70,6 +70,7 @@ pub enum Step {
     Reproduce,
     Fix,
     Shape,
+    Design,
 }
 
 impl Step {
@@ -78,6 +79,7 @@ impl Step {
             Step::Reproduce => "reproduce",
             Step::Fix => "fix",
             Step::Shape => "shape",
+            Step::Design => "design",
         }
     }
 }
@@ -86,7 +88,7 @@ impl Step {
 pub struct StepRequest {
     pub repo: RepoRef,
     pub step: Step,
-    /// The bug's id; for `Step::Shape` the feature's id.
+    /// The bug's id; for `Step::Shape` and `Step::Design` the feature's id.
     pub bug_id: i64,
     pub prompt: String,
     /// Files (relative path, content) handed to the agent as its context.
@@ -143,6 +145,9 @@ pub trait IssueForge: Send + Sync {
 pub trait CodeHost: Send + Sync {
     /// Content of `path` at `git_ref` on the remote, `None` when absent.
     async fn read_file(&self, repo: &RepoRef, git_ref: &str, path: &str) -> Result<Option<String>>;
+    /// Names of the files directly inside `dir` at `git_ref`; empty when the
+    /// directory is absent.
+    async fn list_dir(&self, repo: &RepoRef, git_ref: &str, dir: &str) -> Result<Vec<String>>;
     /// Push `HEAD` of the local clone `dir` as remote branch `branch`;
     /// `force` replaces a branch that exists. Returns the pushed sha.
     async fn push_branch(

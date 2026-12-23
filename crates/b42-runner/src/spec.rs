@@ -19,6 +19,7 @@ pub enum Step {
     Reproduce,
     Fix,
     Shape,
+    Design,
 }
 
 impl Step {
@@ -27,6 +28,7 @@ impl Step {
             Step::Reproduce => "reproduce",
             Step::Fix => "fix",
             Step::Shape => "shape",
+            Step::Design => "design",
         }
     }
 }
@@ -38,7 +40,10 @@ impl std::str::FromStr for Step {
             "reproduce" => Ok(Step::Reproduce),
             "fix" => Ok(Step::Fix),
             "shape" => Ok(Step::Shape),
-            other => Err(format!("unknown step '{other}' (reproduce|fix|shape)")),
+            "design" => Ok(Step::Design),
+            other => Err(format!(
+                "unknown step '{other}' (reproduce|fix|shape|design)"
+            )),
         }
     }
 }
@@ -47,7 +52,7 @@ impl std::str::FromStr for Step {
 pub struct StepSpec {
     pub step: Step,
     pub bug_id: i64,
-    /// Set for a feature's step (Shape): the run belongs to this feature and
+    /// Set for a feature's step (Shape, Design): the run belongs to this feature and
     /// `bug_id` is not used.
     pub feature_id: Option<i64>,
     pub model: String,

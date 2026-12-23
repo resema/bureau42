@@ -252,6 +252,26 @@ impl CodeHost for GitHub {
         Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
     }
 
+    async fn list_dir(&self, repo: &RepoRef, git_ref: &str, dir: &str) -> Result<Vec<String>> {
+        let p = format!(
+            "repos/{}/contents/{}?ref={}",
+            repo.github,
+            enc(dir.trim_end_matches('/')),
+            enc(git_ref)
+        );
+        let Some(v) = self.gh.api_opt(&p).await? else {
+            return Ok(Vec::new());
+        };
+        Ok(v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|e| e["type"] == "file")
+                    .filter_map(|e| e["name"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     async fn push_branch(
         &self,
         repo: &RepoRef,

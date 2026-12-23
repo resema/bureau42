@@ -120,6 +120,13 @@ fn good() -> StepScript {
     )])
 }
 
+fn design_ok() -> StepScript {
+    StepScript::ok(vec![commit(
+        "Design #3: Export as CSV",
+        &[("docs/arc42/05-building-blocks/export.md", &["## Export"])],
+    )])
+}
+
 fn no_demo() -> StepScript {
     StepScript::ok(vec![commit(
         "Shape #3: Export as CSV",
@@ -384,11 +391,15 @@ async fn sys19_approve_moves_the_feature_to_intent_ok() {
     w.drive().await;
     let item = w.design.of_kind("intent")[0];
     w.design.answer(item, "approve", None);
-    assert_eq!(w.drive().await, Outcome::Stopped);
+    // Approve moves to intent-ok; the Design step (F4, tests/design.rs) runs
+    // next and ends at designed. One tick is the move itself.
+    assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Advanced);
     assert_eq!(w.feature().await.state().unwrap(), State::IntentOk);
-    // Design is F4: nothing runs and no second item appears.
-    assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Stopped);
     assert_eq!(w.runs().len(), 1);
+    w.fake.with(|s| s.design.push_back(design_ok()));
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.feature().await.state().unwrap(), State::Designed);
+    assert_eq!(w.runs().len(), 2);
     assert_eq!(w.design.of_kind("intent").len(), 1);
     w.db.drop().await;
 }
@@ -396,6 +407,7 @@ async fn sys19_approve_moves_the_feature_to_intent_ok() {
 #[tokio::test]
 async fn sys26_two_touches_need_at_most_one_item_for_idea_to_intent_ok() {
     let w = world().await;
+    w.fake.with(|s| s.design.push_back(design_ok()));
     w.script(good());
     w.drive().await;
     let item = w.design.of_kind("intent")[0];
