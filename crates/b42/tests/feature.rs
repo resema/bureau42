@@ -118,3 +118,39 @@ async fn sys16_b42_feature_list_prints_the_recorded_features() {
         "1\tdemo#3\tidea\tExport as CSV"
     );
 }
+
+#[test]
+fn sys27_seed_feature_files_the_idea_with_title_body_and_label() {
+    let gh = fake_gh();
+    let out = b42(&gh)
+        .args(["demo", "seed-feature", "1", "--repo", "o/r"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "seed-feature 1: issue #42 https://github.com/o/r/issues/42"
+    );
+    let calls = std::fs::read_to_string(gh.path().join("calls")).unwrap();
+    assert!(calls.contains("label create feature --repo o/r"), "{calls}");
+    // The body has several lines, so check the pieces apart.
+    assert!(
+        calls.contains("issue create --repo o/r --title Add a gift wrapping fee to an invoice --body Some customers want"),
+        "{calls}"
+    );
+    assert!(calls.contains("**Acceptance demo:**"), "{calls}");
+    assert!(calls.trim_end().ends_with("--label feature"), "{calls}");
+}
+
+#[test]
+fn sys27_seed_feature_with_an_unknown_number_is_refused_without_calling_gh() {
+    for n in ["0", "4"] {
+        let gh = fake_gh();
+        let out = b42(&gh)
+            .args(["demo", "seed-feature", n, "--repo", "o/r"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{n}: {out:?}");
+        assert!(!gh.path().join("calls").exists(), "{n}");
+    }
+}
