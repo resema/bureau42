@@ -1,6 +1,9 @@
 # Prepared feature ideas for bureau42-demo
 
-`b42 demo seed-feature <n>` files idea `n` as a GitHub issue labelled `feature`. The first line of the file is the issue title. The rest is the issue body. Each idea ends with an **Acceptance demo** that a test can check. Every idea is small: one module, one function or one printed line.
+`b42 demo seed-feature <n>` files idea `n` as a GitHub issue labelled `feature`.
+The first line of the file is the issue title. The rest is the issue body. Each
+idea ends with an **Acceptance demo** that a test can check. Every idea is
+small: one module, one function or one printed line.
 
 | n | Title | Acceptance demo in short |
 | --- | --- | --- |
