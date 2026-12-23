@@ -4,6 +4,7 @@ use crate::panes::{DAEMON_LABEL, WORKSPACE, shell_quote, workspace_id};
 use crate::{Herdr, panes};
 use anyhow::{Context, Result};
 use serde_json::Value;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -13,6 +14,13 @@ use std::time::Duration;
 pub const CONFIG: &str = r#"# bureau42's own herdr. Written by `b42 up` when missing; edit freely.
 [ui.toast]
 delivery = "herdr"
+
+# Panes run a plain non-login sh: the daemon's command is typed into the pane,
+# and an interactive shell's startup prompts (oh-my-zsh's update question)
+# would swallow it. The panes get PATH and B42_* from the server.
+[terminal]
+default_shell = "/bin/sh"
+shell_mode = "non_login"
 
 [[keys.command]]
 key = "prefix+i"
@@ -72,6 +80,16 @@ fn server_handle(h: &Herdr, o: &UpOpts) -> Herdr {
     if let Some(url) = &o.database_url {
         s = s.with_env("B42_DATABASE_URL", url);
     }
+    // The server's `XDG_CONFIG_HOME` is the instance's directory, and the panes
+    // inherit it. `gh` reads that variable too, so without this it would look
+    // for its login under the instance and fail with "gh auth login".
+    if let Some(dir) = gh_config_dir(
+        std::env::var_os("GH_CONFIG_DIR"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    ) {
+        s = s.with_env("GH_CONFIG_DIR", &dir.to_string_lossy());
+    }
     if let Some(bin) = &o.bin_dir {
         let mut path = bin.clone().into_os_string();
         if let Some(old) = std::env::var_os("PATH") {
@@ -81,6 +99,20 @@ fn server_handle(h: &Herdr, o: &UpOpts) -> Herdr {
         s = s.with_env("PATH", &path.to_string_lossy());
     }
     s
+}
+
+/// The `gh` config directory of the person running `b42 up`, as `gh` itself
+/// would pick it: `GH_CONFIG_DIR`, else `$XDG_CONFIG_HOME/gh`, else
+/// `~/.config/gh`.
+pub fn gh_config_dir(
+    gh_config_dir: Option<OsString>,
+    xdg_config_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Option<PathBuf> {
+    let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    set(gh_config_dir)
+        .or_else(|| set(xdg_config_home).map(|x| x.join("gh")))
+        .or_else(|| set(home).map(|h| h.join(".config/gh")))
 }
 
 fn start_server(s: &Herdr) -> Result<()> {
@@ -139,14 +171,23 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
         }
         Some(ws) => {
             // After a herdr restart the panes come back as plain shells.
+            // The label survives, the program does not: check what runs.
             let panes = panes::list_panes(&s, &ws)?;
-            if !panes
+            match panes
                 .iter()
-                .any(|p| p.label.as_deref() == Some(DAEMON_LABEL))
+                .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
             {
-                let pane = panes.first().context("the bureau workspace has no pane")?;
-                start_daemon_pane(&s, &pane.id, &daemon)?;
-                r.daemon_started = true;
+                Some(p) => {
+                    if !panes::pane_runs(&s, &p.id, panes::is_daemon) {
+                        s.run(&["pane", "run", &p.id, &daemon])?;
+                        r.daemon_started = true;
+                    }
+                }
+                None => {
+                    let pane = panes.first().context("the bureau workspace has no pane")?;
+                    start_daemon_pane(&s, &pane.id, &daemon)?;
+                    r.daemon_started = true;
+                }
             }
         }
     }
