@@ -13,6 +13,7 @@ pub mod fakes;
 pub mod ids;
 pub mod intake;
 pub mod ports;
+pub mod rebase;
 pub mod shape;
 pub mod state;
 pub mod store;

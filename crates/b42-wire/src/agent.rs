@@ -60,6 +60,7 @@ fn spec_step(s: p::Step) -> b42_runner::Step {
         p::Step::Shape => b42_runner::Step::Shape,
         p::Step::Design => b42_runner::Step::Design,
         p::Step::Cut => b42_runner::Step::Cut,
+        p::Step::Rebase => b42_runner::Step::Rebase,
     }
 }
 
@@ -104,18 +105,64 @@ fn git_show(dir: &Path, sha: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The parent shas of `sha`.
+fn parents(dir: &Path, sha: &str) -> Result<Vec<String>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-list", "--parents", "-n", "1", sha])
+        .output()
+        .context("cannot run git")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "git rev-list {sha} failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The files and added lines of the diff from `from` to `to`.
+fn git_diff(dir: &Path, from: &str, to: &str) -> Result<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["diff", "--unified=0", from, to])
+        .output()
+        .context("cannot run git")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "git diff {from} {to} failed: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// The runner's commits (newest first) as the lane wants them (oldest first).
+///
+/// For a merge commit `git show` would give only the combined diff (what differs from every
+/// parent), which is empty for a clean merge. There `files` and `added` are the diff against
+/// the second parent, the branch that was merged in: what the merge leaves different from it.
 pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p::CommitInfo>> {
     commits
         .iter()
         .rev()
         .map(|c| {
-            let (files, added) = parse_show(&git_show(dir, &c.sha)?);
+            let parents = parents(dir, &c.sha)?;
+            let text = match parents.get(1) {
+                Some(second) => git_diff(dir, second, &c.sha)?,
+                None => git_show(dir, &c.sha)?,
+            };
+            let (files, added) = parse_show(&text);
             Ok(p::CommitInfo {
                 sha: c.sha.clone(),
                 message: c.subject.clone(),
                 files,
                 added,
+                parents,
             })
         })
         .collect()
@@ -124,8 +171,12 @@ pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p:
 impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
     /// Run one step with this runtime (the trait impl below fixes Docker).
     pub async fn execute(&self, req: &p::StepRequest) -> Result<p::StepResult> {
-        // Shape, Design and Cut are a feature's steps: `bug_id` of the request is the feature id.
-        let mut spec = if matches!(req.step, p::Step::Shape | p::Step::Design | p::Step::Cut) {
+        // Shape, Design, Cut and Rebase are a feature's steps: `bug_id` of the request is the
+        // feature id.
+        let mut spec = if matches!(
+            req.step,
+            p::Step::Shape | p::Step::Design | p::Step::Cut | p::Step::Rebase
+        ) {
             StepSpec::for_feature(spec_step(req.step), req.bug_id, req.prompt.clone())
         } else {
             StepSpec::new(spec_step(req.step), req.bug_id, req.prompt.clone())
@@ -137,6 +188,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             spec,
             repo_url: format!("{}/{}.git", self.git_base, req.repo.github),
             base_branch: req.base_branch.clone(),
+            merge_branch: req.merge_branch.clone(),
             image: self.image.clone(),
             runs_dir: self.runs_dir.clone(),
         };
@@ -145,6 +197,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             repo_dir: PathBuf::new(),
             base_sha: String::new(),
             commits: vec![],
+            merge_head: None,
         };
         let o = match run_step(&self.pool, &self.runtime, &self.tokens, &run).await {
             Ok(o) => o,
@@ -190,6 +243,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             commits: commit_infos(&o.work_dir, &o.commits)?,
             repo_dir: o.work_dir,
             base_sha: o.base_sha,
+            merge_head: o.merge_head,
         })
     }
 }

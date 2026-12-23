@@ -44,6 +44,16 @@ pub fn commit(message: &str, files: &[(&str, &[&str])]) -> CommitInfo {
             .iter()
             .map(|(f, l)| (f.to_string(), l.iter().map(|s| s.to_string()).collect()))
             .collect::<BTreeMap<_, _>>(),
+        parents: vec![],
+    }
+}
+
+/// A merge commit: `files` are against `second_parent` (see `CommitInfo::parents`). The first
+/// parent is the head before the run; the fake runner fills it in.
+pub fn merge_commit(message: &str, files: &[(&str, &[&str])], second_parent: &str) -> CommitInfo {
+    CommitInfo {
+        parents: vec![String::new(), second_parent.into()],
+        ..commit(message, files)
     }
 }
 
@@ -83,6 +93,9 @@ pub struct FakeState {
     pub shape: VecDeque<StepScript>,
     pub design: VecDeque<StepScript>,
     pub cut: VecDeque<StepScript>,
+    pub rebase: VecDeque<StepScript>,
+    /// The head of the branch a Rebase run is asked to make available.
+    pub merge_head: String,
     /// What `pr_files` reports for every pull request.
     pub pr_files: Vec<String>,
     pub runs: Vec<StepRequest>,
@@ -124,6 +137,8 @@ impl Default for Fake {
                 shape: VecDeque::new(),
                 design: VecDeque::new(),
                 cut: VecDeque::new(),
+                rebase: VecDeque::new(),
+                merge_head: "main0".into(),
                 pr_files: vec![],
                 runs: vec![],
                 ci_for_pushes: VecDeque::new(),
@@ -256,6 +271,7 @@ impl StepRunner for Fake {
                 Step::Shape => s.shape.pop_front(),
                 Step::Design => s.design.pop_front(),
                 Step::Cut => s.cut.pop_front(),
+                Step::Rebase => s.rebase.pop_front(),
             };
             let Some(mut script) = script else {
                 bail!("fake: no {} script left", req.step.as_str());
@@ -263,6 +279,9 @@ impl StepRunner for Fake {
             let base_sha = s.last_head.clone();
             for c in &mut script.commits {
                 s.counter += 1;
+                if c.parents.first().is_some_and(String::is_empty) {
+                    c.parents[0] = s.last_head.clone();
+                }
                 c.sha = format!("sha{}", s.counter);
                 s.last_head = c.sha.clone();
             }
@@ -271,6 +290,7 @@ impl StepRunner for Fake {
                 repo_dir: PathBuf::from(format!("/fake/bug-{}", req.bug_id)),
                 base_sha,
                 commits: script.commits,
+                merge_head: req.merge_branch.as_ref().map(|_| s.merge_head.clone()),
             })
         })
     }

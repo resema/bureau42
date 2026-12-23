@@ -6,10 +6,13 @@
 //! raises one Inbox item of kind `cut`; approve or auto-pass moves to
 //! `cut-ok`. `cut-ok`: the pull request goes into the merge queue; when it
 //! is merged, the plan is loaded into Postgres and the feature is `planned`.
+//! When the queue fails with a conflict, Rebase (rebase.rs) merges the
+//! default branch in and the pull request is queued again.
 //!
 //! Failures follow Shape: a rejected result or an agent error is rerun once
 //! with the reason as new input, then an `exception` item (SYS-9).
 
+use crate::rebase::QUEUE_CONFLICT;
 use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
 use crate::state::State;
 use crate::store::{self, Feature};
@@ -332,6 +335,7 @@ impl FeatureLane {
                 prompt: prompt(f, &issue_block, previous.as_deref()),
                 context_pack: files,
                 base_branch: br.clone(),
+                merge_branch: None,
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -502,6 +506,13 @@ impl FeatureLane {
             QueueState::Queued | QueueState::Updating | QueueState::Checking => {
                 Ok(Outcome::Waiting)
             }
+            // ASSUMPTION: at most one automatic rebase per queue failure. A
+            // conflict right after a rebase (`rebased` is still set) raises the
+            // exception; its `retry` clears `rebased`, so the owner's retry
+            // gets a rebase on the next conflict.
+            QueueState::Failed if e.detail == QUEUE_CONFLICT && !f.rebased => {
+                self.rebase(f, repo).await
+            }
             QueueState::Failed | QueueState::Cancelled => {
                 self.raise(
                     f,
@@ -540,6 +551,7 @@ impl FeatureLane {
                     )
                     .await?;
                 f.input = None;
+                f.rebased = false;
                 f.transition(State::Planned)?;
                 Ok(Outcome::Stopped)
             }

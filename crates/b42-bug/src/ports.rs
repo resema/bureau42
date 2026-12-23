@@ -72,6 +72,7 @@ pub enum Step {
     Shape,
     Design,
     Cut,
+    Rebase,
 }
 
 impl Step {
@@ -82,6 +83,7 @@ impl Step {
             Step::Shape => "shape",
             Step::Design => "design",
             Step::Cut => "cut",
+            Step::Rebase => "rebase",
         }
     }
 }
@@ -90,13 +92,18 @@ impl Step {
 pub struct StepRequest {
     pub repo: RepoRef,
     pub step: Step,
-    /// The bug's id; for `Step::Shape`, `Step::Design` and `Step::Cut` the feature's id.
+    /// The bug's id; for `Step::Shape`, `Step::Design`, `Step::Cut` and `Step::Rebase` the
+    /// feature's id.
     pub bug_id: i64,
     pub prompt: String,
     /// Files (relative path, content) handed to the agent as its context.
     pub context_pack: Vec<(String, String)>,
     /// Branch to start from: the default branch to reproduce, `bug/<n>` to fix.
     pub base_branch: String,
+    /// A branch of the repository whose head the runner makes available in the clone as
+    /// `origin/<branch>`, with the history needed to merge it (the Rebase step). `None` for
+    /// every other step.
+    pub merge_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +129,10 @@ pub struct CommitInfo {
     pub files: Vec<String>,
     /// Added lines per file (without the leading `+`).
     pub added: BTreeMap<String, Vec<String>>,
+    /// The parent shas; two or more for a merge commit. For a merge commit `files` and `added`
+    /// are against its second parent (what the merge leaves different from the merged-in
+    /// branch), not the combined diff.
+    pub parents: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -130,8 +141,10 @@ pub struct StepResult {
     /// Local clone holding the commits.
     pub repo_dir: PathBuf,
     pub base_sha: String,
-    /// Commits on top of `base_sha`, oldest first.
+    /// Commits on top of `base_sha` along the first parent, oldest first.
     pub commits: Vec<CommitInfo>,
+    /// The sha of `merge_branch` that was made available, when the request asked for one.
+    pub merge_head: Option<String>,
 }
 
 #[async_trait]

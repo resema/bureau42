@@ -17,6 +17,9 @@ pub struct RunRequest {
     pub spec: StepSpec,
     pub repo_url: String,
     pub base_branch: String,
+    /// A branch whose head is fetched into the clone as `origin/<branch>` before the step
+    /// (the Rebase step merges it in); it is part of the input hash.
+    pub merge_branch: Option<String>,
     pub image: String,
     pub runs_dir: PathBuf,
 }
@@ -35,7 +38,10 @@ pub struct StepOutcome {
     /// `budget`, `timeout`, `agent-error` or None.
     pub exit_reason: Option<String>,
     pub base_sha: String,
+    /// Along the first parent, newest first.
     pub commits: Vec<Commit>,
+    /// The sha of `merge_branch`, when the request had one.
+    pub merge_head: Option<String>,
     pub files_changed: Vec<String>,
     pub usage: Usage,
     pub wall_s: f64,
@@ -92,7 +98,22 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
             return Err(e);
         }
     };
-    let hash = spec.input_hash(&base_sha);
+    let merge_head = match &req.merge_branch {
+        Some(b) => match workspace::fetch_merge_head(&req.repo_url, &staging.join("work"), b) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        },
+        None => None,
+    };
+    // The merged-in head is an input too: the same branch head merged into a moved main is
+    // new work.
+    let hash = spec.input_hash(&match &merge_head {
+        Some(m) => format!("{base_sha}+{m}"),
+        None => base_sha.clone(),
+    });
 
     // A run belongs to a feature (Shape) or to a bug; each has its own column.
     let (owner_col, owner_id) = match spec.feature_id {
@@ -144,6 +165,7 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
         req,
         run_id,
         &base_sha,
+        merge_head,
         &staging,
         &run_dir,
         &mut token,
@@ -188,6 +210,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     req: &RunRequest,
     run_id: i64,
     base_sha: &str,
+    merge_head: Option<String>,
     staging: &Path,
     run_dir: &Path,
     token_out: &mut Option<Secret>,
@@ -272,14 +295,17 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     };
 
     let range = format!("{base_sha}..HEAD");
-    let commits = workspace::git(&work_dir, &["log", "--format=%H%x09%s", &range])?
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(sha, subject)| Commit {
-            sha: sha.to_owned(),
-            subject: subject.to_owned(),
-        })
-        .collect();
+    let commits = workspace::git(
+        &work_dir,
+        &["log", "--first-parent", "--format=%H%x09%s", &range],
+    )?
+    .lines()
+    .filter_map(|l| l.split_once('\t'))
+    .map(|(sha, subject)| Commit {
+        sha: sha.to_owned(),
+        subject: subject.to_owned(),
+    })
+    .collect();
     let files_changed = workspace::git(&work_dir, &["diff", "--name-only", base_sha, "HEAD"])?
         .lines()
         .map(str::to_owned)
@@ -311,6 +337,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         exit_reason: reason.map(str::to_owned),
         base_sha: base_sha.to_owned(),
         commits,
+        merge_head,
         files_changed,
         usage,
         wall_s,
