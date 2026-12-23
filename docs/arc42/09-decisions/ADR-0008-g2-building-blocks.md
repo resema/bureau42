@@ -19,7 +19,7 @@ their own. This record keeps them in one place, as ADR-0004 does for G1.
 | One design pull request per feature on `feature/<issue>`; Shape, Design and Cut each add commits | G2 §2, owner decision 3 |
 | The design pull request merges through the queue right after T2; T2 is the merge approval; demo project only | G2 §2, owner decision 3 |
 | Shape, Design and Cut are playbooks (`shape.md`, `design.md`, `cut.md`) for the one agent image, with a fresh session per step | G2 §2, owner 2026-12-22 |
-| Sonnet at high effort for all three steps, a token budget each (`ASSUMPTION`; F7 measures it) | G2 §2 |
+| Sonnet at medium effort for all three steps, a token budget each (owner, 2026-12-23: the F7 runs at medium wrote usable documents) | G2 §2, F7 |
 | Each feature reserves a block of StR, SYS and ADR numbers in Postgres before its first Shape and Design run; it numbers only inside its block, and gaps are never filled (`ASSUMPTION`: 10 StR, 10 SYS, 5 ADR per block) | F7 run, PR #36 |
 | A design pull request that the queue fails with "conflict with main" gets one Rebase step: an agent merges the default branch in, keeps both sides and renumbers nothing; then it queues again. A second conflict raises an exception (`ASSUMPTION`: one automatic rebase per queue failure) | F7 run, PR #37 |
 | Feature states: `idea`, `shaped`, `intent-ok`, `designed`, `cut`, `cut-ok`, `planned`, plus `exception` and `dropped` | G2 Q7, slice F1 |

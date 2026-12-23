@@ -95,7 +95,7 @@ Approve or change. U1, F1 and F2 can run in parallel.
 | A send-back keeps the PR and adds a commit; drop closes the PR and the issue | No lost history; SYS-9 refuses a rerun without your note |
 | T2 auto-passes when the feature adds no ADR and no slice's paths match a `never:` path in `bureau42.toml` | Decision 5, settled; checked by the daemon on the PR's diff and `slices.toml`, not by an agent |
 | Shape, Design and Cut are playbooks for the one agent image (`playbooks/shape.md`, `design.md`, `cut.md`); fresh session per step | Owner, 2026-12-22 (agents are playbooks; fresh sessions) |
-| Sonnet at high effort for all three steps, a token budget each. ASSUMPTION: high effort is needed for writing documents; F7 measures it | ADR-0040's model per step; 4.4 token budget |
+| Sonnet at medium effort for all three steps, a token budget each (owner, 2026-12-23, after F7: medium wrote usable documents) | ADR-0040's model per step; 4.4 token budget |
 | A feature with no runnable acceptance scenario cannot pass T1: Shape must write it as Given/When/Then that a test can check, and the daemon rejects the step otherwise | Principle 6 |
 | Requirement IDs continue in `docs/requirements/system.md` of the target repo (SYS-n). StR start at StR-1 in the demo repo | One numbering per repo, as in G1 |
 
