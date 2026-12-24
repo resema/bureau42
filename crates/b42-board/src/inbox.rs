@@ -139,7 +139,7 @@ impl InboxPane {
                 let mut rest = self.items.clone();
                 rest.retain(|i| i.id != id);
                 self.apply(rest);
-                format!("#{id}: {option}")
+                format!("answered #{id}: {option}")
             }
             Err(AnswerError::NoteRequired) => {
                 format!("'{option}' needs a note: press n, type, enter")
@@ -272,7 +272,7 @@ mod tests {
         let (mut p, calls) = pane(demo::inbox());
         p.key(Key::Char('a'));
         assert_eq!(*calls.borrow(), vec![(21, "approve".into(), None)]);
-        assert_eq!(p.message.as_deref(), Some("#21: approve"));
+        assert_eq!(p.message.as_deref(), Some("answered #21: approve"));
         // The answered item is gone; the next one is selected.
         assert_eq!(p.current().unwrap().id, 16);
     }

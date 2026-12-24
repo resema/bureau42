@@ -137,7 +137,10 @@ impl Widget for Screen<'_> {
             area,
             row,
             Line::from(vec![
-                Span::styled(kind_label(&item.kind), fg(kind_color(&item.kind))),
+                Span::styled(
+                    format!("#{} {}", item.id, kind_label(&item.kind)),
+                    fg(kind_color(&item.kind)),
+                ),
                 Span::styled(format!("  {}", age(item.age_secs)), fg(DIM)),
             ]),
             None,
@@ -164,7 +167,10 @@ impl Widget for Screen<'_> {
                 area,
                 row - 1,
                 Line::from(vec![
-                    Span::styled(kind_label(&item.kind), fg(kind_color(&item.kind))),
+                    Span::styled(
+                        format!("#{} {}", item.id, kind_label(&item.kind)),
+                        fg(kind_color(&item.kind)),
+                    ),
                     Span::styled(format!("  {}", age(item.age_secs)), fg(DIM)),
                     Span::styled(
                         format!(
@@ -370,6 +376,18 @@ mod tests {
             assert!(!text.contains("approve ["), "{text}");
             assert!(text.contains("The fix for demo#16"), "{text}");
         }
+    }
+
+    #[test]
+    fn the_header_of_the_open_item_shows_its_id_and_the_last_answer_says_answered() {
+        let mut p = pane(demo::inbox());
+        let text = frame_text(&p, 60, 30);
+        assert!(text.contains("#21 T1 intent"), "{text}");
+        p.key(Key::Char('a'));
+        // The next item is open now: its id is in the header, the answered one in the message.
+        let text = frame_text(&p, 60, 30);
+        assert!(text.contains("#16 exception"), "{text}");
+        assert!(text.contains("answered #21: approve"), "{text}");
     }
 
     #[test]

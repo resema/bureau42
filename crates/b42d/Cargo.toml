@@ -16,5 +16,6 @@ b42-runner.workspace = true
 b42-store.workspace = true
 b42-wire.workspace = true
 clap.workspace = true
+ratatui.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

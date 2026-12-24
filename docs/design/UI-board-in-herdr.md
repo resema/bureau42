@@ -22,11 +22,11 @@ own parts, styled on the owner's herdr.
 | Sidebar, collapsed | Status dots only, by default | `sidebar_collapsed_mode = "compact"`, `prefix+b` (prefix is `ctrl+space` here) |
 | Tab bar | Tabs `1 board`, `2 runs`, `3 plan`, `4 data`; on the right: daemon, need-you count, shipped, cost | `tab_bar_right` command entry: `b42 status --line` |
 | board: bureau42 panel | Three views: needs you, running, shipped | a pane running `b42 board` |
-| board: inbox pane | Lower left. The selected item, a note line, `[a]` approve `[s]` send back `[d]` drop; also design decisions (Q6) | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
+| board: inbox pane | Lower left. The selected item with its id in the header (`#24 exception  now`), a note line, `[a]` approve `[s]` send back `[d]` drop; also design decisions (Q6) | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
 | board: chat pane | A Claude session that reads bureau42's state and runs `b42` | a pane running `claude` in `~/dev/bureau42` |
 | board: steps panel | A separate, simple panel: both lanes, each step with its count and items; T1 and T2 marked | a pane running `b42 steps` |
 | board: PRs pane | Every open pull request bureau42 made, one row each (number, feature or bug, step, what it waits for, CI), and below the list the selected one's brief: its newest handoff (SYS-32, SYS-33) | a pane running `b42 prs`; replaces the daemon pane (UI Q5 A is superseded) |
-| runs tab: strip | A fixed strip along the bottom of the tab, 20 % high, in two columns: `daemon` (the `b42d` log, 50 %) and `cli` (a login shell of the owner's `$SHELL` in the bureau42 checkout, 50 %; from it the owner runs `b42` commands and can start another daemon) | panes labelled `daemon` and `cli`; `b42 up` moves the daemon there (SYS-33, SYS-46) |
+| runs tab: strip | A fixed strip along the bottom of the tab, 20 % high, in two columns: `daemon` (the `b42d` feed in plain words, 50 %; see the section below) and `cli` (a login shell of the owner's `$SHELL` in the bureau42 checkout, 50 %; from it the owner runs `b42` commands and can start another daemon) | panes labelled `daemon` and `cli`; `b42 up` moves the daemon there (SYS-33, SYS-46) |
 | runs tab | One interactive chat window per run, titled on its border, side by side above the strip | SYS-29; Q1 |
 | plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
 | data tab: cost pane | Left. Totals (today, since reset, per feature, budget this month), the plan window with a mark at 85 % and its source, `claude` (Claude Code's own `rate_limits`) or `estimate` (the sum of the runs' pu against a window size), plus the 7 day window when Claude Code reports it (shown only, no guard on it), today by step kind, one row per container with the selected run's handoff and transcript (SYS-45) | a pane running `b42 cost`; read only, $4 per pu, budget $200. Source of the window: the status line of an interactive run writes `rate_limits` to `<home>/.b42/rate_limits.json`; the runner records changes in `plan_usage_readings` (`ASSUMPTION`: the status line fires in our container runs, and every run uses the owner's claude.ai subscription login, `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`; with an API key `rate_limits` is absent). A reading holds until its 5 h window resets or 30 minutes pass without a new one (readings older than 7 days are deleted); with none, the pane falls back to the estimate and says `(estimate)` |
@@ -94,6 +94,43 @@ Run panes stand side by side, because herdr splits only right or down:
 ASSUMPTION: the strip widths 50 / 50 %, the 10 % of the `runs` pane and the
 67 % of the first column are not confirmed by the owner. With two runs the
 columns stand 67 | 33; the 67 % is chosen so that a third run makes even thirds.
+
+#### The daemon pane says what b42d is doing
+
+Owner decision (2026-12-24, drawn on the design canvas). The pane is what
+`b42d` writes to its terminal. Row 1 is a `now` line in amber (`#E0AF68`) that
+b42d redraws on every look (5 s): `now  run 35 working: shape demo#23`,
+`now  waiting for CI on main before PR #19 merges (queue)` or
+`now  idle, next pass 18:30:10`. A running step comes first, then the merge
+queue, else idle. Under it the log scrolls with plain words, `HH:MM:SS` then
+what happened and why:
+
+```text
+18:25:00 run 33 done: shape demo#14 ok
+18:26:55 demo#16 stopped: Build rejected, asked you (Inbox)
+18:27:30 pass: nothing new to start
+18:28:40 queue: PR #19 waits for CI on main
+18:29:10 run 34 started: fix demo#17, making the red test pass
+18:29:40 pass: nothing else to start, 2 runs busy
+18:29:41 run 35 started: shape demo#23, drafting the intent
+18:29:41 asked you: T1 for demo#21 (Inbox)
+18:29:41 inbox: 3 need you
+```
+
+The drawing lists the newest line first. The real pane is a scrolling
+terminal, so the newest line is the last one, under the older ones; the `now`
+line is kept on row 1 by a terminal scrolling region. Piped (not a terminal),
+b42d prints the log lines and a `now  ...` line when its text changes. The feed
+reads the database (step runs, inbox items, queue entries) and writes what
+changed; it does not act. A `pass:` line comes every 30 s. The first look
+learns the state and prints no history. Errors of the loops stay on stderr in
+the same pane.
+
+ASSUMPTION: the `why` words of the steps other than `shape` and `fix`
+(`design`: writing the design, `cut`: cutting the slices, and so on) are not
+confirmed by the owner. The drawing's `toast sent: 3 need you` line is
+`inbox: 3 need you` here, because the feed cannot see the toast itself.
+Terminals that ignore a scrolling region would let the `now` line scroll away.
 
 The strip is a list of columns (`panes::STRIP`); another column is one more
 entry. `b42 up` adds a missing column to an existing strip (split off the pane
