@@ -1,17 +1,16 @@
 //! One step run: clone, hash, record, run the container, meter it, collect the result.
 
 use crate::error::RunnerError;
-use crate::permission::{self, PermissionWatch};
-use crate::rate_limits::{self, RateLimitWatch};
+use crate::permission::PermissionWatch;
+use crate::rate_limits::RateLimitWatch;
 use crate::runtime::{
-    ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource,
-    claude_command, claude_interactive_command, container_name,
+    ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource, container_name,
 };
-use crate::session::{SessionState, SessionTail};
+use crate::session::SessionTail;
 use crate::spec::StepSpec;
-use crate::usage::{Usage, UsageTracker};
 use crate::workspace;
 use anyhow::{Context, Result};
+use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
 use b42_store::usage::{plan_window, window_pu_from_env};
 use sqlx::PgPool;
 use std::io::Write;
@@ -105,9 +104,10 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     pool: &PgPool,
     runtime: &R,
     tokens: &T,
+    agent: &dyn AgentCli,
     req: &RunRequest,
 ) -> Result<StepOutcome> {
-    run_step_with_window(pool, runtime, tokens, req, window_pu_from_env()?).await
+    run_step_with_window(pool, runtime, tokens, agent, req, window_pu_from_env()?).await
 }
 
 /// `run_step` with the plan window size given (SYS-38). Before anything is cloned, recorded or
@@ -117,6 +117,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     pool: &PgPool,
     runtime: &R,
     tokens: &T,
+    agent: &dyn AgentCli,
     req: &RunRequest,
     window_pu: f64,
 ) -> Result<StepOutcome> {
@@ -193,7 +194,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         Some(f) => ("feature_id", f),
         None => ("bug_id", spec.bug_id),
     };
-    // An interactive run has a Claude session id from the start: the pane manager reads it to
+    // An interactive run has a session id from the start: the pane manager reads it to
     // decide between attaching and following.
     let session_id: Option<String> = match spec.mode {
         RunMode::Interactive => Some(
@@ -250,6 +251,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         pool,
         runtime,
         tokens,
+        agent,
         req,
         run_id,
         &base_sha,
@@ -296,6 +298,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     pool: &PgPool,
     runtime: &R,
     tokens: &T,
+    agent: &dyn AgentCli,
     req: &RunRequest,
     run_id: i64,
     base_sha: &str,
@@ -319,15 +322,22 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         );
         std::fs::write(context_dir.join(name), content)?;
     }
-    std::fs::create_dir_all(home_dir.join(".claude"))?;
-    if session_id.is_some() {
-        permission::install(&home_dir)?;
-        rate_limits::install(&home_dir)?;
-    }
-    std::fs::write(
-        home_dir.join(".claude.json"),
-        crate::runtime::claude_config_json(),
+    // What the CLI needs in its home (config, hook and status line scripts) is the adapter's.
+    let session = session_id.map(|s| SessionRef(s.to_owned()));
+    let launch = agent.launch(
+        &StepRequest {
+            prompt: spec.full_prompt(),
+            model: spec.model.clone(),
+            effort: spec.effort.clone(),
+            session: session.clone(),
+        },
+        if session.is_some() {
+            RunMode::Interactive
+        } else {
+            RunMode::Headless
+        },
     )?;
+    launch.install(&home_dir)?;
 
     let token = tokens.token()?;
     *token_out = Some(token.clone());
@@ -337,13 +347,9 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         work_dir: work_dir.clone(),
         context_dir,
         home_dir: home_dir.clone(),
-        command: match session_id {
-            Some(sid) => {
-                claude_interactive_command(&spec.full_prompt(), &spec.model, &spec.effort, sid)
-            }
-            None => claude_command(&spec.full_prompt(), &spec.model, &spec.effort),
-        },
+        command: launch.command,
         token: token.clone(),
+        token_env: agent.credential().env.to_owned(),
         user: format!("{}:{}", id_cmd("-u")?, id_cmd("-g")?),
         session_id: session_id.map(str::to_owned),
     };
@@ -354,7 +360,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut running = runtime.start(&container).await?;
     *started = true;
 
-    let mut tracker = UsageTracker::new();
+    let mut decoder = agent.decoder();
+    let mut usage = Usage::default();
     let mut reason: Option<&str> = None;
     let mut stopped_idle = false;
     let deadline = tokio::time::sleep(spec.wall_timeout);
@@ -362,14 +369,21 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     if let Some(sid) = session_id {
         // Interactive: tail the session JSONL; the run is over when the last turn ended and
         // nothing new arrived for the grace (a typed line resets it), or the container exited.
-        let mut tail = SessionTail::new(&home_dir, sid);
-        let mut state = SessionState::default();
+        let mut tail = SessionTail::new(agent, &home_dir, SessionRef(sid.to_owned()));
+        let mut turn_ended = false;
+        let mut typed_text: Vec<String> = Vec::new();
         let mut last_new = Instant::now();
         let poll =
             (spec.idle_grace / 4).clamp(Duration::from_millis(10), Duration::from_millis(500));
         let mut over = false;
-        let mut perms = PermissionWatch::new(run_id, &home_dir);
-        let mut rates = RateLimitWatch::new(run_id, &home_dir);
+        let caps = agent.capabilities();
+        let mut perms = caps
+            .permission_prompts
+            .then(|| PermissionWatch::new(agent, run_id, &home_dir));
+        let mut rates = agent
+            .plan_reading_file()
+            .filter(|_| caps.plan_readings)
+            .map(|f| RateLimitWatch::new(run_id, &home_dir, f));
         'run: loop {
             tokio::select! {
                 biased;
@@ -381,27 +395,38 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 () = tokio::time::sleep(poll) => {}
             }
             let alive = running.is_running().await?;
-            perms.poll(pool).await?;
+            if let Some(p) = &mut perms {
+                p.poll(pool).await?;
+            }
             // A reading is a side channel: a failed write must not fail the run.
-            let _ = rates.poll(pool).await;
+            if let Some(r) = &mut rates {
+                let _ = r.poll(pool).await;
+            }
             for l in tail.poll().context("cannot read the session file")? {
                 let l = token.redact(&l);
                 writeln!(transcript, "{l}")?;
-                tracker.feed_line(&l);
                 last_new = Instant::now();
-                let typed_before = state.typed_text.len();
-                if state.feed(&l) || state.typed_text.len() != typed_before {
+                let typed_before = typed_text.len();
+                for ev in decoder.feed(&l) {
+                    match ev {
+                        AgentEvent::Usage(u) => usage.add(&u),
+                        AgentEvent::TurnEnded => turn_ended = true,
+                        AgentEvent::TurnResumed => turn_ended = false,
+                        AgentEvent::UserText(t) => typed_text.push(t),
+                    }
+                }
+                if typed_text.len() != typed_before {
                     // The text is stored with the mark, so it survives a daemon restart.
                     sqlx::query(
                         "update step_runs set typed_into = true, typed_text = $2 where id = $1",
                     )
                     .bind(run_id)
-                    .bind(state.typed_text.join("\n"))
+                    .bind(typed_text.join("\n"))
                     .execute(pool)
                     .await
                     .context("cannot mark the run as typed into")?;
                 }
-                if tracker.usage().total_tokens() > spec.budget_tokens {
+                if usage.total_tokens() > spec.budget_tokens {
                     running.kill().await?;
                     reason = Some("budget");
                     break 'run;
@@ -410,15 +435,19 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             if over || !alive {
                 break;
             }
-            if state.turn_ended && last_new.elapsed() >= spec.idle_grace {
+            if turn_ended && last_new.elapsed() >= spec.idle_grace {
                 running.stop().await?;
                 stopped_idle = true;
                 // One more pass picks up what was written while it stopped.
                 over = true;
             }
         }
-        perms.finish(pool).await?;
-        let _ = rates.poll(pool).await;
+        if let Some(p) = &mut perms {
+            p.finish(pool).await?;
+        }
+        if let Some(r) = &mut rates {
+            let _ = r.poll(pool).await;
+        }
     } else {
         loop {
             tokio::select! {
@@ -433,8 +462,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                     Some(l) => {
                         let l = token.redact(&l);
                         writeln!(transcript, "{l}")?;
-                        tracker.feed_line(&l);
-                        if tracker.usage().total_tokens() > spec.budget_tokens {
+                        for ev in decoder.feed(&l) {
+                            if let AgentEvent::Usage(u) = ev {
+                                usage.add(&u);
+                            }
+                        }
+                        if usage.total_tokens() > spec.budget_tokens {
                             running.kill().await?;
                             reason = Some("budget");
                             break;
@@ -476,7 +509,6 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         .map(str::to_owned)
         .collect();
 
-    let usage = tracker.usage().clone();
     sqlx::query(
         "update step_runs set status = $2, exit_reason = $3, transcript_path = $4, \
          tokens_in = $5, tokens_out = $6, cache_read = $7, cache_write = $8, \

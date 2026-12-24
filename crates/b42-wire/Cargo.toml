@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+b42-agent.workspace = true
 b42-bug.workspace = true
 b42-feature.workspace = true
 b42-gh.workspace = true
@@ -19,3 +20,6 @@ serde_json.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+b42-agent-claude.workspace = true

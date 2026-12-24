@@ -1,0 +1,20 @@
+[
+  "claude",
+  "-p",
+  "Fix the bug.\nSecond line with \"quotes\" and $VAR and 'single'.",
+  "--model",
+  "claude-sonnet-5-5",
+  "--effort",
+  "medium",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--dangerously-skip-permissions",
+  "--strict-mcp-config",
+  "--setting-sources",
+  "project",
+  "--disallowedTools",
+  "Agent",
+  "WebFetch",
+  "WebSearch"
+]

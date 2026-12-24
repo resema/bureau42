@@ -1,5 +1,5 @@
 mod common;
-use b42_runner::UsageTracker;
+use common::UsageTracker;
 
 /// Totals from the spike's `metrics.py` on the same lines (tests/fixtures/expected.json).
 #[test]

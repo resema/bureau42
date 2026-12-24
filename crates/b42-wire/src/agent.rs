@@ -2,13 +2,15 @@
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use b42_agent::AgentCli;
 use b42_bug::ports as p;
-use b42_runner::runtime::{ContainerRuntime, DockerCli, KeychainToken, TokenSource};
+use b42_runner::runtime::{ContainerRuntime, DockerCli, Keychain, TokenSource};
 use b42_runner::{RunRequest, RunnerError, StepSpec, run_step};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub const BUDGET_ENV: &str = "B42_STEP_BUDGET_TOKENS";
@@ -19,6 +21,7 @@ pub struct AgentRunner<R, T> {
     pub pool: PgPool,
     pub runtime: R,
     pub tokens: T,
+    pub agent: Arc<dyn AgentCli>,
     pub image: String,
     pub runs_dir: PathBuf,
     pub budget_tokens: u64,
@@ -37,13 +40,14 @@ fn env_u64(key: &str, default: u64) -> Result<u64> {
     }
 }
 
-impl AgentRunner<DockerCli, KeychainToken> {
-    /// Docker and the Keychain; budget and timeout from the environment.
-    pub fn from_env(pool: PgPool) -> Result<Self> {
+impl AgentRunner<DockerCli, Keychain> {
+    /// Docker and the Keychain item of `agent`; budget and timeout from the environment.
+    pub fn from_env(pool: PgPool, agent: Arc<dyn AgentCli>) -> Result<Self> {
         Ok(AgentRunner {
             pool,
             runtime: DockerCli,
-            tokens: KeychainToken,
+            tokens: Keychain::new(&agent.credential()),
+            agent,
             image: std::env::var(IMAGE_ENV).unwrap_or_else(|_| "b42-agent:dev".into()),
             runs_dir: b42_runner::runner::default_runs_dir(),
             budget_tokens: env_u64(BUDGET_ENV, 5_000_000)?,
@@ -214,7 +218,15 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             commits: vec![],
             merge_head: None,
         };
-        let o = match run_step(&self.pool, &self.runtime, &self.tokens, &run).await {
+        let o = match run_step(
+            &self.pool,
+            &self.runtime,
+            &self.tokens,
+            self.agent.as_ref(),
+            &run,
+        )
+        .await
+        {
             Ok(o) => o,
             Err(e) => {
                 return match e.downcast_ref::<RunnerError>() {
@@ -269,7 +281,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
 }
 
 #[async_trait]
-impl p::StepRunner for AgentRunner<DockerCli, KeychainToken> {
+impl p::StepRunner for AgentRunner<DockerCli, Keychain> {
     async fn run(&self, req: &p::StepRequest) -> Result<p::StepResult> {
         self.execute(req).await
     }

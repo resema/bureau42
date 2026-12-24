@@ -1,5 +1,6 @@
 mod common;
 
+use b42_agent_claude::ClaudeAgent;
 use b42_bug::ports::*;
 use b42_runner::fake::{FakeRuntime, FakeToken};
 use b42_wire::agent::{AgentRunner, parse_show};
@@ -57,6 +58,7 @@ fn runner(w: &World, rt: FakeRuntime) -> AgentRunner<FakeRuntime, FakeToken> {
         pool: w.db.pool.clone(),
         runtime: rt,
         tokens: FakeToken("sk-test-secret".into()),
+        agent: Arc::new(ClaudeAgent),
         image: "img".into(),
         runs_dir: w.root.join("runs"),
         budget_tokens: 5_000_000,

@@ -1,9 +1,12 @@
 //! The plan's real usage from the status line of an interactive run. Fakes only: the script
 //! runs with plain `sh` in a temp dir, the guard with the fake runtime.
 mod common;
+use b42_agent::{AgentCli, RunMode, SessionRef, StepRequest};
+use b42_agent_claude::ClaudeAgent;
+use b42_agent_claude::launch::{claude_interactive_command, interactive_settings_json};
+use b42_agent_claude::rate_limits::{self, SCRIPT};
 use b42_runner::fake::{FakeRuntime, FakeToken};
-use b42_runner::rate_limits::{self, RateLimitWatch, SCRIPT};
-use b42_runner::runtime::{claude_interactive_command, interactive_settings_json};
+use b42_runner::rate_limits::RateLimitWatch;
 use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step_with_window};
 use b42_store::usage::{Source, parse_reading_file};
 use common::{fixture_lines, remote, test_db};
@@ -101,7 +104,14 @@ fn real_usage_the_settings_json_has_the_status_line_next_to_the_hook() {
 #[test]
 fn real_usage_install_writes_an_executable_script() {
     let home = tempfile::tempdir().unwrap();
-    rate_limits::install(home.path()).unwrap();
+    let req = StepRequest {
+        prompt: "p".into(),
+        model: "m".into(),
+        effort: "e".into(),
+        session: Some(SessionRef("sid".into())),
+    };
+    let launch = ClaudeAgent.launch(&req, RunMode::Interactive).unwrap();
+    launch.install(home.path()).unwrap();
     let p = home.path().join(rate_limits::SCRIPT_REL);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), SCRIPT);
     use std::os::unix::fs::PermissionsExt;
@@ -126,7 +136,7 @@ async fn real_usage_the_watch_records_a_reading_once_per_change() {
     .await
     .unwrap();
     let home = tempfile::tempdir().unwrap();
-    let mut watch = RateLimitWatch::new(run_id, home.path());
+    let mut watch = RateLimitWatch::new(run_id, home.path(), ".b42/rate_limits.json");
     watch.poll(&db.pool).await.unwrap(); // no file yet
     assert_eq!(readings(&db).await, 0);
 
@@ -185,9 +195,16 @@ async fn real_usage_a_reading_at_85_percent_holds_the_guard_with_a_low_estimate(
     let rt = FakeRuntime::with_lines(fixture_lines());
     seed_reading(&db, 86.0, 3600).await;
     let req = request(&url, runs.path(), db.bug_id);
-    let err = run_step_with_window(&db.pool, &rt, &FakeToken("t".into()), &req, 2.5)
-        .await
-        .unwrap_err();
+    let err = run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken("t".into()),
+        &ClaudeAgent,
+        &req,
+        2.5,
+    )
+    .await
+    .unwrap_err();
     let guard = err.downcast_ref::<RunnerError>();
     assert!(
         matches!(guard, Some(RunnerError::UsageGuard { basis: Source::Claude, share, .. })
@@ -210,9 +227,16 @@ async fn real_usage_a_reading_under_85_percent_lets_a_run_start() {
     let rt = FakeRuntime::with_lines(fixture_lines());
     seed_reading(&db, 84.0, 3600).await;
     let req = request(&url, runs.path(), db.bug_id);
-    run_step_with_window(&db.pool, &rt, &FakeToken("t".into()), &req, 2.5)
-        .await
-        .unwrap();
+    run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken("t".into()),
+        &ClaudeAgent,
+        &req,
+        2.5,
+    )
+    .await
+    .unwrap();
     assert_eq!(rt.starts(), 1);
 }
 
@@ -225,8 +249,15 @@ async fn real_usage_a_stale_reading_falls_back_to_the_estimate() {
     // The old reading said 99 %, but its window has reset: the estimate (0 pu) decides.
     seed_reading(&db, 99.0, -60).await;
     let req = request(&url, runs.path(), db.bug_id);
-    run_step_with_window(&db.pool, &rt, &FakeToken("t".into()), &req, 2.5)
-        .await
-        .unwrap();
+    run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken("t".into()),
+        &ClaudeAgent,
+        &req,
+        2.5,
+    )
+    .await
+    .unwrap();
     assert_eq!(rt.starts(), 1);
 }

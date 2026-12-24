@@ -1,4 +1,5 @@
-//! Agent runner: one headless Claude Code run in a container per step (S3).
+//! Agent runner: one run of an agent CLI in a container per step. The CLI is an
+//! `b42_agent::AgentCli` the caller passes; the runner knows no CLI.
 
 pub mod cli;
 pub mod error;
@@ -11,14 +12,13 @@ pub mod runner;
 pub mod runtime;
 pub mod session;
 pub mod spec;
-pub mod usage;
 pub mod workspace;
 
+pub use b42_agent::Usage;
 pub use error::RunnerError;
 pub use runner::{Commit, RunRequest, StepOutcome, run_step, run_step_with_window};
 pub use runtime::{
-    ContainerExit, ContainerRuntime, ContainerSpec, DockerCli, KeychainToken, RunMode,
-    RunningContainer, Secret, TokenSource,
+    ContainerExit, ContainerRuntime, ContainerSpec, DockerCli, Keychain, RunMode, RunningContainer,
+    Secret, TokenSource,
 };
 pub use spec::{Step, StepSpec};
-pub use usage::{Usage, UsageTracker};

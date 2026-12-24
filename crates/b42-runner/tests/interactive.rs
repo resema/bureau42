@@ -1,12 +1,12 @@
 //! U8 (ADR-0009): interactive runs, with fakes only.
 mod common;
+use b42_agent_claude::ClaudeAgent;
+use b42_agent_claude::launch::claude_interactive_command;
+use b42_agent_claude::render::render_line;
 use b42_runner::fake::{FakeRuntime, FakeToken};
-use b42_runner::follow::render_line;
-use b42_runner::runtime::{claude_interactive_command, container_name};
-use b42_runner::{
-    ContainerSpec, DockerCli, RunMode, RunRequest, Secret, Step, StepSpec, UsageTracker, run_step,
-};
-use common::{remote, test_db};
+use b42_runner::runtime::container_name;
+use b42_runner::{ContainerSpec, DockerCli, RunMode, RunRequest, Secret, Step, StepSpec, run_step};
+use common::{UsageTracker, remote, test_db};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -53,9 +53,15 @@ async fn interactive_run(
         image: "b42-agent:test".into(),
         runs_dir: runs.path().into(),
     };
-    let o = run_step(&db.pool, &rt, &FakeToken("sk-ant-oat01-FAKE".into()), &req)
-        .await
-        .unwrap();
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken("sk-ant-oat01-FAKE".into()),
+        &ClaudeAgent,
+        &req,
+    )
+    .await
+    .unwrap();
     let keep = runs.keep();
     (rt, o, db, keep)
 }
@@ -123,6 +129,7 @@ fn u8_interactive_docker_args_are_detached_tty_and_kept() {
         home_dir: "/r/home".into(),
         command: claude_interactive_command("do it", "m", "medium", "sid-1"),
         token: Secret::new("sk-SECRETVALUE"),
+        token_env: "CLAUDE_CODE_OAUTH_TOKEN".into(),
         user: "501:20".into(),
         session_id: Some("sid-1".into()),
     };
@@ -198,12 +205,14 @@ async fn two_runs(
         ..Default::default()
     };
     let tok = FakeToken("sk-ant-oat01-FAKE".into());
-    let o1 = run_step(&db.pool, &rt1, &tok, &mk(&rt1)).await.unwrap();
+    let o1 = run_step(&db.pool, &rt1, &tok, &ClaudeAgent, &mk(&rt1))
+        .await
+        .unwrap();
     let rt2 = FakeRuntime {
         session: script(&[USER_PROMPT, DONE_1]),
         ..Default::default()
     };
-    let second = run_step(&db.pool, &rt2, &tok, &mk(&rt2)).await;
+    let second = run_step(&db.pool, &rt2, &tok, &ClaudeAgent, &mk(&rt2)).await;
     let _ = runs.keep();
     (second, rt2, o1, db)
 }

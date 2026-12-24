@@ -375,8 +375,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
-        Command::Step(StepCommand::Run(args)) => b42_runner::cli::run(args).await,
-        Command::Step(StepCommand::Follow { run_id }) => b42_runner::follow::run(run_id).await,
+        Command::Step(StepCommand::Run(args)) => {
+            b42_runner::cli::run(args, &b42_agent_claude::ClaudeAgent).await
+        }
+        Command::Step(StepCommand::Follow { run_id }) => {
+            b42_runner::follow::run(&b42_agent_claude::ClaudeAgent, run_id).await
+        }
         Command::Up { attach } => up(attach),
         Command::Down => {
             let herdr = b42_herdr::Herdr::from_env()?;

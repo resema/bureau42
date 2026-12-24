@@ -107,3 +107,31 @@ pub fn fixture_lines() -> Vec<String> {
     .map(str::to_owned)
     .collect()
 }
+
+/// The totals the runner keeps: the adapter's decoder, its usage deltas summed.
+pub struct UsageTracker {
+    decoder: Box<dyn b42_agent::EventDecoder>,
+    usage: b42_agent::Usage,
+}
+
+impl UsageTracker {
+    pub fn new() -> Self {
+        use b42_agent::AgentCli;
+        UsageTracker {
+            decoder: b42_agent_claude::ClaudeAgent.decoder(),
+            usage: b42_agent::Usage::default(),
+        }
+    }
+
+    pub fn feed_line(&mut self, line: &str) {
+        for ev in self.decoder.feed(line) {
+            if let b42_agent::AgentEvent::Usage(u) = ev {
+                self.usage.add(&u);
+            }
+        }
+    }
+
+    pub fn usage(&self) -> &b42_agent::Usage {
+        &self.usage
+    }
+}

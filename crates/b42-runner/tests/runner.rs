@@ -1,4 +1,5 @@
 mod common;
+use b42_agent_claude::ClaudeAgent;
 use b42_runner::fake::{FakeRuntime, FakeToken};
 use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step, run_step_with_window};
 use common::{fixture_lines, git, remote, test_db};
@@ -53,6 +54,7 @@ async fn sys9_same_input_is_refused() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec.clone()),
     )
     .await
@@ -64,6 +66,7 @@ async fn sys9_same_input_is_refused() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec.clone()),
     )
     .await
@@ -87,6 +90,7 @@ async fn sys9_same_input_is_refused() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), other),
     )
     .await
@@ -106,6 +110,7 @@ async fn sys15_run_records_tokens_plan_usage_wall_and_transcript() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -152,6 +157,7 @@ async fn sys2_container_gets_work_rw_context_pack_and_base_sha() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -193,6 +199,7 @@ async fn sys2_result_lists_the_commits_the_agent_made() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -218,6 +225,7 @@ async fn sys8_budget_exceeded_kills_the_container_and_fails() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -245,6 +253,7 @@ async fn sys8_wall_timeout_kills_the_container_and_fails() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -269,6 +278,7 @@ async fn sys8_agent_error_on_non_zero_exit() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -293,6 +303,7 @@ async fn sys9_a_run_that_never_started_does_not_block_a_retry() {
             &db.pool,
             &rt,
             &FakeToken(TOKEN.into()),
+            &ClaudeAgent,
             &request(&url, runs.path(), spec.clone())
         )
         .await
@@ -309,6 +320,7 @@ async fn sys9_a_run_that_never_started_does_not_block_a_retry() {
         &db.pool,
         &ok,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -328,6 +340,7 @@ async fn token_never_appears_in_errors_or_the_transcript() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec.clone()),
     )
     .await
@@ -344,6 +357,7 @@ async fn token_never_appears_in_errors_or_the_transcript() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
     )
     .await
@@ -385,6 +399,7 @@ async fn sys38_a_window_at_85_percent_starts_nothing() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
         2.5,
     )
@@ -421,6 +436,7 @@ async fn sys38_a_window_under_85_percent_starts_the_run() {
         &db.pool,
         &rt,
         &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
         &request(&url, runs.path(), spec),
         2.5,
     )

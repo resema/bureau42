@@ -126,6 +126,7 @@ name = "b42"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-agent-claude",
  "b42-board",
  "b42-bug",
  "b42-feature",
@@ -140,6 +141,23 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "b42-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
+name = "b42-agent-claude"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "b42-agent",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -252,6 +270,8 @@ name = "b42-runner"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-agent",
+ "b42-agent-claude",
  "b42-inbox",
  "b42-store",
  "clap",
@@ -279,6 +299,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "b42-agent",
+ "b42-agent-claude",
  "b42-bug",
  "b42-feature",
  "b42-gh",
@@ -298,6 +320,8 @@ name = "b42d"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-agent",
+ "b42-agent-claude",
  "b42-bug",
  "b42-feature",
  "b42-herdr",
