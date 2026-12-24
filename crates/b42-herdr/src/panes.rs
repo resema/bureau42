@@ -49,6 +49,27 @@ pub fn follow_command(b42: &Path, run_id: i64) -> String {
     )
 }
 
+/// What an interactive run's pane runs (ADR-0009): wait for the run's container, then attach to
+/// its Claude session. ASSUMPTION: detach keys ctrl-] (the default ctrl-p ctrl-q would eat
+/// ctrl-p in Claude's input).
+pub fn attach_command(run_id: i64) -> String {
+    let name = format!("b42-run-{run_id}");
+    format!(
+        "until docker inspect {name} >/dev/null 2>&1; do sleep 1; done; \
+         docker attach --detach-keys=ctrl-] {name}"
+    )
+}
+
+/// The one place that decides what a run's pane runs: the attach command for an interactive
+/// run, `b42 step follow` for a headless one.
+pub fn pane_command(b42: &Path, run_id: i64, interactive: bool) -> String {
+    if interactive {
+        attach_command(run_id)
+    } else {
+        follow_command(b42, run_id)
+    }
+}
+
 /// The id of the workspace labelled `label` in `workspace list` output.
 pub fn parse_workspace_id(json: &str, label: &str) -> Result<Option<String>> {
     let v: Value = serde_json::from_str(json).context("herdr workspace list is not JSON")?;
@@ -189,6 +210,17 @@ pub fn ensure_run_panes(
     recent: &[i64],
     b42: &Path,
 ) -> Result<Vec<i64>> {
+    ensure_run_panes_for(h, running, recent, &[], b42)
+}
+
+/// As `ensure_run_panes`; the runs in `interactive` get the attach command in their pane.
+pub fn ensure_run_panes_for(
+    h: &Herdr,
+    running: &[i64],
+    recent: &[i64],
+    interactive: &[i64],
+    b42: &Path,
+) -> Result<Vec<i64>> {
     if !h.running() {
         return Ok(vec![]);
     }
@@ -214,9 +246,16 @@ pub fn ensure_run_panes(
         if let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(label.as_str()))
-            && !pane_runs(h, &p.id, |argv| is_follow(argv, *run))
+            && !pane_runs(h, &p.id, |argv| {
+                if interactive.contains(run) {
+                    is_attach(argv, *run)
+                } else {
+                    is_follow(argv, *run)
+                }
+            })
         {
-            h.run(&["pane", "run", &p.id, &follow_command(b42, *run)])?;
+            let cmd = pane_command(b42, *run, interactive.contains(run));
+            h.run(&["pane", "run", &p.id, &cmd])?;
             done.push(*run);
         }
     }
@@ -260,7 +299,8 @@ pub fn ensure_run_panes(
             (None, None) => anyhow::bail!("the runs tab has no pane"),
         };
         h.run(&["pane", "rename", &id, &label])?;
-        h.run(&["pane", "run", &id, &follow_command(b42, *run)])?;
+        let cmd = pane_command(b42, *run, interactive.contains(run));
+        h.run(&["pane", "run", &id, &cmd])?;
         match on_tab.iter_mut().find(|p| p.id == id) {
             Some(p) => p.label = Some(label),
             None => on_tab.push(Pane {
@@ -323,6 +363,13 @@ pub fn is_follow(argv: &[String], run: i64) -> bool {
     program_is(argv, "b42") && argv[1..] == ["step", "follow", run.to_string().as_str()]
 }
 
+/// The process belongs to an interactive run's pane: the attach, or the wait for the container
+/// before it (`docker inspect`, `sleep`).
+pub fn is_attach(argv: &[String], run: i64) -> bool {
+    let name = format!("b42-run-{run}");
+    (program_is(argv, "docker") && argv.contains(&name)) || program_is(argv, "sleep")
+}
+
 /// Runs whose step is running now.
 pub async fn running_runs(pool: &PgPool) -> Result<Vec<i64>> {
     Ok(
@@ -330,6 +377,15 @@ pub async fn running_runs(pool: &PgPool) -> Result<Vec<i64>> {
             .fetch_all(pool)
             .await?,
     )
+}
+
+/// Running runs that are interactive (they have a Claude session id).
+pub async fn interactive_runs(pool: &PgPool) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "select id from step_runs where status = 'running' and session_id is not null order by id",
+    )
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Runs that ended less than 10 minutes ago (their panes stay for now).
@@ -348,6 +404,10 @@ pub async fn recent_runs(pool: &PgPool) -> Result<Vec<i64>> {
 pub async fn sync(h: &Herdr, pool: &PgPool, b42: &Path) -> Result<Vec<i64>> {
     let running = running_runs(pool).await?;
     let recent = recent_runs(pool).await?;
+    let interactive = interactive_runs(pool).await?;
     let (h, b42) = (h.clone(), b42.to_path_buf());
-    tokio::task::spawn_blocking(move || ensure_run_panes(&h, &running, &recent, &b42)).await?
+    tokio::task::spawn_blocking(move || {
+        ensure_run_panes_for(&h, &running, &recent, &interactive, &b42)
+    })
+    .await?
 }

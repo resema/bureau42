@@ -6,6 +6,7 @@ pub mod fake;
 pub mod follow;
 pub mod runner;
 pub mod runtime;
+pub mod session;
 pub mod spec;
 pub mod usage;
 pub mod workspace;
@@ -13,8 +14,8 @@ pub mod workspace;
 pub use error::RunnerError;
 pub use runner::{Commit, RunRequest, StepOutcome, run_step};
 pub use runtime::{
-    ContainerExit, ContainerRuntime, ContainerSpec, DockerCli, KeychainToken, RunningContainer,
-    Secret, TokenSource,
+    ContainerExit, ContainerRuntime, ContainerSpec, DockerCli, KeychainToken, RunMode,
+    RunningContainer, Secret, TokenSource,
 };
 pub use spec::{Step, StepSpec};
 pub use usage::{Usage, UsageTracker};

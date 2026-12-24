@@ -149,7 +149,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
                     as reference, \
                 coalesce(f.title, '') as note, \
                 extract(epoch from now() - s.started_at)::float8 as elapsed, \
-                s.plan_usage::float8 as cost \
+                s.plan_usage::float8 as cost, s.typed_into \
          from step_runs s \
          left join bugs b on b.id = s.bug_id \
          left join repos rb on rb.id = b.repo_id \
@@ -170,6 +170,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             cost_pu: r.try_get("cost")?,
             // A feature run names the idea; a bug run needs no note.
             note: r.try_get("note")?,
+            typed_into: r.try_get("typed_into")?,
         });
     }
     let waits = sqlx::query(
@@ -192,6 +193,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             run_id: None,
             elapsed_secs: secs(r.try_get("waited")?),
             cost_pu: None,
+            typed_into: false,
             note: if sha.is_empty() {
                 String::new()
             } else {
@@ -214,6 +216,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             run_id: None,
             elapsed_secs: secs(r.try_get("waited")?),
             cost_pu: None,
+            typed_into: false,
             note: match state.as_str() {
                 "checking" => "CI on main".into(),
                 other => other.into(),
@@ -229,7 +232,9 @@ async fn shipped_today(pool: &PgPool) -> anyhow::Result<Vec<Shipped>> {
     let rows = sqlx::query(
         "select r.name || '#' || b.issue_number as reference, b.title, \
                 (extract(epoch from b.updated_at - b.created_at) / 60)::float8 as minutes, \
-                coalesce(b.pr_number, 0) as pr, coalesce(b.merge_sha, '') as sha \
+                coalesce(b.pr_number, 0) as pr, coalesce(b.merge_sha, '') as sha, \
+                exists (select 1 from step_runs s where s.bug_id = b.id and s.typed_into) \
+                    as typed_into \
          from bugs b join repos r on r.id = b.repo_id \
          where b.state = 'done' and b.updated_at >= date_trunc('day', now()) \
          order by b.updated_at desc, b.id desc",
@@ -246,6 +251,7 @@ async fn shipped_today(pool: &PgPool) -> anyhow::Result<Vec<Shipped>> {
                 minutes: (r.try_get::<f64, _>("minutes")? * 10.0).round() / 10.0,
                 pr: r.try_get::<i32, _>("pr")?.max(0) as u64,
                 commit: sha[..sha.len().min(7)].to_string(),
+                typed_into: r.try_get("typed_into")?,
             })
         })
         .collect()

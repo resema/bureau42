@@ -322,3 +322,21 @@ async fn u5_an_answered_inbox_item_no_longer_lights_its_step() {
     assert_eq!(line(&v.features, "T1").items.len(), 1);
     db.drop().await;
 }
+
+#[tokio::test]
+async fn u8_a_typed_into_run_is_marked_on_running_and_shipped() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    bug(&db, 17, "fixing").await;
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status, typed_into) \
+         select id, 'fix', 'h1', 'running', true from bugs where issue_number = 17",
+    )
+    .await
+    .unwrap();
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(v.running[0].typed_into);
+    let rows = b42_board::model::BoardView::rows(&v, b42_board::model::View::Running);
+    assert!(rows[0].title.ends_with(" ✎"), "{}", rows[0].title);
+    db.drop().await;
+}
