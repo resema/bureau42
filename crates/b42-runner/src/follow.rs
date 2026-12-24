@@ -2,95 +2,17 @@
 //! run ends (SYS-14: every running step has a pane that shows it).
 
 use anyhow::{Context, Result};
-use serde_json::Value;
+use b42_agent::AgentCli;
 use sqlx::PgPool;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const HINT_MAX: usize = 100;
-
-fn clip(s: &str) -> String {
-    let first = s.lines().next().unwrap_or("").trim();
-    if first.chars().count() > HINT_MAX {
-        let cut: String = first.chars().take(HINT_MAX).collect();
-        format!("{cut}...")
-    } else {
-        first.to_owned()
-    }
-}
-
-/// The one input field worth showing next to a tool name.
-fn tool_hint(input: &Value) -> String {
-    for key in ["command", "file_path", "path", "pattern", "description"] {
-        if let Some(s) = input.get(key).and_then(Value::as_str) {
-            return clip(s);
-        }
-    }
-    String::new()
-}
-
-/// The readable lines of one transcript line; empty for what is not worth
-/// showing (tool results, thinking, usage, malformed lines).
-pub fn render_line(line: &str) -> Vec<String> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return vec![];
-    };
-    match v["type"].as_str() {
-        Some("system") if v["subtype"].as_str() == Some("init") => {
-            vec![format!(
-                "== session started ({})",
-                v["model"].as_str().unwrap_or("?")
-            )]
-        }
-        Some("assistant") => {
-            let mut out = Vec::new();
-            for block in v["message"]["content"].as_array().into_iter().flatten() {
-                match block["type"].as_str() {
-                    Some("text") => {
-                        for (i, l) in block["text"].as_str().unwrap_or("").lines().enumerate() {
-                            if l.trim().is_empty() {
-                                continue;
-                            }
-                            out.push(format!("{} {l}", if i == 0 { ">" } else { " " }));
-                        }
-                    }
-                    Some("tool_use") => {
-                        let name = block["name"].as_str().unwrap_or("?");
-                        let hint = tool_hint(&block["input"]);
-                        out.push(if hint.is_empty() {
-                            format!("-> {name}")
-                        } else {
-                            format!("-> {name}  {hint}")
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            out
-        }
-        // Session JSONL (interactive runs): what was typed, one line.
-        Some("user") => crate::session::user_text(&v)
-            .map(|t| vec![format!("< {}", clip(&t))])
-            .unwrap_or_default(),
-        Some("result") => {
-            let ok = !v["is_error"].as_bool().unwrap_or(false);
-            vec![format!(
-                "== agent finished: {}",
-                v["subtype"]
-                    .as_str()
-                    .unwrap_or(if ok { "success" } else { "error" })
-            )]
-        }
-        _ => vec![],
-    }
-}
-
 /// A whole transcript as readable text.
-pub fn render(transcript: &str) -> String {
+pub fn render(agent: &dyn AgentCli, transcript: &str) -> String {
     transcript
         .lines()
-        .flat_map(render_line)
+        .flat_map(|l| agent.render_line(l))
         .map(|l| l + "\n")
         .collect()
 }
@@ -112,6 +34,7 @@ async fn status(pool: &PgPool, run_id: i64) -> Result<(String, Option<String>)> 
 /// Print the run's transcript as it grows; return when the run is over and
 /// the file is drained.
 pub async fn follow<W: Write>(
+    agent: &dyn AgentCli,
     pool: &PgPool,
     run_id: i64,
     runs_dir: &Path,
@@ -133,14 +56,14 @@ pub async fn follow<W: Write>(
             partial.push_str(&String::from_utf8_lossy(&buf));
             while let Some(i) = partial.find('\n') {
                 let line: String = partial.drain(..=i).collect();
-                for l in render_line(line.trim_end()) {
+                for l in agent.render_line(line.trim_end()) {
                     writeln!(out, "{l}")?;
                 }
             }
             out.flush()?;
         }
         if st != "running" {
-            for l in render_line(partial.trim()) {
+            for l in agent.render_line(partial.trim()) {
                 writeln!(out, "{l}")?;
             }
             match reason {
@@ -155,10 +78,11 @@ pub async fn follow<W: Write>(
 }
 
 /// `b42 step follow <run-id>`.
-pub async fn run(run_id: i64) -> Result<i32> {
+pub async fn run(agent: &dyn AgentCli, run_id: i64) -> Result<i32> {
     let pool = b42_store::connect_from_env().await?;
     let runs_dir = crate::runner::default_runs_dir();
     follow(
+        agent,
         &pool,
         run_id,
         &runs_dir,

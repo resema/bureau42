@@ -1,0 +1,6 @@
+d .b42 111
+d .b42/permission 111
+f .b42/permission-hook.sh 111
+f .b42/statusline.sh 111
+d .claude 111
+f .claude.json 0

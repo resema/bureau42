@@ -1,5 +1,6 @@
 mod common;
 
+use b42_agent_claude::ClaudeAgent;
 use b42_runner::follow::{follow, render, transcript_path};
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ const SAMPLE: &str = include_str!("fixtures/stream_sample.jsonl");
 
 #[test]
 fn a_transcript_shows_assistant_text_and_tool_names_and_no_json() {
-    let text = render(SAMPLE);
+    let text = render(&ClaudeAgent, SAMPLE);
     assert_eq!(
         text,
         "== session started (claude-sonnet-5-5)\n\
@@ -24,7 +25,7 @@ fn a_transcript_shows_assistant_text_and_tool_names_and_no_json() {
 #[test]
 fn the_usage_spike_transcript_renders_without_error() {
     let spike = include_str!("fixtures/spike_usage.stream.jsonl");
-    assert!(render(spike).ends_with("== agent finished: success\n"));
+    assert!(render(&ClaudeAgent, spike).ends_with("== agent finished: success\n"));
 }
 
 #[tokio::test]
@@ -45,15 +46,23 @@ async fn follow_prints_an_ended_run_and_its_end_line() {
     std::fs::write(&path, SAMPLE.trim_end()).unwrap();
 
     let mut out = Vec::new();
-    follow(&db.pool, run_id, &runs, &mut out, Duration::from_millis(10))
-        .await
-        .unwrap();
+    follow(
+        &ClaudeAgent,
+        &db.pool,
+        run_id,
+        &runs,
+        &mut out,
+        Duration::from_millis(10),
+    )
+    .await
+    .unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("-> Bash  uv run pytest"));
     assert!(text.contains("== agent finished: success\n"));
     assert!(text.ends_with(&format!("== run {run_id} failed (timeout)\n")));
 
     let unknown = follow(
+        &ClaudeAgent,
         &db.pool,
         999_999,
         &runs,
@@ -91,9 +100,16 @@ async fn follow_picks_up_lines_written_while_the_run_is_running() {
             .unwrap();
     });
     let mut out = Vec::new();
-    follow(&db.pool, run_id, &runs, &mut out, Duration::from_millis(10))
-        .await
-        .unwrap();
+    follow(
+        &ClaudeAgent,
+        &db.pool,
+        run_id,
+        &runs,
+        &mut out,
+        Duration::from_millis(10),
+    )
+    .await
+    .unwrap();
     writer.await.unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("-> Read  /context/bug.md"));

@@ -1,9 +1,10 @@
 //! `b42 step run`: a manual step run, wired to Docker and the Keychain.
 
 use crate::runner::{RunRequest, default_runs_dir, run_step};
-use crate::runtime::{DockerCli, KeychainToken};
+use crate::runtime::{DockerCli, Keychain};
 use crate::spec::{DEFAULT_BUDGET_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, Step, StepSpec};
 use anyhow::{Context, Result};
+use b42_agent::AgentCli;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -49,7 +50,7 @@ fn read_pack(dir: &std::path::Path) -> Result<std::collections::BTreeMap<String,
 }
 
 /// Run the step; returns the process exit code: 0 succeeded, 1 failed, 3 refused (SYS-9).
-pub async fn run(args: StepRunArgs) -> Result<i32> {
+pub async fn run(args: StepRunArgs, agent: &dyn AgentCli) -> Result<i32> {
     let mut spec = StepSpec::new(
         args.step,
         args.bug,
@@ -70,7 +71,15 @@ pub async fn run(args: StepRunArgs) -> Result<i32> {
         runs_dir: default_runs_dir(),
     };
     let pool = b42_store::connect_from_env().await?;
-    match run_step(&pool, &DockerCli, &KeychainToken, &req).await {
+    match run_step(
+        &pool,
+        &DockerCli,
+        &Keychain::new(&agent.credential()),
+        agent,
+        &req,
+    )
+    .await
+    {
         Ok(o) => {
             if !o.agent_stderr.trim().is_empty() && o.status != "succeeded" {
                 eprintln!("agent stderr: {}", o.agent_stderr.trim());

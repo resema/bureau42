@@ -1,0 +1,225 @@
+//! The seam between the runner and the agent CLI it runs (ADR-0016).
+//!
+//! The runner knows containers, workspaces, the run loop and the database; it does not know
+//! any CLI. An adapter crate (`b42-agent-claude`) implements [`AgentCli`]: how to start the CLI
+//! (argv and the files it needs in its home), where its credential comes from, how to read its
+//! output into [`AgentEvent`]s, and where an interactive session writes its transcript. The
+//! runner takes `&dyn AgentCli`.
+//!
+//! S1 of the design (`docs/design/codex-cli-adapter.md`): only what the Claude adapter needs to
+//! go through the seam. Further events, the contract suite and the fake adapter come with S2.
+
+use anyhow::Result;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// The agent's `HOME` inside the container; the run's home dir is mounted here.
+pub const AGENT_HOME: &str = "/home/claude";
+
+/// The directory, relative to the run's home, where a permission hook leaves its
+/// `<n>.request.json` and waits for `<n>.answer`. The protocol is the runner's
+/// (`PermissionWatch`); an adapter's hook script speaks it.
+pub const PERMISSION_DIR_REL: &str = ".b42/permission";
+
+/// Which CLI: a string in config and (from S4) in the `agent` column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AgentId(pub &'static str);
+
+impl fmt::Display for AgentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+/// What an adapter can do; the runner asks instead of branching on the CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Can run as a session in the run's pane ([`RunMode::Interactive`]).
+    pub interactive: bool,
+    /// Interactive runs ask the owner through a hook the runner watches.
+    pub permission_prompts: bool,
+    /// Interactive runs report the plan's real usage (see [`AgentCli::plan_reading_file`]).
+    pub plan_readings: bool,
+    /// The caller chooses the session id (Claude); otherwise the CLI reports its own.
+    pub chooses_session_id: bool,
+}
+
+/// How a step's session runs (ADR-0009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunMode {
+    /// Non-interactive, machine-readable output on stdout; what CI tests use.
+    #[default]
+    Headless,
+    /// An interactive session attached to the run's pane; the owner can type into it.
+    Interactive,
+}
+
+impl RunMode {
+    /// `$B42_RUN_MODE`: `interactive` or `headless`.
+    /// ASSUMPTION: the default stays `headless` until a real interactive run was done.
+    pub fn from_env() -> RunMode {
+        match std::env::var("B42_RUN_MODE").as_deref() {
+            Ok("interactive") => RunMode::Interactive,
+            _ => RunMode::Headless,
+        }
+    }
+}
+
+/// An opaque session id the runner stores and the pane attaches with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRef(pub String);
+
+/// What the runner asks of the CLI for one step.
+#[derive(Debug, Clone)]
+pub struct StepRequest {
+    pub prompt: String,
+    pub model: String,
+    pub effort: String,
+    /// Set for an interactive run of an adapter with `chooses_session_id`.
+    pub session: Option<SessionRef>,
+}
+
+/// A file an adapter needs in the run's home, relative to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeFile {
+    pub rel: PathBuf,
+    pub content: String,
+    /// Written with mode 0755 (hook and status line scripts).
+    pub executable: bool,
+}
+
+/// Everything the container needs to start the CLI for one step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    /// The command inside the container (no shell).
+    pub command: Vec<String>,
+    /// Directories to create in the run's home, relative to it.
+    pub dirs: Vec<PathBuf>,
+    /// Files to place in the run's home. The runner writes them blindly.
+    pub files: Vec<HomeFile>,
+}
+
+impl Launch {
+    /// Create the directories and write the files under `home`.
+    pub fn install(&self, home: &Path) -> Result<()> {
+        for d in &self.dirs {
+            std::fs::create_dir_all(home.join(d))?;
+        }
+        for f in &self.files {
+            let path = home.join(&f.rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, &f.content)?;
+            if f.executable {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the CLI's credential comes from. It travels in the child's environment, never on a
+/// command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CredentialSpec {
+    /// The environment variable the container's CLI reads.
+    pub env: &'static str,
+    /// The macOS Keychain item holding the value.
+    pub keychain_item: &'static str,
+    /// How the credential is named in an error message (`Claude` token).
+    pub label: &'static str,
+}
+
+/// Token usage, summed over a run. A decoder emits one per message, already de-duplicated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Usage {
+    pub turns: u64,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    /// All cache writes (5 minute and 1 hour).
+    pub cache_write: u64,
+    /// The 1 hour part of `cache_write`.
+    pub cache_write_1h: u64,
+    /// Plan usage with the ADR-0040 weights, unrounded.
+    pub plan_usage: f64,
+}
+
+impl Usage {
+    /// What the budget counts.
+    pub fn total_tokens(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
+
+    /// Add a delta from a decoder.
+    pub fn add(&mut self, d: &Usage) {
+        self.turns += d.turns;
+        self.input += d.input;
+        self.output += d.output;
+        self.cache_read += d.cache_read;
+        self.cache_write += d.cache_write;
+        self.cache_write_1h += d.cache_write_1h;
+        self.plan_usage += d.plan_usage;
+    }
+}
+
+/// What the runner learns from one output line (stdout of a headless run, a line of the session
+/// transcript of an interactive one). Anything else a CLI prints is ignored.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentEvent {
+    /// Usage of one message, a delta.
+    Usage(Usage),
+    /// The agent finished a turn and waits for input.
+    TurnEnded,
+    /// Activity after a turn ended: the agent works again.
+    TurnResumed,
+    /// The owner typed into the session (not the prompt the runner passed).
+    UserText(String),
+}
+
+/// Stateful, one per run: dedup of repeated usage lives here.
+pub trait EventDecoder: Send {
+    fn feed(&mut self, line: &str) -> Vec<AgentEvent>;
+}
+
+/// An interactive permission request, as the owner is asked about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionPrompt {
+    /// The tool, for the item's body.
+    pub tool: String,
+    /// `<tool> <command or path>` on one line, clipped.
+    pub summary: String,
+    /// What the tool is about to do, as text.
+    pub detail: String,
+}
+
+/// One agent CLI. Object safe: no generics, no `async fn`; the runner owns the async loop and
+/// calls this with plain data.
+pub trait AgentCli: Send + Sync {
+    fn id(&self) -> AgentId;
+    fn capabilities(&self) -> Capabilities;
+
+    /// The argv and home files for one step. An adapter without `interactive` refuses
+    /// [`RunMode::Interactive`].
+    fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch>;
+
+    fn credential(&self) -> CredentialSpec;
+
+    /// A fresh decoder for one run.
+    fn decoder(&self) -> Box<dyn EventDecoder>;
+
+    /// Interactive only: the file the CLI writes the session's transcript to, once it exists.
+    fn transcript(&self, home: &Path, session: &SessionRef) -> Option<PathBuf>;
+
+    /// Interactive only: the file, relative to the run's home, that holds the CLI's own report
+    /// of the plan's usage. `None` when the CLI has none.
+    fn plan_reading_file(&self) -> Option<&'static str>;
+
+    /// Interactive only: a permission request file's text as a prompt for the owner.
+    fn permission_prompt(&self, request: &str) -> PermissionPrompt;
+
+    /// A transcript line as readable lines for `b42 step follow`.
+    fn render_line(&self, line: &str) -> Vec<String>;
+}

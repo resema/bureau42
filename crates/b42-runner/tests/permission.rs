@@ -1,9 +1,10 @@
 //! ADR-0010: permission prompts of an interactive run become inbox items. Fakes only: the hook
 //! script runs with plain `sh` in a temp dir, the runner with the fake runtime.
 mod common;
+use b42_agent_claude::ClaudeAgent;
+use b42_agent_claude::permission::{self, HOOK_SCRIPT};
 use b42_inbox::store;
 use b42_runner::fake::{FakeRuntime, FakeToken};
-use b42_runner::permission::{self, HOOK_SCRIPT};
 use b42_runner::{RunMode, RunRequest, Step, StepSpec, run_step};
 use common::{remote, test_db};
 use std::path::{Path, PathBuf};
@@ -166,7 +167,7 @@ fn runtime(mode: Hook2, log: HookLog, script: Vec<(Duration, String)>) -> FakeRu
     FakeRuntime {
         session: script,
         on_start: Some(Arc::new(move |spec| {
-            let dir = spec.home_dir.join(permission::DIR_REL);
+            let dir = spec.home_dir.join(b42_runner::permission::DIR_REL);
             assert!(spec.home_dir.join(permission::HOOK_REL).is_file());
             let log = log.clone();
             std::thread::spawn(move || {
@@ -235,7 +236,10 @@ async fn run_with_owner(
         panic!("no permission item appeared");
     };
     let token = FakeToken("sk-ant-oat01-FAKE".into());
-    let (outcome, seen) = tokio::join!(run_step(&db.pool, &rt, &token, &req), owner_task);
+    let (outcome, seen) = tokio::join!(
+        run_step(&db.pool, &rt, &token, &ClaudeAgent, &req),
+        owner_task
+    );
     let o = outcome.unwrap();
     assert_eq!(o.status, "succeeded", "{:?}", o.exit_reason);
     let all = store::list(&db.pool, true).await.unwrap();
@@ -295,7 +299,7 @@ async fn perm_no_code_answers_allow_by_itself_an_unanswered_item_stays_open_unti
     let rt = FakeRuntime {
         session: script(),
         on_start: Some(Arc::new(|spec| {
-            let dir = spec.home_dir.join(permission::DIR_REL);
+            let dir = spec.home_dir.join(b42_runner::permission::DIR_REL);
             std::fs::write(dir.join("1-5.request.json"), REQUEST).unwrap();
         })),
         ..Default::default()
@@ -311,14 +315,23 @@ async fn perm_no_code_answers_allow_by_itself_an_unanswered_item_stays_open_unti
         image: "b42-agent:test".into(),
         runs_dir: runs.path().into(),
     };
-    run_step(&db.pool, &rt, &FakeToken("sk-ant-oat01-FAKE".into()), &req)
-        .await
-        .unwrap();
+    run_step(
+        &db.pool,
+        &rt,
+        &FakeToken("sk-ant-oat01-FAKE".into()),
+        &ClaudeAgent,
+        &req,
+    )
+    .await
+    .unwrap();
     let all = store::list(&db.pool, true).await.unwrap();
     assert_eq!(all.len(), 1);
     assert_ne!(all[0].answer.as_deref(), Some("allow"));
     assert_eq!(all[0].answer.as_deref(), Some("run ended"));
-    let answers = runs.path().join("1/home").join(permission::DIR_REL);
+    let answers = runs
+        .path()
+        .join("1/home")
+        .join(b42_runner::permission::DIR_REL);
     assert!(
         std::fs::read_dir(answers).unwrap().all(|e| !e
             .unwrap()

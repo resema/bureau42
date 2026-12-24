@@ -113,8 +113,10 @@ async fn run() -> anyhow::Result<()> {
     }
     println!("b42d ready");
 
+    // The agent CLI every step runs on: the one place the daemon names it.
+    let agent: Arc<dyn b42_agent::AgentCli> = Arc::new(b42_agent_claude::ClaudeAgent);
     let notifier = Arc::new(b42_inbox::HerdrNotifier::from_env());
-    let ports = b42_wire::live_ports(pool.clone(), notifier)?;
+    let ports = b42_wire::live_ports(pool.clone(), notifier, agent.clone())?;
     let bugs =
         b42_wire::daemon::BugLoop::new(pool.clone(), b42_bug::Lane::new(pool.clone(), ports));
 
@@ -125,6 +127,7 @@ async fn run() -> anyhow::Result<()> {
             b42_wire::live_feature_ports(
                 pool.clone(),
                 Arc::new(b42_inbox::HerdrNotifier::from_env()),
+                agent,
             )?,
         ),
     );

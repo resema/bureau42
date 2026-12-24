@@ -1,4 +1,4 @@
-use b42_runner::runtime::claude_command;
+use b42_agent_claude::launch::claude_command;
 use b42_runner::{ContainerSpec, DockerCli, Secret, Step, StepSpec};
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ fn spec(token: &str) -> ContainerSpec {
         home_dir: PathBuf::from("/runs/7/home"),
         command: claude_command("do it", "claude-sonnet-5-5", "medium"),
         token: Secret::new(token),
+        token_env: "CLAUDE_CODE_OAUTH_TOKEN".into(),
         user: "501:20".into(),
         session_id: None,
     }
@@ -75,7 +76,7 @@ fn sys9_input_hash_is_stable_and_changes_with_each_input() {
 #[test]
 fn sys44_the_container_config_trusts_work_and_context() {
     let v: serde_json::Value =
-        serde_json::from_str(&b42_runner::runtime::claude_config_json()).unwrap();
+        serde_json::from_str(&b42_agent_claude::launch::claude_config_json()).unwrap();
     assert_eq!(v["hasCompletedOnboarding"], true);
     for dir in ["/work", "/context"] {
         assert_eq!(v["projects"][dir]["hasTrustDialogAccepted"], true, "{dir}");

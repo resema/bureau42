@@ -11,6 +11,7 @@ pub mod github;
 pub mod inbox;
 pub mod queue;
 
+use b42_agent::AgentCli;
 use b42_bug::Ports;
 use b42_inbox::Notifier;
 use sqlx::PgPool;
@@ -18,12 +19,16 @@ use std::sync::Arc;
 
 /// The ports of the daemon: GitHub, the Docker agent runner, the queue
 /// table and the Inbox with its toast.
-pub fn live_ports(pool: PgPool, notifier: Arc<dyn Notifier>) -> anyhow::Result<Ports> {
+pub fn live_ports(
+    pool: PgPool,
+    notifier: Arc<dyn Notifier>,
+    agent: Arc<dyn AgentCli>,
+) -> anyhow::Result<Ports> {
     let hub = Arc::new(github::GitHub::default());
     Ok(Ports {
         forge: hub.clone(),
         code: hub,
-        runner: Arc::new(agent::AgentRunner::from_env(pool.clone())?),
+        runner: Arc::new(agent::AgentRunner::from_env(pool.clone(), agent)?),
         queue: Arc::new(queue::DbQueue::new(pool.clone())),
         inbox: Arc::new(inbox::DbInbox::new(pool, notifier)),
     })
@@ -33,12 +38,13 @@ pub fn live_ports(pool: PgPool, notifier: Arc<dyn Notifier>) -> anyhow::Result<P
 pub fn live_feature_ports(
     pool: PgPool,
     notifier: Arc<dyn Notifier>,
+    agent: Arc<dyn AgentCli>,
 ) -> anyhow::Result<b42_feature::Ports> {
     let hub = Arc::new(github::GitHub::default());
     Ok(b42_feature::Ports {
         forge: hub.clone(),
         code: hub.clone(),
-        runner: Arc::new(agent::AgentRunner::from_env(pool.clone())?),
+        runner: Arc::new(agent::AgentRunner::from_env(pool.clone(), agent)?),
         inbox: Arc::new(inbox::DbInbox::new(pool.clone(), notifier)),
         host: hub,
         queue: Arc::new(queue::DbQueue::new(pool)),
