@@ -25,9 +25,7 @@ or a tab to the layout and the look test frames it with no test edit.
   The run panes are made while runs exist, and they stand side by side (up to
   three columns, then a grid), so the layout reserves one `run panes` area for
   them. A column added to `STRIP` joins the look test with no edit here. The
-  dummy draws its cost strip above the panes; the owner put it in the bottom
-  strip, and the panes start on row 4 in the test (`ASSUMPTION`, measured on
-  the dummy).
+  dummy is being aligned to this layout.
 - The tab bar lists the layout's tabs. A tab that the dummy has and the layout
   does not is reported as `missing tab` at 100 % and is not part of the
   ratchet; it never fails the build (today every tab of the dummy is in the
@@ -36,10 +34,60 @@ or a tab to the layout and the look test frames it with no test edit.
   looked for.
 - A tab in the layout without a reference image is reported and skipped.
 
-Both sides become one colour per terminal cell (182 x 51 cells of 7.8 x 18
-px; the reference is cropped below its 30 px title bar). No font is
-rendered, so the result is the same on every machine. A cell is a mismatch
-when a colour channel differs by more than 10.
+## How it compares: pixels
+
+The reference is the 2x export of the dummy (2840 x 1880 px, the window below
+its 60 px title bar). The dummy is grid-true: JetBrains Mono 13 px on an 18 px
+line, so a terminal cell is 7.8 x 18 px, 15.6 x 36 px at 2x, and the window is
+182 x 51 cells (the last row cut off by the image). The composed ratatui
+`Buffer` is drawn to pixels at the same scale (`tests/look/pixels.rs`), then
+each cell is scored against the same cell of the reference
+(`tests/look/score.rs`). No system font and no clock: the result is the same on
+every machine.
+
+Drawing, per cell: background fill, then the glyph in the foreground colour
+(bold from the cell style, `Reset` colours as the dummy's defaults). The font is
+JetBrains Mono Nerd Font Mono (Regular and Bold) in `tests/look/fonts/` with its
+licence (`OFL.txt`), rasterised by `ab_glyph` (a dev-dependency, pure Rust). The
+measured placement, hard-coded with comments in `pixels.rs`:
+
+- the grid starts 2 px from the window's left edge (the dummy's 1 px border at
+  2x); glyphs sit at the exact column position (column x 15.6, not rounded),
+  baseline 27 px below the cell top
+- coverage ^ 0.5, because the browser's font smoothing makes stems about 0.4 px
+  thicker than the plain outline coverage (the structure score on the tab bar
+  text: 0.881 at 1.0, 0.902 at 0.7, 0.912 at 0.5, 0.913 at 0.35)
+- box-drawing characters (`─ │ ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼` and the rounded, heavy and
+  double forms) are drawn as 2 px lines through the middle of the cell, not
+  through the font, as the dummy draws its frames; block characters (`█ ▀ ▄ ▌ ▐
+  ▏` and the eighths) as rectangles
+- bold uses the Bold file. The dummy's weight is 600; Bold looked the same on
+  the bold text we compared (`needs you · 3`), so SemiBold was not added
+
+ASSUMPTION: the Nerd Font Mono build has the same glyphs as the Google-Fonts
+JetBrains Mono the dummy uses, for the characters we draw. The test names any
+character the font lacks.
+
+### The cell score
+
+A cell mismatches when any of three checks fails (thresholds in `score.rs`):
+
+| Check | How | Fails when |
+| --- | --- | --- |
+| structure | ink coverage (distance from the cell's background, relative to its farthest pixel) of both cells; the share of ink that differs, best of the shifts up to 1 px at 2x | score under 0.85 (ink against no ink scores 0, two empty cells 1) |
+| background | the dominant colour of the cell (mode of the colours at 5 bits, averaged) | any channel differs by more than 24 |
+| ink colour | the mean of the pixels at least 80 % as far from the background as the farthest, when both cells have ink | any channel differs by more than 48 |
+
+How the thresholds were set: the same text in the reference and in our render
+scores 0.83 to 0.99 on the tab bar (mostly 0.92 to 0.95: the browser's
+anti-aliasing is not ours); the same glyph shifted by 1 px scores 0.94 to 1.0 in
+the unit tests; a different letter scores 0.60 to 0.85 for the pairs tried
+(`a/e`, `i/l`, `3/8`, `r/n`, `b/d`, `t/f`, `k/x`). Letter pairs that share most
+of their ink (`n/h` 0.94, `o/c` 0.89) are within the anti-aliasing noise and are
+not told apart; a few percent of correct cells (0.83 to 0.85) fail. The unit
+tests in `score.rs` pin this: a shifted glyph passes, another letter fails, the
+same letter in another colour fails, another background fails, ink against
+nothing fails, a small colour drift passes.
 
 ## Run
 
@@ -51,12 +99,16 @@ The test prints, per tab, the mismatch percentage, a breakdown per region
 (tab bar, rail, each pane) and the image paths. On every run, pass or fail,
 it writes to `target/look/` (`$CARGO_TARGET_DIR/look/` when set), per tab:
 
-- `<tab>.ref.png`: the reference, cell-averaged
-- `<tab>.impl.png`: the real tab, same scale
+- `<tab>.ref.png`: the reference below the title bar, 2840 x 1820 px
+- `<tab>.impl.png`: the real tab drawn to pixels, same size
 - `<tab>.diff.png`: the real tab with mismatched cells tinted red
+- `<tab>.worst.png`: the 20 worst mismatched cells, reference on the left and
+  ours on the right, 4x, each labelled with its row and column (`r28 c7`)
 
-Change the layout or colours, run again, and minimise the red. CI uploads
-all of them as the `look` artifact.
+Change the layout or colours, run again, and minimise the red. CI uploads all of
+them as the `look` artifact. In debug the test takes about 10 to 25 s on a
+laptop, most of it scoring and writing the PNGs; the 9 unit tests of the scorer
+run with it.
 
 ## Ratchet
 
@@ -66,54 +118,58 @@ percent. It may only go down: lower it in the same change that brings the
 measure down. A tab in the layout that has a reference but no entry fails the
 test with its measured value: measure it, add it.
 
-Reset of 2026-12-24 (visible on purpose): the reference was exported again
-(new 2x export of the dummy with the PRs pane, the `runs`, `plan` and `data`
-artboards) and the test now compares every tab, so the numbers are not
-comparable with the old ones.
+Reset of 2026-12-24 (visible on purpose): the compare changed from one average
+colour per cell to real pixels, and the references are the new "grid-cells"
+export, in which every split of the dummy sits on the cell row and column that
+`layout::place()` gives for the code's layout (explicit tracks in whole cells).
+The numbers are not comparable with the old ones. The old metric could not see
+a wrong word, a shifted text or a text colour; the new one can.
 
-| Tab | Before | Now (max) | Regions now (percent) |
+| Tab | Old (cell average, max) | Pixels, first export (max) | Pixels, aligned dummy (max) |
 | --- | --- | --- | --- |
-| board | 20.66 % (max 21) | 25.22 % (max 26) | tab bar 16.8, rail 2.3, board 13.7, inbox 49.6, chat 18.7, steps 32.5, prs 44.3 |
-| runs | not compared | 23.48 % (max 24) | tab bar 22.0, rail 2.3, daemon 25.4, run panes 24.1 |
-| plan | not compared | 25.30 % (max 26) | tab bar 20.7, rail 2.3, plan 32.9, plan-chat 16.2 |
-| data | missing tab, 100 % | 36.88 % (max 37) | tab bar 14.2, rail 2.3, cost 46.7, db 25.0 |
+| board | 25.16 % (26) | 33.81 % (34) | 20.97 % (22) |
+| runs | 24.88 % (25) | 34.62 % (35, then 36) | 17.55 % (18) |
+| plan | 25.23 % (26) | 30.34 % (31) | 22.73 % (24) |
+| data | 36.88 % (37) | 43.18 % (44) | 38.69 % (39) |
 
-The board tab got worse because the reference changed, not the code: the
-dummy changed (the PRs pane replaced the daemon pane, other text and rows),
-and the PRs pane is now drawn with its real render function instead of a
-frame. The next step is to bring it back down.
+Regions of the aligned dummy (percent of cells that mismatch):
 
-Second export the same day (15:16): the canvas got the merge-queue strip in
-the PRs pane and a full-width `queue` pane on the runs tab (approved, not
-built yet). The runs tab went from 17.16 % to 23.48 % and the board from
-24.96 % to 25.22 % because the reference changed, not the code. The maxima
-were raised to 24 and 26. Building the queue pane should bring runs back
-down.
+| Tab | Regions |
+| --- | --- |
+| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 23.4, prs 62.7 |
+| runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cost-line 26.4, cli 27.7 |
+| plan | tab bar 5.6, rail 4.4, plan 33.6, plan-chat 8.3 |
+| data | tab bar 0.6, rail 4.4, cost 46.9, db 27.8 |
 
-Third step (SYS-45, 2026-12-24): the `data` tab is in the layout (cost pane
-left, DB pane right) and drawn by the real `cost` and `db` render functions, so
-it is measured now: 36.88 %, ratchet 37. It is the worst tab because its
-panes were drawn from the code, not tuned to the dummy yet. The other tabs
-did not get a ratchet change; their measures moved down a little because the
-tab bar now lists `data` too: board 25.16 % (tab bar 15.1), runs 23.41 %
-(tab bar 21.2), plan 25.23 % (tab bar 19.0); the maxima stay 26, 24 and 26.
-Runs strip (2026-12-24, SYS-46): the layout of the `runs` tab changed (the
-`runs` pane on top, the `daemon` and `cli` strip along the bottom) before the
-reference was exported again, which still shows the old drawing. The runs tab
-measures 24.84 % (regions: tab bar 22.0, rail 2.3, runs 23.4, run panes 30.3,
-daemon 17.1, cli 0.5), up from 23.48 %, because the reference differs, not the
-code. The ratchet goes from 24 to 25 for this reason only, openly. When the
-reference is re-exported from the updated canvas (the pixel look test), the
-number is measured again and the ratchet set from it (a table, as above).
+The "first export" column used the first grid-true export,
+whose lower panes sat half a row off the code's rows; aligning the dummy took
+board from 33.8 to 19.7 % and runs from 34.6 to 17.6 %.
 
-Cost column (SYS-46, same day): the strip is now `daemon` 50 %, `cost-line`
-25 %, `cli` 25 %. The runs tab measures 24.88 % (tab bar 21.2, rail 2.3, runs
-23.4, run panes 30.3, daemon 20.6, cost-line 2.3, cli 0.8); ratchet 25,
-unchanged. The other tabs: board 25.16 %, plan 25.23 %, data 36.88 %
-(ratchets 26, 26, 37). The run panes stand side by side in herdr, but the
-layout keeps one `run panes` area for them, so that number does not move. The
-references are still the old cell-average ones; a separate change replaces
-this test by a pixel comparison.
+What the worst cells show (see `<tab>.worst.png`): content and layout
+differences, not drawing noise. The tab bar is at 0.6 %. On the board tab the
+inbox and PRs panes (45.9 and 63.1 %) mostly hold the same text one row off: our
+`inbox` pane starts with a `inbox · ... · 3 open` header line that the dummy
+does not draw, and our PRs pane has a different brief. On the data tab the
+dummy draws spend as bars (full-block rows) where our cost pane has other rows,
+so the cost pane (46.7 %) is one row off from the bars on. On the plan tab the
+dummy has filled buttons and a selection that our pane does not draw. The run
+panes, chats, `daemon`, `cost-line` and `cli` are frames only, so the text of
+the dummy in them counts as mismatch. The 9 mismatches of the rail are the `●`,
+`◆`, `○` and `»` glyphs, which the browser takes from a fallback font.
+
+The dummy's 1 px window border (2 px at 2x) shifts its whole grid right, so the
+renderer starts column 0 at x = 2 (`ORIGIN_X` in `pixels.rs`), and a cell is cut
+from the reference at the same place. The rail is 4 cells wide and the active
+tab fill is `3 + label + 3` cells, both on cell boundaries of that grid. The
+`queue` pane of the dummy is hidden (it gets its own tab `5 queue` when built).
+
+Measured against main at PR #72 (after #67 to #71). Since the first measure
+on PR #66, board went from 19.72 to 20.97 % (the `steps` pane from 11.9 to
+23.4 %) and data from 38.58 to 38.69 % (#71 changed the cost pane text); runs
+and plan did not move. Ratchets of this change: board 20 to 22 and plan 23 to
+24 (measured within 0.3 of the bound, +1 for a different CPU on CI), runs 18
+and data 39 unchanged. Whichever change lands after this one re-measures and
+sets its ratchet in a table like the one above.
 
 ## Refresh the reference
 
@@ -134,9 +190,10 @@ uv run scripts/look-refresh.py <export.zip>
 ```
 
 The script crops the herdr window at (60,60), size 2840 x 1880 (the export is
-the 1840 x 1180 frame at 2x, 3680 x 2360), scales it to 1420 x 940 and writes
-`docs/design/prototypes/board/<tab>-tab.png` for each tab. Look at the images
-and check that the window sits at the same place in all of them. If the window
-size or title bar changed, update the grid constants at the top of
-`tests/look/compose.rs`. Re-measure, and lower or reset the ratchet openly
-(a table like the one above).
+the 1840 x 1180 frame at 2x, 3680 x 2360) and writes it at that 2x size to
+`docs/design/prototypes/board/<tab>-tab.png` for each tab (no scaling: the test
+compares pixels; the test fails when a reference is not 2840 px wide). Look at
+the images and check that the window sits at the same place in all of them. If
+the window size or title bar changed, update the grid constants at the top of
+`tests/look/compose.rs`. Re-measure, and lower or reset the ratchet openly (a
+table like the one above).

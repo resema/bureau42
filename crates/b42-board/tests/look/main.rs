@@ -1,18 +1,22 @@
 //! Look test: every tab rendered from our own panes against the click dummy
-//! (docs/design/prototypes/board/<tab>-tab.png), cell by cell.
+//! (docs/design/prototypes/board/<tab>-tab.png), cell by cell, in real pixels.
 //!
 //! The tabs and panes (and their rectangles) come from `b42_herdr::layout`, the tree
-//! `b42 up` builds. Both sides become one colour per terminal cell (see `raster`); a cell
-//! whose colour differs by more than `TOLERANCE` is a mismatch. Every run writes
-//! `<tab>.{ref,impl,diff}.png` to `target/look/`: the diff is the implementation with
-//! mismatched cells tinted red. Minimise the red.
+//! `b42 up` builds. The composed ratatui buffer is drawn with JetBrains Mono at the
+//! reference's 2x scale (`pixels`); each of the 182 x 51 cells is scored against the same
+//! cell of the reference (`score`): structure, background colour, ink colour. Every run
+//! writes `<tab>.{ref,impl,diff,worst}.png` to `target/look/`.
 //!
 //! A tab that the dummy has and the layout does not is reported as `missing tab`
 //! (100 %) and is not part of the ratchet.
 
 mod compose;
+mod pixels;
 mod raster;
+mod score;
 
+use raster::Img;
+use score::Patch;
 use std::path::{Path, PathBuf};
 
 /// Ratchet: per tab, the share of mismatched cells (percent) the test allows. Each was set just
@@ -20,19 +24,16 @@ use std::path::{Path, PathBuf};
 /// whenever a change brings the measure down. A tab of the layout that has a reference but no
 /// entry here fails the test: measure it and add it.
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
-    ("board", 26.0),
-    ("runs", 25.0),
-    ("plan", 26.0),
-    ("data", 37.0),
+    ("board", 22.0),
+    ("runs", 18.0),
+    ("plan", 24.0),
+    ("data", 39.0),
 ];
 
-/// Largest per-channel difference (0-255) between two cells that still counts
-/// as the same colour.
-const TOLERANCE: u8 = 10;
-
-/// Output pixels per cell.
-const CELL_W_OUT: u32 = 8;
-const CELL_H_OUT: u32 = 16;
+/// The worst cells shown side by side in `<tab>.worst.png`.
+const WORST: usize = 20;
+/// Enlargement of the cells in `<tab>.worst.png`.
+const ZOOM: usize = 4;
 
 fn out_dir() -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR")
@@ -43,10 +44,6 @@ fn out_dir() -> PathBuf {
 
 fn ref_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/prototypes/board")
-}
-
-fn differs(a: raster::Rgb, b: raster::Rgb) -> bool {
-    a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > TOLERANCE)
 }
 
 fn pct(n: usize, of: usize) -> f64 {
@@ -66,41 +63,144 @@ fn reference_tabs() -> Vec<String> {
     v
 }
 
-/// Compare one tab; returns its mismatch percentage, or an error text.
-fn compare(layout: &b42_herdr::layout::TabLayout, names: &[&str], ink: f64) -> f64 {
-    let tab = layout.tab;
-    let reference = ref_dir().join(format!("{tab}-tab.png"));
-    let want = raster::from_png(
-        &reference,
-        compose::TOP_PX,
-        compose::COLS,
-        compose::ROWS,
-        compose::CELL_H,
-    );
-    let (buf, no_renderer) = compose::tab(layout, names);
-    let got = raster::from_buffer(&buf, ink);
+/// The pixels of cell (`col`, `row`) of the grid, `top` rows of pixels down, at most `h` pixel
+/// rows of the image (the last grid row is cut off by the reference).
+fn patch(img: &Img, top: usize, h: usize, col: usize, row: usize) -> Patch {
+    let (x0, x1) = (pixels::col_x(col), pixels::col_x(col + 1).min(img.w));
+    let y0 = row * pixels::CELL_H;
+    let y1 = (y0 + pixels::CELL_H).min(h);
+    let mut px = Vec::with_capacity((x1 - x0) * (y1 - y0));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            px.push(img.get(x, y + top));
+        }
+    }
+    Patch {
+        w: x1 - x0,
+        h: y1 - y0,
+        px,
+    }
+}
 
-    let bad: Vec<bool> = want
-        .px
-        .iter()
-        .zip(&got.px)
-        .map(|(a, b)| differs(*a, *b))
-        .collect();
+/// `img` below its first `top` pixel rows (the window title bar), `h` rows high.
+fn crop_top(img: &Img, top: usize, h: usize) -> Img {
+    Img {
+        w: img.w,
+        h,
+        px: img.px[top * img.w..(top + h) * img.w].to_vec(),
+    }
+}
+
+fn tint(img: &mut Img, cols: usize, bad: &[bool]) {
+    for i in (0..bad.len()).filter(|i| bad[*i]) {
+        let (col, row) = (i % cols, i / cols);
+        for y in row * pixels::CELL_H..((row + 1) * pixels::CELL_H).min(img.h) {
+            for x in pixels::col_x(col)..pixels::col_x(col + 1).min(img.w) {
+                let p = &mut img.px[y * img.w + x];
+                *p = raster::blend(*p, [0xFF, 0x20, 0x20], 0.45);
+            }
+        }
+    }
+}
+
+/// `<tab>.worst.png`: the `WORST` worst mismatched cells as ref | impl, enlarged, labelled
+/// with their row and column.
+fn worst_png(painter: &pixels::Painter, path: &Path, cells: &[(usize, usize, Patch, Patch)]) {
+    let (cw, ch) = (16 * ZOOM, pixels::CELL_H * ZOOM);
+    let (gap, label_h) = (6, 22);
+    let (tile_w, tile_h) = (2 * cw + gap + 12, ch + label_h + 12);
+    let per_row = 5;
+    let rows = cells.len().div_ceil(per_row).max(1);
+    let mut img = Img::new(per_row * tile_w, rows * tile_h, [0x10, 0x10, 0x14]);
+    for (n, (row, col, want, got)) in cells.iter().enumerate() {
+        let (tx, ty) = ((n % per_row) * tile_w + 6, (n / per_row) * tile_h + 6);
+        for (k, p) in [want, got].into_iter().enumerate() {
+            let ox = tx + k * (cw + gap);
+            for y in 0..p.h * ZOOM {
+                for x in 0..p.w * ZOOM {
+                    img.px[(ty + y) * img.w + ox + x] = p.px[(y / ZOOM) * p.w + x / ZOOM];
+                }
+            }
+        }
+        let label = format!("r{row} c{col}");
+        for (i, c) in label.chars().enumerate() {
+            painter.draw_glyph(
+                &mut img,
+                c,
+                false,
+                16.0,
+                ((tx + i * 10) as f32, (ty + ch + 17) as f32),
+                [0xC0, 0xCA, 0xF5],
+            );
+        }
+    }
+    raster::write_png(path, &img);
+}
+
+/// Compare one tab; returns its mismatch percentage.
+fn compare(
+    painter: &pixels::Painter,
+    layout: &b42_herdr::layout::TabLayout,
+    names: &[&str],
+) -> f64 {
+    let tab = layout.tab;
+    let top = compose::TOP_PX as usize;
+    let full = raster::read_png(&ref_dir().join(format!("{tab}-tab.png")));
+    assert_eq!(
+        full.w,
+        pixels::WINDOW_W,
+        "the reference must be 2x ({} px wide); run scripts/look-refresh.py",
+        pixels::WINDOW_W
+    );
+    let h = full.h - top;
+    let want = crop_top(&full, top, h);
+
+    let (buf, no_renderer) = compose::tab(layout, names);
+    let mut missing_glyphs = vec![];
+    let mut got = pixels::render(&buf, painter, &mut missing_glyphs);
+    got.h = got.h.min(h);
+    got.px.truncate(got.w * got.h);
+
+    let (cols, rows) = (compose::COLS as usize, compose::ROWS as usize);
+    let mut scores = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for col in 0..cols {
+            scores.push(score::score(
+                &patch(&want, 0, h, col, row),
+                &patch(&got, 0, h, col, row),
+            ));
+        }
+    }
+    let bad: Vec<bool> = scores.iter().map(score::Score::mismatch).collect();
     let total = pct(bad.iter().filter(|b| **b).count(), bad.len());
 
     let dir = out_dir();
-    let png = |f: &str, cells: &raster::Cells, tint: Option<&[bool]>| {
-        raster::write_png(
-            &dir.join(format!("{tab}.{f}.png")),
-            cells,
-            CELL_W_OUT,
-            CELL_H_OUT,
-            tint,
-        );
+    let mut diff = Img {
+        w: got.w,
+        h: got.h,
+        px: got.px.clone(),
     };
-    png("ref", &want, None);
-    png("impl", &got, None);
-    png("diff", &got, Some(&bad));
+    tint(&mut diff, cols, &bad);
+    raster::write_png(&dir.join(format!("{tab}.ref.png")), &want);
+    raster::write_png(&dir.join(format!("{tab}.impl.png")), &got);
+    raster::write_png(&dir.join(format!("{tab}.diff.png")), &diff);
+
+    let mut order: Vec<usize> = (0..bad.len()).filter(|i| bad[*i]).collect();
+    order.sort_by(|a, b| scores[*b].badness().total_cmp(&scores[*a].badness()));
+    let worst: Vec<_> = order
+        .iter()
+        .take(WORST)
+        .map(|i| {
+            let (col, row) = (i % cols, i / cols);
+            (
+                row,
+                col,
+                patch(&want, 0, h, col, row),
+                patch(&got, 0, h, col, row),
+            )
+        })
+        .collect();
+    worst_png(painter, &dir.join(format!("{tab}.worst.png")), &worst);
 
     println!("{tab}: mismatch {total:.2}%");
     for reg in compose::regions(layout) {
@@ -109,7 +209,7 @@ fn compare(layout: &b42_herdr::layout::TabLayout, names: &[&str], ink: f64) -> f
         for y in r.y..r.y + r.height {
             for x in r.x..r.x + r.width {
                 n += 1;
-                m += usize::from(bad[y as usize * compose::COLS as usize + x as usize]);
+                m += usize::from(bad[y as usize * cols + x as usize]);
             }
         }
         println!("  {:10} {:5.1}%  ({m}/{n} cells)", reg.name, pct(m, n));
@@ -119,7 +219,11 @@ fn compare(layout: &b42_herdr::layout::TabLayout, names: &[&str], ink: f64) -> f
             "  note: pane `{label}` has a --demo path but no renderer in compose.rs: frame only"
         );
     }
-    for f in ["ref", "impl", "diff"] {
+    if !missing_glyphs.is_empty() {
+        let s: String = missing_glyphs.iter().collect();
+        println!("  note: the font has no glyph for: {s}");
+    }
+    for f in ["ref", "impl", "diff", "worst"] {
         println!("  {}", dir.join(format!("{tab}.{f}.png")).display());
     }
     total
@@ -127,18 +231,18 @@ fn compare(layout: &b42_herdr::layout::TabLayout, names: &[&str], ink: f64) -> f
 
 #[test]
 fn every_tab_looks_like_the_dummy() {
-    let ink = std::env::var("B42_LOOK_INK")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(raster::INK);
     let layouts = b42_herdr::layout::tabs();
     let names: Vec<&str> = layouts.iter().map(|l| l.tab).collect();
     let refs = reference_tabs();
     println!(
-        "grid {}x{} cells, tolerance {TOLERANCE}, ink {ink}",
+        "grid {}x{} cells of 15.6 x 36 px; structure >= {}, bg tolerance {}, ink tolerance {}",
         compose::COLS,
-        compose::ROWS
+        compose::ROWS,
+        score::MIN_STRUCTURE,
+        score::BG_TOLERANCE,
+        score::FG_TOLERANCE
     );
+    let painter = pixels::Painter::new();
 
     let mut failures = vec![];
     for layout in &layouts {
@@ -149,7 +253,7 @@ fn every_tab_looks_like_the_dummy() {
             );
             continue;
         }
-        let total = compare(layout, &names, ink);
+        let total = compare(&painter, layout, &names);
         match MAX_MISMATCH_PERCENT.iter().find(|(t, _)| *t == layout.tab) {
             Some((_, max)) if total <= *max => println!("  ratchet {max}%: ok"),
             Some((_, max)) => failures.push(format!(
