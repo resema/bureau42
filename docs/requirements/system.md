@@ -241,3 +241,64 @@ newest handoff. THE SYSTEM SHALL run the daemon in a pane `daemon` on the
 `runs` tab, and WHEN `b42 up` finds the daemon in the board tab's old pane, it
 SHALL restart the daemon in the new pane and turn the old pane into `prs`.
 (Owner, 2026-12-24.)
+
+## G3: three slices build in parallel
+
+From [the G3 design](../design/G3-three-slices-build-in-parallel.md),
+2026-12-24. The owner chose every recommended answer ("as recommended").
+Decisions: ADR-0012 to ADR-0015.
+
+### SYS-35 Test, then Build
+
+WHEN a slice starts, THE SYSTEM SHALL run a Test step that writes the slice's
+scenarios as tests only, and CI SHALL fail on exactly them; THEN THE SYSTEM
+SHALL run a Build step that writes the code, SHALL NOT let it change those
+tests, and CI SHALL pass. (Owner, 2026-12-24, ADR-0012.)
+
+### SYS-36 Slice pull request
+
+THE SYSTEM SHALL open one pull request per slice from the default branch, on
+branch `slice/<n>/<id>`, and the merge queue SHALL merge it on its CI proof
+with no owner approval on the demo project. (Owner, 2026-12-24, ADR-0013.)
+
+### SYS-37 Slice scheduling
+
+WHEN every slice in a slice's `after` list is `shipped`, THE SYSTEM SHALL
+start it, with at most 3 slices building at once per repository
+(`ASSUMPTION`: cap 3, set in `bureau42.toml`). THE SYSTEM SHALL schedule
+without an agent. (Owner, 2026-12-24, ADR-0013.)
+
+### SYS-38 Usage guard
+
+WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
+a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
+
+### SYS-39 Slice paths
+
+IF a slice diff changes a file outside the slice's `paths`, or a `never:`
+path, THEN THE SYSTEM SHALL reject it, rerun the step once with the reason,
+and then raise an exception. (Owner, 2026-12-24, ADR-0013.)
+
+### SYS-40 Slice conflict
+
+WHEN the queue reports a conflict on a slice pull request, THE SYSTEM SHALL
+run Rebase and, if CI is then red or Rebase fails, run one Resolve step with
+the two diffs, both slice specs and the failing output; a second failure
+SHALL raise an Inbox exception. (Owner, 2026-12-24, ADR-0014.)
+
+### SYS-41 Built feature
+
+WHEN every slice of a feature is `shipped` and CI on the default branch is
+green, THE SYSTEM SHALL set the feature to `built`. (Owner, 2026-12-24,
+ADR-0015.)
+
+### SYS-42 Feature workspace
+
+WHILE a feature is `building`, THE SYSTEM SHALL show a herdr workspace with
+its steps, slices, DAG and run panes, and SHALL close it 10 minutes after the
+feature is `built`. (Owner, 2026-12-24, ADR-0015.)
+
+### SYS-43 No touch to built
+
+THE SYSTEM SHALL bring a feature from `planned` to `built` without an owner
+touch unless an exception is raised. (Owner, 2026-12-24, ADR-0015.)
