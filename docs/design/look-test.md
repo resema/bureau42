@@ -197,3 +197,10 @@ the images and check that the window sits at the same place in all of them. If
 the window size or title bar changed, update the grid constants at the top of
 `tests/look/compose.rs`. Re-measure, and lower or reset the ratchet openly (a
 table like the one above).
+
+Steps label column 10 wide (owner decision of 24 Dec, as the canvas draws it;
+code had 9). Measured against the 2026-12-24 export, which is stale: the canvas
+was updated after it (steps rows `building` and `built`, footer legend, `demo#19`,
+runs strip without the cost-line column) and the export is not refreshed yet
+(needs the owner's Chrome). board 20.97 to 20.44 % (steps 23.4 to 18.8 %); runs,
+plan and data unchanged. Ratchet board 22 to 21.

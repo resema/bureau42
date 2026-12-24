@@ -12,7 +12,7 @@ use ratatui::{
 
 pub struct Screen<'a>(pub &'a StepsView);
 
-const LABEL: usize = 9;
+const LABEL: usize = 10;
 const COUNT: usize = 2;
 
 fn step_line(s: &StepLine, width: usize) -> Line<'static> {
