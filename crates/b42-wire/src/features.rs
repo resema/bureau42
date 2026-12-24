@@ -4,7 +4,8 @@
 
 use crate::daemon::with_lane_lock;
 use anyhow::Result;
-use b42_feature::sched::{NoopStepper, Scheduler, SliceStepper};
+use b42_feature::sched::{Scheduler, SliceStepper};
+use b42_feature::slice::SliceLane;
 use b42_feature::{FeatureLane, Outcome};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -34,10 +35,11 @@ impl Drop for Flight {
 }
 
 impl FeatureLoop {
-    /// The slice stepper is a no-op until B2 is wired in.
+    /// The slice stepper is B2's slice lane, on the same code host, runner and Inbox as the
+    /// feature lane.
     pub fn new(pool: PgPool, lane: FeatureLane) -> FeatureLoop {
-        // TODO(B2): pass an adapter over `b42_feature::slice::SliceLane` instead of the no-op.
-        FeatureLoop::with_stepper(pool, lane, Arc::new(NoopStepper))
+        let stepper = Arc::new(SliceLane::new(pool.clone(), lane.ports().slice_ports()));
+        FeatureLoop::with_stepper(pool, lane, stepper)
     }
 
     pub fn with_stepper(

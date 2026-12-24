@@ -50,19 +50,6 @@ pub trait SliceStepper: Send + Sync {
     async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome>;
 }
 
-/// TODO(B2): replaced by an adapter over `b42_feature::slice::SliceLane` once B2 is on `main`.
-pub struct NoopStepper;
-
-#[async_trait]
-impl SliceStepper for NoopStepper {
-    fn enabled(&self) -> bool {
-        false
-    }
-    async fn tick(&self, _feature_id: i64, _slice_id: &str) -> Result<Outcome> {
-        Ok(Outcome::Stopped)
-    }
-}
-
 pub struct Scheduler {
     pool: PgPool,
     code: Arc<dyn CodeHost>,
