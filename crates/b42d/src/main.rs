@@ -44,6 +44,44 @@ async fn pane_loop(pool: sqlx::PgPool) {
     }
 }
 
+/// U3: every pass writes the heartbeat and reports the sidebar tokens to
+/// bureau42's herdr. A failing herdr call is logged once per kind and never
+/// stops the loop; the heartbeat is written first, so a slow herdr cannot
+/// make the daemon look stale.
+async fn report_loop(pool: sqlx::PgPool) {
+    use b42_herdr::tokens::{self, Failure, FailureLog};
+    let herdr = b42_herdr::Herdr::from_env().ok();
+    let mut log = FailureLog::default();
+    loop {
+        let mut failures = vec![];
+        let mut fail =
+            |kind: &'static str, e: anyhow::Error| failures.push(Failure { kind, error: e });
+        match b42_store::heartbeat::beat(&pool).await {
+            Err(e) => fail("heartbeat", e),
+            Ok(at) => {
+                if let Some(h) = &herdr {
+                    match tokens::load(&pool, &at).await {
+                        Err(e) => fail("tokens read", e),
+                        Ok(snap) => {
+                            let h = h.clone();
+                            match tokio::task::spawn_blocking(move || tokens::report(&h, &snap))
+                                .await
+                            {
+                                Ok(f) => failures.extend(f),
+                                Err(e) => fail("tokens report", e.into()),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for line in log.update(&failures) {
+            eprintln!("{line}");
+        }
+        tokio::time::sleep(b42_store::heartbeat::PASS_EVERY).await;
+    }
+}
+
 async fn run() -> anyhow::Result<()> {
     let pool = b42_store::connect_from_env().await?;
     b42_store::migrate(&pool).await?;
@@ -107,6 +145,8 @@ async fn run() -> anyhow::Result<()> {
             }
         } => {}
         _ = pane_loop(pool.clone()) => {}
+        // U3: heartbeat and sidebar tokens.
+        _ = report_loop(pool.clone()) => {}
     }
     pool.close().await;
     Ok(())

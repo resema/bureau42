@@ -8,9 +8,9 @@ publish.workspace = true
 anyhow.workspace = true
 b42-bug.workspace = true
 b42-feature.workspace = true
+b42-store.workspace = true
 ratatui.workspace = true
 sqlx.workspace = true
 
 [dev-dependencies]
-b42-store.workspace = true
 tokio.workspace = true

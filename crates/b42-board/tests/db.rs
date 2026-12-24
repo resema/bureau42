@@ -225,21 +225,24 @@ async fn u4_empty_database_gives_an_empty_panel() {
 }
 
 #[tokio::test]
-async fn u4_daemon_line_follows_the_newest_write() {
+async fn u3_daemon_line_follows_the_heartbeat() {
     let db = TestDb::migrated().await;
     seed(&db).await;
     bug(&db, 1, "recorded").await;
+    // Database writes alone do not make the daemon alive.
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(!v.daemon.alive);
+    assert_eq!(v.daemon.detail, "stale");
+    let at = b42_store::heartbeat::beat(&db.pool).await.unwrap();
     let v = load_board(&db.pool).await.unwrap();
     assert!(v.daemon.alive);
-    assert!(
-        v.daemon.detail.starts_with("last activity "),
-        "{}",
-        v.daemon.detail
-    );
-    db.exec("update bugs set updated_at = now() - interval '1 hour'")
+    assert_eq!(v.daemon.detail, at);
+    db.exec("update daemon_heartbeat set at = now() - interval '11 seconds'")
         .await
         .unwrap();
-    assert!(!load_board(&db.pool).await.unwrap().daemon.alive);
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(!v.daemon.alive);
+    assert_eq!(v.daemon.detail, "stale");
     db.drop().await;
 }
 

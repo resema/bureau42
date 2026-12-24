@@ -21,6 +21,8 @@ pub struct Status {
     pub shipped_today: i64,
     /// Plan usage of the step runs of today's shipped bugs, in pu.
     pub cost_pu: f64,
+    /// The daemon's heartbeat is under two passes old.
+    pub daemon_fresh: bool,
 }
 
 /// The tab bar line; `bureau42 ?` on any failure. Never errors.
@@ -59,18 +61,26 @@ pub async fn read(pool: &PgPool) -> Result<Status> {
     )
     .fetch_one(pool)
     .await?;
+    let daemon_fresh = b42_store::heartbeat::read(pool)
+        .await?
+        .is_some_and(|h| h.fresh());
     Ok(Status {
         needs_you,
         shipped_today: bugs,
         cost_pu,
+        daemon_fresh,
     })
 }
 
-/// The line. There is no daemon heartbeat in the database yet, so the daemon
-/// shows as `?` until U3 reports one.
+/// The line: `daemon ●` while the heartbeat is fresh, `daemon ○ stale` after.
 pub fn render(s: &Status) -> String {
+    let daemon = if s.daemon_fresh {
+        "daemon ●"
+    } else {
+        "daemon ○ stale"
+    };
     format!(
-        "daemon ? · {} need you · {} shipped {:.2} pu",
+        "{daemon} · {} need you · {} shipped {:.2} pu",
         s.needs_you, s.shipped_today, s.cost_pu
     )
 }

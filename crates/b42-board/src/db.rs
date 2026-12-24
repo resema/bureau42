@@ -228,30 +228,17 @@ async fn shipped_cost(pool: &PgPool) -> anyhow::Result<f64> {
     .await?)
 }
 
-/// `ASSUMPTION`: the daemon writes no heartbeat yet (U3 will report one), so
-/// the line shows the newest write to any live table. It is `alive` when
-/// that is under two minutes old.
+/// The daemon's heartbeat (U3): `alive` when it is under two passes old; the
+/// detail is the time of the last pass, or `stale`.
 async fn daemon(pool: &PgPool) -> anyhow::Result<DaemonStatus> {
-    let row = sqlx::query(
-        "select to_char(t, 'HH24:MI:SS') as at, \
-                extract(epoch from now() - t)::float8 as age \
-         from (select greatest( \
-                 (select max(updated_at) from bugs), \
-                 (select max(updated_at) from features), \
-                 (select max(updated_at) from queue_entries), \
-                 (select max(coalesce(ended_at, started_at)) from step_runs)) as t) x \
-         where t is not null",
-    )
-    .fetch_optional(pool)
-    .await?;
-    Ok(match row {
-        Some(r) => DaemonStatus {
-            alive: r.try_get::<f64, _>("age")? < 120.0,
-            detail: format!("last activity {}", r.try_get::<String, _>("at")?),
+    Ok(match b42_store::heartbeat::read(pool).await? {
+        Some(h) if h.fresh() => DaemonStatus {
+            alive: true,
+            detail: h.at,
         },
-        None => DaemonStatus {
+        _ => DaemonStatus {
             alive: false,
-            detail: "no activity yet".into(),
+            detail: "stale".into(),
         },
     })
 }
