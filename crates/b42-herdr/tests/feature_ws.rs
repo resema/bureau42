@@ -90,7 +90,7 @@ fn sys42_a_building_feature_gets_a_workspace_with_rail_runs_and_spec() {
 }
 
 #[test]
-fn sys42_the_first_run_goes_into_the_workspace_under_the_runs_pane_and_the_next_stacks() {
+fn sys42_the_first_run_goes_into_the_workspace_under_the_runs_pane_and_the_next_stands_beside_it() {
     let root = tmp("ws-runs");
     let panes = r#"{"result":{"panes":[{"pane_id":"w9:p1","label":"rail"},{"pane_id":"w9:p3","label":"runs"},{"pane_id":"w9:p4","label":"spec"}]}}"#;
     let f = fake_ws(&root, WS, panes);
@@ -103,7 +103,7 @@ fn sys42_the_first_run_goes_into_the_workspace_under_the_runs_pane_and_the_next_
     assert!(t.contains(&"pane run w9:p2 '/bin/b42' step follow 11".to_owned()));
     assert!(!t.iter().any(|c| c.starts_with("workspace create")));
 
-    // A second run splits the run pane downwards, never the rail or the spec.
+    // A second run splits the first run pane to the right, never the rail or the spec.
     let panes2 = r#"{"result":{"panes":[{"pane_id":"w9:p1","label":"rail"},{"pane_id":"w9:p2","label":"run-11"},{"pane_id":"w9:p3","label":"runs"},{"pane_id":"w9:p4","label":"spec"}]}}"#;
     let root2 = tmp("ws-runs2");
     let f2 = fake_ws(&root2, WS, panes2);
@@ -114,7 +114,7 @@ fn sys42_the_first_run_goes_into_the_workspace_under_the_runs_pane_and_the_next_
     .unwrap();
     reconcile(&f2.herdr, &[want(true, &[11, 12], &[])], &b42()).unwrap();
     let t2 = tails(&f2);
-    assert!(t2.contains(&"pane split w9:p2 --direction down --ratio 0.5 --no-focus".to_owned()));
+    assert!(t2.contains(&"pane split w9:p2 --direction right --ratio 0.67 --no-focus".to_owned()));
 }
 
 #[test]

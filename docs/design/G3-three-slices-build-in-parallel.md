@@ -347,8 +347,10 @@ SYS-42, Q6 option A. No migration: the panes read `slices`, `features` and
   run.
 - `ASSUMPTION` (Q6 fixes the parts, not these): widths 30 % rail, 40 % runs,
   30 % spec; the `runs` pane keeps 10 % of the centre until the first run,
-  as on the `runs` tab, and each next run splits the largest run pane downwards
-  (the runs stack in the centre); the time of `built` is the feature's
-  `updated_at`, which nothing writes after `built`.
-- Not done: sidebar tokens for the feature workspace (its label is its only
-  sidebar text), and `enter` on a slice to open its run.
+  as on the `runs` tab; runs stand side by side as there (owner, 2026-12-24:
+  the second splits the first to the right and the first keeps 67 %, the third
+  splits the widest to the right, later ones the largest downwards); the time of
+  `built` is the feature's `updated_at`, which nothing writes after `built`.
+- Not done: sidebar text for the feature workspace (owner, 2026-12-24: not for
+  now; its label is its only sidebar text), and `enter` on a slice to open its
+  run.

@@ -210,8 +210,9 @@ fn open_workspace(h: &Herdr, w: &Want, b42: &Path) -> Result<String> {
     Ok(ws)
 }
 
-/// The run pane with the largest area (by `pane layout`), else the last one.
-fn largest(h: &Herdr, run_panes: &[&Pane]) -> Option<String> {
+/// The run pane that scores highest by `score(width, height)` (by `pane layout`), else the
+/// last one.
+fn largest(h: &Herdr, run_panes: &[&Pane], score: fn(u64, u64) -> u64) -> Option<String> {
     let last = run_panes.last()?;
     let sizes = h
         .run(&["pane", "layout", "--pane", &last.id])
@@ -223,7 +224,7 @@ fn largest(h: &Herdr, run_panes: &[&Pane]) -> Option<String> {
             sizes
                 .iter()
                 .find(|(id, ..)| *id == p.id)
-                .map(|(_, w, h)| (p.id.clone(), w * h))
+                .map(|(_, w, h)| (p.id.clone(), score(*w, *h)))
         })
         .fold(None::<(String, u64)>, |best, cur| match best {
             Some(b) if b.1 >= cur.1 => Some(b),
@@ -280,18 +281,27 @@ fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> 
             .iter()
             .filter(|p| p.label.as_deref().and_then(run_of_label).is_some())
             .collect();
-        let target = match largest(h, &run_panes) {
-            Some(p) => Some((p, 0.5)),
-            None => panes
+        // As on the `runs` tab (SYS-46): side by side. The second run splits the first to the
+        // right (the first keeps 67 %), the third the widest to the right (even thirds), from
+        // the fourth on the largest splits downwards.
+        let target = match run_panes.len() {
+            0 => panes
                 .iter()
                 .find(|p| p.label.as_deref() == Some(RUNS_LABEL))
-                .map(|p| (p.id.clone(), KEEP_HINT)),
+                .map(|p| (p.id.clone(), "down", KEEP_HINT)),
+            1 => Some((
+                run_panes[0].id.clone(),
+                "right",
+                panes::KEEP_FIRST_RUN_COLUMN,
+            )),
+            2 => largest(h, &run_panes, |w, _| w).map(|p| (p, "right", 0.5)),
+            _ => largest(h, &run_panes, |w, h| w * h).map(|p| (p, "down", 0.5)),
         };
-        let Some((target, keep)) = target else {
+        let Some((target, dir, keep)) = target else {
             // The owner closed the centre: no place for a run pane.
             continue;
         };
-        let id = split(h, &target, "down", keep)?;
+        let id = split(h, &target, dir, keep)?;
         let label = run_label(run);
         h.run(&["pane", "rename", &id, &label])?;
         h.run(&[
