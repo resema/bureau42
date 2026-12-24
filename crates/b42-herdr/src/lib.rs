@@ -4,6 +4,7 @@
 //! plugins).
 
 pub mod instance;
+pub mod layout;
 pub mod panes;
 pub mod tokens;
 

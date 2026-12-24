@@ -384,3 +384,156 @@ fn the_inbox_entrypoint_runs_the_pane_program_directly() {
         .collect();
     assert_eq!(cmd, ["b42", "inbox"]);
 }
+
+mod u7 {
+    use super::common::*;
+    use b42_herdr::layout::{self, Kind, Opts};
+    use std::path::PathBuf;
+
+    fn opts() -> Opts {
+        Opts {
+            b42: PathBuf::from("/bin/b42"),
+            repo: PathBuf::from("/src/bureau42"),
+        }
+    }
+
+    fn tail(f: &Fake) -> Vec<String> {
+        f.calls()
+            .iter()
+            .map(|c| c.split(" :: ").nth(1).unwrap().to_owned())
+            .collect()
+    }
+
+    /// A claude on PATH for the test, so the chat has a command.
+    fn with_claude() -> PathBuf {
+        let d = tmp("claude-bin");
+        let c = d.join("claude");
+        std::fs::write(&c, "").unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let mut p = std::ffi::OsString::from(d.as_os_str());
+        p.push(":");
+        p.push(old);
+        // SAFETY: the tests of this module run in one thread (see `serial`).
+        unsafe { std::env::set_var("PATH", p) };
+        d
+    }
+
+    fn panes_json(rows: &[(&str, &str)]) -> String {
+        let p: Vec<String> = rows
+            .iter()
+            .map(|(l, id)| {
+                format!(r#"{{"label":"{l}","pane_id":"{id}","focused":false,"tab_id":"w2:t1"}}"#)
+            })
+            .collect();
+        format!(r#"{{"result":{{"panes":[{}]}}}}"#, p.join(","))
+    }
+
+    fn proc(f: &Fake, root: &std::path::Path, pane: &str, cmdline: &str) {
+        let _ = f;
+        std::fs::write(
+            root.join(format!("proc-{pane}.json")),
+            format!(
+                r#"{{"result":{{"process_info":{{"foreground_processes":[{{"cmdline":"{cmdline}"}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    const ALL: [(&str, &str); 5] = [
+        ("board", "w2:p1"),
+        ("inbox", "w2:p5"),
+        ("chat", "w2:p2"),
+        ("steps", "w2:p3"),
+        ("b42d", "w2:p4"),
+    ];
+
+    // One test: it changes PATH, which the others of this module read.
+    #[test]
+    fn layout_fresh_idempotent_and_restart() {
+        with_claude();
+
+        // fresh
+        let root = tmp("u7-fresh");
+        let f = fake(&root, WORKSPACES, &panes_json(&[("b42d", "w2:p1")]), true);
+        let daemon = layout::build(&f.herdr, "w2", "w2:p1", None, &opts()).unwrap();
+        assert_eq!(daemon, "w1:p11");
+        assert_eq!(
+            tail(&f),
+            vec![
+                "pane split w2:p1 --direction right --ratio 0.25 --cwd /src/bureau42 --no-focus",
+                "pane split w1:p9 --direction right --ratio 0.8 --no-focus",
+                "pane split w1:p10 --direction down --ratio 0.6 --no-focus",
+                "pane split w2:p1 --direction down --ratio 0.5 --no-focus",
+                "pane rename w2:p1 board",
+                "pane run w2:p1 '/bin/b42' board",
+                "pane rename w1:p12 inbox",
+                "pane run w1:p12 '/bin/b42' inbox",
+                "pane rename w1:p9 chat",
+                "pane run w1:p9 claude",
+                "pane rename w1:p10 steps",
+                "pane run w1:p10 '/bin/b42' steps",
+                "tab list",
+                "tab rename w2:t1 board",
+            ]
+        );
+
+        // idempotent: every pane runs its program, the tab is named
+        let root = tmp("u7-idem");
+        let f = fake(&root, WORKSPACES, &panes_json(&ALL), true);
+        std::fs::write(
+            root.join("tabs.json"),
+            r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id":"w2:t1","workspace_id":"w2"}]}}"#,
+        )
+        .unwrap();
+        proc(&f, &root, "w2:p1", "/bin/b42 board");
+        proc(&f, &root, "w2:p5", "b42 inbox");
+        proc(&f, &root, "w2:p2", "claude");
+        proc(&f, &root, "w2:p3", "/bin/b42 steps");
+        let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
+        assert!(again.is_empty());
+        let t = tail(&f);
+        assert!(!t.iter().any(|c| c.starts_with("pane split")), "{t:?}");
+        assert!(!t.iter().any(|c| c.starts_with("pane run")), "{t:?}");
+        assert!(!t.iter().any(|c| c.starts_with("tab rename")), "{t:?}");
+
+        // restart: a plain shell gets its command again, a running one not
+        let root = tmp("u7-restart");
+        let f = fake(&root, WORKSPACES, &panes_json(&ALL), true);
+        proc(&f, &root, "w2:p1", "/bin/sh");
+        proc(&f, &root, "w2:p5", "/bin/b42 inbox");
+        proc(&f, &root, "w2:p2", "/bin/sh");
+        proc(&f, &root, "w2:p3", "/bin/sh");
+        let done = layout::ensure_in(&f.herdr, "w2", &opts()).unwrap();
+        assert_eq!(done, vec!["board", "steps", "chat"]);
+        let runs: Vec<String> = tail(&f)
+            .into_iter()
+            .filter(|c| c.starts_with("pane run"))
+            .collect();
+        assert_eq!(
+            runs,
+            vec![
+                "pane run w2:p1 '/bin/b42' board",
+                "pane run w2:p3 '/bin/b42' steps",
+                "pane run w2:p2 claude",
+            ]
+        );
+    }
+
+    #[test]
+    fn processes_are_read_from_cmdline_or_argv() {
+        let c = r#"{"result":{"process_info":{"foreground_processes":[{"cmdline":"b42 inbox"},{"argv":["/x/b42","board"]}]}}}"#;
+        let p = layout::parse_processes(c).unwrap();
+        assert!(Kind::Inbox.is_running(&p[0]) && !Kind::Board.is_running(&p[0]));
+        assert!(Kind::Board.is_running(&p[1]));
+        assert!(!Kind::Chat.is_running(&["/bin/sh".to_owned()]));
+        assert!(Kind::Chat.is_running(&["node".to_owned(), "/u/bin/claude".to_owned()]));
+    }
+
+    #[test]
+    fn without_a_running_herdr_nothing_happens() {
+        let root = tmp("u7-down");
+        let f = fake(&root, WORKSPACES, &panes_json(&ALL), false);
+        assert!(layout::ensure(&f.herdr, &opts()).unwrap().is_empty());
+        assert!(f.calls().is_empty());
+    }
+}
