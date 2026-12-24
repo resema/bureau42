@@ -379,6 +379,44 @@ impl CodeHost for GitHub {
         }
     }
 
+    async fn edit_pr_body(&self, repo: &RepoRef, pr: i32, body: &str) -> Result<()> {
+        self.api(
+            "PATCH",
+            &format!("repos/{}/pulls/{pr}", repo.github),
+            &[("body", body)],
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>> {
+        let mut out = Vec::new();
+        // The compare answer lists at most 250 commits, 100 a page.
+        for page in 1..=3 {
+            let p = format!(
+                "repos/{}/compare/{}...{}?per_page=100&page={page}",
+                repo.github,
+                enc(&repo.default_branch),
+                enc(branch)
+            );
+            let v = self.api("GET", &p, &[]).await?;
+            let commits = v["commits"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            out.extend(commits.iter().filter_map(|c| {
+                Some(BranchCommit {
+                    message: c["commit"]["message"].as_str()?.to_owned(),
+                    merge: c["parents"].as_array().is_some_and(|p| p.len() > 1),
+                })
+            }));
+            if commits.len() < 100 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>> {
         let v = self
             .api("GET", &format!("repos/{}/pulls/{pr}", repo.github), &[])

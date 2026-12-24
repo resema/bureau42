@@ -2,7 +2,7 @@
 
 mod common;
 
-use b42_board::db::{load_board, load_plan, load_steps};
+use b42_board::db::{load_board, load_plan, load_prs, load_steps};
 use b42_board::steps::StepLine;
 use common::TestDb;
 
@@ -444,5 +444,84 @@ async fn perm_a_run_with_an_open_permission_item_is_blocked_and_the_item_needs_y
         .await
         .unwrap();
     assert!(!load_board(&db.pool).await.unwrap().running[0].blocked);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys33_the_prs_pane_lists_open_pull_requests_from_postgres_with_their_handoff() {
+    use b42_board::prs::{Ci, Wait};
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    // A feature at T1 with a brief, a bug whose fix step runs, a queued bug with a queue
+    // entry, and three that are not open: no PR yet, merged, dropped.
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state, pr_number, handoff, handoff_step) \
+         select id, 21, 't', 'shaped', 22, '## State\nshaped\n', 'shape' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state) select id, 23, 't', 'idea' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state, pr_number) \
+         select id, 20, 't', 'planned', 19 from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state, pr_number) \
+         select id, 24, 't', 'dropped', 25 from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, pr_number) \
+         select id, 17, 't', 'fixing', 30 from repos",
+    )
+    .await
+    .unwrap();
+    run(&db, "bug", 17, "fix", "running").await;
+    db.exec(
+        "insert into bugs (repo_id, issue_number, title, state, pr_number, green_ci_url, handoff, handoff_step) \
+         select id, 19, 't', 'queued', 31, 'https://ci/green', '## Next\nmerge\n', 'fix' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into queue_entries (repo_id, pr_number, branch, state) \
+         select id, 31, 'bug/19', 'queued' from repos",
+    )
+    .await
+    .unwrap();
+    bug(&db, 10, "done").await;
+
+    let v = load_prs(&db.pool).await.unwrap();
+    let got: Vec<_> = v
+        .rows
+        .iter()
+        .map(|r| {
+            (
+                r.number,
+                r.reference.as_str(),
+                r.step.as_str(),
+                r.wait,
+                r.ci,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (22, "demo#21", "T1", Wait::Owner("T1"), Ci::None),
+            (30, "demo#17", "fix", Wait::Step, Ci::None),
+            (31, "demo#19", "queue", Wait::Queue, Ci::Green),
+        ]
+    );
+    assert_eq!(v.rows[0].handoff, "## State\nshaped\n");
+    assert_eq!(v.rows[0].handoff_step.as_deref(), Some("shape"));
+    assert_eq!(v.rows[2].handoff_step.as_deref(), Some("fix"));
     db.drop().await;
 }

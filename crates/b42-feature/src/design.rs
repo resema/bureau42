@@ -14,6 +14,7 @@ use crate::shape::{FeatureLane, Outcome, branch, feature_md};
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::Result;
+use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::ports::{CommitInfo, FailReason, RepoRef, Step, StepRequest, StepStatus};
 use b42_pack::{DEFAULT_LIMIT, Inputs, Layout, build_pack, cited_ids};
@@ -139,7 +140,13 @@ pub fn check_design(
 
 /// Prompt of the Design step: the `prompt` section, plus `retry` when there
 /// is a note or a rejection to act on.
-fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>, adr: Block) -> String {
+fn prompt(
+    f: &Feature,
+    issue_block: &str,
+    previous: Option<&str>,
+    adr: Block,
+    handoff: &str,
+) -> String {
     let n = f.issue_number.to_string();
     let (adr_from, adr_to) = (format!("{:04}", adr.first), format!("{:04}", adr.last()));
     let vars = [
@@ -148,6 +155,7 @@ fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>, adr: Block) ->
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
+        ("handoff", handoff),
         (
             "previous_attempt",
             previous.unwrap_or("(none: the earlier attempt left no commit)"),
@@ -206,6 +214,7 @@ impl FeatureLane {
             limit: DEFAULT_LIMIT,
         });
         eprintln!("b42: feature {} (#{n}) design: {}", f.id, pack.listing());
+        let hpath = handoff::path(Work::Feature, n, Step::Design).expect("design has a handoff");
 
         let res = self
             .ports
@@ -214,10 +223,11 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Design,
                 bug_id: f.id,
-                prompt: prompt(f, &issue_block, previous.as_deref(), adr),
+                prompt: prompt(f, &issue_block, previous.as_deref(), adr, &hpath),
                 context_pack: pack.files(),
                 base_branch: br.clone(),
                 merge_branch: None,
+                handoff: Some(hpath.clone()),
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -232,11 +242,19 @@ impl FeatureLane {
                 _ => self.raise(f, "Design", title, detail).await,
             };
         }
-        if let Err(m) = check_design(&res.commits, &adrs, adr) {
+        // The handoff is the step's own output (SYS-32), not part of what Design may touch.
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_design(&commits, &adrs, adr) {
             return self.retry_or_raise(f, "Design", "Design rejected", m).await;
         }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => return self.retry_or_raise(f, "Design", "Design rejected", m).await,
+        };
+        self.keep_handoff(f, Step::Design, &brief).await?;
         // The branch holds the reviewed draft: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
+        self.refresh_brief(f, repo, &br, Step::Design).await;
         if let Some(pr) = f.pr_number {
             self.ports
                 .forge
@@ -379,6 +397,7 @@ mod tests {
                     ("adr_to", "0013"),
                     ("issue", "Feature #1: t"),
                     ("n", "1"),
+                    ("handoff", "docs/features/1/handoffs/x.md"),
                     ("title", "t"),
                     ("previous_attempt", "old"),
                     ("owner_note", "note"),

@@ -41,6 +41,7 @@ async fn world(name: &str) -> World {
         context_pack: vec![("issue.md".into(), "Bug #7".into())],
         base_branch: "main".into(),
         merge_branch: None,
+        handoff: Some("docs/bugs/7/handoffs/reproduce.md".into()),
     };
     World {
         db,

@@ -2,6 +2,7 @@
 //! SYS-9). A tick does at most one step of work, writes the result to
 //! `bugs`, and never blocks on an external wait: waits are polls.
 
+use crate::handoff::{self, Work};
 use crate::policy::{self, FixVerdict, Policy};
 use crate::ports::*;
 use crate::prompts;
@@ -297,7 +298,10 @@ impl Lane {
     // recorded: run `reproduce`, check the commit, push the branch.
     async fn reproduce(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let policy = self.policy(repo).await?;
-        let (prompt, pack) = prompts::reproduce(&Self::issue(bug), &policy, bug.input.as_deref());
+        let hpath = handoff::path(Work::Bug, bug.issue_number, Step::Reproduce)
+            .expect("reproduce has a handoff");
+        let (prompt, pack) =
+            prompts::reproduce(&Self::issue(bug), &policy, bug.input.as_deref(), &hpath);
         let res = self
             .ports
             .runner
@@ -309,6 +313,7 @@ impl Lane {
                 context_pack: pack,
                 base_branch: repo.default_branch.clone(),
                 merge_branch: None,
+                handoff: Some(hpath.clone()),
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -316,7 +321,9 @@ impl Lane {
                 .step_failed(bug, State::Recorded, Step::Reproduce, reason, detail)
                 .await;
         }
-        let red = match policy::check_reproduce(&policy, &res.commits) {
+        // The handoff is the step's own output (SYS-32), not part of the red commit.
+        let commits = handoff::strip(&res.commits, &hpath);
+        let red = match policy::check_reproduce(&policy, &commits) {
             Ok(r) => r,
             Err(m) => {
                 return self
@@ -324,6 +331,15 @@ impl Lane {
                     .await;
             }
         };
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
+                    .await;
+            }
+        };
+        store::set_handoff(&self.pool, bug.id, "reproduce", &brief).await?;
         let branch = format!("bug/{}", bug.issue_number);
         // The branch may hold an earlier reproduce attempt: replace it.
         let sha = self
@@ -379,11 +395,14 @@ impl Lane {
     async fn fix(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let policy = self.policy(repo).await?;
         let branch = bug.branch.clone().context("red without branch")?;
+        let hpath =
+            handoff::path(Work::Bug, bug.issue_number, Step::Fix).expect("fix has a handoff");
         let (prompt, pack) = prompts::fix(
             &Self::issue(bug),
             &policy,
             &bug.failing_tests,
             bug.input.as_deref().unwrap_or(""),
+            &hpath,
         );
         let res = self
             .ports
@@ -396,6 +415,7 @@ impl Lane {
                 context_pack: pack,
                 base_branch: branch.clone(),
                 merge_branch: None,
+                handoff: Some(hpath.clone()),
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -403,7 +423,8 @@ impl Lane {
                 .step_failed(bug, State::Red, Step::Fix, reason, detail)
                 .await;
         }
-        match policy::check_fix(&policy, &res.commits, &bug.repro_files) {
+        let commits = handoff::strip(&res.commits, &hpath);
+        match policy::check_fix(&policy, &commits, &bug.repro_files) {
             FixVerdict::Never(m) => {
                 return self
                     .raise(bug, State::Red, "fix touches a never path", m)
@@ -416,6 +437,15 @@ impl Lane {
             }
             FixVerdict::Accept => {}
         }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(bug, State::Red, "fix rejected", m)
+                    .await;
+            }
+        };
+        store::set_handoff(&self.pool, bug.id, "fix", &brief).await?;
         let sha = self
             .ports
             .code
@@ -423,7 +453,7 @@ impl Lane {
             .await?;
         bug.green_sha = Some(sha);
         // What the fix changed, for the note that closes the issue.
-        bug.detail = fix_summary(&res.commits);
+        bug.detail = fix_summary(&commits);
         bug.input = None;
         bug.set_state(State::Fixing);
         Ok(Outcome::Advanced)
@@ -454,7 +484,7 @@ impl Lane {
             Some(pr) => pr,
             None => {
                 let n = bug.issue_number;
-                let body = format!(
+                let top = format!(
                     "Fixes the bug reported in #{n}.\n\nRed proof: {} (CI fails only on the added tests: {}) {}\nGreen proof: {} (CI passes) {}\n",
                     bug.red_sha.as_deref().unwrap_or("?"),
                     bug.repro_tests.join(", "),
@@ -462,6 +492,16 @@ impl Lane {
                     bug.green_sha.as_deref().unwrap_or("?"),
                     bug.green_ci_url.as_deref().unwrap_or(""),
                 );
+                // SYS-32: the brief: the run line, the commits, each handoff in full.
+                let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
+                let line = handoff::run_line(Step::Fix, run);
+                let dir = handoff::dir(Work::Bug, n);
+                let body = handoff::build_body(&*self.ports.code, repo, &branch, &dir, &top, &line)
+                    .await
+                    .unwrap_or_else(|e| {
+                        eprintln!("b42: brief of bug {n}: {e:#}");
+                        top.clone()
+                    });
                 let pr = self
                     .ports
                     .code

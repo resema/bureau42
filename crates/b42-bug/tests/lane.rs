@@ -913,3 +913,66 @@ async fn sys7_ci_on_main_that_never_finishes_raises_an_exception_without_retry()
     assert_eq!(w.fake.with(|f| f.inbox.len()), 1);
     w.db.drop().await;
 }
+
+// ---- SYS-32: the handoff and the brief
+
+#[tokio::test]
+async fn sys32_a_reproduce_without_a_handoff_is_rejected_like_any_missing_output() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro().without_handoff());
+    w.script_repro(repro().with_handoff("## State\nonly one section\n"));
+    assert_eq!(w.drive(id).await, Outcome::Waiting);
+    let b = w.bug(id).await;
+    assert_eq!(b.state, "exception");
+    w.fake.with(|f| {
+        assert!(f.pushes.is_empty());
+        assert_eq!(
+            f.runs[0].handoff.as_deref(),
+            Some("docs/bugs/7/handoffs/reproduce.md")
+        );
+        assert!(
+            f.runs[0]
+                .prompt
+                .contains("`docs/bugs/7/handoffs/reproduce.md`")
+        );
+        assert!(f.inbox[0].2.contains("docs/bugs/7/handoffs/reproduce.md"));
+    });
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys32_a_fix_without_a_handoff_is_rejected_and_the_pr_carries_both_handoffs() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_fix(fix().without_handoff());
+    w.script_fix(fix());
+    w.script_ci(red_on_new_test());
+    w.script_ci(ci_green());
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_eq!(w.bug(id).await.state, "done");
+    w.fake.with(|f| {
+        // The first fix was refused with the reason as new input, the second one accepted.
+        assert_eq!(f.runs.iter().filter(|r| r.step == Step::Fix).count(), 2);
+        let body = &f.prs[0].1;
+        assert!(body.contains("Fixes the bug reported in #7."), "{body}");
+        let (a, b) = (
+            body.find("## Handoff `docs/bugs/7/handoffs/reproduce.md`")
+                .unwrap(),
+            body.find("## Handoff `docs/bugs/7/handoffs/fix.md`")
+                .unwrap(),
+        );
+        assert!(a < b);
+        assert!(body.contains("### Reproduce #7") && body.contains("### Fix #7"));
+        assert!(body.contains("Step fix."), "{body}");
+    });
+    let (text, step): (String, Option<String>) =
+        sqlx::query_as("select handoff, handoff_step from bugs where id = $1")
+            .bind(id)
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+    assert!(text.contains("## Next") && step.as_deref() == Some("fix"));
+    w.db.drop().await;
+}

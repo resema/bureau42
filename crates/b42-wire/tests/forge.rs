@@ -292,3 +292,38 @@ async fn sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests(
         .unwrap();
     assert_eq!(got.iter().map(|i| i.number).collect::<Vec<_>>(), [7, 9]);
 }
+
+#[tokio::test]
+async fn sys32_edit_pr_body_patches_the_pull_request() {
+    let (h, f) = hub(FakeGh::new("edit-body").route("PATCH repos/o/r/pulls/101", "{}"));
+    h.edit_pr_body(&repo(), 101, "the brief").await.unwrap();
+    assert_eq!(
+        f.calls(),
+        ["api -X PATCH repos/o/r/pulls/101 -f body=the brief"]
+    );
+}
+
+#[tokio::test]
+async fn sys32_branch_commits_lists_the_compare_commits_oldest_first_with_merges_marked() {
+    let (h, f) = hub(FakeGh::new("branch-commits").route(
+        "GET repos/o/r/compare/main...feature/3?per_page=100&page=1",
+        r#"{"commits": [
+ {"commit": {"message": "Shape #3: t\n\nbody"}, "parents": [{"sha": "a"}]},
+ {"commit": {"message": "Merge origin/main"}, "parents": [{"sha": "b"}, {"sha": "c"}]}]}"#,
+    ));
+    let c = h.branch_commits(&repo(), "feature/3").await.unwrap();
+    assert_eq!(
+        c,
+        vec![
+            BranchCommit {
+                message: "Shape #3: t\n\nbody".into(),
+                merge: false
+            },
+            BranchCommit {
+                message: "Merge origin/main".into(),
+                merge: true
+            },
+        ]
+    );
+    assert_eq!(f.calls().len(), 1);
+}

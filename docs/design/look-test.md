@@ -5,8 +5,9 @@
 cell by cell. The real tab is composed in a ratatui buffer: tab bar, rail,
 pane frames, and our own panes (bureau42, inbox, steps) drawn by their real
 render functions with `--demo` data into the rectangles that the herdr split
-ratios in `b42-herdr/src/layout.rs` give them. The chat and b42d panes are
-frames only (their content is not ours).
+ratios in `b42-herdr/src/layout.rs` give them. The chat and the bottom
+right pane (the click dummy still calls it `daemon · b42d`; since SYS-33 it
+is the PRs pane) are frames only.
 
 Both sides become one colour per terminal cell (182 x 51 cells of 7.8 x 18
 px; the reference is cropped below its 30 px title bar). No font is

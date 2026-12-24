@@ -106,6 +106,9 @@ pub struct StepRequest {
     /// `origin/<branch>`, with the history needed to merge it (the Rebase step). `None` for
     /// every other step.
     pub merge_branch: Option<String>,
+    /// Where the step writes its handoff in the branch (SYS-32); `None` for a step that makes
+    /// no commit (Check). The runner does not read it; the prompt names it and the lane checks it.
+    pub handoff: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +138,14 @@ pub struct CommitInfo {
     /// are against its second parent (what the merge leaves different from the merged-in
     /// branch), not the combined diff.
     pub parents: Vec<String>,
+}
+
+/// A commit of a pull request branch as the description lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchCommit {
+    /// The whole message: subject, blank line, body.
+    pub message: String,
+    pub merge: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +193,11 @@ pub trait CodeHost: Send + Sync {
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
     /// Open a pull request from `branch` into the default branch.
     async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32>;
+    /// Replace the description of the pull request (SYS-32: the brief is rebuilt after a step).
+    async fn edit_pr_body(&self, repo: &RepoRef, pr: i32, body: &str) -> Result<()>;
+    /// The commits of `branch` that the default branch lacks, oldest first, merge commits
+    /// included and marked.
+    async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>>;
     /// The merge commit when the pull request is merged.
     async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>>;
     /// CI of the default branch at `sha`.

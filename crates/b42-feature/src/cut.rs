@@ -18,6 +18,7 @@ use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, featu
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::{Context, Result, bail};
+use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus};
@@ -272,12 +273,13 @@ pub fn never_overlaps(slices: &[Slice], never: &[String]) -> Vec<(String, String
 
 /// Prompt of the Cut step: the `prompt` section, plus `retry` when there is
 /// a note or a rejection to act on.
-fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>) -> String {
+fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>, handoff: &str) -> String {
     let n = f.issue_number.to_string();
     let vars = [
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
+        ("handoff", handoff),
         (
             "previous_attempt",
             previous.unwrap_or("(none: the earlier attempt left no commit)"),
@@ -376,6 +378,7 @@ impl FeatureLane {
             files.len(),
         );
 
+        let hpath = handoff::path(Work::Feature, n, Step::Cut).expect("cut has a handoff");
         let res = self
             .ports
             .runner
@@ -383,10 +386,11 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Cut,
                 bug_id: f.id,
-                prompt: prompt(f, &issue_block, previous.as_deref()),
+                prompt: prompt(f, &issue_block, previous.as_deref(), &hpath),
                 context_pack: files,
                 base_branch: br.clone(),
                 merge_branch: None,
+                handoff: Some(hpath.clone()),
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -402,11 +406,19 @@ impl FeatureLane {
             };
         }
         let file = std::fs::read_to_string(res.repo_dir.join(slices_toml(n))).ok();
-        if let Err(m) = check_cut(n, &res.commits, file) {
+        // The handoff is the step's own output (SYS-32), not part of what Cut may touch.
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_cut(n, &commits, file) {
             return self.retry_or_raise(f, "Cut", "Cut rejected", m).await;
         }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => return self.retry_or_raise(f, "Cut", "Cut rejected", m).await,
+        };
+        self.keep_handoff(f, Step::Cut, &brief).await?;
         // The branch holds the reviewed draft: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
+        self.refresh_brief(f, repo, &br, Step::Cut).await;
         self.ports
             .forge
             .comment(repo, n, &format!("Slice plan added to #{pr}."))
@@ -751,6 +763,7 @@ mod tests {
                 &[
                     ("issue", "Feature #1: t"),
                     ("n", "1"),
+                    ("handoff", "docs/features/1/handoffs/x.md"),
                     ("title", "t"),
                     ("previous_attempt", "old"),
                     ("owner_note", "note"),

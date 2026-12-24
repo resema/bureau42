@@ -163,6 +163,18 @@ pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
     Ok(())
 }
 
+/// Keep the newest handoff of bug `id` for the board (SYS-32, SYS-33).
+pub async fn set_handoff(pool: &PgPool, id: i64, step: &str, text: &str) -> Result<()> {
+    sqlx::query("update bugs set handoff = $2, handoff_step = $3 where id = $1")
+        .bind(id)
+        .bind(text)
+        .bind(step)
+        .execute(pool)
+        .await
+        .context("cannot save the handoff")?;
+    Ok(())
+}
+
 /// Human-readable multi-line form for `b42 bug show`.
 pub fn render(b: &Bug) -> String {
     let mut s = format!(

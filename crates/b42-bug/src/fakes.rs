@@ -9,9 +9,24 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// What the fake agent writes as its handoff file (SYS-32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandoffScript {
+    /// A good handoff, added to the first commit of the run.
+    Auto,
+    /// No handoff file.
+    Missing,
+    /// This text.
+    Text(String),
+}
+
+/// A handoff with the four sections.
+pub const GOOD_HANDOFF: &str = "## State\nDone.\n\n## Assumptions\nNone.\n\n## Owner answers\nNone.\n\n## Next\nThe next step.\n";
+
 pub struct StepScript {
     pub status: StepStatus,
     pub commits: Vec<CommitInfo>,
+    pub handoff: HandoffScript,
     /// For a Check run: the text the fake writes to `.b42/check.json` of the run's work dir.
     /// `None`: no file.
     pub check_json: Option<String>,
@@ -22,6 +37,7 @@ impl StepScript {
         StepScript {
             status: StepStatus::Succeeded,
             commits,
+            handoff: HandoffScript::Auto,
             check_json: None,
         }
     }
@@ -34,6 +50,18 @@ impl StepScript {
         }
     }
 
+    /// The run writes no handoff file.
+    pub fn without_handoff(mut self) -> StepScript {
+        self.handoff = HandoffScript::Missing;
+        self
+    }
+
+    /// The run writes `text` as its handoff file.
+    pub fn with_handoff(mut self, text: &str) -> StepScript {
+        self.handoff = HandoffScript::Text(text.into());
+        self
+    }
+
     pub fn failed(reason: FailReason, detail: &str) -> StepScript {
         StepScript {
             status: StepStatus::Failed {
@@ -41,6 +69,7 @@ impl StepScript {
                 detail: detail.into(),
             },
             commits: vec![],
+            handoff: HandoffScript::Missing,
             check_json: None,
         }
     }
@@ -128,6 +157,10 @@ pub struct FakeState {
     pub pushes: Vec<(String, String, bool)>,
     /// (title, body)
     pub prs: Vec<(String, String)>,
+    /// (pull request, body) of every `edit_pr_body`.
+    pub pr_edits: Vec<(i32, String)>,
+    /// Every commit the scripted runs made, oldest first: what `branch_commits` answers.
+    pub branch_commits: Vec<BranchCommit>,
     /// Outcome of the next enqueued entries; default `Merged`.
     pub queue_outcomes: VecDeque<QueueEntryState>,
     pub enqueued: Vec<(i32, String)>,
@@ -169,6 +202,8 @@ impl Default for Fake {
                 main_ci: ci_green(),
                 pushes: vec![],
                 prs: vec![],
+                pr_edits: vec![],
+                branch_commits: vec![],
                 queue_outcomes: VecDeque::new(),
                 enqueued: vec![],
                 entries: HashMap::new(),
@@ -281,6 +316,15 @@ impl CodeHost for Fake {
         }))
     }
 
+    async fn edit_pr_body(&self, _repo: &RepoRef, pr: i32, body: &str) -> Result<()> {
+        self.with(|s| s.pr_edits.push((pr, body.into())));
+        Ok(())
+    }
+
+    async fn branch_commits(&self, _repo: &RepoRef, _branch: &str) -> Result<Vec<BranchCommit>> {
+        Ok(self.with(|s| s.branch_commits.clone()))
+    }
+
     async fn pr_merge_sha(&self, _repo: &RepoRef, _pr: i32) -> Result<Option<String>> {
         Ok(Some("mergesha".into()))
     }
@@ -311,12 +355,30 @@ impl StepRunner for Fake {
                 bail!("fake: no {} script left", req.step.as_str());
             };
             let base_sha = s.last_head.clone();
+            // The agent's handoff file, in the first commit of the run (SYS-32).
+            if let Some(path) = &req.handoff {
+                let text = match &script.handoff {
+                    HandoffScript::Auto => Some(GOOD_HANDOFF.to_owned()),
+                    HandoffScript::Text(t) => Some(t.clone()),
+                    HandoffScript::Missing => None,
+                };
+                if let (Some(text), Some(c)) = (text, script.commits.first_mut()) {
+                    c.files.push(path.clone());
+                    c.added
+                        .insert(path.clone(), text.lines().map(str::to_owned).collect());
+                    s.files.insert(path.clone(), text);
+                }
+            }
             for c in &mut script.commits {
                 s.counter += 1;
                 if c.parents.first().is_some_and(String::is_empty) {
                     c.parents[0] = s.last_head.clone();
                 }
                 c.sha = format!("sha{}", s.counter);
+                s.branch_commits.push(BranchCommit {
+                    message: c.message.clone(),
+                    merge: c.parents.len() > 1,
+                });
                 s.last_head = c.sha.clone();
             }
             let repo_dir = match (&script.check_json, req.step) {
