@@ -157,6 +157,13 @@ was done.
   `--output-format`), in `docker run -d -t -i --init --name b42-run-<id>`,
   not `--rm`; the runner removes the container once the result is collected.
   The run's `step_runs.session_id` holds the uuid.
+- **Permissions.** `--permission-mode acceptEdits` with a fixed allowlist
+  (`runtime::INTERACTIVE_ALLOWED_TOOLS`: file tools, and Bash for `git`, `uv`
+  and a few read-only programs), not `--dangerously-skip-permissions`: an
+  interactive session shows that mode's warning and waits for someone to
+  accept it (seen in the first real run, 2026-12-24). Owner's choice. Anything
+  outside the allowlist asks in the run pane; herdr shows the run as blocked.
+  `ASSUMPTION`: the steps need no other program.
 - **Pane.** An interactive run's pane runs `docker attach
   --detach-keys=ctrl-] b42-run-<id>` (`ASSUMPTION`: ctrl-]); a headless run's
   pane keeps `b42 step follow`. One function, `panes::pane_command`, decides.

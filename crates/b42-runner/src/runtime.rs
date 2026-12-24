@@ -174,10 +174,37 @@ pub fn claude_command(prompt: &str, model: &str, effort: &str) -> Vec<String> {
     c
 }
 
+/// What an interactive step may do without asking: edits (`acceptEdits`) and these tools.
+/// Anything else asks in the run pane, where herdr shows the run as blocked and the owner
+/// can answer. Owner's choice 2026-12-24, in place of `--dangerously-skip-permissions`, whose
+/// warning an interactive session asks the owner to accept.
+/// ASSUMPTION: the steps need no other program; a target repo's test command starts with
+/// one of these (the demo's is `uv run pytest`).
+pub const INTERACTIVE_ALLOWED_TOOLS: &[&str] = &[
+    "Read",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "Glob",
+    "Grep",
+    "TodoWrite",
+    "Bash(git:*)",
+    "Bash(uv:*)",
+    "Bash(ls:*)",
+    "Bash(cat:*)",
+    "Bash(head:*)",
+    "Bash(tail:*)",
+    "Bash(wc:*)",
+    "Bash(find:*)",
+    "Bash(grep:*)",
+    "Bash(diff:*)",
+    "Bash(mkdir:*)",
+];
+
 /// The interactive command: `claude` without `-p`, a known session id (so the runner finds the
-/// session JSONL), the same model/effort/permission/MCP/tool flags as `claude_command`. The
-/// prompt is the positional argument; it comes first because `--disallowedTools` takes many
-/// values.
+/// session JSONL), the same model/effort/MCP flags as `claude_command`, and
+/// `--permission-mode acceptEdits` with [`INTERACTIVE_ALLOWED_TOOLS`]. The prompt is the
+/// positional argument; it comes first because the tool flags take many values.
 pub fn claude_interactive_command(
     prompt: &str,
     model: &str,
@@ -193,15 +220,17 @@ pub fn claude_interactive_command(
         model,
         "--effort",
         effort,
-        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "acceptEdits",
         "--strict-mcp-config",
         "--setting-sources",
         "project",
-        "--disallowedTools",
-        "Agent",
-        "WebFetch",
-        "WebSearch",
     ] {
+        c.push(a.to_owned());
+    }
+    c.push("--allowedTools".to_owned());
+    c.extend(INTERACTIVE_ALLOWED_TOOLS.iter().map(|t| (*t).to_owned()));
+    for a in ["--disallowedTools", "Agent", "WebFetch", "WebSearch"] {
         c.push(a.to_owned());
     }
     c
