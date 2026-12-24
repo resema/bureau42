@@ -136,7 +136,7 @@ Regions of the aligned dummy (percent of cells that mismatch):
 
 | Tab | Regions |
 | --- | --- |
-| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 23.4, prs 62.7 |
+| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 18.8, prs 62.7 |
 | runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cost-line 26.4, cli 27.7 |
 | plan | tab bar 5.6, rail 4.4, plan 33.6, plan-chat 8.3 |
 | data | tab bar 0.6, rail 4.4, cost 46.9, db 27.8 |
