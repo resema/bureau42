@@ -208,12 +208,14 @@ before; their references are unchanged). feature 14.37 %: tab bar 0.6, rail
 4.4, rail pane 4.6, run-51 22.9, run-50 14.5, spec 17.9. Ratchet 15 (set
 openly: the first measure).
 
-Two things the drawing and the code do not agree on, left as they are:
-
-- The drawing has the two run panes 50 | 50; the code splits the second run off
-  the first with the first keeping 67 % (as on the `runs` tab, so that a third
-  makes even thirds). Drawn 50 | 50 the tab measures 12.25 %.
-- The drawing says "2 running", the demo data has one slice building (1).
+Re-export of 2026-12-25 (grid-cells-2026-12-25), after the owner had the
+canvas follow the code: the run panes drawn 67 | 33 (the Runs-tab rule) and
+"1 running" in the rail line and the sidebar row. Only `feature-tab.png`
+changed; the other four tabs measure as before. feature 13.19 % (was 14.37):
+tab bar 0.6, rail 4.4, rail pane 4.6, run-51 17.0 (was 22.9), run-50 17.4
+(was 14.5), spec 17.9. The pane borders now line up; what is left in the run
+panes is the text the frames-only panes do not draw. Ratchet lowered openly
+from 15 to 14 (rounded up, 0.81 above).
 
 ## Refresh the reference
 

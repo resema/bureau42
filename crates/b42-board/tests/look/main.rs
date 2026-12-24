@@ -28,7 +28,7 @@ const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("runs", 17.0),
     ("plan", 24.0),
     ("data", 39.0),
-    ("feature", 15.0),
+    ("feature", 14.0),
 ];
 
 /// The worst cells shown side by side in `<tab>.worst.png`.
