@@ -20,6 +20,13 @@ fn snap(needs: i64, runs: &[(i64, &str, &str)]) -> Snapshot {
     }
 }
 
+/// `tokens::report` with budgets so large that a loaded machine cannot spend
+/// them: these tests check what is reported, not how fast herdr answers (the
+/// budget itself is tested by the hanging-call test).
+fn report(h: &b42_herdr::Herdr, snap: &Snapshot) -> Vec<Failure> {
+    tokens::report_budgeted(h, snap, Duration::from_secs(300), Duration::from_secs(120))
+}
+
 fn tails(f: &Fake) -> Vec<String> {
     f.calls()
         .iter()
@@ -48,7 +55,7 @@ fn u3_token_texts() {
 fn u3_a_pass_reports_workspace_tokens_and_the_token_of_each_run_pane() {
     let root = tmp("tok-pass");
     let f = fake(&root, WORKSPACES, PANES, true);
-    let failures = tokens::report(
+    let failures = report(
         &f.herdr,
         &snap(2, &[(7, "shape", "demo#23"), (8, "fix", "x#1")]),
     );
@@ -70,7 +77,7 @@ fn u3_a_pass_reports_workspace_tokens_and_the_token_of_each_run_pane() {
 fn u3_no_open_inbox_item_clears_the_needs_token() {
     let root = tmp("tok-clear");
     let f = fake(&root, WORKSPACES, PANES, true);
-    tokens::report(&f.herdr, &snap(0, &[]));
+    report(&f.herdr, &snap(0, &[]));
     assert!(tails(&f).contains(
         &"workspace report-metadata w2 --source b42 --clear-token b42_needs".to_string()
     ));
@@ -81,12 +88,12 @@ fn u3_no_open_inbox_item_clears_the_needs_token() {
 fn u3_without_herdr_or_workspace_nothing_is_reported_and_nothing_fails() {
     let root = tmp("tok-down");
     let f = fake(&root, WORKSPACES, PANES, false);
-    assert!(tokens::report(&f.herdr, &snap(1, &[(7, "fix", "x#1")])).is_empty());
+    assert!(report(&f.herdr, &snap(1, &[(7, "fix", "x#1")])).is_empty());
     assert!(f.calls().is_empty());
     let root = tmp("tok-nows");
     let ws = r#"{"result":{"workspaces":[{"label":"other","workspace_id":"w1"}]}}"#;
     let f = fake(&root, ws, PANES, true);
-    assert!(tokens::report(&f.herdr, &snap(1, &[(7, "fix", "x#1")])).is_empty());
+    assert!(report(&f.herdr, &snap(1, &[(7, "fix", "x#1")])).is_empty());
     assert_eq!(tails(&f), vec!["workspace list"]);
 }
 
@@ -107,7 +114,7 @@ esac"#,
             panes = root.join("panes.json").display()
         ),
     );
-    let failures = tokens::report(&f.herdr, &snap(1, &[(7, "fix", "x#1")]));
+    let failures = report(&f.herdr, &snap(1, &[(7, "fix", "x#1")]));
     let kinds: Vec<_> = failures.iter().map(|f| f.kind).collect();
     assert_eq!(
         kinds,
@@ -123,7 +130,7 @@ fn u3_a_herdr_that_does_not_start_is_one_failure_and_not_a_panic() {
     let root = tmp("tok-nobin");
     let mut f = fake(&root, WORKSPACES, PANES, true);
     f.herdr = f.herdr.clone().with_bin(root.join("no-such-herdr"));
-    let failures = tokens::report(&f.herdr, &snap(1, &[(7, "fix", "x#1")]));
+    let failures = report(&f.herdr, &snap(1, &[(7, "fix", "x#1")]));
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].kind, "herdr");
 }
