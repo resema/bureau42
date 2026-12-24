@@ -1,6 +1,7 @@
 //! The interactive panes: redraw and reload every 2 s (SYS-28), `q` quits.
 
 use crate::model::{App, BoardView, Key};
+use crate::plan::{PlanApp, PlanView};
 use crate::steps::StepsView;
 use ratatui::{
     Terminal,
@@ -68,6 +69,28 @@ impl Pane for StepsPane {
     }
     fn key(&mut self, key: Key) -> bool {
         matches!(key, Key::Quit | Key::Esc)
+    }
+}
+
+/// The plan pane: j/k move, enter or space fold an epic, `q` quits.
+impl Pane for PlanApp {
+    type Data = PlanView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::plan_render::Screen(self).render(area, buf);
+    }
+    fn set_data(&mut self, data: PlanView) {
+        PlanApp::set_data(self, data);
+    }
+    fn key(&mut self, key: Key) -> bool {
+        PlanApp::key(self, key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        if error.is_some() {
+            self.message = error;
+        }
+    }
+    fn letters(&self) -> &'static str {
+        " "
     }
 }
 
@@ -142,7 +165,7 @@ fn event_loop<P: Pane>(
 #[cfg(test)]
 mod tests {
     use crate::model::App;
-    use crate::{demo, render, steps_render};
+    use crate::{demo, plan_render, render, steps_render};
 
     const SIZES: [(u16, u16); 2] = [(60, 30), (40, 30)];
 
@@ -301,6 +324,72 @@ mod tests {
     }
 
     #[test]
+    fn demo_plan_screen_shows_epics_stories_and_the_roadmap_note() {
+        for (w, h) in [(80, 30), (50, 30)] {
+            let app = crate::plan::PlanApp::new(demo::plan());
+            let text = plan_render::frame_text(&app, w, h);
+            check_fits(&text, w, h);
+            for want in [
+                "plan · 4 epics · 4 stories",
+                "▾ ■ demo#20",
+                "S1",
+                "VAT amount per",
+                "S4",
+                "S2 S3",
+                "shipped",
+                "building",
+                "waiting",
+                "◆ demo#21",
+                "○ demo#25",
+                "roadmap after G3",
+                "j/k move · enter fold · q quit",
+            ] {
+                assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
+            }
+        }
+        let wide = plan_render::frame_text(&crate::plan::PlanApp::new(demo::plan()), 80, 30);
+        assert!(wide.contains("planned · 4 stories · 1 shipped"), "{wide}");
+        assert!(wide.contains("T1 · needs you"), "{wide}");
+    }
+
+    #[test]
+    fn plan_screen_folds_lights_the_selection_and_says_when_empty() {
+        let mut app = crate::plan::PlanApp::new(demo::plan());
+        app.key(crate::model::Key::Enter);
+        let text = plan_render::frame_text(&app, 80, 30);
+        assert!(text.contains("▸ ■ demo#20"), "{text}");
+        assert!(!text.contains("VAT amount per rate"), "{text}");
+        let area = ratatui::layout::Rect::new(0, 0, 80, 30);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(plan_render::Screen(&app), area, &mut buf);
+        assert_eq!(buf[(5, 2)].bg, render::SELECTED);
+        assert_ne!(buf[(5, 3)].bg, render::SELECTED);
+        let empty = plan_render::frame_text(&crate::plan::PlanApp::new(Default::default()), 60, 12);
+        assert!(empty.contains("no features yet"), "{empty}");
+    }
+
+    #[test]
+    fn a_long_plan_scrolls_to_the_selection() {
+        let mut v = demo::plan();
+        v.epics[0].stories = (0..30)
+            .map(|i| crate::plan::Story {
+                id: format!("S{i}"),
+                title: "t".into(),
+                after: vec![],
+                paths: 1,
+                state: "waiting".into(),
+            })
+            .collect();
+        let mut app = crate::plan::PlanApp::new(v);
+        for _ in 0..30 {
+            app.key(crate::model::Key::Down);
+        }
+        let text = plan_render::frame_text(&app, 60, 12);
+        assert!(text.contains("S29"), "{text}");
+        assert!(!text.contains("S0 "), "{text}");
+    }
+
+    #[test]
     fn writes_screen_snapshots_when_asked() {
         if let Ok(dir) = std::env::var("B42_BOARD_SNAPSHOT_DIR") {
             let mut app = App::new(demo::board());
@@ -313,6 +402,11 @@ mod tests {
             std::fs::write(
                 format!("{dir}/panel-running.txt"),
                 render::frame_text(&app, 60, 30),
+            )
+            .unwrap();
+            std::fs::write(
+                format!("{dir}/plan.txt"),
+                plan_render::frame_text(&crate::plan::PlanApp::new(demo::plan()), 80, 30),
             )
             .unwrap();
             std::fs::write(

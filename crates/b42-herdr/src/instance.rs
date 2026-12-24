@@ -286,7 +286,14 @@ fn layout_opts(o: &UpOpts) -> layout::Opts {
 fn layout_fresh(s: &Herdr, root: &str, o: &UpOpts) -> Result<(String, Vec<&'static str>)> {
     let ws = workspace_id(s, WORKSPACE)?.context("the new workspace is not in the list")?;
     let daemon = layout::build(s, &ws, root, None, &layout_opts(o))?;
-    Ok((daemon, layout::KINDS.iter().map(|k| k.label()).collect()))
+    Ok((
+        daemon,
+        layout::KINDS
+            .iter()
+            .chain(&layout::PLAN_KINDS)
+            .map(|k| k.label())
+            .collect(),
+    ))
 }
 
 fn start_daemon_pane(s: &Herdr, pane: &str, daemon: &str) -> Result<()> {

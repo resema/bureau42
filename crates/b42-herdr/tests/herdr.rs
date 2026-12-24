@@ -483,13 +483,19 @@ mod u7 {
         .unwrap();
     }
 
-    const ALL: [(&str, &str); 5] = [
+    const ALL: [(&str, &str); 7] = [
         ("board", "w2:p1"),
         ("inbox", "w2:p5"),
         ("chat", "w2:p2"),
         ("steps", "w2:p3"),
         ("b42d", "w2:p4"),
+        ("plan", "w2:p6"),
+        ("plan-chat", "w2:p7"),
     ];
+
+    /// What `pane list` shows once the `plan` tab exists: its own pane.
+    const PANES_WITH_NEW_PLAN_PANE: &str = r#"{"result":{"panes":[{"label":"b42d","pane_id":"w2:p1","tab_id":"w2:t1"},{"pane_id":"w2:p20","tab_id":"w2:t2"}]}}"#;
+    const PLAN_TAB_CREATED: &str = r#"{"result":{"tabs":[{"label":"1","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t2","workspace_id":"w2"}]}}"#;
 
     // One test: it changes PATH, which the others of this module read.
     #[test]
@@ -499,6 +505,11 @@ mod u7 {
         // fresh
         let root = tmp("u7-fresh");
         let f = fake(&root, WORKSPACES, &panes_json(&[("b42d", "w2:p1")]), true);
+        std::fs::write(
+            root.join("after-create-panes.json"),
+            PANES_WITH_NEW_PLAN_PANE,
+        )
+        .unwrap();
         let daemon = layout::build(&f.herdr, "w2", "w2:p1", None, &opts()).unwrap();
         assert_eq!(daemon, "w1:p11");
         assert_eq!(
@@ -518,6 +529,15 @@ mod u7 {
                 "pane run w1:p10 '/bin/b42' steps",
                 "tab list",
                 "tab rename w2:t1 board",
+                "pane list --workspace w2",
+                "tab list",
+                "tab create --workspace w2 --label plan --no-focus",
+                "pane list --workspace w2",
+                "pane split w2:p20 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
+                "pane rename w2:p20 plan",
+                "pane run w2:p20 '/bin/b42' plan",
+                "pane rename w1:p13 plan-chat",
+                "pane run w1:p13 claude",
             ]
         );
 
@@ -533,6 +553,8 @@ mod u7 {
         proc(&f, &root, "w2:p5", "b42 inbox");
         proc(&f, &root, "w2:p2", "claude");
         proc(&f, &root, "w2:p3", "/bin/b42 steps");
+        proc(&f, &root, "w2:p6", "/bin/b42 plan");
+        proc(&f, &root, "w2:p7", "claude");
         let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
         assert!(again.is_empty());
         let t = tail(&f);
@@ -547,8 +569,10 @@ mod u7 {
         proc(&f, &root, "w2:p5", "/bin/b42 inbox");
         proc(&f, &root, "w2:p2", "/bin/sh");
         proc(&f, &root, "w2:p3", "/bin/sh");
+        proc(&f, &root, "w2:p6", "/bin/sh");
+        proc(&f, &root, "w2:p7", "/bin/sh");
         let done = layout::ensure_in(&f.herdr, "w2", &opts()).unwrap();
-        assert_eq!(done, vec!["board", "steps", "chat"]);
+        assert_eq!(done, vec!["board", "steps", "chat", "plan", "plan-chat"]);
         let runs: Vec<String> = tail(&f)
             .into_iter()
             .filter(|c| c.starts_with("pane run"))
@@ -559,8 +583,47 @@ mod u7 {
                 "pane run w2:p1 '/bin/b42' board",
                 "pane run w2:p3 '/bin/b42' steps",
                 "pane run w2:p2 claude",
+                "pane run w2:p6 '/bin/b42' plan",
+                "pane run w2:p7 claude",
             ]
         );
+
+        // a workspace from before U9: `up` adds the plan tab, once
+        let root = tmp("u9-old");
+        let old: Vec<_> = ALL[..5].to_vec();
+        let f = fake(&root, WORKSPACES, &panes_json(&old), true);
+        std::fs::write(
+            root.join("after-create-panes.json"),
+            PANES_WITH_NEW_PLAN_PANE,
+        )
+        .unwrap();
+        std::fs::write(root.join("after-create-tabs.json"), PLAN_TAB_CREATED).unwrap();
+        for (pane, c) in [
+            ("w2:p1", "/bin/b42 board"),
+            ("w2:p5", "/bin/b42 inbox"),
+            ("w2:p2", "claude"),
+            ("w2:p3", "/bin/b42 steps"),
+        ] {
+            proc(&f, &root, pane, c);
+        }
+        let done = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
+        assert_eq!(done, vec!["plan", "plan-chat"]);
+        let t = tail(&f);
+        assert!(
+            t.contains(&"tab create --workspace w2 --label plan --no-focus".to_owned()),
+            "{t:?}"
+        );
+        assert!(
+            t.contains(&"pane rename w2:p20 plan".to_owned())
+                && t.contains(&"pane rename w1:p9 plan-chat".to_owned()),
+            "the two panes are labelled: {t:?}"
+        );
+        // a tab named plan that exists is left alone, even without panes
+        let root = tmp("u9-closed");
+        let f = fake(&root, WORKSPACES, &panes_json(&old), true);
+        std::fs::write(root.join("tabs.json"), PLAN_TAB_CREATED).unwrap();
+        assert!(!layout::ensure_plan_tab(&f.herdr, "w2", &opts()).unwrap());
+        assert!(!tail(&f).iter().any(|c| c.starts_with("tab create")));
     }
 
     #[test]
@@ -569,6 +632,9 @@ mod u7 {
         let p = layout::parse_processes(c).unwrap();
         assert!(Kind::Inbox.is_running(&p[0]) && !Kind::Board.is_running(&p[0]));
         assert!(Kind::Board.is_running(&p[1]));
+        let plan = ["/bin/b42".to_owned(), "plan".to_owned()];
+        assert!(Kind::Plan.is_running(&plan) && !Kind::Steps.is_running(&plan));
+        assert!(Kind::PlanChat.is_running(&["claude".to_owned()]));
         assert!(!Kind::Chat.is_running(&["/bin/sh".to_owned()]));
         assert!(Kind::Chat.is_running(&["node".to_owned(), "/u/bin/claude".to_owned()]));
     }
@@ -626,8 +692,8 @@ fn sys29_a_created_tab_is_found_by_listing_when_its_answer_has_no_id() {
         Some("w2:t2")
     );
     assert_eq!(
-        panes::parse_created_tab(r#"{"result":{"tab_id":"w2:t3"}}"#).as_deref(),
-        Some("w2:t3")
+        panes::parse_created_tab(r#"{"result":{"tab_id":"w2:t2"}}"#).as_deref(),
+        Some("w2:t2")
     );
     assert_eq!(panes::parse_created_tab(r#"{"result":{}}"#), None);
     assert_eq!(panes::parse_created_tab("nope"), None);

@@ -3,6 +3,7 @@
 
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
+use crate::plan::{Epic, PlanView, Story};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use sqlx::{PgPool, Row};
 
@@ -48,6 +49,48 @@ pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
             })
         })
         .collect()
+}
+
+/// The features as epics with their slices as stories, as of now. A dropped
+/// feature is not shown.
+pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
+    let features = sqlx::query(
+        "select f.id, r.name || '#' || f.issue_number as reference, f.title, f.state \
+         from features f join repos r on r.id = f.repo_id \
+         where f.state <> 'dropped' order by f.issue_number, f.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let slices = sqlx::query(
+        "select feature_id, slice_id, title, after, cardinality(paths) as paths, state \
+         from slices order by feature_id, position",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut epics = Vec::new();
+    for f in &features {
+        let id: i64 = f.try_get("id")?;
+        let mut stories = Vec::new();
+        for s in slices
+            .iter()
+            .filter(|s| s.get::<i64, _>("feature_id") == id)
+        {
+            stories.push(Story {
+                id: s.try_get("slice_id")?,
+                title: s.try_get("title")?,
+                after: s.try_get("after")?,
+                paths: s.try_get::<i32, _>("paths")?.max(0) as usize,
+                state: s.try_get("state")?,
+            });
+        }
+        epics.push(Epic {
+            reference: f.try_get("reference")?,
+            title: f.try_get("title")?,
+            state: f.try_get("state")?,
+            stories,
+        });
+    }
+    Ok(PlanView { epics })
 }
 
 /// Both lanes, as of now.

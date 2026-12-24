@@ -32,6 +32,12 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
+    /// The plan pane: features as epics, their slices as stories (reads Postgres)
+    Plan {
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+    },
     /// One status line for herdr's tab bar; never fails
     Status {
         /// Print the single line (the only form so far)
@@ -236,6 +242,17 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pool = b42_store::connect_from_env().await?;
                 let pane = b42_board::tui::StepsPane(b42_board::db::load_steps(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_steps(&pool)))?;
+            }
+            Ok(0)
+        }
+        Command::Plan { demo } => {
+            if demo {
+                let pane = b42_board::plan::PlanApp::new(b42_board::demo::plan());
+                b42_board::tui::run(pane, || Ok(b42_board::demo::plan()))?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                let pane = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?);
+                b42_board::tui::run(pane, || block(b42_board::db::load_plan(&pool)))?;
             }
             Ok(0)
         }

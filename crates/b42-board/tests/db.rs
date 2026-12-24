@@ -2,7 +2,7 @@
 
 mod common;
 
-use b42_board::db::{load_board, load_steps};
+use b42_board::db::{load_board, load_plan, load_steps};
 use b42_board::steps::StepLine;
 use common::TestDb;
 
@@ -338,5 +338,45 @@ async fn u8_a_typed_into_run_is_marked_on_running_and_shipped() {
     assert!(v.running[0].typed_into);
     let rows = b42_board::model::BoardView::rows(&v, b42_board::model::View::Running);
     assert!(rows[0].title.ends_with(" ✎"), "{}", rows[0].title);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dropped() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, n, t, s from repos, (values \
+           (20, 'VAT lines', 'planned'), (21, 'gift wrapping', 'shaped'), \
+           (22, 'old idea', 'dropped')) v(n, t, s)",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state) \
+         select id, v.sid, v.pos, v.t, v.aft::text[], v.p::text[], 'spec', v.st \
+         from features, (values \
+           ('S2', 1, 'second', '{S1}', '{a,b,c}', 'waiting'), \
+           ('S1', 0, 'first', '{}', '{a}', 'shipped')) v(sid, pos, t, aft, p, st) \
+         where issue_number = 20",
+    )
+    .await
+    .unwrap();
+    let plan = load_plan(&db.pool).await.unwrap();
+    let refs: Vec<_> = plan.epics.iter().map(|e| e.reference.as_str()).collect();
+    assert_eq!(refs, ["demo#20", "demo#21"]);
+    let vat = &plan.epics[0];
+    assert_eq!(
+        (vat.title.as_str(), vat.state.as_str()),
+        ("VAT lines", "planned")
+    );
+    let ids: Vec<_> = vat.stories.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["S1", "S2"], "slices.toml order, not insert order");
+    assert_eq!(vat.stories[1].after, ["S1"]);
+    assert_eq!(vat.stories[1].paths, 3);
+    assert_eq!(vat.stories[0].state, "shipped");
+    assert_eq!(vat.shipped(), 1);
+    assert!(plan.epics[1].stories.is_empty());
     db.drop().await;
 }

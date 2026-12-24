@@ -3,6 +3,7 @@
 
 use crate::inbox::InboxItem;
 use crate::model::*;
+use crate::plan::{Epic, PlanView, Story};
 use crate::steps::{self, BugRow, FeatureRow};
 
 pub fn board() -> BoardView {
@@ -156,4 +157,58 @@ pub fn steps() -> steps::StepsView {
             bug("demo#14", "done", None, false, false),
         ],
     )
+}
+
+/// The click dummy's plan tab: one planned epic with four stories, three
+/// epics earlier on the way (no slices yet).
+pub fn plan() -> PlanView {
+    let story = |id: &str, title: &str, after: &[&str], paths: usize, state: &str| Story {
+        id: id.into(),
+        title: title.into(),
+        after: after.iter().map(|s| s.to_string()).collect(),
+        paths,
+        state: state.into(),
+    };
+    let epic = |r: &str, title: &str, state: &str, stories: Vec<Story>| Epic {
+        reference: r.into(),
+        title: title.into(),
+        state: state.into(),
+        stories,
+    };
+    PlanView {
+        epics: vec![
+            epic(
+                "demo#20",
+                "VAT lines on the invoice",
+                "planned",
+                vec![
+                    story("S1", "VAT amount per rate in the model", &[], 2, "shipped"),
+                    story(
+                        "S2",
+                        "invoice prints one line per rate",
+                        &["S1"],
+                        2,
+                        "building",
+                    ),
+                    story(
+                        "S3",
+                        "rounding per line, not per total",
+                        &["S1"],
+                        1,
+                        "ready",
+                    ),
+                    story(
+                        "S4",
+                        "demo: 7.7 % and 2.5 % on one invoice",
+                        &["S2", "S3"],
+                        1,
+                        "waiting",
+                    ),
+                ],
+            ),
+            epic("demo#21", "gift wrapping", "shaped", vec![]),
+            epic("demo#23", "VAT inside gross", "idea", vec![]),
+            epic("demo#25", "discount percentage", "idea", vec![]),
+        ],
+    }
 }

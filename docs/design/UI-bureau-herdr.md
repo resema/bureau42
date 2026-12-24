@@ -179,3 +179,33 @@ was done.
   `step_runs.typed_into`; the Board marks the run with `✎` (SYS-9: such a run
   counts as having new input; the rerun rule itself is still open, see the
   TODO in `run_step`).
+
+## 6. U9: plan tab
+
+Owner decision (Q3 B, 2026-12-24): "epics and stories in G2, roadmap after
+G3". The tab lists features as epics and their slices as stories. The roadmap
+with time estimates is not built.
+
+- **Pane.** `b42 plan` (`--demo` for fake data) reads Postgres every 2 s: each
+  feature that is not `dropped` (an epic, with its state; `shaped` and `cut`
+  are marked `◆`, the owner's touches T1 and T2) and, under it, its rows of the
+  `slices` table in the order of `slices.toml` (a story: id, title, the slices
+  it comes after, the number of paths, the state). The last line says
+  `roadmap after G3`. Keys: `j`/`k` (or arrows) move, `enter` or `space` folds
+  the epic, `q` quits. Nothing is written.
+- **Tab.** `b42 up` adds a `plan` tab next to `board` and `runs`: the pane
+  `plan` (`b42 plan`) on the left, the pane `plan-chat` (`claude` in
+  bureau42's checkout, as the board's chat) on the right. The chat keeps about
+  40 % of the width (`ASSUMPTION`, as the other ratios). Its label differs from
+  the board's `chat` because panes are found by label in the whole workspace.
+  Like the board tab, it is restored by herdr as plain shells and started again
+  on `b42 up` and on every daemon pass. A workspace built before U9 gets the
+  tab on the next `up`; a `plan` tab or pane the owner closed is not recreated.
+- **Hiding the chat.** Zoom the plan pane (herdr's pane zoom); the chat is
+  hidden until the zoom is switched off. No code of ours.
+- **Stories have no size.** `ASSUMPTION`: neither `slices.toml` nor the
+  `slices` table has a size, so a story shows its path count (`2p`) instead.
+  A size would be a change to Cut (F5), not to this pane.
+- **Slice states.** F5 writes only `waiting`; the pane colours `shipped` green,
+  `building` yellow, `ready` blue and anything else dim (`ASSUMPTION`: G3 names
+  the states).
