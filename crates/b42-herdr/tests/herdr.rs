@@ -91,7 +91,8 @@ fn run_panes_are_found_by_label() {
         panes[1],
         Pane {
             id: "w2:p2".into(),
-            label: Some("run-7".into())
+            label: Some("run-7".into()),
+            tab_id: Some("w2:t1".into())
         }
     );
     assert_eq!(panes::missing_runs(&[7, 8, 9], &panes), vec![8, 9]);
@@ -102,31 +103,74 @@ fn run_panes_are_found_by_label() {
     assert_eq!(panes::parse_workspace_id(WORKSPACES, "nope").unwrap(), None);
 }
 
+fn tails(f: &Fake) -> Vec<String> {
+    f.calls()
+        .iter()
+        .map(|c| c.split(" :: ").nth(1).unwrap().to_owned())
+        .collect()
+}
+
 #[test]
-fn a_missing_pane_is_opened_with_the_follow_command_and_only_that_one() {
+fn sys29_the_runs_tab_is_created_once_and_its_own_pane_follows_the_first_run() {
     let root = tmp("open");
     let f = fake(&root, WORKSPACES, PANES, true);
-    let opened = panes::ensure_run_panes(&f.herdr, &[7, 8], Path::new("/bin/b42")).unwrap();
+    std::fs::write(root.join("after-create-panes.json"), PANES_NEW_TAB).unwrap();
+    std::fs::write(root.join("after-create-tabs.json"), TABS_WITH_RUNS).unwrap();
+    let opened = panes::ensure_run_panes(&f.herdr, &[7, 8], &[], Path::new("/bin/b42")).unwrap();
     assert_eq!(opened, vec![8]);
     let calls = f.calls();
     let xdg = f.herdr.dir().display().to_string();
     assert!(calls.iter().all(|c| c.starts_with(&format!("XDG={xdg} "))));
-    let tail: Vec<&str> = calls
-        .iter()
-        .map(|c| c.split(" :: ").nth(1).unwrap())
-        .collect();
     assert_eq!(
-        tail,
+        tails(&f),
         vec![
             "workspace list",
             "workspace list",
             "pane list --workspace w2",
             "pane process-info --pane w2:p2",
-            "pane split w2:p1 --direction down --no-focus",
-            "pane rename w1:p9 run-8",
-            "pane run w1:p9 '/bin/b42' step follow 8",
+            "tab list",
+            "tab create --workspace w2 --label runs --no-focus",
+            "pane list --workspace w2",
+            "pane rename w2:p20 run-8",
+            "pane run w2:p20 '/bin/b42' step follow 8",
         ]
     );
+}
+
+#[test]
+fn sys29_a_second_run_splits_down_off_the_last_run_pane_on_the_runs_tab() {
+    let root = tmp("second");
+    let panes_json = r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"},{"pane_id":"w2:p20","label":"run-8","tab_id":"w2:t2"}]}}"#;
+    let f = fake(&root, WORKSPACES, panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    std::fs::write(
+        root.join("proc-w2:p20.json"),
+        r#"{"result":{"process_info":{"foreground_processes":[{"argv":["/bin/b42","step","follow","8"]}]}}}"#,
+    )
+    .unwrap();
+    let opened = panes::ensure_run_panes(&f.herdr, &[8, 9], &[], Path::new("b42")).unwrap();
+    assert_eq!(opened, vec![9]);
+    let t = tails(&f);
+    assert!(!t.iter().any(|c| c.starts_with("tab create")));
+    assert!(t.contains(&"pane split w2:p20 --direction down --no-focus".to_owned()));
+    assert!(t.contains(&"pane rename w1:p9 run-9".to_owned()));
+    assert!(!t.iter().any(|c| c.starts_with("pane close")));
+}
+
+#[test]
+fn sys29_run_panes_of_ended_and_unknown_runs_are_closed_wherever_they_are() {
+    let root = tmp("close");
+    let panes_json = r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"},{"pane_id":"w2:p2","label":"run-3","tab_id":"w2:t1"},{"pane_id":"w2:p20","label":"run-4","tab_id":"w2:t2"},{"pane_id":"w2:p21","label":"run-5","tab_id":"w2:t2"},{"pane_id":"w2:p22","label":"run-6","tab_id":"w2:t2"},{"pane_id":"w2:p23","label":"notes","tab_id":"w2:t2"}]}}"#;
+    let f = fake(&root, WORKSPACES, panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    // 3: old pane on tab 1 (unknown or over); 4: over; 5: ended 9 min ago; 6: running.
+    let opened = panes::ensure_run_panes(&f.herdr, &[6], &[5], Path::new("b42")).unwrap();
+    assert!(opened.is_empty());
+    let closed: Vec<String> = tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane close"))
+        .collect();
+    assert_eq!(closed, vec!["pane close w2:p2", "pane close w2:p20"]);
 }
 
 #[test]
@@ -134,7 +178,7 @@ fn all_panes_present_opens_nothing() {
     let root = tmp("present");
     let f = fake(&root, WORKSPACES, PANES, true);
     assert!(
-        panes::ensure_run_panes(&f.herdr, &[7], Path::new("b42"))
+        panes::ensure_run_panes(&f.herdr, &[7], &[], Path::new("b42"))
             .unwrap()
             .is_empty()
     );
@@ -146,7 +190,7 @@ fn without_a_running_herdr_the_panes_are_skipped_silently() {
     let root = tmp("down");
     let f = fake(&root, WORKSPACES, PANES, false);
     assert!(
-        panes::ensure_run_panes(&f.herdr, &[7, 8], Path::new("b42"))
+        panes::ensure_run_panes(&f.herdr, &[7, 8], &[], Path::new("b42"))
             .unwrap()
             .is_empty()
     );
@@ -159,7 +203,7 @@ fn without_a_bureau_workspace_nothing_is_opened() {
     let ws = r#"{"result":{"workspaces":[{"label":"other","workspace_id":"w1"}]}}"#;
     let f = fake(&root, ws, PANES, true);
     assert!(
-        panes::ensure_run_panes(&f.herdr, &[8], Path::new("b42"))
+        panes::ensure_run_panes(&f.herdr, &[8], &[], Path::new("b42"))
             .unwrap()
             .is_empty()
     );
@@ -207,4 +251,421 @@ fn a_restored_pane_is_told_apart_from_a_running_program() {
     assert!(!panes::is_daemon(&sh[0]) && panes::is_daemon(&d[0]));
     assert!(panes::is_follow(&f[0], 7) && !panes::is_follow(&f[0], 8));
     assert!(!panes::is_follow(&sh[0], 7) && !panes::is_follow(&d[0], 7));
+}
+
+fn parsed(text: &str) -> toml::Table {
+    text.parse().unwrap()
+}
+
+fn assert_look(t: &toml::Table) {
+    let ui = t["ui"].as_table().unwrap();
+    assert_eq!(ui["sidebar_start_collapsed"].as_bool(), Some(true));
+    assert_eq!(ui["sidebar_collapsed_mode"].as_str(), Some("compact"));
+    assert_eq!(ui["agent_panel_sort"].as_str(), Some("priority"));
+    let right = ui["tab_bar_right"].as_array().unwrap();
+    assert_eq!(right.len(), 1);
+    assert_eq!(right[0]["type"].as_str(), Some("command"));
+    assert_eq!(right[0]["command"].as_str(), Some("b42 status --line"));
+    let rows = |k: &str| -> Vec<Vec<String>> {
+        ui["sidebar"][k]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                r.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_str().unwrap().to_string())
+                    .collect()
+            })
+            .collect()
+    };
+    assert_eq!(
+        rows("spaces"),
+        vec![
+            vec!["state_icon", "workspace", "$b42_needs"],
+            vec!["$b42_state"]
+        ]
+    );
+    assert_eq!(
+        rows("agents"),
+        vec![vec!["state_icon", "agent"], vec!["$b42_run"]]
+    );
+}
+
+#[test]
+fn u2_a_new_config_has_the_look_and_keeps_the_old_settings() {
+    let h = Herdr::at(&tmp("u2-new")).unwrap();
+    assert!(instance::write_config_if_missing(&h).unwrap());
+    let t = parsed(&std::fs::read_to_string(h.config_file()).unwrap());
+    assert_look(&t);
+    assert_eq!(t["ui"]["toast"]["delivery"].as_str(), Some("herdr"));
+    assert_eq!(t["terminal"]["default_shell"].as_str(), Some("/bin/sh"));
+    let keys = t["keys"]["command"].as_array().unwrap();
+    assert_eq!(keys.len(), 1, "one mechanism for prefix+i");
+    assert_eq!(keys[0]["key"].as_str(), Some("prefix+i"));
+    assert_eq!(keys[0]["command"].as_str(), Some("bureau42.open-inbox"));
+    // Already there: nothing to add.
+    assert!(!instance::add_ui_if_missing(&h).unwrap());
+}
+
+#[test]
+fn u2_an_old_config_gets_the_look_once_and_keeps_its_lines() {
+    let h = Herdr::at(&tmp("u2-old")).unwrap();
+    std::fs::create_dir_all(h.config_file().parent().unwrap()).unwrap();
+    let old = "# mine\n[ui.toast]\ndelivery = \"herdr\"\n\n[[keys.command]]\nkey = \"prefix+i\"\ntype = \"plugin_action\"\ncommand = \"bureau42.open-inbox\"";
+    std::fs::write(h.config_file(), old).unwrap();
+    assert!(instance::add_ui_if_missing(&h).unwrap());
+    let text = std::fs::read_to_string(h.config_file()).unwrap();
+    assert!(text.starts_with(old));
+    assert_look(&parsed(&text));
+    assert!(!instance::add_ui_if_missing(&h).unwrap());
+    assert_eq!(std::fs::read_to_string(h.config_file()).unwrap(), text);
+}
+
+#[test]
+fn u2_a_config_that_defines_ui_itself_is_left_alone() {
+    let h = Herdr::at(&tmp("u2-own")).unwrap();
+    std::fs::create_dir_all(h.config_file().parent().unwrap()).unwrap();
+    std::fs::write(h.config_file(), "[ui]\nagent_panel_sort = \"name\"\n").unwrap();
+    assert!(!instance::add_ui_if_missing(&h).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(h.config_file()).unwrap(),
+        "[ui]\nagent_panel_sort = \"name\"\n"
+    );
+}
+
+/// Run the plugin's `open-inbox.sh` against a fake herdr that prints `panes`
+/// for `pane list`; the panes in `live` run the Inbox (their `process-info`
+/// shows `b42 inbox`). Returns the calls it made.
+fn open_inbox_calls(name: &str, panes: &str, live: &[&str]) -> Vec<String> {
+    let root = common::tmp(name);
+    let f = common::fake(&root, "{}", panes, true);
+    for id in live {
+        std::fs::write(
+            root.join(format!("proc-{id}.json")),
+            r#"{"result":{"process_info":{"foreground_processes":[{"argv":["b42","inbox"],"cmdline":"b42 inbox","name":"b42"}]}}}"#,
+        )
+        .unwrap();
+    }
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../herdr/plugin/open-inbox.sh"
+    );
+    let bin = root.join("herdr");
+    let st = std::process::Command::new("sh")
+        .arg(script)
+        .env("HERDR_BIN_PATH", &bin)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    f.calls()
+        .iter()
+        .map(|c| c.split(" :: ").nth(1).unwrap().to_string())
+        .collect()
+}
+
+/// herdr 0.9.5's real `pane list` line: "label" before "pane_id", more fields
+/// around them.
+const PANES_WITH_INBOX: &str = r#"{"id":"cli:pane:list","result":{"panes":[{"agent_status":"unknown","cwd":"/x","focused":false,"label":"b42d","pane_id":"w2:p1","revision":0,"scroll":{"max_offset_from_bottom":3,"offset_from_bottom":0,"viewport_rows":2},"tab_id":"w2:t1"},{"agent_status":"unknown","cwd":"/x/plugin","focused":false,"label":"b42 Inbox","pane_id":"w2:p4","revision":0,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":57},"tab_id":"w2:t1"}]}}"#;
+
+#[test]
+fn prefix_i_opens_the_inbox_when_none_is_open() {
+    let calls = open_inbox_calls(
+        "inbox-none",
+        r#"{"result":{"panes":[{"label":"b42d","pane_id":"w2:p1"}]}}"#,
+        &[],
+    );
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0], "pane list");
+    assert!(calls[1].starts_with("plugin pane open --plugin bureau42 --entrypoint inbox"));
+}
+
+#[test]
+fn prefix_i_focuses_the_open_inbox_instead_of_opening_another() {
+    let calls = open_inbox_calls("inbox-open", PANES_WITH_INBOX, &["w2:p4"]);
+    assert_eq!(
+        calls,
+        vec![
+            "pane list",
+            "pane process-info --pane w2:p4",
+            "plugin pane focus w2:p4"
+        ]
+    );
+}
+
+#[test]
+fn prefix_i_closes_an_inbox_pane_that_a_restart_left_as_a_shell() {
+    let calls = open_inbox_calls("inbox-stale", PANES_WITH_INBOX, &[]);
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert_eq!(calls[1], "pane process-info --pane w2:p4");
+    assert_eq!(calls[2], "pane close w2:p4");
+    assert!(calls[3].starts_with("plugin pane open --plugin bureau42 --entrypoint inbox"));
+}
+
+#[test]
+fn prefix_i_finds_the_inbox_whatever_the_field_order() {
+    let calls = open_inbox_calls(
+        "inbox-order",
+        r#"{"result":{"panes":[{"pane_id":"w2:p4","label":"b42 Inbox"}]}}"#,
+        &["w2:p4"],
+    );
+    assert_eq!(calls.last().unwrap(), "plugin pane focus w2:p4");
+}
+
+#[test]
+fn the_inbox_entrypoint_runs_the_pane_program_directly() {
+    // herdr spawns this argv without a shell (checked on a running herdr
+    // 0.9.5: `exec` failed with "Unable to spawn exec"), and the pane closes
+    // when the program exits.
+    let manifest = include_str!("../../../herdr/plugin/herdr-plugin.toml");
+    let t: toml::Table = manifest.parse().unwrap();
+    let cmd: Vec<&str> = t["panes"][0]["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(cmd, ["b42", "inbox"]);
+}
+
+mod u7 {
+    use super::common::*;
+    use b42_herdr::layout::{self, Kind, Opts};
+    use std::path::PathBuf;
+
+    fn opts() -> Opts {
+        Opts {
+            b42: PathBuf::from("/bin/b42"),
+            repo: PathBuf::from("/src/bureau42"),
+        }
+    }
+
+    fn tail(f: &Fake) -> Vec<String> {
+        f.calls()
+            .iter()
+            .map(|c| c.split(" :: ").nth(1).unwrap().to_owned())
+            .collect()
+    }
+
+    /// A claude on PATH for the test, so the chat has a command.
+    fn with_claude() -> PathBuf {
+        let d = tmp("claude-bin");
+        let c = d.join("claude");
+        std::fs::write(&c, "").unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let mut p = std::ffi::OsString::from(d.as_os_str());
+        p.push(":");
+        p.push(old);
+        // SAFETY: the tests of this module run in one thread (see `serial`).
+        unsafe { std::env::set_var("PATH", p) };
+        d
+    }
+
+    fn panes_json(rows: &[(&str, &str)]) -> String {
+        let p: Vec<String> = rows
+            .iter()
+            .map(|(l, id)| {
+                format!(r#"{{"label":"{l}","pane_id":"{id}","focused":false,"tab_id":"w2:t1"}}"#)
+            })
+            .collect();
+        format!(r#"{{"result":{{"panes":[{}]}}}}"#, p.join(","))
+    }
+
+    fn proc(f: &Fake, root: &std::path::Path, pane: &str, cmdline: &str) {
+        let _ = f;
+        std::fs::write(
+            root.join(format!("proc-{pane}.json")),
+            format!(
+                r#"{{"result":{{"process_info":{{"foreground_processes":[{{"cmdline":"{cmdline}"}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    const ALL: [(&str, &str); 5] = [
+        ("board", "w2:p1"),
+        ("inbox", "w2:p5"),
+        ("chat", "w2:p2"),
+        ("steps", "w2:p3"),
+        ("b42d", "w2:p4"),
+    ];
+
+    // One test: it changes PATH, which the others of this module read.
+    #[test]
+    fn layout_fresh_idempotent_and_restart() {
+        with_claude();
+
+        // fresh
+        let root = tmp("u7-fresh");
+        let f = fake(&root, WORKSPACES, &panes_json(&[("b42d", "w2:p1")]), true);
+        let daemon = layout::build(&f.herdr, "w2", "w2:p1", None, &opts()).unwrap();
+        assert_eq!(daemon, "w1:p11");
+        assert_eq!(
+            tail(&f),
+            vec![
+                "pane split w2:p1 --direction right --ratio 0.25 --cwd /src/bureau42 --no-focus",
+                "pane split w1:p9 --direction right --ratio 0.8 --no-focus",
+                "pane split w1:p10 --direction down --ratio 0.6 --no-focus",
+                "pane split w2:p1 --direction down --ratio 0.5 --no-focus",
+                "pane rename w2:p1 board",
+                "pane run w2:p1 '/bin/b42' board",
+                "pane rename w1:p12 inbox",
+                "pane run w1:p12 '/bin/b42' inbox",
+                "pane rename w1:p9 chat",
+                "pane run w1:p9 claude",
+                "pane rename w1:p10 steps",
+                "pane run w1:p10 '/bin/b42' steps",
+                "tab list",
+                "tab rename w2:t1 board",
+            ]
+        );
+
+        // idempotent: every pane runs its program, the tab is named
+        let root = tmp("u7-idem");
+        let f = fake(&root, WORKSPACES, &panes_json(&ALL), true);
+        std::fs::write(
+            root.join("tabs.json"),
+            r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id":"w2:t1","workspace_id":"w2"}]}}"#,
+        )
+        .unwrap();
+        proc(&f, &root, "w2:p1", "/bin/b42 board");
+        proc(&f, &root, "w2:p5", "b42 inbox");
+        proc(&f, &root, "w2:p2", "claude");
+        proc(&f, &root, "w2:p3", "/bin/b42 steps");
+        let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
+        assert!(again.is_empty());
+        let t = tail(&f);
+        assert!(!t.iter().any(|c| c.starts_with("pane split")), "{t:?}");
+        assert!(!t.iter().any(|c| c.starts_with("pane run")), "{t:?}");
+        assert!(!t.iter().any(|c| c.starts_with("tab rename")), "{t:?}");
+
+        // restart: a plain shell gets its command again, a running one not
+        let root = tmp("u7-restart");
+        let f = fake(&root, WORKSPACES, &panes_json(&ALL), true);
+        proc(&f, &root, "w2:p1", "/bin/sh");
+        proc(&f, &root, "w2:p5", "/bin/b42 inbox");
+        proc(&f, &root, "w2:p2", "/bin/sh");
+        proc(&f, &root, "w2:p3", "/bin/sh");
+        let done = layout::ensure_in(&f.herdr, "w2", &opts()).unwrap();
+        assert_eq!(done, vec!["board", "steps", "chat"]);
+        let runs: Vec<String> = tail(&f)
+            .into_iter()
+            .filter(|c| c.starts_with("pane run"))
+            .collect();
+        assert_eq!(
+            runs,
+            vec![
+                "pane run w2:p1 '/bin/b42' board",
+                "pane run w2:p3 '/bin/b42' steps",
+                "pane run w2:p2 claude",
+            ]
+        );
+    }
+
+    #[test]
+    fn processes_are_read_from_cmdline_or_argv() {
+        let c = r#"{"result":{"process_info":{"foreground_processes":[{"cmdline":"b42 inbox"},{"argv":["/x/b42","board"]}]}}}"#;
+        let p = layout::parse_processes(c).unwrap();
+        assert!(Kind::Inbox.is_running(&p[0]) && !Kind::Board.is_running(&p[0]));
+        assert!(Kind::Board.is_running(&p[1]));
+        assert!(!Kind::Chat.is_running(&["/bin/sh".to_owned()]));
+        assert!(Kind::Chat.is_running(&["node".to_owned(), "/u/bin/claude".to_owned()]));
+    }
+
+    #[test]
+    fn without_a_running_herdr_nothing_happens() {
+        let root = tmp("u7-down");
+        let f = fake(&root, WORKSPACES, &panes_json(&ALL), false);
+        assert!(layout::ensure(&f.herdr, &opts()).unwrap().is_empty());
+        assert!(f.calls().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn sys29_sync_closes_the_pane_of_a_run_ended_11_minutes_ago_not_9_and_not_a_running_one() {
+    let db = test_db().await;
+    let (old, fresh, live) = (
+        db.run(Some(11)).await,
+        db.run(Some(9)).await,
+        db.run(None).await,
+    );
+    let root = tmp("sync");
+    let pane = |id: &str, run: i64| {
+        format!(r#"{{"pane_id":"{id}","label":"run-{run}","tab_id":"w2:t2"}}"#)
+    };
+    let panes_json = format!(
+        r#"{{"result":{{"panes":[{{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"}},{},{},{}]}}}}"#,
+        pane("w2:p20", old),
+        pane("w2:p21", fresh),
+        pane("w2:p22", live)
+    );
+    let f = fake(&root, WORKSPACES, &panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    let follow = |run: i64| {
+        format!(
+            r#"{{"result":{{"process_info":{{"foreground_processes":[{{"argv":["/bin/b42","step","follow","{run}"]}}]}}}}}}"#
+        )
+    };
+    std::fs::write(root.join("proc-w2:p22.json"), follow(live)).unwrap();
+    let opened = panes::sync(&f.herdr, &db.pool, Path::new("/bin/b42"))
+        .await
+        .unwrap();
+    assert!(opened.is_empty());
+    let closed: Vec<String> = tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane close"))
+        .collect();
+    assert_eq!(closed, vec!["pane close w2:p20"]);
+}
+
+#[test]
+fn sys29_a_created_tab_is_found_by_listing_when_its_answer_has_no_id() {
+    assert_eq!(
+        panes::parse_created_tab(r#"{"result":{"tab":{"tab_id":"w2:t2"}}}"#).as_deref(),
+        Some("w2:t2")
+    );
+    assert_eq!(
+        panes::parse_created_tab(r#"{"result":{"tab_id":"w2:t3"}}"#).as_deref(),
+        Some("w2:t3")
+    );
+    assert_eq!(panes::parse_created_tab(r#"{"result":{}}"#), None);
+    assert_eq!(panes::parse_created_tab("nope"), None);
+}
+
+#[test]
+fn u8_an_interactive_run_pane_gets_the_attach_command_a_headless_one_the_follow_command() {
+    let root = tmp("u8attach");
+    let f = fake(&root, WORKSPACES, PANES, true);
+    std::fs::write(root.join("after-create-panes.json"), PANES_NEW_TAB).unwrap();
+    std::fs::write(root.join("after-create-tabs.json"), TABS_WITH_RUNS).unwrap();
+    let opened =
+        panes::ensure_run_panes_for(&f.herdr, &[8], &[], &[8], Path::new("/bin/b42")).unwrap();
+    assert_eq!(opened, vec![8]);
+    let runs: Vec<String> = tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane run"))
+        .collect();
+    assert_eq!(runs.len(), 1);
+    assert!(
+        runs[0].contains("docker attach --detach-keys=ctrl-] b42-run-8"),
+        "{runs:?}"
+    );
+    assert!(!runs[0].contains("step follow"));
+    assert_eq!(
+        panes::pane_command(Path::new("/bin/b42"), 8, false),
+        "'/bin/b42' step follow 8"
+    );
+    assert!(panes::pane_command(Path::new("/bin/b42"), 8, true).contains("docker attach"));
+}
+
+#[test]
+fn u8_attach_is_recognised_in_a_restored_pane() {
+    let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert!(panes::is_attach(
+        &a(&["docker", "attach", "--detach-keys=ctrl-]", "b42-run-8"]),
+        8
+    ));
+    assert!(!panes::is_attach(&a(&["docker", "attach", "b42-run-9"]), 8));
+    assert!(!panes::is_attach(&a(&["zsh"]), 8));
 }

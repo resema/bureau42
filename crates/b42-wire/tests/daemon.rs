@@ -120,6 +120,20 @@ async fn sys14_a_long_step_of_one_repo_does_not_block_another_and_is_not_started
 
     // The fast repo gets through while the slow one waits inside its step.
     w.until(w.fast, "reproducing").await;
+    // The slow repo's tick runs concurrently: its bug row may not exist yet
+    // when the fast one is through. Wait until its step is inside the gate,
+    // which happens only after the bug is recorded.
+    for _ in 0..200 {
+        if w.entered.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        w.entered.load(Ordering::SeqCst),
+        1,
+        "the slow step never started"
+    );
     assert_eq!(w.state(w.slow).await.as_deref(), Some("recorded"));
     assert!(w.bugs.is_running(w.slow));
 

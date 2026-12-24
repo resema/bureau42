@@ -92,3 +92,103 @@ twice. WHEN herdr restarts, THE SYSTEM SHALL reopen its panes.
 
 THE SYSTEM SHALL record per step run its model, tokens and plan usage from the
 transcript, and its wall time.
+
+## G2: a feature walks Shape → Cut with two touches
+
+From [the G2 design](../design/G2-a-feature-walks-shape-to-cut.md) and
+[the UI design](../design/UI-bureau-herdr.md), 2026-12-23. The owner chose
+every recommended answer in both; SYS-16 to SYS-29 are approved when the G2
+design PR merges. Decisions: ADR-0005 to ADR-0008.
+
+### SYS-16 Feature intake
+
+WHEN an issue labelled `feature` is opened on a registered repository, THE
+SYSTEM SHALL record it as a feature in state `idea` within 2 minutes
+(`ASSUMPTION`: the same 30 s polling as SYS-1). `b42 feature "<text>"` SHALL
+open such an issue.
+
+### SYS-17 Shape
+
+WHEN a feature is recorded, THE SYSTEM SHALL run a Shape step that opens a
+design pull request from branch `feature/<issue>` whose first commit drafts
+the vision, the stakeholder requirements (StR), the system requirements (SYS)
+and the acceptance demo. The step SHALL list what it could not know as
+`ASSUMPTION` at the top of the feature's design document.
+
+### SYS-18 Runnable acceptance demo
+
+THE SYSTEM SHALL reject a Shape result whose acceptance demo has no scenario
+written as Given/When/Then, and SHALL rerun Shape once with the rejection as
+its new input (SYS-9).
+
+### SYS-19 T1 intent
+
+WHEN Shape succeeds, THE SYSTEM SHALL raise one Inbox item of kind `intent`
+that links to the design pull request and offers `approve`, `send back` and
+`drop`.
+
+### SYS-20 Answer with a note
+
+THE SYSTEM SHALL let the owner add a free-text note to an Inbox answer, and
+SHALL require one for `send back`. WHEN a step is sent back, THE SYSTEM SHALL
+rerun that step on the same pull request with the note as its new input. WHEN
+a feature is dropped, THE SYSTEM SHALL close its pull request and its issue.
+
+### SYS-21 Design
+
+WHEN T1 is approved, THE SYSTEM SHALL run a Design step that adds commits with
+the changed arc42 sections (§3 to §9) and any new ADRs to the same pull
+request. Design SHALL run no spikes.
+
+### SYS-22 Cut
+
+WHEN Design succeeds, THE SYSTEM SHALL run a Cut step that adds a
+`slices.toml` to the pull request: per slice an id, a title, the slices it
+comes `after`, the paths it may touch and a spec outline. THE SYSTEM SHALL
+reject a slice plan whose `after` links form a cycle or name an unknown
+slice.
+
+### SYS-23 T2 cut and its auto-pass
+
+WHEN Cut succeeds, THE SYSTEM SHALL pass T2 without the owner if the pull
+request adds no ADR and no slice's paths match a `never:` path in
+`bureau42.toml`; otherwise it SHALL raise one Inbox item of kind `cut` with
+the same options as T1.
+
+### SYS-24 Design pull request merge
+
+WHEN T2 passes, THE SYSTEM SHALL put the design pull request in the merge
+queue with no further approval, on the demo project only, and WHEN it is
+merged SHALL load its `slices.toml` into Postgres and set the feature to
+`planned`.
+
+### SYS-25 Context pack
+
+THE SYSTEM SHALL give each Shape, Design and Cut run a context pack, built by
+the daemon: the issue, the sections of StR, SYS and ADRs that the feature
+cites by ID, the previous step's result and the owner's note, within a size
+limit per step (`ASSUMPTION`: 40 000 characters).
+
+### SYS-26 Two touches
+
+THE SYSTEM SHALL bring a feature from `idea` to `planned` with at most two
+owner Inbox items (T1 and T2) when no step fails.
+
+### SYS-27 Feature seeds
+
+WHEN the owner runs `b42 demo seed-feature <n>`, THE SYSTEM SHALL file the
+prepared feature idea `n` on the demo repository, and `b42 demo reset` SHALL
+also close feature issues and design pull requests and remove their live
+state.
+
+### SYS-28 Board
+
+THE SYSTEM SHALL show a `b42 board` pane on a Board tab of bureau42's herdr,
+refreshed every 2 s from Postgres: what needs the owner, what runs, and what
+shipped today. `b42 board --demo` SHALL show the same screen with fake data.
+
+### SYS-29 Runs tab
+
+THE SYSTEM SHALL open each agent run's run pane on a Runs tab and SHALL
+close it 10 minutes after the run ends; the run's transcript SHALL stay in
+`runs/<id>` and be listed on the Board.

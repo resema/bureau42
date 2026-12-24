@@ -21,6 +21,11 @@ pub struct Feature {
     pub retries: i32,
     /// The new input of the next run: a rejection or the owner's note.
     pub input: Option<String>,
+    /// The design pull request's merge queue entry (SYS-24).
+    pub queue_entry_id: Option<i64>,
+    /// The feature was rebased after its last queue failure (at most one automatic rebase per
+    /// failure).
+    pub rebased: bool,
     pub detail: String,
 }
 
@@ -51,7 +56,7 @@ impl Feature {
 
 const SELECT: &str = "select f.id, f.repo_id, r.name as repo_name, f.issue_number, f.title, \
     f.body, f.state, f.resume_state, f.pr_number, f.inbox_item_id, f.retries, f.input, \
-    f.detail \
+    f.detail, f.queue_entry_id, f.rebased \
     from features f join repos r on r.id = f.repo_id";
 
 pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Feature>> {
@@ -101,7 +106,7 @@ pub async fn insert_new(
 pub async fn save(pool: &PgPool, f: &Feature) -> Result<()> {
     sqlx::query(
         "update features set state=$2, resume_state=$3, pr_number=$4, inbox_item_id=$5, \
-         retries=$6, input=$7, detail=$8, updated_at=now() where id=$1",
+         retries=$6, input=$7, detail=$8, queue_entry_id=$9, rebased=$10, updated_at=now() where id=$1",
     )
     .bind(f.id)
     .bind(&f.state)
@@ -111,6 +116,8 @@ pub async fn save(pool: &PgPool, f: &Feature) -> Result<()> {
     .bind(f.retries)
     .bind(&f.input)
     .bind(&f.detail)
+    .bind(f.queue_entry_id)
+    .bind(f.rebased)
     .execute(pool)
     .await
     .context("cannot save feature")?;

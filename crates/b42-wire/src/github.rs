@@ -272,6 +272,30 @@ impl CodeHost for GitHub {
             .unwrap_or_default())
     }
 
+    async fn pr_files(&self, repo: &RepoRef, pr: i32) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        // The API lists at most 3000 files, 100 a page.
+        for page in 1..=30 {
+            let p = format!(
+                "repos/{}/pulls/{pr}/files?per_page=100&page={page}",
+                repo.github
+            );
+            let Some(v) = self.gh.api_opt(&p).await? else {
+                break;
+            };
+            let files = v.as_array().map(Vec::as_slice).unwrap_or_default();
+            out.extend(
+                files
+                    .iter()
+                    .filter_map(|e| e["filename"].as_str().map(str::to_owned)),
+            );
+            if files.len() < 100 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     async fn push_branch(
         &self,
         repo: &RepoRef,

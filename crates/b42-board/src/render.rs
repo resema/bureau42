@@ -1,153 +1,249 @@
-//! Draws a [`BoardView`]. Pure: no I/O, so it renders into any buffer.
+//! Draws the bureau42 panel. Pure: no I/O, so it renders into any buffer.
+//! Colours are the click dummy's (Tokyo Night).
 
-use crate::model::{BoardView, RunState};
+use crate::model::{App, BoardView, Row, Tone, View};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
+    text::{Line, Span},
     widgets::{Paragraph, Widget},
 };
 
-pub struct Screen<'a>(pub &'a BoardView);
+pub const YELLOW: Color = Color::Rgb(0xE0, 0xAF, 0x68);
+pub const RED: Color = Color::Rgb(0xF7, 0x76, 0x8E);
+pub const GREEN: Color = Color::Rgb(0x9E, 0xCE, 0x6A);
+pub const BLUE: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
+pub const DIM: Color = Color::Rgb(0x7A, 0x82, 0xA8);
+pub const TEXT: Color = Color::Rgb(0xC0, 0xCA, 0xF5);
+pub const SELECTED: Color = Color::Rgb(0x28, 0x34, 0x57);
+pub const TAB_ON: Color = Color::Rgb(0x24, 0x28, 0x3B);
 
-fn put(buf: &mut Buffer, area: Rect, row: u16, text: &str, style: Style) {
-    if row < area.height {
-        let line = Rect::new(area.x, area.y + row, area.width, 1);
-        Paragraph::new(text.to_string())
-            .style(style)
-            .render(line, buf);
+pub fn tone_color(t: Tone) -> Color {
+    match t {
+        Tone::Touch => YELLOW,
+        Tone::Alert => RED,
+        Tone::Info => BLUE,
+        Tone::Done => GREEN,
+        Tone::Dim => DIM,
+        Tone::Plain => TEXT,
     }
 }
 
-/// `left` with `right` flush against the right edge of `width` columns.
-fn spread(left: &str, right: &str, width: u16) -> String {
-    let used = left.chars().count() + right.chars().count();
-    let gap = (width as usize).saturating_sub(used).max(1);
-    format!("{left}{}{right}", " ".repeat(gap))
-}
-
-fn mmss(secs: u32) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
-
-fn minutes(m: f64) -> String {
-    if m.fract() == 0.0 {
-        format!("{m:.0} min")
-    } else {
-        format!("{m:.1} min")
+/// Cut `s` to `width` columns, ending in `…` when it was longer.
+pub fn clip(s: &str, width: usize) -> String {
+    if s.chars().count() <= width {
+        return s.to_string();
     }
+    let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
+    if width > 0 {
+        out.push('…');
+    }
+    out
 }
+
+/// Draw `line` on `row`, with `bg` across the whole row.
+pub fn put(buf: &mut Buffer, area: Rect, row: u16, line: Line<'_>, bg: Option<Color>) {
+    if row >= area.height {
+        return;
+    }
+    let rect = Rect::new(area.x, area.y + row, area.width, 1);
+    let mut p = Paragraph::new(line);
+    if let Some(bg) = bg {
+        p = p.style(Style::default().bg(bg));
+    }
+    p.render(rect, buf);
+}
+
+fn fg(c: Color) -> Style {
+    Style::default().fg(c)
+}
+
+/// Spans that fill `width`: `left`, then `right` flush against the edge.
+fn spread<'a>(left: Vec<Span<'a>>, right: Span<'a>, width: usize) -> Line<'a> {
+    let used: usize = left
+        .iter()
+        .map(|s| s.content.chars().count())
+        .sum::<usize>()
+        + right.content.chars().count();
+    let mut spans = left;
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(used).max(1))));
+    spans.push(right);
+    Line::from(spans)
+}
+
+/// The view switcher: `needs you 2  running 4  shipped 3`.
+fn tabs(data: &BoardView, current: View, width: usize) -> Line<'static> {
+    let mut spans = Vec::new();
+    for v in View::ALL {
+        let text = format!(" {} {} ", v.label(), data.count(v));
+        let style = if v == current {
+            Style::default().fg(TEXT).bg(TAB_ON)
+        } else {
+            fg(DIM)
+        };
+        spans.push(Span::styled(text, style));
+    }
+    let mut line = Line::from(spans);
+    // Narrow panes: drop the gaps rather than wrap.
+    if line.width() > width {
+        line = Line::from(
+            View::ALL
+                .iter()
+                .map(|v| {
+                    let text = format!("{} {} ", v.label(), data.count(*v));
+                    Span::styled(
+                        text,
+                        if *v == current {
+                            fg(TEXT).bg(TAB_ON)
+                        } else {
+                            fg(DIM)
+                        },
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    line
+}
+
+fn row_lines(r: &Row, width: usize) -> [Line<'static>; 2] {
+    let color = tone_color(r.tone);
+    let head = format!("{} {:<8}  ", r.icon, r.reference);
+    let room = width.saturating_sub(head.chars().count());
+    let first = Line::from(vec![
+        Span::styled(format!("{} ", r.icon), fg(color)),
+        Span::styled(format!("{:<8}", r.reference), fg(color)),
+        Span::raw("  "),
+        Span::styled(clip(&r.title, room), fg(TEXT)),
+    ]);
+    let mut sub = vec![Span::raw("   ")];
+    let mut room = width.saturating_sub(3);
+    if let Some(kind) = &r.kind {
+        let k = clip(kind, room);
+        room = room.saturating_sub(k.chars().count());
+        sub.push(Span::styled(k, fg(color)));
+        if !r.sub.is_empty() && room > 3 {
+            sub.push(Span::styled(" · ", fg(DIM)));
+            room -= 3;
+        }
+    }
+    sub.push(Span::styled(clip(&r.sub, room), fg(DIM)));
+    [first, Line::from(sub)]
+}
+
+pub struct Screen<'a>(pub &'a App);
 
 impl Widget for Screen<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let v = self.0;
-        let w = area.width;
-        let plain = Style::default();
-        let head = Style::default().add_modifier(Modifier::BOLD);
-        let dim = Style::default().fg(Color::DarkGray);
-        let mut row = 0u16;
-        let mut line = |buf: &mut Buffer, text: &str, style: Style| {
-            put(buf, area, row, text, style);
-            row += 1;
-        };
-
-        line(buf, &spread("NEEDS YOU", "prefix+i", w), head);
-        if v.needs_you.is_empty() {
-            line(buf, "  nothing needs you", dim);
-        }
-        for (n, i) in v.needs_you.iter().enumerate() {
-            let options: Vec<String> = i.options.iter().map(|o| format!("[{o}]")).collect();
-            let text = spread(
-                &format!(
-                    "{} {:<8} {}: {}",
-                    if n == 0 { "▸" } else { " " },
-                    i.subject,
-                    i.kind,
-                    i.title
-                ),
-                &options.join(" "),
-                w,
-            );
-            line(buf, &text, Style::default().fg(Color::Yellow));
-        }
-        line(buf, "", plain);
-
-        line(buf, "RUNNING", head);
-        if v.running.is_empty() {
-            line(buf, "  nothing runs", dim);
-        }
-        for r in &v.running {
-            let mark = match r.state {
-                RunState::Active => "●",
-                RunState::Waiting => "◐",
-            };
-            let mut text = format!("{mark} {:<8} {:<9}", r.subject, r.phase);
-            if let Some(id) = r.run_id {
-                text.push_str(&format!(" run {id:<4}"));
-            }
-            if let Some(s) = r.elapsed_secs {
-                text.push_str(&format!(" {:>5}", mmss(s)));
-            }
-            if let Some(c) = r.cost_pu {
-                text.push_str(&format!("  {c:.2} pu"));
-            }
-            if !r.note.is_empty() {
-                // A waiting line has no run columns: its note starts where
-                // an active line's `run` column does.
-                let sep = if r.run_id.is_some() { "  " } else { " " };
-                text.push_str(&format!("{sep}{}", r.note));
-            }
-            line(buf, &text, plain);
-        }
-        line(buf, "", plain);
-
-        let summary = format!(
-            "{} shipped · {:.2} pu",
-            v.shipped_today.len(),
-            v.shipped_cost_pu
+        let app = self.0;
+        let w = area.width as usize;
+        let h = area.height;
+        put(buf, area, 0, tabs(&app.data, app.view, w), None);
+        put(
+            buf,
+            area,
+            2,
+            Line::styled(
+                clip(&app.data.title(app.view), w),
+                fg(BLUE).add_modifier(Modifier::BOLD),
+            ),
+            None,
         );
-        line(buf, &spread("SHIPPED TODAY", &summary, w), head);
-        if v.shipped_today.is_empty() {
-            line(buf, "  nothing yet", dim);
-        }
-        for s in &v.shipped_today {
-            let text = format!(
-                "✓ {:<8} {:<30} {:<9} PR #{:<4} {}",
-                s.subject,
-                s.title,
-                minutes(s.minutes),
-                s.pr,
-                s.commit
+
+        // Rows: two lines each, between the title and the three footer lines.
+        let first = 3u16;
+        let last = h.saturating_sub(3);
+        let capacity = (last.saturating_sub(first) / 2) as usize;
+        let rows = app.data.rows(app.view);
+        if rows.is_empty() {
+            put(
+                buf,
+                area,
+                first,
+                Line::styled(format!("  {}", BoardView::empty_text(app.view)), fg(DIM)),
+                None,
             );
-            line(buf, &text, Style::default().fg(Color::Green));
+        }
+        let offset = (app.selected + 1).saturating_sub(capacity.max(1));
+        for (n, r) in rows.iter().skip(offset).take(capacity).enumerate() {
+            let y = first + (n as u16) * 2;
+            let bg = (offset + n == app.selected).then_some(SELECTED);
+            let [a, b] = row_lines(r, w);
+            put(buf, area, y, a, bg);
+            put(buf, area, y + 1, b, bg);
         }
 
-        // Footer: the daemon line sits on the second-to-last row, keys below.
-        if area.height >= 2 {
-            let d = &v.daemon;
-            let text = format!(
-                "daemon {} {}  last pass {}",
-                if d.alive { "●" } else { "○" },
-                d.last_pass,
-                d.last_result
+        // Footer: hint (or the command Enter named), rule, daemon line.
+        if h >= 3 {
+            let hint = match &app.message {
+                Some(m) => Line::styled(clip(m, w), fg(YELLOW)),
+                None => spread(
+                    vec![],
+                    Span::styled("enter answer · tab view · prefix+i", fg(DIM)),
+                    w,
+                ),
+            };
+            put(buf, area, h - 3, hint, None);
+            put(
+                buf,
+                area,
+                h - 2,
+                Line::styled("─".repeat(w), fg(TAB_ON)),
+                None,
             );
-            put(buf, area, area.height - 2, &text, dim);
+            let d = &app.data.daemon;
+            put(
+                buf,
+                area,
+                h - 1,
+                Line::from(vec![
+                    Span::styled("daemon ", fg(DIM)),
+                    Span::styled(
+                        if d.alive { "●" } else { "○" },
+                        fg(if d.alive { GREEN } else { DIM }),
+                    ),
+                    Span::styled(
+                        format!(" {}", clip(&d.detail, w.saturating_sub(9))),
+                        fg(DIM),
+                    ),
+                ]),
+                None,
+            );
         }
-        put(buf, area, area.height.saturating_sub(1), "q quit", dim);
     }
 }
 
-/// One frame as plain text, without styling (the same idea as the Inbox TUI).
-pub fn frame_text(view: &BoardView, width: u16, height: u16) -> String {
+/// One frame as plain text, without styling.
+pub fn frame_text(app: &App, width: u16, height: u16) -> String {
     let area = Rect::new(0, 0, width, height);
     let mut buf = Buffer::empty(area);
-    Screen(view).render(area, &mut buf);
+    Screen(app).render(area, &mut buf);
+    buffer_text(&buf, area)
+}
+
+pub fn buffer_text(buf: &Buffer, area: Rect) -> String {
     let mut lines = Vec::new();
-    for y in 0..height {
-        let line: String = (0..width)
+    for y in 0..area.height {
+        let line: String = (0..area.width)
             .map(|x| buf[(x, y)].symbol().to_string())
             .collect();
         lines.push(line.trim_end().to_string());
     }
     lines.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod u8_tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn u8_the_demo_marks_a_typed_into_run() {
+        let mut app = App::new(demo::board());
+        app.view = View::Running;
+        let text = frame_text(&app, 60, 20);
+        assert_eq!(text.matches('✎').count(), 1, "{text}");
+        assert!(text.contains("fix · run 34 ✎"), "{text}");
+    }
 }

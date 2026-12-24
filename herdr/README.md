@@ -22,11 +22,32 @@ All of it under `$B42_HOME/herdr` (default
   delivery = "herdr"` and `prefix+i` bound to `bureau42.open-inbox`.
   An existing file is left alone.
 - Writes the plugin (this folder's `plugin/`, built into `b42`) to
-  `plugin/` and links it: the Inbox overlay (`b42 inbox tui`).
+  `plugin/` and links it: the Inbox overlay (`b42 inbox`; `q` ends the pane).
+  `prefix+i` focuses an open Inbox instead of opening another, and closes an
+  Inbox pane that a herdr restart left as a plain shell.
 - Starts the instance's server when it is not running, with
   `B42_DATABASE_URL`, `B42_HOME` and the folder of `b42` on `PATH`, so
   the plugin pane finds `b42` and the database.
-- Makes a workspace `bureau` whose first pane runs `b42d`.
+- Makes a workspace `bureau` and lays out its tab, renamed `board`
+  (UI-board-in-herdr §2); each pane is found by its label:
+
+  | Pane (label) | Where | Runs |
+  | --- | --- | --- |
+  | `board` | left, top | `b42 board` |
+  | `inbox` | left, bottom | `b42 inbox` (not `b42 Inbox`: that is the `prefix+i` popup) |
+  | `chat` | middle, full height | `claude`, in bureau42's checkout |
+  | `steps` | right, top | `b42 steps` |
+  | `b42d` | right, bottom | the daemon |
+
+  The checkout is `$B42_REPO_DIR`, else the nearest folder above the running
+  `b42` that has a `.git`. Without `claude` on `PATH` the chat stays a shell
+  there. The split ratios are constants in `b42-herdr/src/layout.rs`
+  (ASSUMPTION: `--ratio` is the share the split pane keeps).
+  A second `b42 up` creates no pane. After a herdr restart (panes return as
+  plain shells) `b42 up` and the daemon, every pass, type each pane's command
+  again; a pane you closed stays closed. A workspace made before U7 gets the
+  layout around its daemon pane, which then sits on the left. A layout that
+  fails is logged and never fails `b42 up`.
 
 To look at it: `b42 up --attach`, or
 `XDG_CONFIG_HOME=$B42_HOME/herdr herdr`. In it, `prefix+i` opens the

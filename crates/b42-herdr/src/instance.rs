@@ -1,7 +1,7 @@
 //! `b42 up` and `b42 down`: set up, start and stop bureau42's own herdr.
 
 use crate::panes::{DAEMON_LABEL, WORKSPACE, shell_quote, workspace_id};
-use crate::{Herdr, panes};
+use crate::{Herdr, layout, panes};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::ffi::OsString;
@@ -9,9 +9,43 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
+/// The look of the instance (UI-board-in-herdr §1): collapsed sidebar, status
+/// on the tab bar, bureau42's rows in the sidebar.
+macro_rules! ui_block {
+    () => {
+        r#"# b42-ui: bureau42's herdr look. Written by `b42 up`; edit freely.
+[ui]
+sidebar_start_collapsed = true
+sidebar_collapsed_mode = "compact"
+agent_panel_sort = "priority"
+# ASSUMPTION: a command entry is `{ type = "command", command = "..." }`;
+# herdr 0.9.5's `--default-config` lists the types but not the fields.
+tab_bar_right = [{ type = "command", command = "b42 status --line" }]
+
+# ASSUMPTION: the `$b42_*` token names; the daemon reports them (U3).
+[ui.sidebar.spaces]
+rows = [["state_icon", "workspace", "$b42_needs"], ["$b42_state"]]
+
+[ui.sidebar.agents]
+rows = [["state_icon", "agent"], ["$b42_run"]]
+"#
+    };
+}
+
+/// The look, as appended to an older config that lacks it.
+pub const UI_BLOCK: &str = ui_block!();
+
+/// What `UI_BLOCK` starts with; its presence means the look is already there.
+pub const UI_MARKER: &str = "# b42-ui:";
+
 /// The instance's config, written by `b42 up` when the file is missing:
-/// the toast on, and `prefix+i` for the Inbox.
-pub const CONFIG: &str = r#"# bureau42's own herdr. Written by `b42 up` when missing; edit freely.
+/// the look, the toast on, and `prefix+i` for the Inbox. `prefix+i` runs the
+/// plugin's action (`herdr/plugin`), the one mechanism for the Inbox key; no
+/// second `popup` binding.
+pub const CONFIG: &str = concat!(
+    "# bureau42's own herdr. Written by `b42 up` when missing; edit freely.\n",
+    ui_block!(),
+    r#"
 [ui.toast]
 delivery = "herdr"
 
@@ -27,7 +61,8 @@ key = "prefix+i"
 type = "plugin_action"
 command = "bureau42.open-inbox"
 description = "bureau42 Inbox"
-"#;
+"#
+);
 
 const PLUGIN_MANIFEST: &str = include_str!("../../../herdr/plugin/herdr-plugin.toml");
 const PLUGIN_ACTION: &str = include_str!("../../../herdr/plugin/open-inbox.sh");
@@ -40,6 +75,31 @@ pub fn write_config_if_missing(h: &Herdr) -> Result<bool> {
     }
     std::fs::create_dir_all(f.parent().context("config path has no parent")?)?;
     std::fs::write(&f, CONFIG).with_context(|| format!("cannot write {}", f.display()))?;
+    Ok(true)
+}
+
+/// Add the look to an existing config that lacks it (no `UI_MARKER`), keeping
+/// every line already there. Left alone, and false, when the file already has
+/// the marker, or when the result would not be valid TOML (for example the
+/// owner defined `[ui]` already). Idempotent.
+pub fn add_ui_if_missing(h: &Herdr) -> Result<bool> {
+    let f = h.config_file();
+    let Ok(old) = std::fs::read_to_string(&f) else {
+        return Ok(false);
+    };
+    if old.contains(UI_MARKER) {
+        return Ok(false);
+    }
+    let mut new = old;
+    if !new.is_empty() && !new.ends_with('\n') {
+        new.push('\n');
+    }
+    new.push('\n');
+    new.push_str(UI_BLOCK);
+    if new.parse::<toml::Table>().is_err() {
+        return Ok(false);
+    }
+    std::fs::write(&f, new).with_context(|| format!("cannot write {}", f.display()))?;
     Ok(true)
 }
 
@@ -56,6 +116,8 @@ pub fn write_plugin(h: &Herdr) -> Result<PathBuf> {
 pub struct UpOpts {
     /// What the `bureau` workspace's first pane runs.
     pub b42d: PathBuf,
+    /// The `b42` that the board panes run.
+    pub b42: PathBuf,
     /// Put on `PATH` of the server and its panes, so the plugin finds `b42`.
     pub bin_dir: Option<PathBuf>,
     /// For the plugin pane and the panes: `B42_DATABASE_URL`.
@@ -70,6 +132,8 @@ pub struct UpReport {
     pub server_started: bool,
     pub workspace_created: bool,
     pub daemon_started: bool,
+    /// Labels of the board panes built or started again.
+    pub layout: Vec<&'static str>,
 }
 
 /// The handle used to start the server: the panes inherit its environment.
@@ -141,7 +205,7 @@ fn start_server(s: &Herdr) -> Result<()> {
 pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
     let mut r = UpReport::default();
     std::fs::create_dir_all(h.dir().join("herdr"))?;
-    r.config_written = write_config_if_missing(h)?;
+    r.config_written = write_config_if_missing(h)? || add_ui_if_missing(h)?;
     let plugin = write_plugin(h)?;
     let s = server_handle(h, o);
     if !s.running() {
@@ -162,10 +226,22 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
                 "--no-focus",
             ])?;
             let v: Value = serde_json::from_str(&out).context("workspace create is not JSON")?;
-            let pane = v["result"]["root_pane"]["pane_id"]
+            let root = v["result"]["root_pane"]["pane_id"]
                 .as_str()
                 .context("workspace create returned no pane")?;
-            start_daemon_pane(&s, pane, &daemon)?;
+            // The layout puts the daemon at the bottom right; when it cannot
+            // be built the daemon runs in the first pane, as before.
+            let pane = match layout_fresh(&s, root, o) {
+                Ok((pane, labels)) => {
+                    r.layout = labels;
+                    pane
+                }
+                Err(e) => {
+                    eprintln!("b42: board layout: {e:#}");
+                    root.to_owned()
+                }
+            };
+            start_daemon_pane(&s, &pane, &daemon)?;
             r.workspace_created = true;
             r.daemon_started = true;
         }
@@ -189,9 +265,28 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
                     r.daemon_started = true;
                 }
             }
+            match layout::up_existing(&s, &ws, &layout_opts(o)) {
+                Ok(labels) => r.layout = labels,
+                Err(e) => eprintln!("b42: board layout: {e:#}"),
+            }
         }
     }
     Ok(r)
+}
+
+fn layout_opts(o: &UpOpts) -> layout::Opts {
+    layout::Opts {
+        b42: o.b42.clone(),
+        repo: layout::repo_dir(),
+    }
+}
+
+/// The layout of a new workspace around its first pane: returns the daemon's
+/// pane and the labels built.
+fn layout_fresh(s: &Herdr, root: &str, o: &UpOpts) -> Result<(String, Vec<&'static str>)> {
+    let ws = workspace_id(s, WORKSPACE)?.context("the new workspace is not in the list")?;
+    let daemon = layout::build(s, &ws, root, None, &layout_opts(o))?;
+    Ok((daemon, layout::KINDS.iter().map(|k| k.label()).collect()))
 }
 
 fn start_daemon_pane(s: &Herdr, pane: &str, daemon: &str) -> Result<()> {

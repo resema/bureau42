@@ -1,5 +1,6 @@
 //! The panes of the `bureau` workspace: one pane per running agent step
-//! (SYS-14), each following that run's transcript.
+//! (SYS-14), each following that run's transcript, on the `runs` tab and
+//! closed 10 minutes after the run ended (SYS-29).
 
 use crate::Herdr;
 use anyhow::{Context, Result};
@@ -11,11 +12,23 @@ use std::path::Path;
 pub const WORKSPACE: &str = "bureau";
 /// Label of the pane that runs the daemon.
 pub const DAEMON_LABEL: &str = "b42d";
+/// Label of the tab that holds the run panes (SYS-29).
+pub const RUNS_TAB: &str = "runs";
+/// Minutes a run's pane stays open after the run ended (SYS-29).
+pub const RUN_PANE_KEEP_MIN: i64 = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pane {
     pub id: String,
     pub label: Option<String>,
+    pub tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    pub id: String,
+    pub label: Option<String>,
+    pub workspace_id: Option<String>,
 }
 
 /// The label of the pane that follows step run `run_id`.
@@ -34,6 +47,27 @@ pub fn follow_command(b42: &Path, run_id: i64) -> String {
         "{} step follow {run_id}",
         shell_quote(&b42.display().to_string())
     )
+}
+
+/// What an interactive run's pane runs (ADR-0009): wait for the run's container, then attach to
+/// its Claude session. ASSUMPTION: detach keys ctrl-] (the default ctrl-p ctrl-q would eat
+/// ctrl-p in Claude's input).
+pub fn attach_command(run_id: i64) -> String {
+    let name = format!("b42-run-{run_id}");
+    format!(
+        "until docker inspect {name} >/dev/null 2>&1; do sleep 1; done; \
+         docker attach --detach-keys=ctrl-] {name}"
+    )
+}
+
+/// The one place that decides what a run's pane runs: the attach command for an interactive
+/// run, `b42 step follow` for a headless one.
+pub fn pane_command(b42: &Path, run_id: i64, interactive: bool) -> String {
+    if interactive {
+        attach_command(run_id)
+    } else {
+        follow_command(b42, run_id)
+    }
 }
 
 /// The id of the workspace labelled `label` in `workspace list` output.
@@ -58,9 +92,57 @@ pub fn parse_panes(json: &str) -> Result<Vec<Pane>> {
             Some(Pane {
                 id: p["pane_id"].as_str()?.to_owned(),
                 label: p["label"].as_str().map(str::to_owned),
+                tab_id: p["tab_id"].as_str().map(str::to_owned),
             })
         })
         .collect())
+}
+
+/// The tabs of `tab list` output.
+pub fn parse_tabs(json: &str) -> Result<Vec<Tab>> {
+    let v: Value = serde_json::from_str(json).context("herdr tab list is not JSON")?;
+    Ok(v["result"]["tabs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            Some(Tab {
+                id: t["tab_id"].as_str()?.to_owned(),
+                label: t["label"].as_str().map(str::to_owned),
+                workspace_id: t["workspace_id"].as_str().map(str::to_owned),
+            })
+        })
+        .collect())
+}
+
+/// The id of the tab `tab create` made. ASSUMPTION: the answer carries it at
+/// `result.tab.tab_id` or `result.tab_id`; anything else gives `None` and the
+/// caller lists the tabs.
+pub fn parse_created_tab(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v["result"]["tab"]["tab_id"]
+        .as_str()
+        .or_else(|| v["result"]["tab_id"].as_str())
+        .map(str::to_owned)
+}
+
+/// The run a pane label `run-<id>` names.
+pub fn run_of_label(label: &str) -> Option<i64> {
+    label.strip_prefix("run-")?.parse().ok()
+}
+
+/// The run panes that are over: their run is not running and did not end
+/// within the last 10 minutes (`recent`), or is unknown.
+pub fn expired_run_panes<'a>(panes: &'a [Pane], running: &[i64], recent: &[i64]) -> Vec<&'a Pane> {
+    panes
+        .iter()
+        .filter(|p| {
+            p.label
+                .as_deref()
+                .and_then(run_of_label)
+                .is_some_and(|r| !running.contains(&r) && !recent.contains(&r))
+        })
+        .collect()
 }
 
 /// The runs in `running` that have no pane.
@@ -83,17 +165,79 @@ pub fn list_panes(h: &Herdr, workspace: &str) -> Result<Vec<Pane>> {
     parse_panes(&h.run(&["pane", "list", "--workspace", workspace])?)
 }
 
-/// Open a pane for every run of `running` that has none; returns those runs.
+pub fn list_tabs(h: &Herdr) -> Result<Vec<Tab>> {
+    parse_tabs(&h.run(&["tab", "list"])?)
+}
+
+fn find_runs_tab(h: &Herdr, ws: &str) -> Result<Option<String>> {
+    Ok(list_tabs(h)?
+        .into_iter()
+        .find(|t| t.workspace_id.as_deref() == Some(ws) && t.label.as_deref() == Some(RUNS_TAB))
+        .map(|t| t.id))
+}
+
+/// The `runs` tab of workspace `ws`, created when missing; with whether it
+/// was created now.
+fn runs_tab(h: &Herdr, ws: &str) -> Result<(String, bool)> {
+    if let Some(id) = find_runs_tab(h, ws)? {
+        return Ok((id, false));
+    }
+    let out = h.run(&[
+        "tab",
+        "create",
+        "--workspace",
+        ws,
+        "--label",
+        RUNS_TAB,
+        "--no-focus",
+    ])?;
+    let id = match parse_created_tab(&out) {
+        Some(id) => id,
+        None => find_runs_tab(h, ws)?.context("tab create made no `runs` tab")?,
+    };
+    Ok((id, true))
+}
+
+/// Keep the run panes in order for the runs in `running` and `recent` (ended
+/// within the last 10 minutes): close the panes of runs that are over, give a
+/// restarted pane its follower again, open a pane on the `runs` tab for every
+/// running run that has none. Returns the runs whose follower was started.
 /// `Ok(vec![])` when the instance is not running or has no `bureau`
 /// workspace: no herdr, no panes.
-pub fn ensure_run_panes(h: &Herdr, running: &[i64], b42: &Path) -> Result<Vec<i64>> {
-    if running.is_empty() || !h.running() {
+pub fn ensure_run_panes(
+    h: &Herdr,
+    running: &[i64],
+    recent: &[i64],
+    b42: &Path,
+) -> Result<Vec<i64>> {
+    ensure_run_panes_for(h, running, recent, &[], b42)
+}
+
+/// As `ensure_run_panes`; the runs in `interactive` get the attach command in their pane.
+pub fn ensure_run_panes_for(
+    h: &Herdr,
+    running: &[i64],
+    recent: &[i64],
+    interactive: &[i64],
+    b42: &Path,
+) -> Result<Vec<i64>> {
+    if !h.running() {
         return Ok(vec![]);
     }
     let Some(ws) = workspace_id(h, WORKSPACE)? else {
         return Ok(vec![]);
     };
-    let panes = list_panes(h, &ws)?;
+    let mut panes = list_panes(h, &ws)?;
+    // SYS-29: close a run's pane 10 minutes after the run ended, and any run
+    // pane of an unknown run (an old instance), wherever it is.
+    let expired: Vec<String> = expired_run_panes(&panes, running, recent)
+        .iter()
+        .map(|p| p.id.clone())
+        .collect();
+    for id in &expired {
+        h.run(&["pane", "close", id])?;
+    }
+    panes.retain(|p| !expired.contains(&p.id));
     // After a herdr restart a run pane comes back with its label but as a
     // plain shell: start the follower in it again.
     let mut done = vec![];
@@ -102,9 +246,16 @@ pub fn ensure_run_panes(h: &Herdr, running: &[i64], b42: &Path) -> Result<Vec<i6
         if let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(label.as_str()))
-            && !pane_runs(h, &p.id, |argv| is_follow(argv, *run))
+            && !pane_runs(h, &p.id, |argv| {
+                if interactive.contains(run) {
+                    is_attach(argv, *run)
+                } else {
+                    is_follow(argv, *run)
+                }
+            })
         {
-            h.run(&["pane", "run", &p.id, &follow_command(b42, *run)])?;
+            let cmd = pane_command(b42, *run, interactive.contains(run));
+            h.run(&["pane", "run", &p.id, &cmd])?;
             done.push(*run);
         }
     }
@@ -112,28 +263,52 @@ pub fn ensure_run_panes(h: &Herdr, running: &[i64], b42: &Path) -> Result<Vec<i6
     if missing.is_empty() {
         return Ok(done);
     }
-    let target = panes
-        .iter()
-        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
-        .or(panes.first())
-        .map(|p| p.id.clone())
-        .context("the bureau workspace has no pane")?;
+    let (tab, created) = runs_tab(h, &ws)?;
+    if created {
+        // The new tab has one pane of its own.
+        panes = list_panes(h, &ws)?;
+    }
+    let mut on_tab: Vec<Pane> = panes
+        .into_iter()
+        .filter(|p| p.tab_id.as_deref() == Some(tab.as_str()))
+        .collect();
     for run in &missing {
-        let out = h.run(&[
-            "pane",
-            "split",
-            &target,
-            "--direction",
-            "down",
-            "--no-focus",
-        ])?;
-        let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
-        let id = v["result"]["pane"]["pane_id"]
-            .as_str()
-            .context("pane split returned no pane id")?
-            .to_owned();
-        h.run(&["pane", "rename", &id, &run_label(*run)])?;
-        h.run(&["pane", "run", &id, &follow_command(b42, *run)])?;
+        let label = run_label(*run);
+        let last_run = on_tab
+            .iter()
+            .rfind(|p| p.label.as_deref().and_then(run_of_label).is_some());
+        let id = match (last_run, on_tab.first()) {
+            // Later run panes split off the last one, downwards.
+            (Some(last), _) => {
+                let out = h.run(&[
+                    "pane",
+                    "split",
+                    &last.id,
+                    "--direction",
+                    "down",
+                    "--no-focus",
+                ])?;
+                let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
+                v["result"]["pane"]["pane_id"]
+                    .as_str()
+                    .context("pane split returned no pane id")?
+                    .to_owned()
+            }
+            // The first run takes the tab's own first pane.
+            (None, Some(first)) => first.id.clone(),
+            (None, None) => anyhow::bail!("the runs tab has no pane"),
+        };
+        h.run(&["pane", "rename", &id, &label])?;
+        let cmd = pane_command(b42, *run, interactive.contains(run));
+        h.run(&["pane", "run", &id, &cmd])?;
+        match on_tab.iter_mut().find(|p| p.id == id) {
+            Some(p) => p.label = Some(label),
+            None => on_tab.push(Pane {
+                id,
+                label: Some(label),
+                tab_id: Some(tab.clone()),
+            }),
+        }
     }
     done.extend(missing);
     Ok(done)
@@ -188,6 +363,13 @@ pub fn is_follow(argv: &[String], run: i64) -> bool {
     program_is(argv, "b42") && argv[1..] == ["step", "follow", run.to_string().as_str()]
 }
 
+/// The process belongs to an interactive run's pane: the attach, or the wait for the container
+/// before it (`docker inspect`, `sleep`).
+pub fn is_attach(argv: &[String], run: i64) -> bool {
+    let name = format!("b42-run-{run}");
+    (program_is(argv, "docker") && argv.contains(&name)) || program_is(argv, "sleep")
+}
+
 /// Runs whose step is running now.
 pub async fn running_runs(pool: &PgPool) -> Result<Vec<i64>> {
     Ok(
@@ -197,9 +379,35 @@ pub async fn running_runs(pool: &PgPool) -> Result<Vec<i64>> {
     )
 }
 
-/// One pass of the pane manager: every running step gets its pane.
+/// Running runs that are interactive (they have a Claude session id).
+pub async fn interactive_runs(pool: &PgPool) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "select id from step_runs where status = 'running' and session_id is not null order by id",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Runs that ended less than 10 minutes ago (their panes stay for now).
+pub async fn recent_runs(pool: &PgPool) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "select id from step_runs where status <> 'running' and ended_at is not null \
+         and ended_at > now() - make_interval(mins => $1) order by id",
+    )
+    .bind(RUN_PANE_KEEP_MIN as i32)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// One pass of the pane manager: every running step gets its pane on the
+/// `runs` tab, the panes of runs over for 10 minutes are closed.
 pub async fn sync(h: &Herdr, pool: &PgPool, b42: &Path) -> Result<Vec<i64>> {
     let running = running_runs(pool).await?;
+    let recent = recent_runs(pool).await?;
+    let interactive = interactive_runs(pool).await?;
     let (h, b42) = (h.clone(), b42.to_path_buf());
-    tokio::task::spawn_blocking(move || ensure_run_panes(&h, &running, &b42)).await?
+    tokio::task::spawn_blocking(move || {
+        ensure_run_panes_for(&h, &running, &recent, &interactive, &b42)
+    })
+    .await?
 }

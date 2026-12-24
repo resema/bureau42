@@ -74,10 +74,11 @@ pub async fn run_lane(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()
 }
 
 async fn lane_locked(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()> {
-    // Cut (F5) picks up `designed`; nothing to do for it before it exists.
+    // Every state that has work or waits for an answer; `planned` and `dropped`
+    // are final.
     let ids: Vec<i64> = sqlx::query_scalar(
         "select id from features where repo_id = $1 \
-         and state in ('idea', 'shaped', 'intent-ok', 'exception') order by id",
+         and state in ('idea', 'shaped', 'intent-ok', 'designed', 'cut', 'cut-ok', 'exception') order by id",
     )
     .bind(repo)
     .fetch_all(pool)

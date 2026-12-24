@@ -40,6 +40,7 @@ async fn world(name: &str) -> World {
         prompt: "write a test".into(),
         context_pack: vec![("issue.md".into(), "Bug #7".into())],
         base_branch: "main".into(),
+        merge_branch: None,
     };
     World {
         db,
@@ -231,4 +232,73 @@ Binary files differ
         ["def test():", "+ looks like a header", "    assert False"]
     );
     assert!(added["old.txt"].is_empty() && added["img.png"].is_empty());
+}
+
+#[tokio::test]
+async fn a_rebase_step_gets_the_default_branch_head_and_returns_its_merge_commit() {
+    let mut w = world("agent-rebase").await;
+    // `feature/7` and `main` both change `a.txt` after the base commit.
+    let clone = w.root.join("clone");
+    let bare = w.root.join("remote/o/r.git").display().to_string();
+    git(&clone, &["checkout", "-b", "feature/7"]);
+    std::fs::write(clone.join("a.txt"), "a\nfeature\n").unwrap();
+    std::fs::write(clone.join("f.txt"), "f\n").unwrap();
+    git(&clone, &["add", "."]);
+    git(&clone, &["commit", "-m", "feature"]);
+    git(&clone, &["push", &bare, "feature/7"]);
+    git(&clone, &["checkout", "main"]);
+    std::fs::write(clone.join("a.txt"), "a\nmain\n").unwrap();
+    git(&clone, &["add", "."]);
+    git(&clone, &["commit", "-m", "main moves"]);
+    git(&clone, &["push", &bare, "main"]);
+    let main_head = git(&clone, &["rev-parse", "HEAD"]);
+
+    // A feature's step: `bug_id` is the feature's id.
+    let feature_id: i64 = sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title, body, state) \
+         values ($1, 7, 't', 'b', 'cut-ok') returning id",
+    )
+    .bind(w.req.repo.id)
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    w.req.bug_id = feature_id;
+    w.req.step = Step::Rebase;
+    w.req.base_branch = "feature/7".into();
+    w.req.merge_branch = Some("main".into());
+    let rt = FakeRuntime {
+        lines: vec![r#"{"type":"result","subtype":"success"}"#.into()],
+        on_start: Some(Arc::new(|spec| {
+            let d = &spec.work_dir;
+            // The agent merges the fetched head; both sides changed a.txt.
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(d)
+                .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+                .args(["merge", "--no-commit", "origin/main"])
+                .output()
+                .unwrap();
+            // A real conflict, not a merge that failed to start (CI has no
+            // git identity of its own).
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains("CONFLICT"), "a conflict was expected: {said}");
+            std::fs::write(d.join("a.txt"), "a\nmain\nfeature\n").unwrap();
+            git(d, &["add", "-A"]);
+            git(d, &["commit", "-m", "Merge main"]);
+        })),
+        ..Default::default()
+    };
+    let res = runner(&w, rt).execute(&w.req).await.unwrap();
+    assert_eq!(res.status, StepStatus::Succeeded);
+    assert_eq!(res.merge_head.as_deref(), Some(main_head.as_str()));
+    // One commit along the first parent: the merge, not main's own commit.
+    assert_eq!(res.commits.len(), 1);
+    let c = &res.commits[0];
+    assert_eq!(c.parents, [res.base_sha.clone(), main_head]);
+    // Files and added lines are against the second parent (main).
+    let mut files = c.files.clone();
+    files.sort();
+    assert_eq!(files, ["a.txt", "f.txt"]);
+    assert_eq!(c.added["a.txt"], ["feature"]);
+    w.db.drop().await;
 }

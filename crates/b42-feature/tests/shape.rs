@@ -55,6 +55,7 @@ async fn world() -> World {
             runner: fake.clone(),
             inbox: design.clone(),
             host: design.clone(),
+            queue: fake.clone(),
         },
     );
     World {
@@ -71,6 +72,10 @@ impl World {
     async fn drive(&self) -> Outcome {
         for _ in 0..30 {
             let o = self.lane.tick(self.id).await.unwrap();
+            // `designed` is where Design ends; Cut has its own tests (cut.rs).
+            if self.feature().await.state().unwrap() == State::Designed {
+                return Outcome::Stopped;
+            }
             if o != Outcome::Advanced {
                 return o;
             }
@@ -115,7 +120,7 @@ fn good() -> StepScript {
                 ],
             ),
             ("docs/requirements/stakeholder.md", &["### StR-1 Export"]),
-            ("docs/requirements/system.md", &["### SYS-30 Export"]),
+            ("docs/requirements/system.md", &["### SYS-6 Export"]),
         ],
     )])
 }
@@ -414,5 +419,91 @@ async fn sys26_two_touches_need_at_most_one_item_for_idea_to_intent_ok() {
     w.design.answer(item, "approve", None);
     w.drive().await;
     w.design.with(|d| assert_eq!(d.items.len(), 1));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn ids_shape_reserves_str_and_sys_blocks_once_and_tells_the_playbook() {
+    let w = world().await;
+    w.script(good());
+    w.drive().await;
+    // StR file absent: 1 to 10. system.md holds SYS-5: 6 to 15.
+    let rows: Vec<(String, i32, i32)> = sqlx::query_as(
+        "select kind, first, count from feature_ids where feature_id = $1 order by kind",
+    )
+    .bind(w.id)
+    .fetch_all(&w.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [("StR".into(), 1, 10), ("SYS".into(), 6, 10)],
+        "reserved blocks"
+    );
+    let p = &w.runs()[0].prompt;
+    assert!(
+        p.contains("StR-1 to StR-10") && p.contains("SYS-6 to SYS-15"),
+        "{p}"
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn ids_a_heading_outside_the_reserved_range_is_rejected_with_the_range() {
+    let w = world().await;
+    // SYS-5 is below the range 6 to 15, SYS-16 above it.
+    for bad in ["### SYS-5 Export", "### SYS-16 Export"] {
+        let mut c = good();
+        c.commits[0]
+            .added
+            .insert("docs/requirements/system.md".into(), vec![bad.into()]);
+        w.script(c);
+    }
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.feature().await.state().unwrap(), State::Exception);
+    let note = pack_file(&w.runs()[1], "30-owner-note.md").unwrap();
+    assert!(
+        note.contains("SYS-5") && note.contains("SYS-6 to SYS-15"),
+        "{note}"
+    );
+    // The second rejection (SYS-16) is in the exception raised for the owner.
+    w.design
+        .with(|d| assert!(d.items[0].3.contains("SYS-16"), "{}", d.items[0].3));
+    w.fake.with(|s| assert!(s.pushes.is_empty()));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn ids_a_rerun_keeps_the_block_and_a_second_feature_gets_the_next_one() {
+    let w = world().await;
+    w.script(no_demo());
+    w.script(good());
+    w.drive().await;
+    // A second feature of the same repo, shaped while the first is open.
+    let (repo_id,): (i64,) = sqlx::query_as("select repo_id from features where id = $1")
+        .bind(w.id)
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    store::insert_new(&w.db.pool, repo_id, 4, "Another", "x")
+        .await
+        .unwrap();
+    let other = store::list(&w.db.pool).await.unwrap()[1].id;
+    w.script(good());
+    w.lane.tick(other).await.unwrap();
+    let rows: Vec<(i64, String, i32)> =
+        sqlx::query_as("select feature_id, kind, first from feature_ids order by feature_id, kind")
+            .fetch_all(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (w.id, "StR".into(), 1),
+            (w.id, "SYS".into(), 6),
+            (other, "StR".into(), 11),
+            (other, "SYS".into(), 16),
+        ]
+    );
     w.db.drop().await;
 }

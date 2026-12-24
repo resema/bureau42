@@ -6,9 +6,11 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+toml.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+toml.workspace = true
 b42-store.workspace = true

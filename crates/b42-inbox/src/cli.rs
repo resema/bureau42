@@ -9,8 +9,12 @@ use std::io::Write;
 
 #[derive(Args)]
 pub struct InboxArgs {
+    /// Without one, `b42 inbox` runs the inbox pane (the binary does that)
     #[command(subcommand)]
-    pub command: InboxCommand,
+    pub command: Option<InboxCommand>,
+    /// Pane with fake data, no database (only without a subcommand)
+    #[arg(long)]
+    pub demo: bool,
 }
 
 #[derive(Subcommand)]
@@ -168,17 +172,14 @@ pub async fn execute(
 
 /// Entry point for `b42 inbox`: connect, run with the herdr notifier.
 pub async fn run(args: InboxArgs) -> anyhow::Result<i32> {
-    if let Err(e) = precheck(&args.command) {
+    let Some(command) = args.command else {
+        anyhow::bail!("no subcommand: the inbox pane is run by the b42 binary");
+    };
+    if let Err(e) = precheck(&command) {
         eprintln!("b42: {e}");
         return Ok(EXIT_INVALID);
     }
     let pool = b42_store::connect_from_env().await?;
     let mut out = std::io::stdout();
-    execute(
-        args.command,
-        &pool,
-        &crate::HerdrNotifier::from_env(),
-        &mut out,
-    )
-    .await
+    execute(command, &pool, &crate::HerdrNotifier::from_env(), &mut out).await
 }

@@ -1,5 +1,7 @@
 //! Postgres access for bureau42: connection and embedded migrations.
 
+pub mod heartbeat;
+
 use anyhow::{Context, Result};
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;

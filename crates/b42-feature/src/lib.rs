@@ -1,16 +1,19 @@
 //! The feature lane of G2 (slice F1): the `features` row, its state machine
-//! and intake of issues labelled `feature` (SYS-16). Shape (F3) and
-//! Design (F4) are in `shape.rs` and `design.rs`; Cut comes in a later slice.
+//! and intake of issues labelled `feature` (SYS-16). Shape (F3),
+//! Design (F4) and Cut (F5) are in `shape.rs`, `design.rs` and `cut.rs`.
 //!
 //! It is a crate of its own, next to `b42-bug`: it reuses the bug lane's
 //! `RepoRef` and `Issue` types (so it depends on `b42-bug`, not the other
 //! way round), and the daemon and the CLI need it without the bug lane's
 //! runner, policy and CI ports.
 
+pub mod cut;
 pub mod design;
 pub mod fakes;
+pub mod ids;
 pub mod intake;
 pub mod ports;
+pub mod rebase;
 pub mod shape;
 pub mod state;
 pub mod store;

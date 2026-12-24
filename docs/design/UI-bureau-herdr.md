@@ -1,6 +1,7 @@
 # UI design: bureau42 in its own herdr
 
-Status: for decision, 2026-12-23. Builds on Part 5 of the
+Status: decided, 2026-12-23. The owner took every recommendation (Q1 A,
+Q2 B, Q3 B, Q4 A, Q5 A, Q6 B). Builds on Part 5 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (UI concept, versions A,
 B, C), which was never discussed. G1 is now done, so this document starts from
 what G1 showed on screen
@@ -11,7 +12,7 @@ running, and what just shipped, without opening a terminal command.
 
 ## 1. What you decide
 
-Each question has options; the **bold** one is recommended.
+Each question has options; the **bold** one was recommended and chosen.
 
 ### Q1 — How does "something needs you" reach you?
 
@@ -110,7 +111,7 @@ herdr is closed (G5, self-hosting).
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-`enter` on a running line opens its follow pane in the Runs tab. On a shipped
+`enter` on a running line opens its run pane in the Runs tab. On a shipped
 line, `enter` shows the PR and the red and green proof links.
 
 ### Runs tab
@@ -145,3 +146,29 @@ line, `enter` shows the PR and the red and green proof links.
   herdr's CLI help and its docs (configuration, CLI reference, socket API).
 - Panes keep their labels but lose their programs on a herdr restart: herdr
   pane spike, Part 8.2.
+
+## 5. U8: how the runner runs a step interactively
+
+Implements ADR-0009. Env `B42_RUN_MODE` (`headless`, `interactive`) picks the
+mode. `ASSUMPTION`: the default stays `headless` until a real interactive run
+was done.
+
+- **Command.** `claude <prompt> --session-id <uuid> …` (no `-p`, no
+  `--output-format`), in `docker run -d -t -i --init --name b42-run-<id>`,
+  not `--rm`; the runner removes the container once the result is collected.
+  The run's `step_runs.session_id` holds the uuid.
+- **Pane.** An interactive run's pane runs `docker attach
+  --detach-keys=ctrl-] b42-run-<id>` (`ASSUMPTION`: ctrl-]); a headless run's
+  pane keeps `b42 step follow`. One function, `panes::pane_command`, decides.
+- **Transcript and usage.** The runner tails the session JSONL under the
+  mounted home, `.claude/projects/<dir>/<uuid>.jsonl` (`ASSUMPTION`: `<dir>` is
+  `-work`; the lookup takes the first match), appends each line to
+  `runs/<id>/transcript.jsonl` and meters usage from it.
+- **End.** Done when the last turn ended (`stop_reason` `end_turn`) and no new
+  line came for `B42_IDLE_GRACE_S` (default 30, `ASSUMPTION`); the runner then
+  runs `docker stop` and goes on as after a headless run. A typed line resets
+  the grace. Budget and timeout still kill.
+- **Typed input.** A plain-text `user` entry after the first prompt sets
+  `step_runs.typed_into`; the Board marks the run with `✎` (SYS-9: such a run
+  counts as having new input; the rerun rule itself is still open, see the
+  TODO in `run_step`).

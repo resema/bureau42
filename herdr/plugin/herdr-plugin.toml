@@ -11,7 +11,8 @@ platforms = ["macos"]
 id = "inbox"
 title = "b42 Inbox"
 placement = "overlay"
-command = ["b42", "inbox", "tui"]
+# herdr runs this argv directly (no shell); the pane closes when it exits.
+command = ["b42", "inbox"]
 
 [[actions]]
 id = "open-inbox"

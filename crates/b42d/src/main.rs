@@ -28,7 +28,12 @@ async fn pane_loop(pool: sqlx::PgPool) {
         return std::future::pending().await;
     };
     let b42 = b42_path();
+    let layout = b42_herdr::layout::Opts {
+        b42: b42.clone(),
+        repo: b42_herdr::layout::repo_dir(),
+    };
     let mut last = String::new();
+    let mut last_layout = String::new();
     loop {
         match b42_herdr::panes::sync(&herdr, &pool, &b42).await {
             Ok(_) => last.clear(),
@@ -40,7 +45,58 @@ async fn pane_loop(pool: sqlx::PgPool) {
                 }
             }
         }
+        // U7: the board panes a herdr restart left as plain shells.
+        let (h, l) = (herdr.clone(), layout.clone());
+        match tokio::task::spawn_blocking(move || b42_herdr::layout::ensure(&h, &l)).await {
+            Ok(Ok(_)) => last_layout.clear(),
+            Ok(Err(e)) => {
+                let msg = format!("{e:#}");
+                if msg != last_layout {
+                    eprintln!("b42d: board layout: {msg}");
+                    last_layout = msg;
+                }
+            }
+            Err(_) => {}
+        }
         tokio::time::sleep(PANES_EVERY).await;
+    }
+}
+
+/// U3: every pass writes the heartbeat and reports the sidebar tokens to
+/// bureau42's herdr. A failing herdr call is logged once per kind and never
+/// stops the loop; the heartbeat is written first, so a slow herdr cannot
+/// make the daemon look stale.
+async fn report_loop(pool: sqlx::PgPool) {
+    use b42_herdr::tokens::{self, Failure, FailureLog};
+    let herdr = b42_herdr::Herdr::from_env().ok();
+    let mut log = FailureLog::default();
+    loop {
+        let mut failures = vec![];
+        let mut fail =
+            |kind: &'static str, e: anyhow::Error| failures.push(Failure { kind, error: e });
+        match b42_store::heartbeat::beat(&pool).await {
+            Err(e) => fail("heartbeat", e),
+            Ok(at) => {
+                if let Some(h) = &herdr {
+                    match tokens::load(&pool, &at).await {
+                        Err(e) => fail("tokens read", e),
+                        Ok(snap) => {
+                            let h = h.clone();
+                            match tokio::task::spawn_blocking(move || tokens::report(&h, &snap))
+                                .await
+                            {
+                                Ok(f) => failures.extend(f),
+                                Err(e) => fail("tokens report", e.into()),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for line in log.update(&failures) {
+            eprintln!("{line}");
+        }
+        tokio::time::sleep(b42_store::heartbeat::PASS_EVERY).await;
     }
 }
 
@@ -87,7 +143,7 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(BUG_EVERY).await;
             }
         } => {}
-        // SYS-17 to SYS-20: Shape and T1; Design and later are not wired yet.
+        // SYS-17 to SYS-24: Shape, T1, Design, Cut, T2 and the plan load.
         _ = async {
             loop {
                 if let Err(e) = features.pass().await {
@@ -107,6 +163,8 @@ async fn run() -> anyhow::Result<()> {
             }
         } => {}
         _ = pane_loop(pool.clone()) => {}
+        // U3: heartbeat and sidebar tokens.
+        _ = report_loop(pool.clone()) => {}
     }
     pool.close().await;
     Ok(())

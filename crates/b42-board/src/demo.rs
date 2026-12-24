@@ -1,89 +1,159 @@
-//! Fixed fake data for `b42 board --demo`.
+//! Fixed fake data for `b42 board --demo` and `b42 steps --demo`, the same
+//! as the click dummy (docs/design/prototypes/board).
 
+use crate::inbox::InboxItem;
 use crate::model::*;
+use crate::steps::{self, BugRow, FeatureRow};
 
-pub fn view() -> BoardView {
+pub fn board() -> BoardView {
+    let run = |reference: &str, step: &str, id: i64, secs: u64, cost: f64, note: &str| Running {
+        reference: reference.into(),
+        step: step.into(),
+        run_id: Some(id),
+        elapsed_secs: secs,
+        cost_pu: Some(cost),
+        note: note.into(),
+        typed_into: false,
+    };
+    let wait = |reference: &str, step: &str, secs: u64, note: &str| Running {
+        reference: reference.into(),
+        step: step.into(),
+        run_id: None,
+        elapsed_secs: secs,
+        cost_pu: None,
+        note: note.into(),
+        typed_into: false,
+    };
+    let shipped = |reference: &str, title: &str, minutes: f64, pr: u64, commit: &str| Shipped {
+        reference: reference.into(),
+        title: title.into(),
+        minutes,
+        pr,
+        commit: commit.into(),
+        typed_into: false,
+    };
     BoardView {
         needs_you: vec![
             NeedsYou {
-                subject: "demo#21".into(),
+                id: 21,
+                reference: "demo#21".into(),
                 kind: "intent".into(),
-                title: "T1: feature \"gift wrapping\": approve the intent?".into(),
+                title: "gift wrapping".into(),
                 options: vec!["approve".into(), "send back".into(), "drop".into()],
+                age_secs: 240,
             },
             NeedsYou {
-                subject: "demo#16".into(),
+                id: 16,
+                reference: "demo#16".into(),
                 kind: "exception".into(),
                 title: "CI red after retry".into(),
                 options: vec!["retry".into(), "drop".into()],
+                age_secs: 720,
             },
         ],
         running: vec![
+            run("demo#23", "shape", 35, 95, 0.05, "VAT inside gross"),
             Running {
-                subject: "demo#17".into(),
-                phase: "fixing".into(),
-                state: RunState::Active,
-                run_id: Some(34),
-                elapsed_secs: Some(41),
-                cost_pu: Some(0.02),
-                note: String::new(),
+                typed_into: true,
+                ..run("demo#17", "fix", 34, 41, 0.02, "")
             },
-            Running {
-                subject: "demo#21".into(),
-                phase: "Shape".into(),
-                state: RunState::Active,
-                run_id: Some(35),
-                elapsed_secs: Some(95),
-                cost_pu: Some(0.05),
-                note: "feature".into(),
-            },
-            Running {
-                subject: "demo#18".into(),
-                phase: "red".into(),
-                state: RunState::Waiting,
-                run_id: None,
-                elapsed_secs: None,
-                cost_pu: None,
-                note: "waiting for CI on 5b6f9a5".into(),
-            },
-            Running {
-                subject: "queue".into(),
-                phase: "PR #19".into(),
-                state: RunState::Waiting,
-                run_id: None,
-                elapsed_secs: None,
-                cost_pu: None,
-                note: "CI on main".into(),
-            },
+            wait("demo#18", "waiting for CI", 180, "on 5b6f9a5"),
+            wait("queue", "PR #19", 60, "CI on main"),
         ],
         shipped_today: vec![
-            Shipped {
-                subject: "demo#10".into(),
-                title: "rounding of exact halves".into(),
-                minutes: 3.5,
-                pr: 11,
-                commit: "5dc864b".into(),
-            },
-            Shipped {
-                subject: "demo#12".into(),
-                title: "discount loses a cent".into(),
-                minutes: 3.0,
-                pr: 13,
-                commit: "aebd86f".into(),
-            },
-            Shipped {
-                subject: "demo#14".into(),
-                title: "odd VAT rates rounded".into(),
-                minutes: 3.0,
-                pr: 15,
-                commit: "b25bcb1".into(),
-            },
+            shipped("demo#10", "rounding of exact halves", 3.5, 11, "5dc864b"),
+            shipped("demo#12", "discount loses a cent", 3.0, 13, "aebd86f"),
+            shipped("demo#14", "odd VAT rates rounded", 3.0, 15, "b25bcb1"),
         ],
         shipped_cost_pu: 0.22,
         daemon: DaemonStatus {
             alive: true,
-            last_pass: "08:29:40".into(),
-            last_result: "ok".into(),
+            detail: "last pass ok 18:29:40".into(),
         },
     }
+}
+
+/// The inbox pane's items, as in the click dummy.
+pub fn inbox() -> Vec<InboxItem> {
+    let item = |id: i64,
+                reference: &str,
+                kind: &str,
+                title: &str,
+                body: &str,
+                options: &[&str],
+                age_secs: u64| {
+        InboxItem {
+            id,
+            reference: reference.into(),
+            kind: kind.into(),
+            title: title.into(),
+            body: body.into(),
+            options: options.iter().map(|o| (*o).into()).collect(),
+            age_secs,
+        }
+    };
+    vec![
+        item(
+            21,
+            "demo#21",
+            "intent",
+            "Gift wrapping: is this what you meant?",
+            "Shape (run 32) wrote the intent:\nAdd a gift-wrapping option at checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo:\n  given a basket of 100.00\n  when gift wrapping is chosen\n  then the total is 114.28",
+            &["approve", "send back", "drop"],
+            240,
+        ),
+        item(
+            16,
+            "demo#16",
+            "exception",
+            "The fix for demo#16 is still red after one retry.",
+            "vat::odd_rates fails on fix commit 9c1e2aa.\nThe agent tried twice.",
+            &["retry", "drop"],
+            720,
+        ),
+        // ASSUMPTION: kind `decision` comes with U10 (Q6 B); the demo shows it already.
+        item(
+            29,
+            "PR #29",
+            "decision",
+            "Q2 of 3 in PR #29: may the board chat act?",
+            "A  explain only: reads state, never changes anything\nB  act on your yes: answers an item or retries only after you say yes (recommended)\nC  act freely: answers inbox items itself\n\nYour answer and note are committed to the PR as the decision.",
+            &["B (recommended)", "A", "C"],
+            120,
+        ),
+    ]
+}
+
+pub fn steps() -> steps::StepsView {
+    let feature = |r: &str, state: &str, needs: bool, shape: bool| FeatureRow {
+        reference: r.into(),
+        state: state.into(),
+        resume_state: None,
+        shape_running: shape,
+        needs_you: needs,
+    };
+    let bug = |r: &str, state: &str, resume: Option<&str>, fix: bool, needs: bool| BugRow {
+        reference: r.into(),
+        state: state.into(),
+        resume_state: resume.map(Into::into),
+        fix_running: fix,
+        needs_you: needs,
+    };
+    steps::build(
+        &[
+            feature("demo#25", "idea", false, false),
+            feature("demo#23", "idea", false, true),
+            feature("demo#21", "shaped", true, false),
+            feature("demo#20", "planned", false, false),
+        ],
+        &[
+            bug("demo#17", "fixing", None, true, false),
+            bug("demo#16", "exception", Some("red"), false, true),
+            bug("demo#18", "fixing", None, false, false),
+            bug("demo#19", "queued", None, false, false),
+            bug("demo#10", "done", None, false, false),
+            bug("demo#12", "done", None, false, false),
+            bug("demo#14", "done", None, false, false),
+        ],
+    )
 }

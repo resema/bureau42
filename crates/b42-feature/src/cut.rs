@@ -1,0 +1,688 @@
+//! The Cut step of a feature, T2 and the merge of the design pull request
+//! (SYS-22 to SYS-24, SYS-25).
+//!
+//! `designed`: Cut runs, adds `docs/features/<n>/slices.toml` to the design
+//! pull request and moves the feature to `cut`. `cut`: T2 auto-passes or
+//! raises one Inbox item of kind `cut`; approve or auto-pass moves to
+//! `cut-ok`. `cut-ok`: the pull request goes into the merge queue; when it
+//! is merged, the plan is loaded into Postgres and the feature is `planned`.
+//! When the queue fails with a conflict, Rebase (rebase.rs) merges the
+//! default branch in and the pull request is queued again.
+//!
+//! Failures follow Shape: a rejected result or an agent error is rerun once
+//! with the reason as new input, then an `exception` item (SYS-9).
+
+use crate::rebase::QUEUE_CONFLICT;
+use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
+use crate::state::State;
+use crate::store::{self, Feature};
+use anyhow::{Context, Result, bail};
+use b42_bug::playbook;
+use b42_bug::policy::Policy;
+use b42_bug::ports::{CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus};
+use b42_pack::{DEFAULT_LIMIT, Inputs, Layout, Part, build_pack};
+use globset::Glob;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const CUT: &str = include_str!("../../../playbooks/cut.md");
+
+/// The state a slice has when it is loaded. ASSUMPTION: the docs name no
+/// slice states (G3 decides them); `waiting` is the one value F5 writes.
+pub const SLICE_WAITING: &str = "waiting";
+
+pub fn slices_toml(issue: i32) -> String {
+    format!("docs/features/{issue}/slices.toml")
+}
+
+/// One slice of the plan (ADR-0007).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Slice {
+    pub id: String,
+    pub title: String,
+    /// ASSUMPTION: a slice with no predecessor may leave `after` out.
+    #[serde(default)]
+    pub after: Vec<String>,
+    pub paths: Vec<String>,
+    pub spec: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPlan {
+    #[serde(default)]
+    slice: Vec<Slice>,
+}
+
+/// Parse and validate `slices.toml` (SYS-22). `Err` is the text fed back to
+/// the agent as new input.
+///
+/// ASSUMPTIONS: the file is an array of `[[slice]]` tables; an id is one or
+/// more of letters, digits, `-`, `_`, `.`; title and spec are not blank and
+/// `paths` is not empty (the docs say each slice has them, not what empty
+/// means).
+pub fn parse_plan(text: &str) -> Result<Vec<Slice>, String> {
+    let plan: RawPlan = toml::from_str(text).map_err(|e| {
+        format!(
+            "slices.toml is not valid: {}. It needs one [[slice]] table per slice with the \
+             keys id, title, after, paths and spec.",
+            e.message()
+        )
+    })?;
+    let slices = plan.slice;
+    if slices.is_empty() {
+        return Err("slices.toml has no slice. Write at least one [[slice]] table.".into());
+    }
+    let mut ids: BTreeSet<&str> = BTreeSet::new();
+    let mut errs: Vec<String> = Vec::new();
+    for s in &slices {
+        if s.id.is_empty()
+            || !s
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        {
+            errs.push(format!(
+                "slice id {:?} is not valid: use letters, digits, '-', '_' and '.'",
+                s.id
+            ));
+        } else if !ids.insert(&s.id) {
+            errs.push(format!("slice id {:?} is used twice", s.id));
+        }
+        if s.title.trim().is_empty() || s.spec.trim().is_empty() {
+            errs.push(format!("slice {:?} needs a title and a spec outline", s.id));
+        }
+        if s.paths.is_empty() {
+            errs.push(format!("slice {:?} has no paths", s.id));
+        }
+        for p in &s.paths {
+            if let Err(e) = Glob::new(p) {
+                errs.push(format!(
+                    "slice {:?}: path glob {p:?} is invalid ({})",
+                    s.id,
+                    e.kind()
+                ));
+            }
+        }
+    }
+    for s in &slices {
+        for a in &s.after {
+            if !ids.contains(a.as_str()) {
+                errs.push(format!(
+                    "slice {:?} comes after {a:?}, which is not a slice of the plan",
+                    s.id
+                ));
+            }
+        }
+    }
+    if !errs.is_empty() {
+        return Err(format!("slices.toml is rejected: {}.", errs.join("; ")));
+    }
+    // A cycle: peel off slices whose predecessors are all peeled; what is
+    // left is on or behind a cycle.
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    loop {
+        let ready: Vec<&str> = slices
+            .iter()
+            .filter(|s| !done.contains(s.id.as_str()))
+            .filter(|s| s.after.iter().all(|a| done.contains(a.as_str())))
+            .map(|s| s.id.as_str())
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        done.extend(ready);
+    }
+    if done.len() < slices.len() {
+        let stuck: Vec<&str> = slices
+            .iter()
+            .map(|s| s.id.as_str())
+            .filter(|i| !done.contains(i))
+            .collect();
+        return Err(format!(
+            "The `after` links of slices.toml form a cycle among: {}. Break the cycle.",
+            stuck.join(", ")
+        ));
+    }
+    Ok(slices)
+}
+
+/// Check what Cut committed (SYS-22): only `slices.toml` of this feature,
+/// and a valid plan. `file` is the text as the clone holds it, when it can be
+/// read; else the lines the commits added stand in.
+pub fn check_cut(
+    issue: i32,
+    commits: &[CommitInfo],
+    file: Option<String>,
+) -> Result<Vec<Slice>, String> {
+    if commits.is_empty() {
+        return Err("Cut left no commit.".into());
+    }
+    let path = slices_toml(issue);
+    let outside: Vec<&str> = commits
+        .iter()
+        .flat_map(|c| c.files.iter())
+        .map(String::as_str)
+        .filter(|f| *f != path)
+        .collect();
+    if !outside.is_empty() {
+        return Err(format!(
+            "The commit touches files Cut may not touch: {}. Only {path} is allowed.",
+            outside.join(", ")
+        ));
+    }
+    let text = file.unwrap_or_else(|| {
+        commits
+            .iter()
+            .filter_map(|c| c.added.get(&path))
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    if text.trim().is_empty() {
+        return Err(format!("{path} is missing or empty."));
+    }
+    parse_plan(&text)
+}
+
+/// The text before the first wildcard of a glob.
+fn literal_prefix(p: &str) -> &str {
+    &p[..p.find(['*', '?', '[', '{']).unwrap_or(p.len())]
+}
+
+/// Whether the globs `a` and `b` can name the same file.
+///
+/// ASSUMPTION: the docs say "match" and name no test. Two globs overlap when
+/// either matches the other written as a path, or when their fixed leading
+/// directories are nested (`src/**` and `src/secret/*.rs`). That errs towards
+/// "overlap", so T2 is asked rather than skipped; a glob that cannot be read
+/// counts as an overlap.
+pub fn globs_overlap(a: &str, b: &str) -> bool {
+    let (Ok(ga), Ok(gb)) = (Glob::new(a), Glob::new(b)) else {
+        return true;
+    };
+    if ga.compile_matcher().is_match(b) || gb.compile_matcher().is_match(a) {
+        return true;
+    }
+    let (pa, pb) = (literal_prefix(a), literal_prefix(b));
+    pa.starts_with(pb) || pb.starts_with(pa)
+}
+
+/// The slices and the `never:` path they overlap, as `(slice id, glob, never)`.
+pub fn never_overlaps(slices: &[Slice], never: &[String]) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for s in slices {
+        for p in &s.paths {
+            for n in never {
+                if globs_overlap(p, n) {
+                    out.push((s.id.clone(), p.clone(), n.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Prompt of the Cut step: the `prompt` section, plus `retry` when there is
+/// a note or a rejection to act on.
+fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>) -> String {
+    let n = f.issue_number.to_string();
+    let vars = [
+        ("issue", issue_block),
+        ("n", n.as_str()),
+        ("title", f.title.as_str()),
+        (
+            "previous_attempt",
+            previous.unwrap_or("(none: the earlier attempt left no commit)"),
+        ),
+        ("owner_note", f.input.as_deref().unwrap_or("(none)")),
+    ];
+    let mut p = playbook::render(
+        playbook::section(CUT, "prompt").expect("cut playbook"),
+        &vars,
+    )
+    .expect("cut playbook renders");
+    if f.input.is_some() {
+        p.push_str(
+            &playbook::render(
+                playbook::section(CUT, "retry").expect("cut playbook"),
+                &vars,
+            )
+            .expect("cut playbook renders"),
+        );
+    }
+    p
+}
+
+impl FeatureLane {
+    // designed: run Cut, check the commit, add it to the pull request.
+    pub(crate) async fn cut(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let n = f.issue_number;
+        let br = branch(n);
+        let pr = f.pr_number.context("designed without a pull request")?;
+        let layout = Layout::default();
+        let code = &self.ports.code;
+
+        // The documents the feature may cite, as the design branch has them.
+        let mut docs = BTreeMap::new();
+        for path in [&layout.sys_file, &layout.str_file] {
+            if let Some(t) = code.read_file(repo, &br, path).await? {
+                docs.insert(path.clone(), t);
+            }
+        }
+        let adrs = code.list_dir(repo, &br, &layout.adr_dir).await?;
+        for name in adrs.iter().filter(|a| a.ends_with(".md")) {
+            let path = format!("{}/{name}", layout.adr_dir);
+            if let Some(t) = code.read_file(repo, &br, &path).await? {
+                docs.insert(path, t);
+            }
+        }
+        // The previous result is the plan of an earlier attempt, when there
+        // is one (a send-back or a rerun).
+        let previous = code.read_file(repo, &br, &slices_toml(n)).await?;
+        let issue_block = format!("Feature #{n}: {}\n\n{}", f.title, f.body.trim());
+        let pack = build_pack(&Inputs {
+            issue: &issue_block,
+            docs: &docs,
+            layout,
+            previous: previous.as_deref(),
+            note: f.input.as_deref(),
+            limit: DEFAULT_LIMIT,
+        });
+        let mut files = pack.files();
+        // The intent and the design commits' files (SYS-25: "the previous
+        // step's result"). ASSUMPTION: every `docs/arc42/` file the pull
+        // request changes; added in path order while the size limit allows.
+        let mut used: usize = pack.parts.iter().map(Part::chars).sum();
+        let mut extra: Vec<(String, String)> = Vec::new();
+        if let Some(t) = code.read_file(repo, &br, &feature_md(n)).await? {
+            extra.push(("12-feature.md".into(), t));
+        }
+        let mut design_paths = self.ports.code.pr_files(repo, pr).await?;
+        design_paths.retain(|p| p.starts_with("docs/arc42/") && p.ends_with(".md"));
+        design_paths.sort();
+        for path in design_paths {
+            if let Some(t) = code.read_file(repo, &br, &path).await? {
+                extra.push((format!("15-design-{}", path.replace('/', "_")), t));
+            }
+        }
+        let mut left_out = Vec::new();
+        for (name, text) in extra {
+            let len = text.chars().count();
+            if used + len <= DEFAULT_LIMIT {
+                used += len;
+                files.push((name, text));
+            } else {
+                left_out.push(name);
+            }
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let left = if left_out.is_empty() {
+            "nothing left out".to_owned()
+        } else {
+            format!("left out for size: {}", left_out.join(", "))
+        };
+        eprintln!(
+            "b42: feature {} (#{n}) cut: {}\n  in all: {} files, {used} chars; {left}",
+            f.id,
+            pack.listing(),
+            files.len(),
+        );
+
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Cut,
+                bug_id: f.id,
+                prompt: prompt(f, &issue_block, previous.as_deref()),
+                context_pack: files,
+                base_branch: br.clone(),
+                merge_branch: None,
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            let title = match reason {
+                FailReason::Budget => "Cut step over budget",
+                FailReason::Timeout => "Cut step timed out",
+                FailReason::SameInput => "Cut step refused: same input",
+                FailReason::AgentError => "Cut step failed",
+            };
+            return match reason {
+                FailReason::AgentError => self.retry_or_raise(f, "Cut", title, detail).await,
+                _ => self.raise(f, "Cut", title, detail).await,
+            };
+        }
+        let file = std::fs::read_to_string(res.repo_dir.join(slices_toml(n))).ok();
+        if let Err(m) = check_cut(n, &res.commits, file) {
+            return self.retry_or_raise(f, "Cut", "Cut rejected", m).await;
+        }
+        // The branch holds the reviewed draft: only add, never force.
+        code.push_branch(repo, &res.repo_dir, &br, false).await?;
+        self.ports
+            .forge
+            .comment(repo, n, &format!("Slice plan added to #{pr}."))
+            .await?;
+        f.input = None;
+        f.retries = 0;
+        f.transition(State::Cut)?;
+        store::save(&self.pool, f).await?;
+        Ok(Outcome::Advanced)
+    }
+
+    /// The `bureau42.toml` of the repository, from its default branch.
+    async fn policy(&self, repo: &RepoRef) -> Result<Policy> {
+        let toml = self
+            .ports
+            .code
+            .read_file(repo, &repo.default_branch, "bureau42.toml")
+            .await?;
+        Policy::from_toml(toml.as_deref())
+    }
+
+    /// Why T2 cannot auto-pass (SYS-23); empty when it can. The daemon
+    /// checks it on the pull request's files and `slices.toml`, not an agent.
+    async fn t2_reasons(&self, f: &Feature, repo: &RepoRef) -> Result<(Vec<String>, usize)> {
+        let n = f.issue_number;
+        let pr = f.pr_number.context("cut without a pull request")?;
+        let adr_dir = Layout::default().adr_dir;
+        // The pull request's files against the default branch: an ADR file in
+        // it is one the feature adds (Design adds new ADRs only).
+        let adrs: Vec<String> = self
+            .ports
+            .code
+            .pr_files(repo, pr)
+            .await?
+            .into_iter()
+            .filter(|p| {
+                p.strip_prefix(&format!("{adr_dir}/"))
+                    .is_some_and(|name| name.starts_with("ADR-") && name.ends_with(".md"))
+            })
+            .collect();
+        let text = self
+            .ports
+            .code
+            .read_file(repo, &branch(n), &slices_toml(n))
+            .await?
+            .with_context(|| format!("{} is missing on the branch", slices_toml(n)))?;
+        let slices = parse_plan(&text).map_err(|e| anyhow::anyhow!(e))?;
+        let policy = self.policy(repo).await?;
+        let mut why = Vec::new();
+        if !adrs.is_empty() {
+            why.push(format!("the pull request adds ADRs: {}", adrs.join(", ")));
+        }
+        for (id, glob, never) in never_overlaps(&slices, &policy.never) {
+            why.push(format!(
+                "slice {id} may touch {glob}, which overlaps the never path {never}"
+            ));
+        }
+        Ok((why, slices.len()))
+    }
+
+    // cut: auto-pass, or raise T2 once and wait for the answer (SYS-23).
+    pub(crate) async fn t2(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let n = f.issue_number;
+        let pr = f.pr_number.context("cut without a pull request")?;
+        let Some(item) = f.inbox_item_id else {
+            let (why, count) = self.t2_reasons(f, repo).await?;
+            if why.is_empty() {
+                // Auto-pass: no ADR and no overlap with a `never:` path.
+                self.ports
+                    .forge
+                    .comment(repo, n, "T2 passed on its own: no ADR, no `never` path.")
+                    .await?;
+                f.retries = 0;
+                f.transition(State::CutOk)?;
+                return Ok(Outcome::Advanced);
+            }
+            let body = format!(
+                "Feature #{n} \"{}\" is cut into {count} slices. Read the design pull request: \
+                 {}\n\nWhy you are asked: {}.\n\nOptions:\n\
+                 - {APPROVE}: put the pull request into the merge queue\n\
+                 - {SEND_BACK}: run Cut again; needs a note\n\
+                 - {DROP}: close the pull request and the issue\n",
+                f.title,
+                Self::pr_url(repo, pr),
+                why.join("; ")
+            );
+            let id = self
+                .ports
+                .inbox
+                .raise(
+                    "cut",
+                    &Self::subject(f),
+                    &format!("Cut of feature #{n}: {}", f.title),
+                    &body,
+                    &[APPROVE, SEND_BACK, DROP],
+                )
+                .await?;
+            // Persist at once: a crash after this must not raise a second item.
+            f.inbox_item_id = Some(id);
+            store::save(&self.pool, f).await?;
+            return Ok(Outcome::Waiting);
+        };
+        let Some(a) = self.ports.inbox.answer(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match a.option.as_str() {
+            APPROVE => {
+                f.input = None;
+                f.retries = 0;
+                f.inbox_item_id = None;
+                f.transition(State::CutOk)?;
+                Ok(Outcome::Advanced)
+            }
+            SEND_BACK => {
+                let note = a
+                    .note
+                    .filter(|t| !t.trim().is_empty())
+                    .context("`send back` answered without a note")?;
+                // The note is the next run's new input (SYS-9, SYS-20).
+                f.input = Some(note);
+                f.retries = 0;
+                f.inbox_item_id = None;
+                f.transition(State::Designed)?;
+                Ok(Outcome::Advanced)
+            }
+            DROP => self.drop_feature(f, repo).await,
+            other => bail!("unknown answer {other:?} to the cut of feature {}", f.id),
+        }
+    }
+
+    // cut-ok: queue the design pull request once; when it is merged, load the
+    // plan and move to `planned` (SYS-24).
+    // ASSUMPTION: "demo project only" is as for bugs (ADR-0002): the daemon
+    // works on the registered repositories, which are the demo project; there
+    // is no further check in code.
+    pub(crate) async fn merge_plan(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
+        let n = f.issue_number;
+        let pr = f.pr_number.context("cut-ok without a pull request")?;
+        let Some(entry) = f.queue_entry_id else {
+            let id = self.ports.queue.enqueue(repo, pr, &branch(n)).await?;
+            // Persist at once: a crash after this must not queue a second entry.
+            f.queue_entry_id = Some(id);
+            store::save(&self.pool, f).await?;
+            return Ok(Outcome::Advanced);
+        };
+        let e = self.ports.queue.entry(entry).await?;
+        match e.state {
+            QueueState::Queued | QueueState::Updating | QueueState::Checking => {
+                Ok(Outcome::Waiting)
+            }
+            // ASSUMPTION: at most one automatic rebase per queue failure. A
+            // conflict right after a rebase (`rebased` is still set) raises the
+            // exception; its `retry` clears `rebased`, so the owner's retry
+            // gets a rebase on the next conflict.
+            QueueState::Failed if e.detail == QUEUE_CONFLICT && !f.rebased => {
+                self.rebase(f, repo).await
+            }
+            QueueState::Failed | QueueState::Cancelled => {
+                self.raise(
+                    f,
+                    "the merge of the design pull request",
+                    "Merge queue ended without a merge",
+                    format!("The merge queue ended {:?}: {}", e.state, e.detail),
+                )
+                .await
+            }
+            QueueState::Merged => {
+                let Some(sha) = self.ports.code.pr_merge_sha(repo, pr).await? else {
+                    return Ok(Outcome::Waiting);
+                };
+                let path = slices_toml(n);
+                let text = self
+                    .ports
+                    .code
+                    .read_file(repo, &sha, &path)
+                    .await?
+                    .with_context(|| format!("{path} is not in the merge commit {sha}"))?;
+                let slices = match parse_plan(&text) {
+                    Ok(s) => s,
+                    Err(m) => {
+                        return self
+                            .raise(f, "the load of the plan", "The merged plan is invalid", m)
+                            .await;
+                    }
+                };
+                load_slices(&self.pool, f.id, &slices).await?;
+                self.ports
+                    .forge
+                    .comment(
+                        repo,
+                        n,
+                        &format!("Plan merged in #{pr}: {} slices.", slices.len()),
+                    )
+                    .await?;
+                f.input = None;
+                f.rebased = false;
+                f.transition(State::Planned)?;
+                Ok(Outcome::Stopped)
+            }
+        }
+    }
+}
+
+/// Load the plan of feature `feature_id` into `slices`. A slice that is
+/// already there is left as it is (its state may have moved on), so loading
+/// twice adds nothing.
+pub async fn load_slices(pool: &sqlx::PgPool, feature_id: i64, slices: &[Slice]) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    for (i, s) in slices.iter().enumerate() {
+        sqlx::query(
+            "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8) \
+             on conflict (feature_id, slice_id) do nothing",
+        )
+        .bind(feature_id)
+        .bind(&s.id)
+        .bind(i as i32)
+        .bind(&s.title)
+        .bind(&s.after)
+        .bind(&s.paths)
+        .bind(&s.spec)
+        .bind(SLICE_WAITING)
+        .execute(&mut *tx)
+        .await
+        .context("cannot load slice")?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use b42_bug::fakes::commit;
+
+    const PLAN: &str = "[[slice]]\nid = \"a\"\ntitle = \"A\"\nafter = []\npaths = [\"src/a/**\"]\n\
+                        spec = \"Do a.\"\n\n[[slice]]\nid = \"b\"\ntitle = \"B\"\nafter = [\"a\"]\n\
+                        paths = [\"src/b.py\"]\nspec = \"Do b.\"\n";
+
+    fn one(extra: &str) -> String {
+        format!("[[slice]]\nid = \"a\"\ntitle = \"A\"\npaths = [\"x\"]\nspec = \"s\"\n{extra}")
+    }
+
+    #[test]
+    fn sys22_a_valid_plan_parses_in_order() {
+        let p = parse_plan(PLAN).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            (p[1].id.as_str(), p[1].after.clone()),
+            ("b", vec!["a".to_string()])
+        );
+        // `after` may be left out.
+        assert!(parse_plan(&one("")).is_ok());
+    }
+
+    #[test]
+    fn sys22_cycles_unknown_links_duplicates_and_empty_plans_are_rejected() {
+        let e = parse_plan(&PLAN.replace("after = []", "after = [\"b\"]")).unwrap_err();
+        assert!(e.contains("cycle") && e.contains("a, b"), "{e}");
+        let e = parse_plan(&one("after = [\"a\"]")).unwrap_err();
+        assert!(e.contains("cycle"), "{e}");
+        let e = parse_plan(&PLAN.replace("[\"a\"]", "[\"zzz\"]")).unwrap_err();
+        assert!(e.contains("zzz"), "{e}");
+        let e = parse_plan(&format!("{}\n{}", one(""), one(""))).unwrap_err();
+        assert!(e.contains("used twice"), "{e}");
+        assert!(parse_plan("").unwrap_err().contains("no slice"));
+        assert!(parse_plan("not toml [").is_err());
+        let e = parse_plan(&one("").replace("[\"x\"]", "[\"src/[\"]")).unwrap_err();
+        assert!(e.contains("invalid"), "{e}");
+        assert!(parse_plan(&one("").replace("[\"x\"]", "[]")).is_err());
+        assert!(parse_plan(&one("").replace("id = \"a\"", "id = \"a b\"")).is_err());
+    }
+
+    #[test]
+    fn sys22_only_slices_toml_may_change() {
+        let ok = vec![commit(
+            "Cut #3: t",
+            &[("docs/features/3/slices.toml", &["x"])],
+        )];
+        assert!(check_cut(3, &ok, Some(PLAN.into())).is_ok());
+        let bad = vec![commit(
+            "Cut #3: t",
+            &[
+                ("docs/features/3/slices.toml", &["x"]),
+                ("src/lib.rs", &["x"]),
+            ],
+        )];
+        let e = check_cut(3, &bad, Some(PLAN.into())).unwrap_err();
+        assert!(e.contains("src/lib.rs"), "{e}");
+        let other = vec![commit(
+            "Cut #3: t",
+            &[("docs/features/4/slices.toml", &["x"])],
+        )];
+        assert!(check_cut(3, &other, Some(PLAN.into())).is_err());
+        assert!(check_cut(3, &[], None).is_err());
+        assert!(check_cut(3, &ok, Some(" \n".into())).is_err());
+    }
+
+    #[test]
+    fn sys23_globs_overlap_when_one_matches_the_other_or_their_roots_nest() {
+        assert!(globs_overlap("src/payments/**", "src/payments/**"));
+        assert!(globs_overlap("src/payments/pay.py", "src/payments/**"));
+        assert!(globs_overlap("src/**", "src/secret/*.py"));
+        assert!(globs_overlap("**", "infra/**"));
+        assert!(!globs_overlap("src/a.py", "src/b/**"));
+        assert!(!globs_overlap("tests/**", "infra/**"));
+    }
+
+    #[test]
+    fn sys22_the_cut_playbook_renders_with_no_placeholder_left() {
+        for s in ["prompt", "retry"] {
+            let out = playbook::render(
+                playbook::section(CUT, s).unwrap(),
+                &[
+                    ("issue", "Feature #1: t"),
+                    ("n", "1"),
+                    ("title", "t"),
+                    ("previous_attempt", "old"),
+                    ("owner_note", "note"),
+                ],
+            )
+            .unwrap();
+            assert!(!out.contains("{n}") && !out.contains("{title}"), "{out}");
+        }
+    }
+}

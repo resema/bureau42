@@ -1,5 +1,6 @@
 //! The step spec and its input hash (SYS-9).
 
+use crate::runtime::{RunMode, idle_grace_from_env};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -20,6 +21,8 @@ pub enum Step {
     Fix,
     Shape,
     Design,
+    Cut,
+    Rebase,
 }
 
 impl Step {
@@ -29,6 +32,8 @@ impl Step {
             Step::Fix => "fix",
             Step::Shape => "shape",
             Step::Design => "design",
+            Step::Cut => "cut",
+            Step::Rebase => "rebase",
         }
     }
 }
@@ -41,8 +46,10 @@ impl std::str::FromStr for Step {
             "fix" => Ok(Step::Fix),
             "shape" => Ok(Step::Shape),
             "design" => Ok(Step::Design),
+            "cut" => Ok(Step::Cut),
+            "rebase" => Ok(Step::Rebase),
             other => Err(format!(
-                "unknown step '{other}' (reproduce|fix|shape|design)"
+                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase)"
             )),
         }
     }
@@ -52,7 +59,7 @@ impl std::str::FromStr for Step {
 pub struct StepSpec {
     pub step: Step,
     pub bug_id: i64,
-    /// Set for a feature's step (Shape, Design): the run belongs to this feature and
+    /// Set for a feature's step (Shape, Design, Cut, Rebase): the run belongs to this feature and
     /// `bug_id` is not used.
     pub feature_id: Option<i64>,
     pub model: String,
@@ -63,6 +70,10 @@ pub struct StepSpec {
     pub prompt: String,
     /// Context pack: file name -> content, mounted read-only at /context.
     pub pack: BTreeMap<String, String>,
+    /// Headless (`claude -p`) or interactive (ADR-0009); not part of the input hash.
+    pub mode: RunMode,
+    /// Interactive: how long after the last turn ended, with no new session line, the run is over.
+    pub idle_grace: Duration,
 }
 
 impl StepSpec {
@@ -77,6 +88,8 @@ impl StepSpec {
             wall_timeout: DEFAULT_TIMEOUT,
             prompt: prompt.into(),
             pack: BTreeMap::new(),
+            mode: RunMode::from_env(),
+            idle_grace: idle_grace_from_env(),
         }
     }
 

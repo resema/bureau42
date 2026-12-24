@@ -28,10 +28,13 @@ async fn sys12_migrations_create_all_tables() {
         names,
         [
             "bugs",
+            "daemon_heartbeat",
+            "feature_ids",
             "features",
             "inbox_items",
             "queue_entries",
             "repos",
+            "slices",
             "step_runs"
         ]
     );
@@ -157,5 +160,64 @@ async fn sys12_inbox_rejects_answer_that_is_not_an_option() {
     assert!(db.exec(&ins("'maybe'")).await.is_err());
     db.exec(&ins("'yes'")).await.unwrap();
     db.exec(&ins("null")).await.unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn u3_heartbeat_is_one_row_that_each_pass_moves() {
+    use b42_store::heartbeat;
+    let db = TestDb::migrated().await;
+    assert_eq!(heartbeat::read(&db.pool).await.unwrap(), None);
+    let at = heartbeat::beat(&db.pool).await.unwrap();
+    assert_eq!(at.len(), 5, "{at}");
+    heartbeat::beat(&db.pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from daemon_heartbeat")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let h = heartbeat::read(&db.pool).await.unwrap().unwrap();
+    assert!(h.fresh() && h.at.len() == 5, "{h:?}");
+    assert!(
+        db.exec("insert into daemon_heartbeat (id, at) values (2, now())")
+            .await
+            .is_err()
+    );
+    db.drop().await;
+}
+
+#[test]
+fn u3_a_heartbeat_is_stale_from_two_passes_on() {
+    use b42_store::heartbeat::{PASS_EVERY, is_fresh};
+    let pass = PASS_EVERY.as_secs_f64();
+    assert!(is_fresh(0.0));
+    assert!(is_fresh(2.0 * pass - 0.1));
+    assert!(!is_fresh(2.0 * pass));
+    assert!(!is_fresh(600.0));
+}
+
+#[tokio::test]
+async fn u3_the_heartbeat_time_uses_a_known_zone_and_falls_back_to_utc() {
+    let db = TestDb::migrated().await;
+    let at = |zone: &'static str| {
+        let pool = db.pool.clone();
+        async move {
+            let (got, want): (String, String) = sqlx::query_as(
+                "select to_char(now() at time zone coalesce((select name from \
+                 pg_timezone_names where name = $1), 'UTC'), 'HH24:MI'), \
+                 to_char(now() at time zone $2, 'HH24:MI')",
+            )
+            .bind(zone)
+            .bind(if zone == "Not/AZone" { "UTC" } else { zone })
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            (got, want)
+        }
+    };
+    let (got, want) = at("Asia/Tokyo").await;
+    assert_eq!(got, want);
+    let (got, want) = at("Not/AZone").await;
+    assert_eq!(got, want, "an unknown zone shows UTC instead of failing");
     db.drop().await;
 }

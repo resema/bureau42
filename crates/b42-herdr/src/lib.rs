@@ -4,7 +4,9 @@
 //! plugins).
 
 pub mod instance;
+pub mod layout;
 pub mod panes;
+pub mod tokens;
 
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
@@ -131,6 +133,54 @@ impl Herdr {
             }
         };
         let out = out.with_context(|| format!("cannot run {}", self.bin.to_string_lossy()))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !out.status.success() {
+            bail!(
+                "herdr {}: {}{}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim(),
+                stdout.trim()
+            );
+        }
+        Ok(stdout)
+    }
+
+    /// Like [`Herdr::run`], but gives up after `budget`: the child is killed
+    /// and the call is an error.
+    pub fn run_within(&self, args: &[&str], budget: std::time::Duration) -> Result<String> {
+        let mut tries = 1;
+        let mut child = loop {
+            let spawned = self
+                .command(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            match spawned {
+                // ETXTBSY, as in `run`.
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 5 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                other => {
+                    break other
+                        .with_context(|| format!("cannot run {}", self.bin.to_string_lossy()))?;
+                }
+            }
+        };
+        let start = std::time::Instant::now();
+        loop {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            if start.elapsed() >= budget {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("herdr {}: no answer in {:?}", args.join(" "), budget);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let out = child.wait_with_output()?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         if !out.status.success() {
             bail!(
