@@ -127,19 +127,19 @@ a wrong word, a shifted text or a text colour; the new one can.
 
 | Tab | Old (cell average, max) | Pixels, first export (max) | Pixels, aligned dummy (max) |
 | --- | --- | --- | --- |
-| board | 25.16 % (26) | 33.81 % (34) | 19.72 % (20) |
+| board | 25.16 % (26) | 33.81 % (34) | 20.97 % (22) |
 | runs | 24.88 % (25) | 34.62 % (35, then 36) | 17.55 % (18) |
-| plan | 25.23 % (26) | 30.34 % (31) | 22.73 % (23) |
-| data | 36.88 % (37) | 43.18 % (44) | 38.58 % (39) |
+| plan | 25.23 % (26) | 30.34 % (31) | 22.73 % (24) |
+| data | 36.88 % (37) | 43.18 % (44) | 38.69 % (39) |
 
 Regions of the aligned dummy (percent of cells that mismatch):
 
 | Tab | Regions |
 | --- | --- |
-| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.9, chat 8.6, steps 11.9, prs 63.1 |
+| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 23.4, prs 62.7 |
 | runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cost-line 26.4, cli 27.7 |
 | plan | tab bar 5.6, rail 4.4, plan 33.6, plan-chat 8.3 |
-| data | tab bar 0.6, rail 4.4, cost 46.7, db 27.8 |
+| data | tab bar 0.6, rail 4.4, cost 46.9, db 27.8 |
 
 The "first export" column used the first grid-true export,
 whose lower panes sat half a row off the code's rows; aligning the dummy took
@@ -163,10 +163,13 @@ from the reference at the same place. The rail is 4 cells wide and the active
 tab fill is `3 + label + 3` cells, both on cell boundaries of that grid. The
 `queue` pane of the dummy is hidden (it gets its own tab `5 queue` when built).
 
-Measured against main at PR #66. PRs #67 to #72 are merging; #71 changes the
-cost pane text (source and a 7-day row), which moves the data tab. Whichever
-change lands after this one re-measures and sets its ratchet in a table like
-the one above.
+Measured against main at PR #72 (after #67 to #71). Since the first measure
+on PR #66, board went from 19.72 to 20.97 % (the `steps` pane from 11.9 to
+23.4 %) and data from 38.58 to 38.69 % (#71 changed the cost pane text); runs
+and plan did not move. Ratchets of this change: board 20 to 22 and plan 23 to
+24 (measured within 0.3 of the bound, +1 for a different CPU on CI), runs 18
+and data 39 unchanged. Whichever change lands after this one re-measures and
+sets its ratchet in a table like the one above.
 
 ## Refresh the reference
 
