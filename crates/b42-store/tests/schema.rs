@@ -195,3 +195,29 @@ fn u3_a_heartbeat_is_stale_from_two_passes_on() {
     assert!(!is_fresh(2.0 * pass));
     assert!(!is_fresh(600.0));
 }
+
+#[tokio::test]
+async fn u3_the_heartbeat_time_uses_a_known_zone_and_falls_back_to_utc() {
+    let db = TestDb::migrated().await;
+    let at = |zone: &'static str| {
+        let pool = db.pool.clone();
+        async move {
+            let (got, want): (String, String) = sqlx::query_as(
+                "select to_char(now() at time zone coalesce((select name from \
+                 pg_timezone_names where name = $1), 'UTC'), 'HH24:MI'), \
+                 to_char(now() at time zone $2, 'HH24:MI')",
+            )
+            .bind(zone)
+            .bind(if zone == "Not/AZone" { "UTC" } else { zone })
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            (got, want)
+        }
+    };
+    let (got, want) = at("Asia/Tokyo").await;
+    assert_eq!(got, want);
+    let (got, want) = at("Not/AZone").await;
+    assert_eq!(got, want, "an unknown zone shows UTC instead of failing");
+    db.drop().await;
+}
