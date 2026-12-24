@@ -1,7 +1,8 @@
 # Design: Codex CLI as an alternative to Claude Code
 
 Status: decided, 2026-12-24. The owner took every recommendation of §1,
-except Q5, where the owner chose B: the pure refactor S1 starts now. Owner's words (2026-12-24): start the Codex integration, with
+except Q5, where the owner chose B: the pure refactor S1 starts now.
+Owner's words (2026-12-24): start the Codex integration, with
 "clear package separation and good Rust patterns used to minimize duplication
 and complicated specific handling". Earlier notes: later bureau42 chooses the
 CLI and model per step from recorded results (not now, but this design must
@@ -308,8 +309,8 @@ Each slice is one PR, based on `main`, and follows the usual rail.
 | Later (not planned) | Automatic choice: a pure function from S5's data to an `AgentId` per step; manual override always wins | Separate design and ADR |
 
 The reason for S1 before S3 is the owner's wish: the second CLI should land
-into a seam, not into an `if`. S1 is risky only for conflicts; S1 goes first, before G3 B3 and B4 change
-the runner (Q5 B).
+into a seam, not into an `if`. S1 is risky only for
+conflicts; S1 goes first, before G3 B3 and B4 change the runner (Q5 B).
 
 ## 7. Tests
 
