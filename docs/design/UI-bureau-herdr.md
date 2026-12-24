@@ -164,6 +164,14 @@ was done.
   accept it (seen in the first real run, 2026-12-24). Owner's choice. Anything
   outside the allowlist asks in the run pane; herdr shows the run as blocked.
   `ASSUMPTION`: the steps need no other program.
+- **Permission prompts.** Amended by ADR-0010: herdr cannot see that the
+  attached run waits (the pane's process is `docker attach`), so the command
+  also loads a `PermissionRequest` hook (`--settings`). The hook script
+  (`<home>/.b42/permission-hook.sh`) writes each request to
+  `.b42/permission/<n>.request.json` and waits for `<n>.answer`; the runner
+  raises an inbox item of kind `permission` (`allow`, `deny`) and writes the
+  answer file when the owner answers. The command also has `--add-dir
+  /context` and `Bash(cd:*)`. A dialog answered in the pane closes its item.
 - **Pane.** An interactive run's pane runs `docker attach
   --detach-keys=ctrl-] b42-run-<id>` (`ASSUMPTION`: ctrl-]); a headless run's
   pane keeps `b42 step follow`. One function, `panes::pane_command`, decides.

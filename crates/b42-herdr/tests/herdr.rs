@@ -735,3 +735,77 @@ fn u8_attach_is_recognised_in_a_restored_pane() {
     assert!(!panes::is_attach(&a(&["docker", "attach", "b42-run-9"]), 8));
     assert!(!panes::is_attach(&a(&["zsh"]), 8));
 }
+
+fn layout_json(rows: &[(&str, u32, u32)]) -> String {
+    let panes: Vec<String> = rows
+        .iter()
+        .map(|(id, w, h)| {
+            format!(
+                r#"{{"pane_id":"{id}","focused":false,"rect":{{"x":0,"y":0,"width":{w},"height":{h}}}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"result":{{"type":"pane_layout","layout":{{"panes":[{}],"splits":[]}}}}}}"#,
+        panes.join(",")
+    )
+}
+
+fn split_target(layout: Option<&[(&str, u32, u32)]>, name: &str) -> Vec<String> {
+    let root = tmp(name);
+    let panes_json = r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"},{"pane_id":"w2:p20","label":"run-4","tab_id":"w2:t2"},{"pane_id":"w2:p21","label":"run-5","tab_id":"w2:t2"},{"pane_id":"w2:p22","label":"run-6","tab_id":"w2:t2"}]}}"#;
+    let f = fake(&root, WORKSPACES, panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    if let Some(l) = layout {
+        std::fs::write(root.join("layout.json"), layout_json(l)).unwrap();
+    }
+    for (p, r) in [("w2:p20", 4), ("w2:p21", 5), ("w2:p22", 6)] {
+        std::fs::write(
+            root.join(format!("proc-{p}.json")),
+            format!(
+                r#"{{"result":{{"process_info":{{"foreground_processes":[{{"argv":["/bin/b42","step","follow","{r}"]}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+    panes::ensure_run_panes(&f.herdr, &[4, 5, 6, 9], &[], Path::new("b42")).unwrap();
+    tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane split"))
+        .collect()
+}
+
+#[test]
+fn runs_layout_a_new_run_pane_splits_the_largest_run_pane() {
+    let t = split_target(
+        Some(&[
+            ("w2:p20", 100, 10),
+            ("w2:p21", 100, 30),
+            ("w2:p22", 100, 20),
+        ]),
+        "largest",
+    );
+    assert_eq!(t, vec!["pane split w2:p21 --direction down --no-focus"]);
+}
+
+#[test]
+fn runs_layout_equal_areas_split_the_first_and_ignore_other_panes() {
+    let t = split_target(
+        Some(&[("w2:p1", 500, 500), ("w2:p20", 50, 10), ("w2:p21", 50, 10)]),
+        "equal",
+    );
+    assert_eq!(t, vec!["pane split w2:p20 --direction down --no-focus"]);
+}
+
+#[test]
+fn runs_layout_an_unreadable_layout_falls_back_to_the_last_run_pane() {
+    let t = split_target(None, "nolayout");
+    assert_eq!(t, vec!["pane split w2:p22 --direction down --no-focus"]);
+}
+
+#[test]
+fn runs_layout_parses_the_herdr_pane_layout_answer() {
+    let a = panes::parse_pane_areas(&layout_json(&[("a", 3, 4), ("b", 5, 6)])).unwrap();
+    assert_eq!(a, vec![("a".to_owned(), 12), ("b".to_owned(), 30)]);
+    assert!(panes::parse_pane_areas(r#"{"result":{}}"#).is_err());
+}

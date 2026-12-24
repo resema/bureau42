@@ -104,6 +104,13 @@ async fn report_loop(pool: sqlx::PgPool) {
 async fn run() -> anyhow::Result<()> {
     let pool = b42_store::connect_from_env().await?;
     b42_store::migrate(&pool).await?;
+    // Runs still `running` belonged to an earlier daemon: they are gone (SYS-29's 10 minute rule
+    // then closes their panes).
+    match b42_runner::lost::mark_lost_runs(&pool, &b42_runner::DockerCli).await {
+        Ok(ids) if !ids.is_empty() => eprintln!("b42d: lost runs marked failed: {ids:?}"),
+        Ok(_) => {}
+        Err(e) => eprintln!("b42d: cannot mark lost runs: {e:#}"),
+    }
     println!("b42d ready");
 
     let notifier = Arc::new(b42_inbox::HerdrNotifier::from_env());

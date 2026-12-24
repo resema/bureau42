@@ -11,6 +11,7 @@ b42-feature.workspace = true
 b42-herdr.workspace = true
 b42-inbox.workspace = true
 b42-queue.workspace = true
+b42-runner.workspace = true
 b42-store.workspace = true
 b42-wire.workspace = true
 clap.workspace = true

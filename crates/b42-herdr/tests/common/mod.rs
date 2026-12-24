@@ -105,6 +105,7 @@ case "$1 $2" in
   "workspace list") cat "{ws}" ;;
   "pane list") cat "{panes}" ;;
   "pane split") n=$(cat "{root}/n" 2>/dev/null || echo 9); echo $((n+1)) > "{root}/n"; echo "{{\"result\":{{\"pane\":{{\"pane_id\":\"w1:p$n\"}}}}}}" ;;
+  "pane layout") cat "{root}/layout.json" 2>/dev/null || echo '{{"result":{{}}}}' ;;
   "tab list") cat "{root}/tabs.json" ;;
   "tab create")
     # What a created tab changes: the tab and pane lists given by a test.

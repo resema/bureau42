@@ -1,6 +1,7 @@
 //! One step run: clone, hash, record, run the container, meter it, collect the result.
 
 use crate::error::RunnerError;
+use crate::permission::{self, PermissionWatch};
 use crate::runtime::{
     ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource,
     claude_command, claude_interactive_command, container_name,
@@ -291,6 +292,9 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         std::fs::write(context_dir.join(name), content)?;
     }
     std::fs::create_dir_all(home_dir.join(".claude"))?;
+    if session_id.is_some() {
+        permission::install(&home_dir)?;
+    }
     std::fs::write(
         home_dir.join(".claude.json"),
         r#"{"hasCompletedOnboarding":true,"projects":{"/work":{"hasTrustDialogAccepted":true}}}"#,
@@ -335,6 +339,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         let poll =
             (spec.idle_grace / 4).clamp(Duration::from_millis(10), Duration::from_millis(500));
         let mut over = false;
+        let mut perms = PermissionWatch::new(run_id, &home_dir);
         'run: loop {
             tokio::select! {
                 biased;
@@ -346,6 +351,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 () = tokio::time::sleep(poll) => {}
             }
             let alive = running.is_running().await?;
+            perms.poll(pool).await?;
             for l in tail.poll().context("cannot read the session file")? {
                 let l = token.redact(&l);
                 writeln!(transcript, "{l}")?;
@@ -379,6 +385,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 over = true;
             }
         }
+        perms.finish(pool).await?;
     } else {
         loop {
             tokio::select! {

@@ -260,3 +260,19 @@ async fn sys9_a_run_with_nothing_typed_is_still_refused_with_the_same_input() {
         "{e:#}"
     );
 }
+
+#[test]
+fn perm_the_interactive_command_adds_context_cd_and_the_permission_hook() {
+    let c = claude_interactive_command("do it", "m", "medium", "sid-1");
+    let at = |f: &str| c.iter().position(|a| a == f).unwrap();
+    assert_eq!(c[at("--add-dir") + 1], "/context");
+    assert!(c.contains(&"Bash(cd:*)".to_owned()));
+    assert!(c.contains(&"Bash(git:*)".to_owned()));
+    let settings = &c[at("--settings") + 1];
+    let v: serde_json::Value = serde_json::from_str(settings).unwrap();
+    let h = &v["hooks"]["PermissionRequest"][0]["hooks"][0];
+    assert_eq!(h["type"], "command");
+    assert_eq!(h["command"], "sh /home/claude/.b42/permission-hook.sh");
+    assert_eq!(h["timeout"], 86400);
+    assert!(c.contains(&"--setting-sources".to_owned()));
+}

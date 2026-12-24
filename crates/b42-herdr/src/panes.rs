@@ -274,20 +274,15 @@ pub fn ensure_run_panes_for(
         .collect();
     for run in &missing {
         let label = run_label(*run);
-        let last_run = on_tab
+        let run_panes: Vec<&Pane> = on_tab
             .iter()
-            .rfind(|p| p.label.as_deref().and_then(run_of_label).is_some());
-        let id = match (last_run, on_tab.first()) {
-            // Later run panes split off the last one, downwards.
-            (Some(last), _) => {
-                let out = h.run(&[
-                    "pane",
-                    "split",
-                    &last.id,
-                    "--direction",
-                    "down",
-                    "--no-focus",
-                ])?;
+            .filter(|p| p.label.as_deref().and_then(run_of_label).is_some())
+            .collect();
+        let id = match (largest_run_pane(h, &run_panes), on_tab.first()) {
+            // Later run panes split off the largest run pane, downwards, so the panes stay
+            // about even (halving the newest one left the fifth pane 3 rows tall).
+            (Some(big), _) => {
+                let out = h.run(&["pane", "split", &big, "--direction", "down", "--no-focus"])?;
                 let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
                 v["result"]["pane"]["pane_id"]
                     .as_str()
@@ -312,6 +307,48 @@ pub fn ensure_run_panes_for(
     }
     done.extend(missing);
     Ok(done)
+}
+
+/// The area (width x height) of each pane in a `pane layout` answer.
+/// Herdr 0.9.5 schema: `result.layout.panes[]` with `pane_id` and `rect{x,y,width,height}`.
+pub fn parse_pane_areas(json: &str) -> Result<Vec<(String, u64)>> {
+    let v: Value = serde_json::from_str(json).context("herdr pane layout is not JSON")?;
+    let panes = v["result"]["layout"]["panes"]
+        .as_array()
+        .context("pane layout has no panes")?;
+    Ok(panes
+        .iter()
+        .filter_map(|p| {
+            let r = &p["rect"];
+            Some((
+                p["pane_id"].as_str()?.to_owned(),
+                r["width"].as_u64()? * r["height"].as_u64()?,
+            ))
+        })
+        .collect())
+}
+
+/// The run pane with the largest area (the first of equals), by `pane layout`. When the layout
+/// cannot be read, the last run pane.
+fn largest_run_pane(h: &Herdr, run_panes: &[&Pane]) -> Option<String> {
+    let last = run_panes.last()?;
+    let areas = h
+        .run(&["pane", "layout", "--pane", &last.id])
+        .and_then(|out| parse_pane_areas(&out))
+        .unwrap_or_default();
+    let best = run_panes
+        .iter()
+        .filter_map(|p| {
+            areas
+                .iter()
+                .find(|(id, _)| *id == p.id)
+                .map(|(_, a)| (p.id.clone(), *a))
+        })
+        .fold(None::<(String, u64)>, |best, cur| match best {
+            Some(b) if b.1 >= cur.1 => Some(b),
+            _ => Some(cur),
+        });
+    Some(best.map_or_else(|| last.id.clone(), |(id, _)| id))
 }
 
 /// The argv of each foreground process of a `pane process-info` answer.
