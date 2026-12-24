@@ -15,6 +15,8 @@ The working directory is a clone of the target repository. Read its existing doc
 
 Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). The step fails when the file is missing or lacks a section.
 
+Before you write any new StR or SYS, read the existing `docs/requirements/stakeholder.md` and `docs/requirements/system.md` in the clone. Where an existing requirement already says it, reuse it and write no new entry: list the reused IDs in the intent, as a line `Reuses: StR-n, SYS-n` right after the vision in `feature.md`, and give new IDs only to what is genuinely new.
+
 Commit once, with message `Shape #{n}: {title}`. Do not push.
 <!-- section: retry -->
 

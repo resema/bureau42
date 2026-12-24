@@ -19,6 +19,7 @@ fn fake_gh() -> tempfile::TempDir {
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {calls}\n\
              if [ \"$1 $2\" = 'label list' ]; then echo '[]'; fi\n\
+             if [ \"$1 $2\" = 'issue list' ]; then echo '[]'; fi\n\
              if [ \"$1 $2\" = 'issue create' ]; then echo 'https://github.com/o/r/issues/42'; fi\n",
             calls = d.path().join("calls").display()
         ),

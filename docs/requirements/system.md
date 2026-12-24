@@ -242,6 +242,18 @@ newest handoff. THE SYSTEM SHALL run the daemon in a pane `daemon` on the
 SHALL restart the daemon in the new pane and turn the old pane into `prs`.
 (Owner, 2026-12-24.)
 
+### SYS-34 No duplicate features
+
+WHEN the owner runs `b42 demo seed-feature N`, THE SYSTEM SHALL refuse, naming
+the existing issue or feature and saying to run `b42 demo reset` or drop that
+feature, if an open `feature` issue on the repository already carries prepared
+idea N (same title, or the hidden marker `b42-seed-feature: N` in its body), or
+if its database holds a feature for the idea that is not `dropped`. WHEN Shape
+writes requirements, THE SYSTEM SHALL have it read the existing StR and SYS of
+the target repository first, reuse an existing one instead of restating it, list
+the reused IDs in the intent, and write new IDs only for what is genuinely new.
+(Owner, 2026-12-24.)
+
 ## G3: three slices build in parallel
 
 From [the G3 design](../design/G3-three-slices-build-in-parallel.md),
