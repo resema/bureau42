@@ -1,8 +1,10 @@
 # UI design: the board in herdr
 
-Status: for decision. The owner accepted the click dummy on 2026-12-23
+Status: decided. The owner accepted the click dummy on 2026-12-23
 ("the clickdummy is nice, proceed with this") and decided Q1 and Q4 and the
-layout through comments on the canvas. Q2, Q3, Q5 and Q6 are open. Click
+layout through comments on the canvas. On 2026-12-24 the owner took the
+recommended option for Q2, Q3, Q5 and Q6 ("all asks as you recommend").
+Click
 dummy source: [prototypes/board](prototypes/board/README.md).
 
 This replaces the `b42 board` pane of [UI-bureau-herdr](UI-bureau-herdr.md)
@@ -61,15 +63,15 @@ A step still ends by itself: it commits and exits. A new ADR records the
 change once PR #22 (ADR-0005) is merged. ASSUMPTION: the runner keeps the
 headless path for CI tests and adds the interactive one for real runs.
 
-### Q2: May the board chat act?
+### Q2: May the board chat act? Decided: B
 
 | Option | Means |
 | --- | --- |
 | A. Explain only | It reads state and transcripts; it never runs a `b42` command that changes anything |
-| **B. Act on your yes** | It may answer an inbox item or start a retry only after you say yes in the chat |
+| **B. Act on your yes (decided)** | It may answer an inbox item or start a retry only after you say yes in the chat |
 | C. Act freely | It answers inbox items itself |
 
-### Q3: When does the plan tab come?
+### Q3: When does the plan tab come? Decided: B
 
 UI Q2 B placed a Plan tab in G4. G2 already writes `slices.toml` and loads
 the slices into Postgres, so epics and stories exist from G2 on. Its content
@@ -79,7 +81,7 @@ milestones, and a chat on the right that can be hidden. Open is only when.
 | Option | Means |
 | --- | --- |
 | A. G4, as decided | Nothing in G2 |
-| **B. Epics and stories in G2, roadmap after G3** | The plan tab lists features and their slices from G2. The roadmap needs time estimates, which nothing measures before F7 and G3 |
+| **B. Epics and stories in G2, roadmap after G3 (decided)** | The plan tab lists features and their slices from G2. The roadmap needs time estimates, which nothing measures before F7 and G3 |
 | C. All in G2 | Including the roadmap, with estimates marked `ASSUMPTION` |
 
 ### Q4: Sidebar. Decided: A
@@ -92,12 +94,12 @@ sidebar, so A.
 | **A. Collapsed rail by default (decided)** | Status dots only; `prefix+b` opens spaces and agents |
 | B. Spaces open, agents hidden | Not offered by herdr 0.9.5 as far as its config shows (`ASSUMPTION`) |
 
-### Q5: G2's demo date
+### Q5: G2's demo date. Decided: We 30
 
-The roadmap shows goals as milestones. G2 has no date; the click dummy shows
-We 30 as a placeholder (`ASSUMPTION`).
+The roadmap shows goals as milestones. G2's demo is on We 30, 2026-12-30,
+the date the click dummy showed as a placeholder.
 
-### Q6: Do decisions come to you in the inbox?
+### Q6: Do decisions come to you in the inbox? Decided: B
 
 Today the inbox carries T1, T2 and exceptions. Design decisions such as this
 document's questions live only in the pull request on GitHub.
@@ -105,7 +107,7 @@ document's questions live only in the pull request on GitHub.
 | Option | Means |
 | --- | --- |
 | A. GitHub only | As today: you read the decision PR |
-| **B. One inbox item per open question** | Kind `decision`: the question, the options with the recommended one first, a link to the document. Your answer and note are committed to the PR's document. The PR still merges only on your say |
+| **B. One inbox item per open question (decided)** | Kind `decision`: the question, the options with the recommended one first, a link to the document. Your answer and note are committed to the PR's document. The PR still merges only on your say |
 
 The click dummy shows B: `PR #29 · decision · Q2: may the board chat act?`.
 
