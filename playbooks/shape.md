@@ -13,6 +13,8 @@ The working directory is a clone of the target repository. Read its existing doc
 2. Stakeholder requirements: append entries to `docs/requirements/stakeholder.md`, each as a heading `### StR-n Title` followed by a short text. Number your entries only from the range reserved for this feature, StR-{str_from} to StR-{str_to}: the first entry is StR-{str_from}, the next one more, in order. Use no number outside that range, even if the file ends lower or higher; gaps are fine. If the file does not exist, create it with a `# Stakeholder requirements` heading. Never renumber or edit an existing entry.
 3. System requirements: append entries to `docs/requirements/system.md`, each as a heading `### SYS-n Title` followed by one EARS sentence (`THE SYSTEM SHALL ...`, `WHEN ... THE SYSTEM SHALL ...`) and the StR it serves. Number your entries only from the range reserved for this feature, SYS-{sys_from} to SYS-{sys_to}: the first entry is SYS-{sys_from}, the next one more, in order. Use no number outside that range, even if the file ends lower or higher; gaps are fine. If the file does not exist, create it with a `# System requirements` heading. Never renumber or edit an existing entry.
 
+Before you write any new StR or SYS, read the existing `docs/requirements/stakeholder.md` and `docs/requirements/system.md` in the clone. Where an existing requirement already says it, reuse it and write no new entry: list the reused IDs in the intent, as a line `Reuses: StR-n, SYS-n` right after the vision in `feature.md`, and give new IDs only to what is genuinely new.
+
 Commit once, with message `Shape #{n}: {title}`. Do not push.
 <!-- section: retry -->
 

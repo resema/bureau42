@@ -135,12 +135,57 @@ pub fn seed(remote: &Remote, forge: &dyn Forge, repo: &str, n: u32, yes: bool) -
     Ok(format!("seed {n}: issue #{} {}", issue.number, issue.url))
 }
 
+/// The hidden line `seed-feature` appends to the issue body; it is how a
+/// later run recognises the idea even if someone edits the title.
+pub fn seed_marker(n: u32) -> String {
+    format!("<!-- b42-seed-feature: {n} -->")
+}
+
+/// Refuse when bureau42's database holds a feature for prepared idea `n` on
+/// `repo` that is not `dropped`. Matches on the idea's exact title or its marker.
+pub async fn check_no_live_feature(pool: &PgPool, repo: &str, n: u32) -> Result<()> {
+    let idea = seeds::feature_idea(n)?;
+    let found: Option<(i32, String)> = sqlx::query_as(
+        "select f.issue_number, f.state from features f join repos r on r.id = f.repo_id \
+         where r.github = $1 and f.state <> 'dropped' \
+           and (f.title = $2 or position($3 in f.body) > 0) \
+         order by f.id limit 1",
+    )
+    .bind(repo)
+    .bind(&idea.title)
+    .bind(seed_marker(n))
+    .fetch_optional(pool)
+    .await
+    .context("database")?;
+    match found {
+        Some((issue, state)) => refuse(format!(
+            "idea {n} is already feature #{issue} ({state}) in bureau42; \
+             drop that feature first, or run b42 demo reset"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// File prepared feature idea `n` as an issue labelled `feature`. Returns the output line.
+/// Refuses when an open `feature` issue already carries the idea (same title or marker).
 pub fn seed_feature(forge: &dyn Forge, repo: &str, n: u32) -> Result<String> {
     let idea = seeds::feature_idea(n)?;
     check_repo_name(repo)?;
+    let marker = seed_marker(n);
+    if let Some(i) = forge
+        .list_open_issue_texts(repo, FEATURE_LABEL)?
+        .iter()
+        .find(|i| i.title.trim() == idea.title || i.body.contains(&marker))
+    {
+        return refuse(format!(
+            "idea {n} is already filed as issue #{} ({}); close it, or run b42 demo reset, \
+             or drop the existing feature",
+            i.number, i.title
+        ));
+    }
     forge.ensure_label(repo, FEATURE_LABEL)?;
-    let issue = forge.create_issue(repo, &idea.title, &idea.body, FEATURE_LABEL)?;
+    let body = format!("{}\n\n{marker}", idea.body);
+    let issue = forge.create_issue(repo, &idea.title, &body, FEATURE_LABEL)?;
     Ok(format!(
         "seed-feature {n}: issue #{} {}",
         issue.number, issue.url

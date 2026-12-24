@@ -11,11 +11,20 @@ pub struct NewIssue {
     pub url: String,
 }
 
+/// An open issue with its text, for matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenIssue {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+}
+
 /// What the demo commands need from GitHub. `repo` is `owner/name`.
 pub trait Forge {
     fn list_open_prs(&self, repo: &str) -> Result<Vec<u64>>;
     fn close_pr(&self, repo: &str, number: u64, comment: &str) -> Result<()>;
     fn list_open_issues_with_label(&self, repo: &str, label: &str) -> Result<Vec<u64>>;
+    fn list_open_issue_texts(&self, repo: &str, label: &str) -> Result<Vec<OpenIssue>>;
     fn close_issue(&self, repo: &str, number: u64, comment: &str) -> Result<()>;
     fn ensure_label(&self, repo: &str, label: &str) -> Result<()>;
     fn create_issue(&self, repo: &str, title: &str, body: &str, label: &str) -> Result<NewIssue>;
@@ -67,6 +76,35 @@ impl Forge for GhCli {
             "number", "--limit", "1000",
         ])?;
         Self::numbers(&out)
+    }
+
+    fn list_open_issue_texts(&self, repo: &str, label: &str) -> Result<Vec<OpenIssue>> {
+        let out = Self::gh(&[
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--label",
+            label,
+            "--json",
+            "number,title,body",
+            "--limit",
+            "1000",
+        ])?;
+        let v: serde_json::Value = serde_json::from_str(&out).context("bad JSON from gh")?;
+        v.as_array()
+            .context("gh did not return a list")?
+            .iter()
+            .map(|x| {
+                Ok(OpenIssue {
+                    number: x["number"].as_u64().context("item without a number")?,
+                    title: x["title"].as_str().unwrap_or_default().to_string(),
+                    body: x["body"].as_str().unwrap_or_default().to_string(),
+                })
+            })
+            .collect()
     }
 
     fn close_issue(&self, repo: &str, number: u64, comment: &str) -> Result<()> {
@@ -195,6 +233,19 @@ impl Forge for FakeForge {
             .iter()
             .filter(|i| i.open && i.labels.iter().any(|l| l == label))
             .map(|i| i.number)
+            .collect())
+    }
+
+    fn list_open_issue_texts(&self, _repo: &str, label: &str) -> Result<Vec<OpenIssue>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.issues
+            .iter()
+            .filter(|i| i.open && i.labels.iter().any(|l| l == label))
+            .map(|i| OpenIssue {
+                number: i.number,
+                title: i.title.clone(),
+                body: i.body.clone(),
+            })
             .collect())
     }
 

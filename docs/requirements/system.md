@@ -214,6 +214,18 @@ usable report, a commit), THE SYSTEM SHALL rerun it once and then raise the
 item anyway, saying in its first line that it was not checked. (Owner,
 2026-12-24, ADR-0011.)
 
+### SYS-34 No duplicate features
+
+WHEN the owner runs `b42 demo seed-feature N`, THE SYSTEM SHALL refuse, naming
+the existing issue or feature and saying to run `b42 demo reset` or drop that
+feature, if an open `feature` issue on the repository already carries prepared
+idea N (same title, or the hidden marker `b42-seed-feature: N` in its body), or
+if its database holds a feature for the idea that is not `dropped`. WHEN Shape
+writes requirements, THE SYSTEM SHALL have it read the existing StR and SYS of
+the target repository first, reuse an existing one instead of restating it, list
+the reused IDs in the intent, and write new IDs only for what is genuinely new.
+(Owner, 2026-12-24.)
+
 ## G3: three slices build in parallel
 
 From [the G3 design](../design/G3-three-slices-build-in-parallel.md),

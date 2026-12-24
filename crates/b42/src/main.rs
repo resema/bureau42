@@ -359,6 +359,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             b42::seeds::feature_idea(n)?;
             let repo = resolve_repo(repo).await?;
             demo::check_repo_name(&repo)?;
+            match b42_store::connect_from_env().await {
+                Ok(pool) => demo::check_no_live_feature(&pool, &repo, n).await?,
+                Err(_) => eprintln!(
+                    "b42: no database, checked open GitHub issues only for an existing feature"
+                ),
+            }
             println!("{}", demo::seed_feature(&GhCli, &repo, n)?);
             Ok(0)
         }

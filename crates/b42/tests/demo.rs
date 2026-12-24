@@ -3,7 +3,7 @@
 
 use b42::Refused;
 use b42::demo::{self, CLOSE_COMMENT};
-use b42::forge::FakeForge;
+use b42::forge::{FakeForge, Forge};
 use b42::git::Remote;
 use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
 use std::path::{Path, PathBuf};
@@ -578,4 +578,88 @@ fn sys27_seed_feature_opens_a_feature_issue_with_the_idea_text() {
     assert!(is_refusal(
         &demo::seed_feature(&FakeForge::default(), REPO, 9).unwrap_err()
     ));
+}
+
+#[test]
+fn sys34_seed_feature_refuses_when_an_open_issue_has_the_idea() {
+    let idea = b42::seeds::feature_idea(1).unwrap();
+    // Same title, no marker (filed by hand).
+    let forge = FakeForge::default();
+    forge
+        .create_issue(REPO, &idea.title, "by hand", "feature")
+        .unwrap();
+    let err = demo::seed_feature(&forge, REPO, 1).unwrap_err();
+    assert!(is_refusal(&err));
+    assert!(err.to_string().contains("issue #1"), "{err}");
+    assert!(err.to_string().contains("b42 demo reset"), "{err}");
+    assert_eq!(forge.issues().len(), 1);
+    // Different title, marker in the body (title edited).
+    let forge = FakeForge::default();
+    forge
+        .create_issue(
+            REPO,
+            "Renamed",
+            &format!("x\n{}", demo::seed_marker(1)),
+            "feature",
+        )
+        .unwrap();
+    assert!(is_refusal(
+        &demo::seed_feature(&forge, REPO, 1).unwrap_err()
+    ));
+    // Another idea is not a duplicate.
+    demo::seed_feature(&forge, REPO, 2).unwrap();
+}
+
+#[test]
+fn sys34_seed_feature_twice_is_refused_and_files_again_after_the_issue_is_closed() {
+    let forge = FakeForge::default();
+    demo::seed_feature(&forge, REPO, 1).unwrap();
+    assert!(forge.issues()[0].body.contains(&demo::seed_marker(1)));
+    assert!(is_refusal(
+        &demo::seed_feature(&forge, REPO, 1).unwrap_err()
+    ));
+    assert_eq!(forge.issues().len(), 1);
+    forge.close_issue(REPO, 1, "done").unwrap();
+    demo::seed_feature(&forge, REPO, 1).unwrap();
+    assert_eq!(forge.issues().len(), 2);
+}
+
+#[tokio::test]
+async fn sys34_seed_feature_refuses_when_the_database_holds_a_live_feature_for_the_idea() {
+    let db = Db::new().await;
+    db.populate().await;
+    let title = b42::seeds::feature_idea(1).unwrap().title;
+    demo::check_no_live_feature(&db.pool, REPO, 1)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, 28, $2, 'planned' from repos where github = $1",
+    )
+    .bind(REPO)
+    .bind(&title)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let err = demo::check_no_live_feature(&db.pool, REPO, 1)
+        .await
+        .unwrap_err();
+    assert!(is_refusal(&err));
+    assert!(err.to_string().contains("#28"), "{err}");
+    // Another idea, and another repo, are not affected.
+    demo::check_no_live_feature(&db.pool, REPO, 2)
+        .await
+        .unwrap();
+    demo::check_no_live_feature(&db.pool, "other/repo", 1)
+        .await
+        .unwrap();
+    // A dropped feature is not a duplicate.
+    sqlx::query("update features set state = 'dropped'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    demo::check_no_live_feature(&db.pool, REPO, 1)
+        .await
+        .unwrap();
+    db.drop().await;
 }
