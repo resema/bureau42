@@ -593,9 +593,8 @@ mod u7 {
         assert_eq!(daemon.as_deref(), Some("w1:p13"));
         let shell = b42_herdr::panes::user_shell();
         let run_hint = format!("pane run w2:p20 {}", b42_herdr::panes::hint_command());
-        let run_cost = "pane run w1:p14 '/bin/b42' cost --line --watch".to_owned();
         let run_cli = format!(
-            "pane run w1:p15 cd '/src/bureau42' && exec '{}' -l",
+            "pane run w1:p14 cd '/src/bureau42' && exec '{}' -l",
             shell.display()
         );
         assert_eq!(
@@ -627,11 +626,8 @@ mod u7 {
                 run_hint.as_str(),
                 "pane split w2:p20 --direction down --ratio 0.8 --no-focus",
                 "pane rename w1:p13 daemon",
-                "pane split w1:p13 --direction right --ratio 0.5 --no-focus",
-                "pane rename w1:p14 cost-line",
-                run_cost.as_str(),
-                "pane split w1:p14 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus",
-                "pane rename w1:p15 cli",
+                "pane split w1:p13 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus",
+                "pane rename w1:p14 cli",
                 run_cli.as_str(),
                 "pane list --workspace w2",
                 "tab list",
@@ -640,8 +636,8 @@ mod u7 {
                 "pane split w2:p20 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
                 "pane rename w2:p20 plan",
                 "pane run w2:p20 '/bin/b42' plan",
-                "pane rename w1:p16 plan-chat",
-                "pane run w1:p16 claude",
+                "pane rename w1:p15 plan-chat",
+                "pane run w1:p15 claude",
                 // The data tab (SYS-45) comes after the plan tab.
                 "pane list --workspace w2",
                 "tab list",
@@ -650,8 +646,8 @@ mod u7 {
                 "pane split w2:p20 --direction right --ratio 0.65 --no-focus",
                 "pane rename w2:p20 cost",
                 "pane run w2:p20 '/bin/b42' cost",
-                "pane rename w1:p17 db",
-                "pane run w1:p17 '/bin/b42' db",
+                "pane rename w1:p16 db",
+                "pane run w1:p16 '/bin/b42' db",
                 // Then the tabs are put in order (the order is read from the tab list).
                 "tab list",
             ]

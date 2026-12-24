@@ -18,9 +18,9 @@ pub const DAEMON_LABEL: &str = "daemon";
 /// Label of the strip's interactive shell: where the owner runs `b42` commands, and can start
 /// another daemon (SYS-46).
 pub const CLI_LABEL: &str = "cli";
-/// Label of the strip's cost line (`b42 cost --line --watch`). Not `cost`: that is the label of
-/// the cost pane on the `data` tab, and panes are found by label.
-pub const COST_LABEL: &str = "cost-line";
+/// Label of the cost line pane that the strip had until 2026-12-24 (owner decision: not needed
+/// in the strip). `b42 up` closes a leftover one.
+pub const LEGACY_COST_LINE_LABEL: &str = "cost-line";
 /// What the daemon pane was called while it sat on the board tab. A workspace made before
 /// SYS-33 still has it; `b42 up` moves the daemon out of it (see `layout::plan_migration`).
 pub const LEGACY_DAEMON_LABEL: &str = "b42d";
@@ -64,21 +64,16 @@ pub struct Column {
 
 /// The columns of the strip, left to right. A new column is one entry here; the layout tree,
 /// the splits, the restart after a herdr restart and the look test follow. `ASSUMPTION`: 50 %
-/// daemon, 25 % cost, 25 % cli (the owner gave no widths).
-pub const STRIP: [Column; 3] = [
+/// daemon, 50 % cli (owner, 2026-12-24: the cost line is not in the strip).
+pub const STRIP: [Column; 2] = [
     Column {
         label: DAEMON_LABEL,
         share: 50,
         start: Start::Caller,
     },
     Column {
-        label: COST_LABEL,
-        share: 25,
-        start: Start::B42("cost --line --watch"),
-    },
-    Column {
         label: CLI_LABEL,
-        share: 25,
+        share: 50,
         start: Start::Shell,
     },
 ];
@@ -597,10 +592,18 @@ pub fn ensure_strip(h: &Herdr, ws: &str, o: &StripOpts) -> Result<(String, bool)
         // The new tab has one pane of its own.
         panes = list_panes(h, ws)?;
     }
-    let on_tab: Vec<Pane> = panes
+    let mut on_tab: Vec<Pane> = panes
         .into_iter()
         .filter(|p| p.tab_id.as_deref() == Some(tab.as_str()))
         .collect();
+    // The cost line column is gone from the strip: close a leftover pane.
+    for p in on_tab
+        .iter()
+        .filter(|p| p.label.as_deref() == Some(LEGACY_COST_LINE_LABEL))
+    {
+        h.run(&["pane", "close", &p.id])?;
+    }
+    on_tab.retain(|p| p.label.as_deref() != Some(LEGACY_COST_LINE_LABEL));
     match plan_strip(&on_tab) {
         StripPlan::Ready => {
             let daemon = on_tab

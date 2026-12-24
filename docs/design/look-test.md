@@ -18,10 +18,10 @@ or a tab to the layout and the look test frames it with no test edit.
   pane has no renderer in `draw_demo` (`tests/look/compose.rs`) the test prints
   a `note` and frames it only; add the one match arm there.
 - Panes whose content is not ours (the chats, the `runs`, `daemon`,
-  `cost-line` and `cli` panes, the run panes) are frames only.
+  and `cli` panes, the run panes) are frames only.
 - The `runs` tab (SYS-46) has the `runs` pane (a hint) on top, one
   `run panes` area below it, and a strip of 20 % along the bottom with the
-  `daemon`, `cost-line` and `cli` columns (50 / 25 / 25 %, `panes::STRIP`).
+  `daemon` and `cli` columns (50 / 50 %, `panes::STRIP`).
   The run panes are made while runs exist, and they stand side by side (up to
   three columns, then a grid), so the layout reserves one `run panes` area for
   them. A column added to `STRIP` joins the look test with no edit here. The
@@ -170,6 +170,11 @@ and plan did not move. Ratchets of this change: board 20 to 22 and plan 23 to
 24 (measured within 0.3 of the bound, +1 for a different CPU on CI), runs 18
 and data 39 unchanged. Whichever change lands after this one re-measures and
 sets its ratchet in a table like the one above.
+
+Cost line removed (owner, 2026-12-24): the strip is `daemon` 50 %, `cli` 50 %.
+The runs tab measures 24.78 % (was 24.88 %), ratchet 25 unchanged. The runs
+reference is not exported again yet, so it still shows the old strip; the number
+moves with that export, not with the code.
 
 ## Refresh the reference
 

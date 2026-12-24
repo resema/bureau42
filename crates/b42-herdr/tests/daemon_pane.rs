@@ -233,10 +233,9 @@ fn on_tab(rows: &[(&str, Option<&str>)]) -> Vec<Pane> {
 
 #[test]
 fn sys46_strip_keep_is_the_columns_share_of_itself_and_the_columns_after_it() {
-    // daemon 50 / cost 25 / cli 25: the daemon keeps half, the cost line half of the rest.
+    // daemon 50 / cli 50: the daemon keeps half.
     assert_eq!(panes::strip_keep(&panes::STRIP, 0), 0.5);
-    assert_eq!(panes::strip_keep(&panes::STRIP, 1), 0.5);
-    // A third column (a test-only list: `cost` is not built) shifts the later shares.
+    // A third column (a test-only list) shifts the later shares.
     let cols = |shares: [u32; 3]| {
         shares.map(|share| panes::Column {
             label: "x",
@@ -255,7 +254,6 @@ fn sys46_plan_a_whole_strip_is_ready_whatever_run_panes_there_are() {
         ("w2:p1", Some("runs")),
         ("w2:p2", Some("run-4")),
         ("w2:p3", Some("daemon")),
-        ("w2:p5", Some("cost-line")),
         ("w2:p4", Some("cli")),
     ]);
     assert_eq!(panes::plan_strip(&p), panes::StripPlan::Ready);
@@ -268,19 +266,7 @@ fn sys46_plan_a_strip_without_some_columns_adds_them_beside_the_ones_there() {
     assert_eq!(
         panes::plan_strip(&p),
         panes::StripPlan::AddColumns {
-            have: vec![s("w2:p3"), None, None]
-        }
-    );
-    // A strip made before the cost line: `cost-line` goes in between, not at the end.
-    let p = on_tab(&[
-        ("w2:p1", Some("runs")),
-        ("w2:p3", Some("daemon")),
-        ("w2:p4", Some("cli")),
-    ]);
-    assert_eq!(
-        panes::plan_strip(&p),
-        panes::StripPlan::AddColumns {
-            have: vec![s("w2:p3"), None, s("w2:p4")]
+            have: vec![s("w2:p3"), None]
         }
     );
 }
@@ -367,10 +353,6 @@ fn sys46_the_commands_of_the_strip() {
     assert_eq!(panes::column_command(&panes::STRIP[0], &o), None);
     assert_eq!(
         panes::column_command(&panes::STRIP[1], &o).as_deref(),
-        Some("'/bin/b42' cost --line --watch")
-    );
-    assert_eq!(
-        panes::column_command(&panes::STRIP[2], &o).as_deref(),
         Some("cd '/src/bureau42' && exec '/bin/zsh' -l")
     );
     let b42 = panes::Column {
@@ -404,8 +386,7 @@ fn strip_opts() -> panes::StripOpts {
     }
 }
 
-const COST_CMD: &str = "pane run w1:p10 '/bin/b42' cost --line --watch";
-const CLI_CMD: &str = "pane run w1:p11 cd '/src/bureau42' && exec '/bin/zsh' -l";
+const CLI_CMD: &str = "pane run w1:p10 cd '/src/bureau42' && exec '/bin/zsh' -l";
 
 fn hint_run(pane: &str) -> String {
     format!("pane run {pane} {}", panes::hint_command())
@@ -435,12 +416,9 @@ fn sys46_a_new_runs_tab_gets_the_runs_pane_on_top_and_the_daemon_and_cli_columns
             hint_run("w2:p20"),
             "pane split w2:p20 --direction down --ratio 0.8 --no-focus".to_owned(),
             "pane rename w1:p9 daemon".to_owned(),
-            "pane split w1:p9 --direction right --ratio 0.5 --no-focus".to_owned(),
-            "pane rename w1:p10 cost-line".to_owned(),
-            COST_CMD.to_owned(),
-            "pane split w1:p10 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus"
+            "pane split w1:p9 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus"
                 .to_owned(),
-            "pane rename w1:p11 cli".to_owned(),
+            "pane rename w1:p10 cli".to_owned(),
             CLI_CMD.to_owned(),
         ]
     );
@@ -456,7 +434,6 @@ fn sys46_a_whole_strip_is_found_by_its_labels_and_nothing_is_changed() {
             ("w2:p1", Some("board"), "w2:t1"),
             ("w2:p19", Some("runs"), "w2:t2"),
             ("w2:p20", Some("daemon"), "w2:t2"),
-            ("w2:p23", Some("cost-line"), "w2:t2"),
             ("w2:p21", Some("cli"), "w2:t2"),
             ("w2:p22", Some("run-4"), "w2:t2"),
         ]),
@@ -469,7 +446,30 @@ fn sys46_a_whole_strip_is_found_by_its_labels_and_nothing_is_changed() {
 }
 
 #[test]
-fn sys46_a_strip_with_only_the_daemon_adds_the_cost_line_and_cli_beside_it() {
+fn sys46_a_leftover_cost_line_pane_is_closed() {
+    let root = tmp("s46-cost-line-gone");
+    let f = fake(
+        &root,
+        WORKSPACES,
+        &panes_json(&[
+            ("w2:p19", Some("runs"), "w2:t2"),
+            ("w2:p20", Some("daemon"), "w2:t2"),
+            ("w2:p23", Some("cost-line"), "w2:t2"),
+            ("w2:p21", Some("cli"), "w2:t2"),
+        ]),
+        true,
+    );
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    let (id, made) = panes::ensure_strip(&f.herdr, "w2", &strip_opts()).unwrap();
+    assert_eq!((id.as_str(), made), ("w2:p20", false));
+    assert_eq!(
+        tail(&f),
+        ["pane list --workspace w2", "tab list", "pane close w2:p23"]
+    );
+}
+
+#[test]
+fn sys46_a_strip_with_only_the_daemon_adds_cli_beside_it() {
     let root = tmp("s46-add");
     let f = fake(
         &root,
@@ -486,40 +486,9 @@ fn sys46_a_strip_with_only_the_daemon_adds_the_cost_line_and_cli_beside_it() {
     assert_eq!(
         tail(&f)[2..],
         [
-            "pane split w2:p20 --direction right --ratio 0.5 --no-focus",
-            "pane rename w1:p9 cost-line",
-            "pane run w1:p9 '/bin/b42' cost --line --watch",
-            "pane split w1:p9 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus",
-            "pane rename w1:p10 cli",
-            "pane run w1:p10 cd '/src/bureau42' && exec '/bin/zsh' -l",
-        ]
-    );
-}
-
-#[test]
-fn sys46_a_strip_from_before_the_cost_line_gets_it_between_the_daemon_and_cli() {
-    let root = tmp("s46-add-between");
-    let f = fake(
-        &root,
-        WORKSPACES,
-        &panes_json(&[
-            ("w2:p19", Some("runs"), "w2:t2"),
-            ("w2:p20", Some("daemon"), "w2:t2"),
-            ("w2:p21", Some("cli"), "w2:t2"),
-        ]),
-        true,
-    );
-    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
-    let (id, made) = panes::ensure_strip(&f.herdr, "w2", &strip_opts()).unwrap();
-    assert_eq!((id.as_str(), made), ("w2:p20", false));
-    // Split off the daemon pane, to its right: between it and `cli`, which is not touched. The
-    // old panes are as wide as before, so the shares alone are used (50 : 25).
-    assert_eq!(
-        tail(&f)[2..],
-        [
-            "pane split w2:p20 --direction right --ratio 0.6666667 --no-focus",
-            "pane rename w1:p9 cost-line",
-            "pane run w1:p9 '/bin/b42' cost --line --watch",
+            "pane split w2:p20 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus",
+            "pane rename w1:p9 cli",
+            "pane run w1:p9 cd '/src/bureau42' && exec '/bin/zsh' -l",
         ]
     );
 }
@@ -553,12 +522,9 @@ fn sys46_an_old_runs_tab_moves_its_live_daemon_pane_to_the_bottom_strip() {
                 .to_owned(),
             "pane rename w1:p9 runs".to_owned(),
             hint_run("w1:p9"),
-            "pane split w2:p20 --direction right --ratio 0.5 --no-focus".to_owned(),
-            "pane rename w1:p10 cost-line".to_owned(),
-            COST_CMD.to_owned(),
-            "pane split w1:p10 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus"
+            "pane split w2:p20 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus"
                 .to_owned(),
-            "pane rename w1:p11 cli".to_owned(),
+            "pane rename w1:p10 cli".to_owned(),
             CLI_CMD.to_owned(),
         ]
     );
@@ -583,11 +549,7 @@ fn sys46_when_herdr_cannot_move_the_daemon_pane_it_is_closed_and_made_again() {
     assert!(t.contains(&"pane rename w1:p9 runs".to_owned()), "{t:?}");
     assert_eq!(id, "w1:p10", "{t:?}");
     assert!(t.contains(&"pane rename w1:p10 daemon".to_owned()), "{t:?}");
-    assert!(
-        t.contains(&"pane rename w1:p11 cost-line".to_owned()),
-        "{t:?}"
-    );
-    assert!(t.contains(&"pane rename w1:p12 cli".to_owned()), "{t:?}");
+    assert!(t.contains(&"pane rename w1:p11 cli".to_owned()), "{t:?}");
 }
 
 #[test]
@@ -785,7 +747,6 @@ fn sys33_up_restarts_the_daemon_in_its_pane_when_a_herdr_restart_left_a_plain_sh
     rows.push(("w2:p20", Some("daemon"), "w2:t2"));
     rows.push(("w2:p19", Some("runs"), "w2:t2"));
     rows.push(("w2:p21", Some("cli"), "w2:t2"));
-    rows.push(("w2:p23", Some("cost-line"), "w2:t2"));
     let f = fake(&root, WORKSPACES, &panes_json(&rows), true);
     std::fs::write(root.join("tabs.json"), TABS_ALL).unwrap();
     for (pane, c) in [
@@ -798,7 +759,6 @@ fn sys33_up_restarts_the_daemon_in_its_pane_when_a_herdr_restart_left_a_plain_sh
         ("w2:p20", "/bin/sh"),
         ("w2:p19", "/usr/bin/tail -f /dev/null"),
         ("w2:p21", "/bin/zsh -l"),
-        ("w2:p23", "/x/b42 cost --line --watch"),
     ] {
         proc(&root, pane, c);
     }

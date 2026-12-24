@@ -262,7 +262,7 @@ fn strip_node(cols: &[Column]) -> Node {
 
 /// The `runs` tab (SYS-46): above, the `runs` pane (a hint, `KEEP_HINT_ROW` of the area) with
 /// the run panes below it; along the bottom a strip of 20 % (`KEEP_RUNS_ROW` is what the area
-/// above keeps), split into the columns of `panes::STRIP`: `daemon`, `cost-line`, `cli`. The run panes stand side
+/// above keeps), split into the columns of `panes::STRIP`: `daemon`, `cli`. The run panes stand side
 /// by side in herdr (`panes::ensure_run_panes_for`); the layout reserves one area. The first run pane
 /// is split off the `runs` pane that way.
 pub fn runs_layout() -> TabLayout {
@@ -920,7 +920,6 @@ mod tests {
                 Leaf::Hint,
                 Leaf::Runs,
                 Leaf::Strip("daemon"),
-                Leaf::Strip("cost-line"),
                 Leaf::Strip("cli")
             ]
         );
@@ -933,16 +932,11 @@ mod tests {
         let got = place(&l.root, area);
         let rect = |leaf: Leaf| got.iter().find(|(l, _)| *l == leaf).unwrap().1;
         // The strip is 20 % along the bottom (47 rows: 38 above, 9 below), full width.
-        let (daemon, cost) = (rect(Leaf::Strip("daemon")), rect(Leaf::Strip("cost-line")));
-        let cli = rect(Leaf::Strip("cli"));
-        assert_eq!(
-            (daemon.y, daemon.h, cost.y, cost.h, cli.y, cli.h),
-            (42, 9, 42, 9, 42, 9)
-        );
-        // daemon 50 %, cost 25 %, cli 25 %, side by side.
+        let (daemon, cli) = (rect(Leaf::Strip("daemon")), rect(Leaf::Strip("cli")));
+        assert_eq!((daemon.y, daemon.h, cli.y, cli.h), (42, 9, 42, 9));
+        // daemon 50 %, cli 50 %, side by side.
         assert_eq!((daemon.x, daemon.w), (6, 88));
-        assert_eq!((cost.x, cost.w), (94, 44));
-        assert_eq!((cli.x, cli.w), (138, 44));
+        assert_eq!((cli.x, cli.w), (94, 88));
         // Above it the `runs` pane keeps 10 % and the run panes take the rest.
         let (hint, runs) = (rect(Leaf::Hint), rect(Leaf::Runs));
         assert_eq!((hint.y, hint.h, runs.y, runs.h), (4, 4, 8, 34));
