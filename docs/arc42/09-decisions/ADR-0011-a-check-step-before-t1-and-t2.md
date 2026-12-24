@@ -1,6 +1,6 @@
 # ADR-0011: A Check step reviews each proposal before it reaches the owner
 
-- Status: proposed (Q1 to Q4 open)
+- Status: accepted (owner, 2026-12-24: Q1 to Q4 as recommended, A, A, A, A)
 - Requirements: [SYS-19](../../requirements/system.md#sys-19-t1-intent),
   [SYS-23](../../requirements/system.md#sys-23-t2-cut-and-its-auto-pass),
   [SYS-26](../../requirements/system.md#sys-26-two-touches), SYS-30 (PR #56),
@@ -100,35 +100,35 @@ Proposed requirement, added to `docs/requirements/system.md` with the build:
 
 ## Owner questions
 
-### Q1: Where does Check run?
+### Q1: Where does Check run? Decided: A
 
 | Option | Means |
 | --- | --- |
-| **A. Before T1 and before T2** | Two checks per feature: the intent before you read it, then Design and Cut together. Catches a wrong intent before Design builds on it |
+| **A. Before T1 and before T2 (decided)** | Two checks per feature: the intent before you read it, then Design and Cut together. Catches a wrong intent before Design builds on it |
 | B. Before T2 only | One check per feature, cheaper. A wrong intent reaches you unchecked at T1 |
 | C. Before T1 only | Design's ADRs and the slice plan reach you unchecked; T2 often passes without you, so nobody reads them |
 
-### Q2: Who checks?
+### Q2: Who checks? Decided: A
 
 | Option | Means |
 | --- | --- |
-| **A. A separate Check step** | Fresh session, its own playbook and pack; it did not write the draft, so it does not defend it. Fits the one-agent, one-playbook design |
+| **A. A separate Check step (decided)** | Fresh session, its own playbook and pack; it did not write the draft, so it does not defend it. Fits the one-agent, one-playbook design |
 | B. A reviewer subagent inside each step | No extra run start, but the reviewer shares the author's session and context, so it is not independent |
 | C. v1's three agents (author, reviewer, Haiku checker) | Closest to v1; the Haiku checker is replaced by the daemon's quote check in A anyway, so C costs one run more for the same guard |
 
-### Q3: What happens with findings?
+### Q3: What happens with findings? Decided: A
 
 | Option | Means |
 | --- | --- |
-| **A. One revise round, the rest to you** | The step reruns once with the findings, Check runs again; what is left goes into your item with quotes and the proposed fix |
+| **A. One revise round, the rest to you (decided)** | The step reruns once with the findings, Check runs again; what is left goes into your item with quotes and the proposed fix |
 | B. No revise, all findings to you | Cheapest; you read every finding and decide, which is more of your time |
 | C. Revise until clean | Up to the budget; can loop and cost several runs on a finding the author cannot fix |
 
-### Q4: May T2 still pass on its own when Check left open findings?
+### Q4: May T2 still pass on its own when Check left open findings? Decided: A
 
 | Option | Means |
 | --- | --- |
-| **A. No: open findings raise T2** | You see every unresolved finding before the design PR merges |
+| **A. No: open findings raise T2 (decided)** | You see every unresolved finding before the design PR merges |
 | B. Yes: findings only on T1 and on a raised T2 | Fewer items for you; an open finding on a plan without ADRs merges unread |
 
 ## Consequences
