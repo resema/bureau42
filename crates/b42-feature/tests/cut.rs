@@ -521,7 +521,7 @@ async fn sys24_loading_twice_adds_nothing_and_keeps_slice_state() {
     let w = world().await;
     w.script(good());
     w.drive().await;
-    sqlx::query("update slices set state = 'done' where slice_id = 'writer'")
+    sqlx::query("update slices set state = 'shipped' where slice_id = 'writer'")
         .execute(&w.db.pool)
         .await
         .unwrap();
@@ -532,7 +532,7 @@ async fn sys24_loading_twice_adds_nothing_and_keeps_slice_state() {
         .fetch_one(&w.db.pool)
         .await
         .unwrap();
-    assert_eq!(s, "done");
+    assert_eq!(s, "shipped");
     w.db.drop().await;
 }
 

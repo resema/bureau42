@@ -42,7 +42,7 @@ impl Epic {
     /// The marker and colour of the epic's state.
     pub fn mark(&self) -> (&'static str, Color) {
         match self.state.as_str() {
-            "planned" => ("■", GREEN),
+            "planned" | "built" => ("■", GREEN),
             // The owner's touches: the intent (T1) and the slices (T2).
             "shaped" | "cut" => ("◆", YELLOW),
             "exception" => ("!", RED),

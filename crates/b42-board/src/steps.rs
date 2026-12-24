@@ -3,7 +3,7 @@
 //!
 //! ## The mapping
 //!
-//! Feature lane: `idea`, `shape`, `T1`, `design`, `cut`, `T2`, `planned`.
+//! Feature lane: `idea`, `shape`, `T1`, `design`, `cut`, `T2`, `planned`, `building`, `built`.
 //!
 //! | Feature state | Step | Note |
 //! | --- | --- | --- |
@@ -15,6 +15,8 @@
 //! | `cut` | `T2` | the slices wait for the owner |
 //! | `cut-ok` | `planned` | `ASSUMPTION`: the slices load next, so it counts as planned |
 //! | `planned` | `planned` | |
+//! | `building` | `building` | G3: slices are being built |
+//! | `built` | `built` | G3: every slice shipped, `main` green |
 //! | `exception` | the step of its `resume_state` | an item holds it, so the step lights up |
 //! | `dropped` | none | not shown |
 //!
@@ -64,7 +66,9 @@ pub struct StepItem {
     pub needs_you: bool,
 }
 
-pub const FEATURE_STEPS: [&str; 7] = ["idea", "shape", "T1", "design", "cut", "T2", "planned"];
+pub const FEATURE_STEPS: [&str; 9] = [
+    "idea", "shape", "T1", "design", "cut", "T2", "planned", "building", "built",
+];
 pub const BUG_STEPS: [&str; 6] = ["intake", "reproduce", "fix", "CI", "queue", "shipped"];
 
 /// A feature as the lane view needs it.
@@ -104,6 +108,8 @@ pub fn feature_step(
         FeatureState::Designed => "cut",
         FeatureState::Cut => "T2",
         FeatureState::CutOk | FeatureState::Planned => "planned",
+        FeatureState::Building => "building",
+        FeatureState::Built => "built",
         FeatureState::Exception => {
             return match resume {
                 // An exception never resumes into `exception`; guard the loop.
@@ -220,6 +226,8 @@ mod tests {
                 (Cut, "T2"),
                 (CutOk, "planned"),
                 (Planned, "planned"),
+                (Building, "building"),
+                (Built, "built"),
                 (Exception, "cut"),
             ]
         );
