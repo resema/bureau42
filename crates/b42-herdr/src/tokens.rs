@@ -142,6 +142,17 @@ pub fn report(h: &Herdr, snap: &Snapshot) -> Vec<Failure> {
 }
 
 pub fn report_within(h: &Herdr, snap: &Snapshot, pass: Duration) -> Vec<Failure> {
+    report_budgeted(h, snap, pass, CALL_BUDGET)
+}
+
+/// [`report`] with both budgets given: `pass` for all calls together, `call`
+/// for each one.
+pub fn report_budgeted(
+    h: &Herdr,
+    snap: &Snapshot,
+    pass: Duration,
+    call_budget: Duration,
+) -> Vec<Failure> {
     let mut failures = vec![];
     if !h.socket().exists() {
         return failures;
@@ -153,7 +164,7 @@ pub fn report_within(h: &Herdr, snap: &Snapshot, pass: Duration) -> Vec<Failure>
             bail!("the budget of the pass is spent");
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        h.run_within(&args, left.min(CALL_BUDGET))
+        h.run_within(&args, left.min(call_budget))
     };
     let mut fail =
         |kind: &'static str, error: anyhow::Error| failures.push(Failure { kind, error });
