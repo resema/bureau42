@@ -61,6 +61,8 @@ fn the_config_is_written_once_and_never_overwritten() {
     assert!(instance::write_config_if_missing(&h).unwrap());
     let text = std::fs::read_to_string(h.config_file()).unwrap();
     assert!(text.contains("[ui.toast]\ndelivery = \"herdr\""));
+    assert!(text.contains("[keys]\nprefix = \"ctrl+space\"\n"), "{text}");
+    assert!(!text.contains("ctrl+b"), "{text}");
     assert!(text.contains("key = \"prefix+i\""));
     assert!(text.contains("type = \"plugin_action\""));
     assert!(text.contains("command = \"bureau42.open-inbox\""));
@@ -301,6 +303,7 @@ fn u2_a_new_config_has_the_look_and_keeps_the_old_settings() {
     assert_look(&t);
     assert_eq!(t["ui"]["toast"]["delivery"].as_str(), Some("herdr"));
     assert_eq!(t["terminal"]["default_shell"].as_str(), Some("/bin/sh"));
+    assert_eq!(t["keys"]["prefix"].as_str(), Some("ctrl+space"));
     let keys = t["keys"]["command"].as_array().unwrap();
     assert_eq!(keys.len(), 1, "one mechanism for prefix+i");
     assert_eq!(keys[0]["key"].as_str(), Some("prefix+i"));

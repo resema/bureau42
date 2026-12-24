@@ -41,7 +41,7 @@ pub const UI_BLOCK: &str = ui_block!();
 pub const UI_MARKER: &str = "# b42-ui:";
 
 /// The instance's config, written by `b42 up` when the file is missing:
-/// the look, the toast on, and `prefix+i` for the Inbox. `prefix+i` runs the
+/// the look, the toast on, the `ctrl+space` prefix, and `prefix+i` for the Inbox. `prefix+i` runs the
 /// plugin's action (`herdr/plugin`), the one mechanism for the Inbox key; no
 /// second `popup` binding.
 pub const CONFIG: &str = concat!(
@@ -57,6 +57,13 @@ delivery = "herdr"
 [terminal]
 default_shell = "/bin/sh"
 shell_mode = "non_login"
+
+# bureau42's herdr uses ctrl+space as its prefix, not herdr's default.
+# ASSUMPTION: "ctrl+space" is how herdr 0.9.5 spells it; confirmed
+# only by the configuration docs' example `prefix = ["ctrl+space", "ctrl+s"]`,
+# not by running herdr with it.
+[keys]
+prefix = "ctrl+space"
 
 [[keys.command]]
 key = "prefix+i"

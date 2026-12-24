@@ -19,7 +19,8 @@ All of it under `$B42_HOME/herdr` (default
 `XDG_CONFIG_HOME`, with all inherited `HERDR_*` variables removed:
 
 - Writes `herdr/config.toml` when it is missing: `[ui.toast]
-  delivery = "herdr"` and `prefix+i` bound to `bureau42.open-inbox`.
+  delivery = "herdr"`, the prefix key `ctrl+space` (the owner's own herdr
+  keeps `ctrl+b`) and `prefix+i` bound to `bureau42.open-inbox`.
   An existing file is left alone.
 - Writes the plugin (this folder's `plugin/`, built into `b42`) to
   `plugin/` and links it: the Inbox overlay (`b42 inbox`; `q` ends the pane).

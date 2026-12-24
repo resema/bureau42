@@ -386,7 +386,7 @@ pub enum Key {
     /// A letter key, for the inbox pane's answers and its note line.
     Char(char),
     Backspace,
-    /// Scrolls the inbox pane's detail.
+    /// Scroll the inbox detail or the PR brief: `K`/`J`, also PgUp/PgDn.
     PageUp,
     PageDown,
 }

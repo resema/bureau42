@@ -192,7 +192,7 @@ impl Screen<'_> {
                 .0
                 .message
                 .clone()
-                .unwrap_or_else(|| "j/k select · pgup/pgdn brief · q quit".to_owned());
+                .unwrap_or_else(|| "j/k pick · J/K brief".to_owned());
             put(
                 buf,
                 area,
@@ -245,10 +245,7 @@ mod tests {
             text.contains("## State") && text.contains("## Next"),
             "{text}"
         );
-        assert!(
-            text.trim_end()
-                .ends_with("j/k select · pgup/pgdn brief · q quit")
-        );
+        assert!(text.trim_end().ends_with("j/k pick · J/K brief"));
     }
 
     #[test]

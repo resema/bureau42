@@ -271,5 +271,6 @@ a commit, a file or a document.
   `retry` and `drop` do.
 - **Decisions (U10):** the question's context and every option in full.
 - **Length:** a body is stored up to 64 KB, then cut with a `… (cut)` line.
-  The inbox pane keeps the title in view and scrolls the body with PgUp and
-  PgDn; the kind line shows `lines a-b of n` when it does not fit.
+  The inbox pane keeps the title in view and scrolls the body with J and K
+  (PgUp and PgDn still work); the kind line shows `lines a-b of n` when it
+  does not fit.

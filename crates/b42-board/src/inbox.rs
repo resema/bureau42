@@ -52,7 +52,7 @@ pub struct InboxPane {
     pub draft: Option<String>,
     /// Shown in the footer until the next key.
     pub message: Option<String>,
-    /// First line of the selected item's body in view; PgUp/PgDn move it.
+    /// First line of the selected item's body in view; K/J (and PgUp/PgDn) move it.
     pub scroll: usize,
     /// Set by the last draw: the rows the body has, and how far it can scroll.
     pub body_rows: Cell<usize>,
