@@ -138,7 +138,7 @@ fn sys29_the_runs_tab_is_created_once_and_its_own_pane_follows_the_first_run() {
 }
 
 #[test]
-fn sys29_a_second_run_splits_down_off_the_last_run_pane_on_the_runs_tab() {
+fn sys29_a_second_run_splits_right_off_the_first_run_pane_on_the_runs_tab() {
     let root = tmp("second");
     let panes_json = r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"},{"pane_id":"w2:p20","label":"run-8","tab_id":"w2:t2"}]}}"#;
     let f = fake(&root, WORKSPACES, panes_json, true);
@@ -152,7 +152,7 @@ fn sys29_a_second_run_splits_down_off_the_last_run_pane_on_the_runs_tab() {
     assert_eq!(opened, vec![9]);
     let t = tails(&f);
     assert!(!t.iter().any(|c| c.starts_with("tab create")));
-    assert!(t.contains(&"pane split w2:p20 --direction down --no-focus".to_owned()));
+    assert!(t.contains(&"pane split w2:p20 --direction right --ratio 0.67 --no-focus".to_owned()));
     assert!(t.contains(&"pane rename w1:p9 run-9".to_owned()));
     assert!(!t.iter().any(|c| c.starts_with("pane close")));
 }
@@ -516,8 +516,9 @@ mod u7 {
         assert_eq!(daemon.as_deref(), Some("w1:p13"));
         let shell = b42_herdr::panes::user_shell();
         let run_hint = format!("pane run w2:p20 {}", b42_herdr::panes::hint_command());
+        let run_cost = "pane run w1:p14 '/bin/b42' cost --line --watch".to_owned();
         let run_cli = format!(
-            "pane run w1:p14 cd '/src/bureau42' && exec '{}' -l",
+            "pane run w1:p15 cd '/src/bureau42' && exec '{}' -l",
             shell.display()
         );
         assert_eq!(
@@ -549,8 +550,11 @@ mod u7 {
                 run_hint.as_str(),
                 "pane split w2:p20 --direction down --ratio 0.8 --no-focus",
                 "pane rename w1:p13 daemon",
-                "pane split w1:p13 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
-                "pane rename w1:p14 cli",
+                "pane split w1:p13 --direction right --ratio 0.5 --no-focus",
+                "pane rename w1:p14 cost-line",
+                run_cost.as_str(),
+                "pane split w1:p14 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus",
+                "pane rename w1:p15 cli",
                 run_cli.as_str(),
                 "pane list --workspace w2",
                 "tab list",
@@ -559,8 +563,8 @@ mod u7 {
                 "pane split w2:p20 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
                 "pane rename w2:p20 plan",
                 "pane run w2:p20 '/bin/b42' plan",
-                "pane rename w1:p15 plan-chat",
-                "pane run w1:p15 claude",
+                "pane rename w1:p16 plan-chat",
+                "pane run w1:p16 claude",
                 // The data tab (SYS-45) comes after the plan tab.
                 "pane list --workspace w2",
                 "tab list",
@@ -569,8 +573,8 @@ mod u7 {
                 "pane split w2:p20 --direction right --ratio 0.65 --no-focus",
                 "pane rename w2:p20 cost",
                 "pane run w2:p20 '/bin/b42' cost",
-                "pane rename w1:p16 db",
-                "pane run w1:p16 '/bin/b42' db",
+                "pane rename w1:p17 db",
+                "pane run w1:p17 '/bin/b42' db",
             ]
         );
 

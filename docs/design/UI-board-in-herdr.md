@@ -26,12 +26,12 @@ own parts, styled on the owner's herdr.
 | board: chat pane | A Claude session that reads bureau42's state and runs `b42` | a pane running `claude` in `~/dev/bureau42` |
 | board: steps panel | A separate, simple panel: both lanes, each step with its count and items; T1 and T2 marked | a pane running `b42 steps` |
 | board: PRs pane | Every open pull request bureau42 made, one row each (number, feature or bug, step, what it waits for, CI), and below the list the selected one's brief: its newest handoff (SYS-32, SYS-33) | a pane running `b42 prs`; replaces the daemon pane (UI Q5 A is superseded) |
-| runs tab: strip | A fixed strip along the bottom of the tab, 20 % high, in columns: `daemon` (the `b42d` log, 60 %) and `cli` (a login shell of the owner's `$SHELL` in the bureau42 checkout, 40 %; from it the owner runs `b42` commands and can start another daemon). A `cost` column follows (`b42 cost --line --watch`) | panes labelled `daemon` and `cli`; `b42 up` moves the daemon there (SYS-33, SYS-46) |
-| runs tab | One interactive chat window per run, titled on its border, above the strip | SYS-29; Q1 |
+| runs tab: strip | A fixed strip along the bottom of the tab, 20 % high, in columns: `daemon` (the `b42d` log, 50 %), `cost-line` (`b42 cost --line --watch`, 25 %) and `cli` (a login shell of the owner's `$SHELL` in the bureau42 checkout, 25 %; from it the owner runs `b42` commands and can start another daemon) | panes labelled `daemon`, `cost-line` and `cli`; `b42 up` moves the daemon there (SYS-33, SYS-46) |
+| runs tab | One interactive chat window per run, titled on its border, side by side above the strip | SYS-29; Q1 |
 | plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
 | data tab: cost pane | Left. Totals (today, since reset, per feature, budget this month), the plan window with a mark at 85 %, today by step kind, one row per container with the selected run's handoff and transcript (SYS-45) | a pane running `b42 cost`; read only, $4 per pu, budget $200 |
 | data tab: DB pane | Right, about 35 %. Migration, size, daemon heartbeat, "to watch", row counts per table (SYS-45) | a pane running `b42 db`; read only |
-| runs tab: cost line | One line above the run panes: today's cost, the plan window, what runs now, `4 data ›` (SYS-45) | `b42 cost --line` (`--watch` refreshes it every 30 s). not placed in a pane yet (bottom strip, follow-up PR): see section 2a |
+| runs tab: cost line | One line above the run panes: today's cost, the plan window, what runs now, `4 data ›` (SYS-45) | `b42 cost --line --watch` (refreshes every 30 s); runs in the `cost-line` column of the bottom strip (SYS-46, section 2b) |
 | Toast | A new inbox item, when you are on another tab | `[ui.toast]` (UI Q1) |
 
 Change to an earlier decision: UI Q4 B (sidebar tokens) was dropped in G1,
@@ -58,34 +58,48 @@ workspace gets it on the next `up`, and a tab or pane the owner closed stays
 closed (as for `plan`). Both panes are read only and reload every 2 s; `j`/`k`
 select a run (cost) or a line to watch (db).
 
-The cost line of the runs tab is `b42 cost --line` (`--watch` refreshes it). The
-owner decided (2026-12-24) that the `daemon` pane sits in a bottom strip of 20 %
-on the runs tab, split into columns as needed (daemon, a cost line, a CLI
-shell). That strip is built in a follow-up PR, so this PR ships
-`b42 cost --line --watch` without a pane; today the `daemon` pane is still at
-the top of the runs tab.
-The `runs` tab (SYS-46), built by `b42 up`:
+### 2b. The runs tab strip (SYS-46)
+
+The cost line of the runs tab is `b42 cost --line` (`--watch` refreshes it). It
+runs in the `cost-line` pane of the strip described here (not `cost`, which is
+the label of the data tab's pane). The `runs` tab, built by `b42 up`:
 
 ```text
-┌ spaces/agents rail ┬ 1 board │ 2 runs │ 3 plan ─────── daemon ● · 2 need you ┐
-│ ◆                  │ runs · step runs open below this line (a few rows)       │
-│ ●                  ├──────────────────────────────────────────────────────────┤
-│ ─                  │ run-35 · shape demo#23                                   │
-│ ●                  │ run-36 · fix demo#21 (more run panes split off the       │
-│ ○                  │ largest one, downwards)                                  │
-│                    ├────────────────────────────────────┬─────────────────────┤
-│                    │ daemon · b42d  (60 %)              │ cli  (40 %)         │
-└────────────────────┴────────────────────────────────────┴─────────────────────┘
+┌ spaces/agents rail ┬ 1 board │ 2 runs │ 3 plan │ 4 data ──── daemon ● · 2 need you ┐
+│ ◆                  │ runs · step runs open below this line (a few rows)             │
+│ ●                  ├─────────────────────┬─────────────────────┬───────────────────┤
+│ ─                  │ run-35 · shape      │ run-36 · fix        │ run-37 · check    │
+│ ●                  │ demo#23             │ demo#21             │ demo#24           │
+│ ○                  │ (a 4th run splits   │                     │                   │
+│                    │  the largest down)  │                     │                   │
+│                    ├─────────────────────┴──────────┬──────────┴──┬────────────────┤
+│                    │ daemon · b42d  (50 %)          │ cost (25 %) │ cli  (25 %)    │
+└────────────────────┴────────────────────────────────┴─────────────┴────────────────┘
 ```
 
 The tab is a fixed pane `runs` at the top, the run panes below it, and the strip
-(20 % of the height) along the bottom. Run panes come and go: the first is split
-off the `runs` pane, the later ones off the largest run pane, downwards. The
-`runs` pane prints one line and waits, so when the last run pane closes the strip
-stays at the bottom. The strip is a list of columns (`panes::STRIP`); another
-column is one more entry. ASSUMPTION: the widths 60 % and 40 %, and the share of
-the area above the strip that the `runs` pane keeps (10 %), are not confirmed by
-the owner.
+(20 % of the height) along the bottom, in the columns `daemon`, `cost-line`
+(`b42 cost --line --watch`) and `cli` (a login shell of the owner's `$SHELL` in
+the checkout). The `runs` pane prints one line and waits, so when the last run
+pane closes the strip stays at the bottom.
+
+Run panes stand side by side, because herdr splits only right or down:
+
+1. The first run is split off the `runs` pane, downwards; the `runs` pane keeps
+   10 % of the area above the strip, and the run pane takes the rest.
+2. The second splits the first to the right; the first keeps 67 %.
+3. The third splits the widest run pane to the right: three even columns.
+4. From the fourth on, the run pane with the largest area splits downwards,
+   which fills a grid (G3 caps the runs at 3, so a grid is the exception).
+
+ASSUMPTION: the strip widths 50 / 25 / 25 %, the 10 % of the `runs` pane and the
+67 % of the first column are not confirmed by the owner. With two runs the
+columns stand 67 | 33; the 67 % is chosen so that a third run makes even thirds.
+
+The strip is a list of columns (`panes::STRIP`); another column is one more
+entry. `b42 up` adds a missing column to an existing strip: a strip made before
+the cost line gets it between the daemon and `cli` (split off the daemon pane to
+its right; the widths are then only about the shares).
 
 `b42 up` on a workspace whose `runs` tab was built the old way (the `daemon` pane
 on top, or at the bottom with run panes beside it) rebuilds the tab. The run
@@ -177,7 +191,7 @@ any order.
 | U9 | Plan tab | Q3, F5 |
 | U10 | Decision items in the inbox | Q6 |
 | U11 | The PRs pane replaces the daemon pane on the board tab; the daemon moves to a `daemon` pane on the runs tab (SYS-33) | U7, U8 |
-| U12 | The strip along the bottom of the runs tab: `daemon` and `cli` columns, the `runs` pane above it (SYS-46) | U11 |
+| U12 | The strip along the bottom of the runs tab: `daemon`, `cost-line` and `cli` columns, the `runs` pane above it, run panes side by side (SYS-46) | U11 |
 
 U1 phase 2 (real data in the old board pane) is dropped.
 

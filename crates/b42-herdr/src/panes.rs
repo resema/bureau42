@@ -18,6 +18,9 @@ pub const DAEMON_LABEL: &str = "daemon";
 /// Label of the strip's interactive shell: where the owner runs `b42` commands, and can start
 /// another daemon (SYS-46).
 pub const CLI_LABEL: &str = "cli";
+/// Label of the strip's cost line (`b42 cost --line --watch`). Not `cost`: that is the label of
+/// the cost pane on the `data` tab, and panes are found by label.
+pub const COST_LABEL: &str = "cost-line";
 /// What the daemon pane was called while it sat on the board tab. A workspace made before
 /// SYS-33 still has it; `b42 up` moves the daemon out of it (see `layout::plan_migration`).
 pub const LEGACY_DAEMON_LABEL: &str = "b42d";
@@ -32,6 +35,10 @@ pub const KEEP_RUNS_ROW: f32 = 0.8;
 /// Share of the `runs` pane that a run pane split off it leaves to it. `ASSUMPTION`: 10 %, a
 /// few rows for the hint; not confirmed by the owner.
 pub const KEEP_HINT_ROW: f32 = 0.1;
+/// Share of its width that the first run pane keeps when the second is split off to its right.
+/// `ASSUMPTION`: 2/3, so that three runs (the cap, G3) make three even columns; two runs then
+/// stand 67 | 33.
+pub const KEEP_FIRST_RUN_COLUMN: f32 = 0.67;
 /// Minutes a run's pane stays open after the run ended (SYS-29).
 pub const RUN_PANE_KEEP_MIN: i64 = 10;
 
@@ -56,18 +63,22 @@ pub struct Column {
 }
 
 /// The columns of the strip, left to right. A new column is one entry here; the layout tree,
-/// the splits, the restart after a herdr restart and the look test follow. `ASSUMPTION`: 60 %
-/// daemon, 40 % cli (the owner gave no widths). A `cost` column (`b42 cost --line --watch`)
-/// follows when that subcommand exists on `main`.
-pub const STRIP: [Column; 2] = [
+/// the splits, the restart after a herdr restart and the look test follow. `ASSUMPTION`: 50 %
+/// daemon, 25 % cost, 25 % cli (the owner gave no widths).
+pub const STRIP: [Column; 3] = [
     Column {
         label: DAEMON_LABEL,
-        share: 60,
+        share: 50,
         start: Start::Caller,
     },
     Column {
+        label: COST_LABEL,
+        share: 25,
+        start: Start::B42("cost --line --watch"),
+    },
+    Column {
         label: CLI_LABEL,
-        share: 40,
+        share: 25,
         start: Start::Shell,
     },
 ];
@@ -384,11 +395,30 @@ pub fn ensure_run_panes_for(
             .iter()
             .filter(|p| p.label.as_deref().and_then(run_of_label).is_some())
             .collect();
-        let id = match largest_run_pane(h, &run_panes) {
-            // Later run panes split off the largest run pane, downwards, so the panes stay
-            // about even (halving the newest one left the fifth pane 3 rows tall).
-            Some(big) => {
-                let out = h.run(&["pane", "split", &big, "--direction", "down", "--no-focus"])?;
+        // Run panes stand side by side (SYS-46): the second splits the first to the right
+        // (`KEEP_FIRST_RUN_COLUMN` of the width stays with the first, so that the third, which
+        // splits the widest pane in half, makes three even columns); from the fourth on the
+        // largest pane splits downwards, which fills a grid (halving the newest one left the
+        // fifth pane 3 rows tall).
+        let id = match run_panes.len() {
+            0 => None,
+            1 => Some((
+                run_panes[0].id.clone(),
+                "right",
+                Some(KEEP_FIRST_RUN_COLUMN),
+            )),
+            2 => biggest_run_pane(h, &run_panes, |w, _| w).map(|p| (p, "right", None)),
+            _ => biggest_run_pane(h, &run_panes, |w, h| w * h).map(|p| (p, "down", None)),
+        };
+        let id = match id {
+            Some((target, dir, keep)) => {
+                let keep = keep.map(|k: f32| k.to_string());
+                let mut a = vec!["pane", "split", &target, "--direction", dir];
+                if let Some(k) = &keep {
+                    a.extend(["--ratio", k]);
+                }
+                a.push("--no-focus");
+                let out = h.run(&a)?;
                 let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
                 v["result"]["pane"]["pane_id"]
                     .as_str()
@@ -466,9 +496,10 @@ pub enum Seed {
 pub enum StripPlan {
     /// The `runs` pane and every column are there.
     Ready,
-    /// The `runs` pane and the first columns are there; the columns from index `first` on are
-    /// missing and are split off `after`, the pane of the column before them.
-    AddColumns { after: String, first: usize },
+    /// The `runs` pane and the first column are there but a column is missing: `have` holds the
+    /// pane of each column of `STRIP`, `None` for a missing one. A missing column is split off
+    /// the pane of the column before it, to its right, so it also fits between two columns.
+    AddColumns { have: Vec<Option<String>> },
     /// The strip is not there or not whole, so the tab is built again from `seed`: the panes
     /// in `close` go (the run panes, which the pane manager opens again for the runs that still
     /// run; a half strip). The daemon pane is never in `close`.
@@ -486,16 +517,12 @@ pub fn plan_strip(on_tab: &[Pane]) -> StripPlan {
     };
     let cols: Vec<Option<String>> = STRIP.iter().map(|c| by(c.label)).collect();
     if by(RUNS_PANE_LABEL).is_some() {
-        let present = cols.iter().take_while(|c| c.is_some()).count();
-        if present == cols.len() {
+        if cols.iter().all(Option::is_some) {
             return StripPlan::Ready;
         }
-        // The columns that exist must be the first ones: a hole cannot be filled in place.
-        if present > 0 && cols[present..].iter().all(Option::is_none) {
-            return StripPlan::AddColumns {
-                after: cols[present - 1].clone().unwrap_or_default(),
-                first: present,
-            };
+        // The first column (the daemon) is what the others hang on.
+        if cols[0].is_some() {
+            return StripPlan::AddColumns { have: cols };
         }
     }
     let Some(first) = on_tab.first() else {
@@ -522,24 +549,35 @@ pub fn plan_strip(on_tab: &[Pane]) -> StripPlan {
     }
 }
 
-/// Split the columns from `first` on, each off the pane of the one before (`after`), and start
-/// the programs that are not the caller's. Returns the labels started.
-fn add_columns(
-    h: &Herdr,
-    mut after: String,
-    first: usize,
-    o: &StripOpts,
-) -> Result<Vec<&'static str>> {
+/// Make the columns of `STRIP` that `have` lacks, each off the pane of the column before it, to
+/// its right, and start the programs that are not the caller's. `have` holds the pane of each
+/// column, `None` for a missing one; the first must exist. Returns the labels started.
+///
+/// A column made while a later one exists (`cost` between `daemon` and an older strip's `cli`)
+/// splits its neighbour by the two shares alone, since the old pane is not as wide as the
+/// list assumes: the result is only about the shares. `ASSUMPTION`.
+fn add_columns(h: &Herdr, have: &[Option<String>], o: &StripOpts) -> Result<Vec<&'static str>> {
     let mut started = vec![];
-    for (i, col) in STRIP.iter().enumerate().skip(first) {
+    let mut prev = have[0].clone().context("the strip has no first column")?;
+    for (i, col) in STRIP.iter().enumerate().skip(1) {
+        if let Some(id) = &have[i] {
+            prev = id.clone();
+            continue;
+        }
+        let keep = if have[i + 1..].iter().any(Option::is_some) {
+            let before = STRIP[i - 1].share as f32;
+            before / (before + col.share as f32)
+        } else {
+            strip_keep(&STRIP, i - 1)
+        };
         let cwd = matches!(col.start, Start::Shell).then_some(o.repo.as_path());
-        let id = split_pane(h, &after, "right", strip_keep(&STRIP, i - 1), cwd)?;
+        let id = split_pane(h, &prev, "right", keep, cwd)?;
         h.run(&["pane", "rename", &id, col.label])?;
         if let Some(cmd) = column_command(col, o) {
             h.run(&["pane", "run", &id, &cmd])?;
             started.push(col.label);
         }
-        after = id;
+        prev = id;
     }
     Ok(started)
 }
@@ -571,8 +609,8 @@ pub fn ensure_strip(h: &Herdr, ws: &str, o: &StripOpts) -> Result<(String, bool)
                 .context("the strip has no daemon pane")?;
             Ok((daemon.id.clone(), false))
         }
-        StripPlan::AddColumns { after, first } => {
-            add_columns(h, after, first, o)?;
+        StripPlan::AddColumns { have } => {
+            add_columns(h, &have, o)?;
             let daemon = on_tab
                 .iter()
                 .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
@@ -635,7 +673,9 @@ fn rebuild_strip(h: &Herdr, seed: Seed, close: &[String], o: &StripOpts) -> Resu
             (d, true)
         }
     };
-    add_columns(h, daemon.clone(), 1, o)?;
+    let mut have = vec![None; STRIP.len()];
+    have[0] = Some(daemon.clone());
+    add_columns(h, &have, o)?;
     Ok((daemon, made))
 }
 
@@ -682,9 +722,9 @@ fn is_plain_shell_pane(h: &Herdr, pane: &str) -> bool {
         .is_ok_and(|procs| procs.iter().any(|argv| is_plain_shell(argv)))
 }
 
-/// The area (width x height) of each pane in a `pane layout` answer.
+/// The width and height of each pane in a `pane layout` answer.
 /// Herdr 0.9.5 schema: `result.layout.panes[]` with `pane_id` and `rect{x,y,width,height}`.
-pub fn parse_pane_areas(json: &str) -> Result<Vec<(String, u64)>> {
+pub fn parse_pane_sizes(json: &str) -> Result<Vec<(String, u64, u64)>> {
     let v: Value = serde_json::from_str(json).context("herdr pane layout is not JSON")?;
     let panes = v["result"]["layout"]["panes"]
         .as_array()
@@ -695,27 +735,36 @@ pub fn parse_pane_areas(json: &str) -> Result<Vec<(String, u64)>> {
             let r = &p["rect"];
             Some((
                 p["pane_id"].as_str()?.to_owned(),
-                r["width"].as_u64()? * r["height"].as_u64()?,
+                r["width"].as_u64()?,
+                r["height"].as_u64()?,
             ))
         })
         .collect())
 }
 
-/// The run pane with the largest area (the first of equals), by `pane layout`. When the layout
-/// cannot be read, the last run pane.
-fn largest_run_pane(h: &Herdr, run_panes: &[&Pane]) -> Option<String> {
+/// The area (width x height) of each pane in a `pane layout` answer.
+pub fn parse_pane_areas(json: &str) -> Result<Vec<(String, u64)>> {
+    Ok(parse_pane_sizes(json)?
+        .into_iter()
+        .map(|(id, w, h)| (id, w * h))
+        .collect())
+}
+
+/// The run pane that scores highest by `score(width, height)` (the first of equals), by
+/// `pane layout`. When the layout cannot be read, the last run pane.
+fn biggest_run_pane(h: &Herdr, run_panes: &[&Pane], score: fn(u64, u64) -> u64) -> Option<String> {
     let last = run_panes.last()?;
-    let areas = h
+    let sizes = h
         .run(&["pane", "layout", "--pane", &last.id])
-        .and_then(|out| parse_pane_areas(&out))
+        .and_then(|out| parse_pane_sizes(&out))
         .unwrap_or_default();
     let best = run_panes
         .iter()
         .filter_map(|p| {
-            areas
+            sizes
                 .iter()
-                .find(|(id, _)| *id == p.id)
-                .map(|(_, a)| (p.id.clone(), *a))
+                .find(|(id, ..)| *id == p.id)
+                .map(|(_, w, h)| (p.id.clone(), score(*w, *h)))
         })
         .fold(None::<(String, u64)>, |best, cur| match best {
             Some(b) if b.1 >= cur.1 => Some(b),

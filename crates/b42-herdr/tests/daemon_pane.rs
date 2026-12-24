@@ -89,7 +89,6 @@ const TABS_ALL: &str = r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id
 
 // ---- the plan: pure
 
-
 #[test]
 fn sys33_plan_a_board_with_the_old_daemon_pane_replaces_it_below_the_steps_panel() {
     let mut panes = vec![
@@ -234,8 +233,9 @@ fn on_tab(rows: &[(&str, Option<&str>)]) -> Vec<Pane> {
 
 #[test]
 fn sys46_strip_keep_is_the_columns_share_of_itself_and_the_columns_after_it() {
-    // daemon 60 / cli 40: the daemon keeps 0.6 of the strip.
-    assert_eq!(panes::strip_keep(&panes::STRIP, 0), 0.6);
+    // daemon 50 / cost 25 / cli 25: the daemon keeps half, the cost line half of the rest.
+    assert_eq!(panes::strip_keep(&panes::STRIP, 0), 0.5);
+    assert_eq!(panes::strip_keep(&panes::STRIP, 1), 0.5);
     // A third column (a test-only list: `cost` is not built) shifts the later shares.
     let cols = |shares: [u32; 3]| {
         shares.map(|share| panes::Column {
@@ -255,19 +255,32 @@ fn sys46_plan_a_whole_strip_is_ready_whatever_run_panes_there_are() {
         ("w2:p1", Some("runs")),
         ("w2:p2", Some("run-4")),
         ("w2:p3", Some("daemon")),
+        ("w2:p5", Some("cost-line")),
         ("w2:p4", Some("cli")),
     ]);
     assert_eq!(panes::plan_strip(&p), panes::StripPlan::Ready);
 }
 
 #[test]
-fn sys46_plan_a_strip_without_its_last_column_adds_it_off_the_column_before() {
+fn sys46_plan_a_strip_without_some_columns_adds_them_beside_the_ones_there() {
+    let s = |x: &str| Some(x.to_owned());
     let p = on_tab(&[("w2:p1", Some("runs")), ("w2:p3", Some("daemon"))]);
     assert_eq!(
         panes::plan_strip(&p),
         panes::StripPlan::AddColumns {
-            after: "w2:p3".into(),
-            first: 1
+            have: vec![s("w2:p3"), None, None]
+        }
+    );
+    // A strip made before the cost line: `cost-line` goes in between, not at the end.
+    let p = on_tab(&[
+        ("w2:p1", Some("runs")),
+        ("w2:p3", Some("daemon")),
+        ("w2:p4", Some("cli")),
+    ]);
+    assert_eq!(
+        panes::plan_strip(&p),
+        panes::StripPlan::AddColumns {
+            have: vec![s("w2:p3"), None, s("w2:p4")]
         }
     );
 }
@@ -354,6 +367,10 @@ fn sys46_the_commands_of_the_strip() {
     assert_eq!(panes::column_command(&panes::STRIP[0], &o), None);
     assert_eq!(
         panes::column_command(&panes::STRIP[1], &o).as_deref(),
+        Some("'/bin/b42' cost --line --watch")
+    );
+    assert_eq!(
+        panes::column_command(&panes::STRIP[2], &o).as_deref(),
         Some("cd '/src/bureau42' && exec '/bin/zsh' -l")
     );
     let b42 = panes::Column {
@@ -387,7 +404,8 @@ fn strip_opts() -> panes::StripOpts {
     }
 }
 
-const CLI_CMD: &str = "pane run w1:p10 cd '/src/bureau42' && exec '/bin/zsh' -l";
+const COST_CMD: &str = "pane run w1:p10 '/bin/b42' cost --line --watch";
+const CLI_CMD: &str = "pane run w1:p11 cd '/src/bureau42' && exec '/bin/zsh' -l";
 
 fn hint_run(pane: &str) -> String {
     format!("pane run {pane} {}", panes::hint_command())
@@ -417,9 +435,12 @@ fn sys46_a_new_runs_tab_gets_the_runs_pane_on_top_and_the_daemon_and_cli_columns
             hint_run("w2:p20"),
             "pane split w2:p20 --direction down --ratio 0.8 --no-focus".to_owned(),
             "pane rename w1:p9 daemon".to_owned(),
-            "pane split w1:p9 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus"
+            "pane split w1:p9 --direction right --ratio 0.5 --no-focus".to_owned(),
+            "pane rename w1:p10 cost-line".to_owned(),
+            COST_CMD.to_owned(),
+            "pane split w1:p10 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus"
                 .to_owned(),
-            "pane rename w1:p10 cli".to_owned(),
+            "pane rename w1:p11 cli".to_owned(),
             CLI_CMD.to_owned(),
         ]
     );
@@ -435,6 +456,7 @@ fn sys46_a_whole_strip_is_found_by_its_labels_and_nothing_is_changed() {
             ("w2:p1", Some("board"), "w2:t1"),
             ("w2:p19", Some("runs"), "w2:t2"),
             ("w2:p20", Some("daemon"), "w2:t2"),
+            ("w2:p23", Some("cost-line"), "w2:t2"),
             ("w2:p21", Some("cli"), "w2:t2"),
             ("w2:p22", Some("run-4"), "w2:t2"),
         ]),
@@ -447,7 +469,7 @@ fn sys46_a_whole_strip_is_found_by_its_labels_and_nothing_is_changed() {
 }
 
 #[test]
-fn sys46_a_strip_without_cli_adds_the_column_beside_the_daemon() {
+fn sys46_a_strip_with_only_the_daemon_adds_the_cost_line_and_cli_beside_it() {
     let root = tmp("s46-add");
     let f = fake(
         &root,
@@ -464,9 +486,40 @@ fn sys46_a_strip_without_cli_adds_the_column_beside_the_daemon() {
     assert_eq!(
         tail(&f)[2..],
         [
-            "pane split w2:p20 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
-            "pane rename w1:p9 cli",
-            "pane run w1:p9 cd '/src/bureau42' && exec '/bin/zsh' -l",
+            "pane split w2:p20 --direction right --ratio 0.5 --no-focus",
+            "pane rename w1:p9 cost-line",
+            "pane run w1:p9 '/bin/b42' cost --line --watch",
+            "pane split w1:p9 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus",
+            "pane rename w1:p10 cli",
+            "pane run w1:p10 cd '/src/bureau42' && exec '/bin/zsh' -l",
+        ]
+    );
+}
+
+#[test]
+fn sys46_a_strip_from_before_the_cost_line_gets_it_between_the_daemon_and_cli() {
+    let root = tmp("s46-add-between");
+    let f = fake(
+        &root,
+        WORKSPACES,
+        &panes_json(&[
+            ("w2:p19", Some("runs"), "w2:t2"),
+            ("w2:p20", Some("daemon"), "w2:t2"),
+            ("w2:p21", Some("cli"), "w2:t2"),
+        ]),
+        true,
+    );
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    let (id, made) = panes::ensure_strip(&f.herdr, "w2", &strip_opts()).unwrap();
+    assert_eq!((id.as_str(), made), ("w2:p20", false));
+    // Split off the daemon pane, to its right: between it and `cli`, which is not touched. The
+    // old panes are as wide as before, so the shares alone are used (50 : 25).
+    assert_eq!(
+        tail(&f)[2..],
+        [
+            "pane split w2:p20 --direction right --ratio 0.6666667 --no-focus",
+            "pane rename w1:p9 cost-line",
+            "pane run w1:p9 '/bin/b42' cost --line --watch",
         ]
     );
 }
@@ -499,9 +552,12 @@ fn sys46_an_old_runs_tab_moves_its_live_daemon_pane_to_the_bottom_strip() {
             "pane move w2:p20 --target-pane w1:p9 --split down --ratio 0.8 --no-focus".to_owned(),
             "pane rename w1:p9 runs".to_owned(),
             hint_run("w1:p9"),
-            "pane split w2:p20 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus"
+            "pane split w2:p20 --direction right --ratio 0.5 --no-focus".to_owned(),
+            "pane rename w1:p10 cost-line".to_owned(),
+            COST_CMD.to_owned(),
+            "pane split w1:p10 --direction right --ratio 0.5 --cwd /src/bureau42 --no-focus"
                 .to_owned(),
-            "pane rename w1:p10 cli".to_owned(),
+            "pane rename w1:p11 cli".to_owned(),
             CLI_CMD.to_owned(),
         ]
     );
@@ -526,7 +582,11 @@ fn sys46_when_herdr_cannot_move_the_daemon_pane_it_is_closed_and_made_again() {
     assert!(t.contains(&"pane rename w1:p9 runs".to_owned()), "{t:?}");
     assert_eq!(id, "w1:p10", "{t:?}");
     assert!(t.contains(&"pane rename w1:p10 daemon".to_owned()), "{t:?}");
-    assert!(t.contains(&"pane rename w1:p11 cli".to_owned()), "{t:?}");
+    assert!(
+        t.contains(&"pane rename w1:p11 cost-line".to_owned()),
+        "{t:?}"
+    );
+    assert!(t.contains(&"pane rename w1:p12 cli".to_owned()), "{t:?}");
 }
 
 #[test]
@@ -724,6 +784,7 @@ fn sys33_up_restarts_the_daemon_in_its_pane_when_a_herdr_restart_left_a_plain_sh
     rows.push(("w2:p20", Some("daemon"), "w2:t2"));
     rows.push(("w2:p19", Some("runs"), "w2:t2"));
     rows.push(("w2:p21", Some("cli"), "w2:t2"));
+    rows.push(("w2:p23", Some("cost-line"), "w2:t2"));
     let f = fake(&root, WORKSPACES, &panes_json(&rows), true);
     std::fs::write(root.join("tabs.json"), TABS_ALL).unwrap();
     for (pane, c) in [
@@ -736,6 +797,7 @@ fn sys33_up_restarts_the_daemon_in_its_pane_when_a_herdr_restart_left_a_plain_sh
         ("w2:p20", "/bin/sh"),
         ("w2:p19", "/usr/bin/tail -f /dev/null"),
         ("w2:p21", "/bin/zsh -l"),
+        ("w2:p23", "/x/b42 cost --line --watch"),
     ] {
         proc(&root, pane, c);
     }
@@ -825,4 +887,103 @@ fn sys46_up_restarts_the_daemon_in_a_new_pane_when_the_old_one_cannot_move() {
         "{t:?}"
     );
     assert!(r.daemon_started);
+}
+
+// ---- run panes side by side (SYS-46)
+
+/// `pane layout` JSON for rows of (id, width, height).
+fn layout_json(rows: &[(&str, u32, u32)]) -> String {
+    let p: Vec<String> = rows
+        .iter()
+        .map(|(id, w, h)| {
+            format!(r#"{{"pane_id":"{id}","rect":{{"x":0,"y":0,"width":{w},"height":{h}}}}}"#)
+        })
+        .collect();
+    format!(r#"{{"result":{{"layout":{{"panes":[{}]}}}}}}"#, p.join(","))
+}
+
+/// The `pane split` commands that opening run `99` makes on a runs tab that has the strip and
+/// run panes `existing` (ids `w2:p30`, `w2:p31`, ...), whose sizes `layout` gives.
+fn open_run(name: &str, existing: usize, layout: &[(&str, u32, u32)]) -> Vec<String> {
+    let root = tmp(name);
+    let mut rows = vec![
+        ("w2:p19", Some("runs"), "w2:t2"),
+        ("w2:p20", Some("daemon"), "w2:t2"),
+    ];
+    let ids: Vec<String> = (0..existing).map(|i| format!("w2:p{}", 30 + i)).collect();
+    let labels: Vec<String> = (0..existing).map(|i| format!("run-{}", 10 + i)).collect();
+    for (id, l) in ids.iter().zip(&labels) {
+        rows.push((id, Some(l), "w2:t2"));
+    }
+    let f = fake(&root, WORKSPACES, &panes_json(&rows), true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    std::fs::write(root.join("layout.json"), layout_json(layout)).unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        proc(&root, id, &format!("/bin/b42 step follow {}", 10 + i));
+    }
+    let mut running: Vec<i64> = (0..existing as i64).map(|i| 10 + i).collect();
+    running.push(99);
+    panes::ensure_run_panes(&f.herdr, &running, &[], Path::new("/bin/b42")).unwrap();
+    tail(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane split"))
+        .collect()
+}
+
+#[test]
+fn sys46_the_first_run_takes_the_area_under_the_runs_pane() {
+    assert_eq!(
+        open_run("s46-run1", 0, &[]),
+        ["pane split w2:p19 --direction down --ratio 0.1 --no-focus"]
+    );
+}
+
+#[test]
+fn sys46_the_second_run_splits_the_first_to_the_right_leaving_it_two_thirds() {
+    assert_eq!(
+        open_run("s46-run2", 1, &[("w2:p30", 180, 38)]),
+        ["pane split w2:p30 --direction right --ratio 0.67 --no-focus"]
+    );
+}
+
+#[test]
+fn sys46_the_third_run_splits_the_widest_run_pane_to_the_right() {
+    // 67 | 33 columns: the first is the widest, halved it makes three even columns.
+    assert_eq!(
+        open_run("s46-run3", 2, &[("w2:p30", 120, 38), ("w2:p31", 60, 38)]),
+        ["pane split w2:p30 --direction right --no-focus"]
+    );
+    // Whichever is widest, not the first by position.
+    assert_eq!(
+        open_run("s46-run3b", 2, &[("w2:p30", 60, 38), ("w2:p31", 120, 38)]),
+        ["pane split w2:p31 --direction right --no-focus"]
+    );
+}
+
+#[test]
+fn sys46_from_the_fourth_run_the_largest_run_pane_splits_downwards() {
+    // Three columns, the first tallest in area: a grid fills row by row.
+    assert_eq!(
+        open_run(
+            "s46-run4",
+            3,
+            &[("w2:p30", 60, 38), ("w2:p31", 60, 38), ("w2:p32", 60, 38)]
+        ),
+        ["pane split w2:p30 --direction down --no-focus"]
+    );
+    // Five panes: the one with the most room, wherever it is.
+    assert_eq!(
+        open_run(
+            "s46-run6",
+            5,
+            &[
+                ("w2:p30", 60, 19),
+                ("w2:p31", 60, 19),
+                ("w2:p32", 60, 38),
+                ("w2:p33", 60, 19),
+                ("w2:p34", 60, 19)
+            ]
+        ),
+        ["pane split w2:p32 --direction down --no-focus"]
+    );
 }

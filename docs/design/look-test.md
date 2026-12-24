@@ -17,15 +17,16 @@ or a tab to the layout and the look test frames it with no test edit.
   `plan`, `cost`, `db`) is drawn by its real render function. When a new such
   pane has no renderer in `draw_demo` (`tests/look/compose.rs`) the test prints
   a `note` and frames it only; add the one match arm there.
-- Panes whose content is not ours (the chats, the `runs`, `daemon` and `cli` panes, the run
-  panes) are frames only; the `cost-line` pane of the strip is a frame too.
-- The `runs` tab (SYS-46) has the `runs` pane (a hint) on top, one `run panes`
-  area below it, and a strip of 20 % along the bottom with the `daemon`, `cost-line` and
-  `cli` columns (50 / 25 / 25 %, `panes::STRIP`). The run panes are made while runs
-  exist, and they stand side by side (up to three columns, then a grid), so the layout
-  reserves one `run panes` area for them. A column added to `STRIP` joins the look test
-  with no edit here. The dummy draws its cost strip above the panes; the owner put it in
-  the bottom strip, and the panes start on row 4 in the test (`ASSUMPTION`, measured on
+- Panes whose content is not ours (the chats, the `runs`, `daemon`,
+  `cost-line` and `cli` panes, the run panes) are frames only.
+- The `runs` tab (SYS-46) has the `runs` pane (a hint) on top, one
+  `run panes` area below it, and a strip of 20 % along the bottom with the
+  `daemon`, `cost-line` and `cli` columns (50 / 25 / 25 %, `panes::STRIP`).
+  The run panes are made while runs exist, and they stand side by side (up to
+  three columns, then a grid), so the layout reserves one `run panes` area for
+  them. A column added to `STRIP` joins the look test with no edit here. The
+  dummy draws its cost strip above the panes; the owner put it in the bottom
+  strip, and the panes start on row 4 in the test (`ASSUMPTION`, measured on
   the dummy).
 - The tab bar lists the layout's tabs. A tab that the dummy has and the layout
   does not is reported as `missing tab` at 100 % and is not part of the
@@ -104,6 +105,15 @@ daemon 17.1, cli 0.5), up from 23.48 %, because the reference differs, not the
 code. The ratchet goes from 24 to 25 for this reason only, openly. When the
 reference is re-exported from the updated canvas (the pixel look test), the
 number is measured again and the ratchet set from it (a table, as above).
+
+Cost column (SYS-46, same day): the strip is now `daemon` 50 %, `cost-line`
+25 %, `cli` 25 %. The runs tab measures 24.88 % (tab bar 21.2, rail 2.3, runs
+23.4, run panes 30.3, daemon 20.6, cost-line 2.3, cli 0.8); ratchet 25,
+unchanged. The other tabs: board 25.16 %, plan 25.23 %, data 36.88 %
+(ratchets 26, 26, 37). The run panes stand side by side in herdr, but the
+layout keeps one `run panes` area for them, so that number does not move. The
+references are still the old cell-average ones; a separate change replaces
+this test by a pixel comparison.
 
 ## Refresh the reference
 
