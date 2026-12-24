@@ -355,6 +355,7 @@ dependencies = [
  "b42-store",
  "b42-wire",
  "clap",
+ "ratatui",
  "sqlx",
  "tokio",
 ]

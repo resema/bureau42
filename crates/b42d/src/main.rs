@@ -1,3 +1,5 @@
+mod feed;
+
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -199,6 +201,8 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(DECISION_EVERY).await;
             }
         } => {}
+        // The daemon pane: the `now` line and the log in plain words.
+        _ = feed::run(pool.clone()) => {}
         _ = pane_loop(pool.clone()) => {}
         // U3: heartbeat and sidebar tokens.
         _ = report_loop(pool.clone()) => {}
