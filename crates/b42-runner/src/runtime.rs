@@ -1,6 +1,6 @@
 //! Container runtime and token source, each behind a trait so tests use fakes.
 
-use crate::permission;
+use crate::{permission, rate_limits};
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -241,13 +241,22 @@ pub fn claude_interactive_command(
     ] {
         c.push(a.to_owned());
     }
-    c.push(permission::settings_json());
+    c.push(interactive_settings_json());
     c.push("--allowedTools".to_owned());
     c.extend(INTERACTIVE_ALLOWED_TOOLS.iter().map(|t| (*t).to_owned()));
     for a in ["--disallowedTools", "Agent", "WebFetch", "WebSearch"] {
         c.push(a.to_owned());
     }
     c
+}
+
+/// The JSON for `claude --settings`: the permission hook (ADR-0010) and the status line that
+/// reports the plan's rate limits ([`rate_limits`]).
+pub fn interactive_settings_json() -> String {
+    let mut s: serde_json::Value =
+        serde_json::from_str(&permission::settings_json()).expect("permission settings are JSON");
+    s["statusLine"] = rate_limits::status_line_json();
+    s.to_string()
 }
 
 /// The container's `~/.claude.json`: onboarding done and the working dir and the pack trusted,

@@ -430,11 +430,7 @@ pub fn cost_input() -> CostInput {
         planned_pu: 0.84,
         planned_features: 4,
         running_pu: 0.07,
-        window: PlanWindow {
-            used_pu: 0.95,
-            window_pu: 2.5,
-            frees_at: Some("16:00".into()),
-        },
+        window: PlanWindow::estimate(0.95, 2.5, Some("16:00".into())),
         kinds: [
             ("shape", 4, 3_200, 0.45),
             ("design", 2, 2_300, 0.25),

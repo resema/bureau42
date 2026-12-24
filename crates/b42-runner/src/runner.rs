@@ -2,6 +2,7 @@
 
 use crate::error::RunnerError;
 use crate::permission::{self, PermissionWatch};
+use crate::rate_limits::{self, RateLimitWatch};
 use crate::runtime::{
     ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource,
     claude_command, claude_interactive_command, container_name,
@@ -124,6 +125,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         return Err(RunnerError::UsageGuard {
             used_pu: window.used_pu,
             window_pu: window.window_pu,
+            share: window.share(),
+            basis: window.source,
             frees_at: window.frees_at,
         }
         .into());
@@ -319,6 +322,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     std::fs::create_dir_all(home_dir.join(".claude"))?;
     if session_id.is_some() {
         permission::install(&home_dir)?;
+        rate_limits::install(&home_dir)?;
     }
     std::fs::write(
         home_dir.join(".claude.json"),
@@ -365,6 +369,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             (spec.idle_grace / 4).clamp(Duration::from_millis(10), Duration::from_millis(500));
         let mut over = false;
         let mut perms = PermissionWatch::new(run_id, &home_dir);
+        let mut rates = RateLimitWatch::new(run_id, &home_dir);
         'run: loop {
             tokio::select! {
                 biased;
@@ -377,6 +382,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             }
             let alive = running.is_running().await?;
             perms.poll(pool).await?;
+            // A reading is a side channel: a failed write must not fail the run.
+            let _ = rates.poll(pool).await;
             for l in tail.poll().context("cannot read the session file")? {
                 let l = token.redact(&l);
                 writeln!(transcript, "{l}")?;
@@ -411,6 +418,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             }
         }
         perms.finish(pool).await?;
+        let _ = rates.poll(pool).await;
     } else {
         loop {
             tokio::select! {

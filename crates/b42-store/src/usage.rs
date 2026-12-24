@@ -3,12 +3,19 @@
 //! new runs while the window is at [`GUARD_SHARE`] or more; the cost pane
 //! draws the same figures.
 //!
-//! `ASSUMPTION`: no code reads the plan's real limit, so the window size is a
-//! setting ([`WINDOW_PU_ENV`], default [`DEFAULT_WINDOW_PU`]). Sessions outside
-//! bureau42 (the orchestrator, the board chat) use the same plan and are not
-//! counted here.
+//! Two sources. The real one: Claude Code reports `rate_limits` (used share and reset time of
+//! the 5 h and 7 day windows) to the status line of an interactive session; the runner records
+//! each change in `plan_usage_readings` ([`record_reading`]) and [`plan_window`] uses the newest
+//! reading whose window has not reset ([`Source::Claude`]). It counts every session on the plan,
+//! also the orchestrator and the board chat.
+//!
+//! The fallback, when no valid reading exists (no run yet, headless runs, an API-key login, the
+//! window rolled): the estimate. `ASSUMPTION`: the window size is a setting
+//! ([`WINDOW_PU_ENV`], default [`DEFAULT_WINDOW_PU`]), and sessions outside bureau42 are not
+//! counted ([`Source::Estimate`]).
 
 use anyhow::{Context, Result};
+use serde_json::Value;
 use sqlx::PgPool;
 
 /// The plan's usage window, in hours.
@@ -46,23 +53,72 @@ fn window_pu_from(v: Option<&str>) -> Result<f64> {
     }
 }
 
+/// Where a [`PlanWindow`]'s share comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// A reading of Claude Code's `rate_limits`.
+    Claude,
+    /// The sum of the step runs' plan usage against the window size setting.
+    Estimate,
+}
+
+impl Source {
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Claude => "claude",
+            Source::Estimate => "estimate",
+        }
+    }
+}
+
+/// One window of a reading: used share in percent and when it resets (`HH:MM`, host time zone;
+/// the seven day window with its weekday, `Mon 16:00`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limit {
+    pub pct: f64,
+    pub frees_at: String,
+}
+
 /// The plan window as of now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanWindow {
     /// Plan usage of the step runs started in the window, in pu. A run in
-    /// flight counts once it has ended (its usage is written at the end).
+    /// flight counts once it has ended (its usage is written at the end). Always the
+    /// estimate's figure, whatever the source.
     pub used_pu: f64,
-    /// The window size in pu.
+    /// The window size in pu (the estimate's setting).
     pub window_pu: f64,
-    /// When the oldest run in the window leaves it, `HH:MM` in the host's
-    /// time zone; `None` when no run is in the window.
+    /// When the window frees: the reading's reset time (`Claude`) or when the oldest
+    /// run in the window leaves it (`Estimate`), `HH:MM` in the host's time zone;
+    /// `None` when nothing is in the window.
     pub frees_at: Option<String>,
+    pub source: Source,
+    /// Used share of the 5 h window in percent, from a valid reading; `Some` exactly
+    /// when `source` is `Claude`.
+    pub claude_pct: Option<f64>,
+    /// The seven day window of a valid reading, shown only; no guard on it.
+    pub seven_day: Option<Limit>,
 }
 
 impl PlanWindow {
+    /// An estimate from the step runs' usage.
+    pub fn estimate(used_pu: f64, window_pu: f64, frees_at: Option<String>) -> PlanWindow {
+        PlanWindow {
+            used_pu,
+            window_pu,
+            frees_at,
+            source: Source::Estimate,
+            claude_pct: None,
+            seven_day: None,
+        }
+    }
+
     /// Used share of the window, 0.0 to 1.0 and above.
     pub fn share(&self) -> f64 {
-        self.used_pu / self.window_pu
+        match self.claude_pct {
+            Some(pct) => pct / 100.0,
+            None => self.used_pu / self.window_pu,
+        }
     }
 
     /// True while new runs must wait (SYS-38).
@@ -71,8 +127,107 @@ impl PlanWindow {
     }
 }
 
-/// Read the plan window with a window of `window_pu`.
+/// One window as Claude Code reports it: used percentage and reset time (Unix seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawLimit {
+    pub pct: f64,
+    pub resets_at: i64,
+}
+
+/// What a status line call reported: when (Unix seconds, the host script's clock) and the
+/// windows it carried.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub at: i64,
+    pub five_hour: Option<RawLimit>,
+    pub seven_day: Option<RawLimit>,
+}
+
+fn raw_limit(rate_limits: &Value, key: &str) -> Option<RawLimit> {
+    let w = rate_limits.get(key)?;
+    let pct = w.get("used_percentage")?.as_f64()?;
+    let resets_at = w.get("resets_at")?.as_f64()?;
+    (pct.is_finite() && pct >= 0.0 && resets_at.is_finite() && resets_at > 0.0).then_some(
+        RawLimit {
+            pct: pct.min(100.0),
+            resets_at: resets_at as i64,
+        },
+    )
+}
+
+/// Parse the status line JSON of Claude Code (the stdin of the status line command). `None`
+/// when it has no `rate_limits` or no window with both fields (API-key logins and a session
+/// before its first response carry none; either window may be absent).
+pub fn parse_status(status: &Value, at: i64) -> Option<Reading> {
+    let rl = status.get("rate_limits")?;
+    let five_hour = raw_limit(rl, "five_hour");
+    let seven_day = raw_limit(rl, "seven_day");
+    (five_hour.is_some() || seven_day.is_some()).then_some(Reading {
+        at,
+        five_hour,
+        seven_day,
+    })
+}
+
+/// Parse the file the status line script of a run's container writes:
+/// `{"at":<epoch s>,"status":<the status line JSON>}`. `None` for anything else.
+pub fn parse_reading_file(text: &str) -> Option<Reading> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let at = v.get("at")?.as_i64()?;
+    parse_status(v.get("status")?, at)
+}
+
+/// Record a reading (a row of `plan_usage_readings`), for the run it came from.
+pub async fn record_reading(pool: &PgPool, run_id: Option<i64>, r: &Reading) -> Result<()> {
+    sqlx::query(
+        "insert into plan_usage_readings \
+             (at, five_hour_pct, five_hour_resets_at, seven_day_pct, seven_day_resets_at, run_id) \
+         values (to_timestamp($1::float8), $2, to_timestamp($3::float8), $4, to_timestamp($5::float8), $6)",
+    )
+    .bind(r.at as f64)
+    .bind(r.five_hour.map(|l| l.pct))
+    .bind(r.five_hour.map(|l| l.resets_at as f64))
+    .bind(r.seven_day.map(|l| l.pct))
+    .bind(r.seven_day.map(|l| l.resets_at as f64))
+    .bind(run_id)
+    .execute(pool)
+    .await
+    .context("cannot record the plan usage reading")?;
+    Ok(())
+}
+
+/// The newest reading of a window that has not reset yet.
+async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Option<Limit>> {
+    let row: Option<(f64, String)> = sqlx::query_as(&format!(
+        "select {window}_pct, to_char({window}_resets_at \
+                at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
+                '{format}') \
+         from plan_usage_readings \
+         where {window}_pct is not null and {window}_resets_at > now() \
+         order by at desc, id desc limit 1"
+    ))
+    .bind(crate::heartbeat::local_zone())
+    .fetch_optional(pool)
+    .await
+    .context("cannot read the plan usage readings")?;
+    Ok(row.map(|(pct, frees_at)| Limit { pct, frees_at }))
+}
+
+/// Read the plan window with an estimate window of `window_pu`: the real share when a valid
+/// reading of the 5 h window exists, else the estimate.
 pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
+    let mut w = estimate_window(pool, window_pu).await?;
+    w.seven_day = newest_valid(pool, "seven_day", "Dy HH24:MI").await?;
+    if let Some(five) = newest_valid(pool, "five_hour", "HH24:MI").await? {
+        w.source = Source::Claude;
+        w.claude_pct = Some(five.pct);
+        w.frees_at = Some(five.frees_at);
+    }
+    Ok(w)
+}
+
+/// The estimate alone: the step runs' usage of the last five hours.
+pub async fn estimate_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
     let (used_pu, frees_at): (f64, Option<String>) = sqlx::query_as(&format!(
         "select coalesce(sum(plan_usage), 0)::float8, \
                 to_char((min(started_at) + interval '{WINDOW_HOURS} hours') \
@@ -84,11 +239,7 @@ pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
     .fetch_one(pool)
     .await
     .context("cannot read the plan window")?;
-    Ok(PlanWindow {
-        used_pu,
-        window_pu,
-        frees_at,
-    })
+    Ok(PlanWindow::estimate(used_pu, window_pu, frees_at))
 }
 
 #[cfg(test)]
@@ -107,13 +258,79 @@ mod tests {
 
     #[test]
     fn sys38_held_from_85_percent() {
-        let w = |used_pu| PlanWindow {
-            used_pu,
-            window_pu: 2.0,
-            frees_at: None,
-        };
+        let w = |used_pu| PlanWindow::estimate(used_pu, 2.0, None);
         assert!(!w(1.69).held());
         assert!(w(1.7).held());
         assert!(w(2.5).held());
+    }
+
+    const FULL: &str = r#"{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":42.5,"resets_at":1766592000},"seven_day":{"used_percentage":11,"resets_at":1767000000}}}"#;
+
+    fn status(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn real_usage_status_with_both_windows_parses() {
+        let r = parse_status(&status(FULL), 7).unwrap();
+        assert_eq!(r.at, 7);
+        assert_eq!(
+            r.five_hour,
+            Some(RawLimit {
+                pct: 42.5,
+                resets_at: 1_766_592_000
+            })
+        );
+        assert_eq!(r.seven_day.unwrap().pct, 11.0);
+    }
+
+    #[test]
+    fn real_usage_status_without_rate_limits_is_no_reading() {
+        assert_eq!(parse_status(&status(r#"{"model":{"id":"x"}}"#), 7), None);
+        assert_eq!(parse_status(&status(r#"{"rate_limits":{}}"#), 7), None);
+        // A window with a field missing or nonsense is dropped.
+        let s = status(
+            r#"{"rate_limits":{"five_hour":{"used_percentage":10},"seven_day":{"used_percentage":-1,"resets_at":5}}}"#,
+        );
+        assert_eq!(parse_status(&s, 7), None);
+    }
+
+    #[test]
+    fn real_usage_status_with_only_seven_day_has_no_five_hour() {
+        let s = status(
+            r#"{"rate_limits":{"seven_day":{"used_percentage":80,"resets_at":1767000000}}}"#,
+        );
+        let r = parse_status(&s, 7).unwrap();
+        assert_eq!(r.five_hour, None);
+        assert_eq!(r.seven_day.unwrap().pct, 80.0);
+    }
+
+    #[test]
+    fn real_usage_a_percentage_above_100_is_clamped() {
+        let s = status(r#"{"rate_limits":{"five_hour":{"used_percentage":130,"resets_at":99}}}"#);
+        assert_eq!(parse_status(&s, 1).unwrap().five_hour.unwrap().pct, 100.0);
+    }
+
+    #[test]
+    fn real_usage_the_script_file_wraps_the_status_with_a_time() {
+        let file = format!(r#"{{"at":1766580000,"status":{FULL}}}"#);
+        let r = parse_reading_file(&file).unwrap();
+        assert_eq!(r.at, 1_766_580_000);
+        assert_eq!(r.five_hour.unwrap().pct, 42.5);
+        assert_eq!(parse_reading_file("not json"), None);
+        assert_eq!(parse_reading_file(r#"{"status":{}}"#), None);
+        assert_eq!(parse_reading_file(r#"{"at":1,"status":{}}"#), None);
+    }
+
+    #[test]
+    fn real_usage_a_claude_share_decides_held_at_85_percent() {
+        let mut w = PlanWindow::estimate(0.1, 2.5, None);
+        w.source = Source::Claude;
+        w.claude_pct = Some(84.9);
+        assert!(!w.held());
+        w.claude_pct = Some(85.0);
+        assert!(w.held());
+        assert!((w.share() - 0.85).abs() < 1e-9);
+        assert_eq!(w.source.label(), "claude");
     }
 }

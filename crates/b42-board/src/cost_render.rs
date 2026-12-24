@@ -8,7 +8,7 @@ use crate::cost::{
 };
 use crate::prs_render::wrap;
 use crate::render::{BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
-use b42_store::usage::GUARD_SHARE;
+use b42_store::usage::{GUARD_SHARE, Source};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -272,8 +272,9 @@ impl Widget for Screen<'_> {
         let win = &v.window;
         let colour = if win.held() { RED } else { GREEN };
         let used = format!(
-            "{:.0} % used{}",
+            "{:.0} % used ({}){}",
             win.share() * 100.0,
+            win.source.label(),
             win.frees_at
                 .as_deref()
                 .map(|t| format!(" · frees {t}"))
@@ -304,12 +305,15 @@ impl Widget for Screen<'_> {
                     ),
                 ])
             } else {
+                let basis = match win.source {
+                    Source::Claude => "Claude Code's rate limits".to_owned(),
+                    Source::Estimate => format!("window {:.1} pu, ASSUMPTION", win.window_pu),
+                };
                 Line::styled(
                     clip(
                         &format!(
-                            " new runs wait at {:.0} % (red mark) · window {:.1} pu, ASSUMPTION",
-                            GUARD_SHARE * 100.0,
-                            win.window_pu
+                            " new runs wait at {:.0} % (red mark) · {basis}",
+                            GUARD_SHARE * 100.0
                         ),
                         w,
                     ),
@@ -319,6 +323,22 @@ impl Widget for Screen<'_> {
             None,
             &mut y,
         );
+        if let Some(seven) = &win.seven_day {
+            row(
+                Line::styled(
+                    clip(
+                        &format!(
+                            " 7 days {:.0} % used · frees {} · no guard on it",
+                            seven.pct, seven.frees_at
+                        ),
+                        w,
+                    ),
+                    dim(),
+                ),
+                None,
+                &mut y,
+            );
+        }
         y += 1;
 
         // Today by kind.
@@ -476,7 +496,7 @@ mod tests {
     use crate::cost::CostView;
     use crate::demo;
     use crate::model::Key;
-    use b42_store::usage::PlanWindow;
+    use b42_store::usage::{PlanWindow, Source};
 
     fn cell_fg(app: &CostApp, w: u16, h: u16, needle: &str) -> Color {
         let area = Rect::new(0, 0, w, h);
@@ -502,7 +522,7 @@ mod tests {
             "$41.20",
             "of $200 · 20.6 %",
             "plan window · 5 h",
-            "38 % used · frees 16:00",
+            "38 % used (estimate) · frees 16:00",
             "new runs wait at 85 % (red mark)",
             "today by kind",
             "shape        intent, StR, SYS, acceptance demo",
@@ -555,18 +575,17 @@ mod tests {
     #[test]
     fn sys45_a_held_window_says_new_runs_wait_in_red_with_the_free_time() {
         let mut v = demo::cost();
-        v.window = PlanWindow {
-            used_pu: 2.3,
-            window_pu: 2.5,
-            frees_at: Some("16:00".into()),
-        };
+        v.window = PlanWindow::estimate(2.3, 2.5, Some("16:00".into()));
         let app = CostApp::new(v);
         let text = frame_text(&app, 120, 44);
         assert!(
             text.contains("new runs wait (SYS-38) · the window frees at 16:00"),
             "{text}"
         );
-        assert!(text.contains("92 % used · frees 16:00"), "{text}");
+        assert!(
+            text.contains("92 % used (estimate) · frees 16:00"),
+            "{text}"
+        );
         assert!(!text.contains("(red mark)"), "{text}");
         assert_eq!(cell_fg(&app, 120, 44, "new runs wait (SYS-38)"), RED);
         // The mark of the guard stands at 85 % of the bar.
@@ -619,5 +638,35 @@ mod tests {
             "{empty}"
         );
         assert!(empty.contains("no feature planned yet"), "{empty}");
+    }
+
+    #[test]
+    fn real_usage_the_pane_names_claude_as_source_and_shows_the_seven_day_window() {
+        use b42_store::usage::Limit;
+        let mut v = demo::cost();
+        let mut w = PlanWindow::estimate(0.95, 2.5, Some("16:00".into()));
+        w.source = Source::Claude;
+        w.claude_pct = Some(42.0);
+        w.seven_day = Some(Limit {
+            pct: 11.0,
+            frees_at: "Mon 09:00".into(),
+        });
+        v.window = w;
+        let text = frame_text(&CostApp::new(v), 120, 44);
+        assert!(text.contains("42 % used (claude) · frees 16:00"), "{text}");
+        assert!(text.contains("Claude Code's rate limits"), "{text}");
+        assert!(
+            text.contains("7 days 11 % used · frees Mon 09:00 · no guard on it"),
+            "{text}"
+        );
+        assert!(!text.contains("ASSUMPTION"), "{text}");
+    }
+
+    #[test]
+    fn real_usage_the_pane_marks_the_estimate_as_an_assumption_without_a_seven_day_row() {
+        let text = frame_text(&CostApp::new(demo::cost()), 120, 44);
+        assert!(text.contains("(estimate)"), "{text}");
+        assert!(text.contains("ASSUMPTION"), "{text}");
+        assert!(!text.contains("7 days"), "{text}");
     }
 }

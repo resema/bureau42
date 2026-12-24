@@ -162,7 +162,7 @@ fn sys45_b42_cost_line_demo_prints_the_runs_tab_line() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "cost  today 0.95 pu · $3.80   plan window 38 % · runs wait at 85 %   running now 0.07 pu   4 data ›"
+        "cost  today 0.95 pu · $3.80   plan window 38 % (estimate) · runs wait at 85 %   running now 0.07 pu   4 data ›"
     );
 }
 

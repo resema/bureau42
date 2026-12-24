@@ -34,6 +34,7 @@ async fn sys12_migrations_create_all_tables() {
             "feature_ids",
             "features",
             "inbox_items",
+            "plan_usage_readings",
             "queue_entries",
             "repos",
             "slices",

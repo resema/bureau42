@@ -15,7 +15,7 @@
 //! board chat) are not recorded yet; their rows say so. The merge queue costs no tokens itself.
 
 use crate::model::Key;
-use b42_store::usage::{GUARD_SHARE, PlanWindow};
+use b42_store::usage::{GUARD_SHARE, PlanWindow, Source};
 
 /// Dollars per pu (owner, 2026-12-24).
 pub const USD_PER_PU: f64 = 4.0;
@@ -219,11 +219,7 @@ impl Default for CostView {
             planned_pu: 0.0,
             planned_features: 0,
             running_pu: 0.0,
-            window: PlanWindow {
-                used_pu: 0.0,
-                window_pu: b42_store::usage::DEFAULT_WINDOW_PU,
-                frees_at: None,
-            },
+            window: PlanWindow::estimate(0.0, b42_store::usage::DEFAULT_WINDOW_PU, None),
             kinds: vec![],
             runs: vec![],
         })
@@ -313,17 +309,19 @@ impl CostView {
 
 /// See [`CostView::line`]; the loader of `b42 cost --line` has only these three figures.
 pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
+    let pct = format!("{:.0} % ({})", w.share() * 100.0, w.source.label());
     let win = if w.held() {
         match &w.frees_at {
-            Some(t) => format!("{:.0} % · runs wait, free {t}", w.share() * 100.0),
-            None => format!("{:.0} % · runs wait", w.share() * 100.0),
+            Some(t) => format!("{pct} · runs wait, free {t}"),
+            None => format!("{pct} · runs wait"),
         }
     } else {
-        format!(
-            "{:.0} % · runs wait at {:.0} %",
-            w.share() * 100.0,
-            GUARD_SHARE * 100.0
-        )
+        // The real window says when it resets; the estimate's time is the oldest run leaving.
+        let frees = match (w.source, &w.frees_at) {
+            (Source::Claude, Some(t)) => format!(" · frees {t}"),
+            _ => String::new(),
+        };
+        format!("{pct}{frees} · runs wait at {:.0} %", GUARD_SHARE * 100.0)
     };
     format!(
         "cost  today {today_pu:.2} pu · ${:.2}   plan window {win}   running now {running_pu:.2} pu   4 data ›",
@@ -517,21 +515,37 @@ mod tests {
 
     #[test]
     fn cost_the_line_says_runs_wait_with_the_free_time_when_held() {
-        let w = |used_pu| PlanWindow {
-            used_pu,
-            window_pu: 2.5,
-            frees_at: Some("16:00".into()),
-        };
+        let w = |used_pu| PlanWindow::estimate(used_pu, 2.5, Some("16:00".into()));
         assert_eq!(
             line(0.95, 0.07, &w(0.95)),
-            "cost  today 0.95 pu · $3.80   plan window 38 % · runs wait at 85 %   running now 0.07 pu   4 data ›"
+            "cost  today 0.95 pu · $3.80   plan window 38 % (estimate) · runs wait at 85 %   running now 0.07 pu   4 data ›"
         );
         let held = line(0.95, 0.0, &w(2.2));
         assert!(
-            held.contains("plan window 88 % · runs wait, free 16:00"),
+            held.contains("plan window 88 % (estimate) · runs wait, free 16:00"),
             "{held}"
         );
         assert!(!held.contains("wait at"), "{held}");
+    }
+
+    #[test]
+    fn real_usage_the_line_names_claude_as_the_source_with_the_reset_time() {
+        let claude = |pct| {
+            let mut w = PlanWindow::estimate(0.1, 2.5, Some("16:00".into()));
+            w.source = Source::Claude;
+            w.claude_pct = Some(pct);
+            w
+        };
+        let l = line(0.95, 0.07, &claude(42.0));
+        assert!(
+            l.contains("plan window 42 % (claude) · frees 16:00 · runs wait at 85 %"),
+            "{l}"
+        );
+        let held = line(0.95, 0.0, &claude(88.0));
+        assert!(
+            held.contains("plan window 88 % (claude) · runs wait, free 16:00"),
+            "{held}"
+        );
     }
 
     #[test]
