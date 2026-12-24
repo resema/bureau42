@@ -12,6 +12,7 @@
 //! Failures follow Shape: a rejected result or an agent error is rerun once
 //! with the reason as new input, then an `exception` item (SYS-9).
 
+use crate::check::{Gate, Note, Stage};
 use crate::rebase::QUEUE_CONFLICT;
 use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
 use crate::state::State;
@@ -41,12 +42,15 @@ pub(crate) struct T2Facts {
     pub slices: Vec<Slice>,
     /// (path, text) of each ADR the feature adds.
     pub adrs: Vec<(String, String)>,
+    /// What the Check step said (SYS-31): its first line and the findings still open.
+    pub check: Note,
 }
 
 /// The body of the T2 item: the whole plan, the reasons, what each answer does.
 pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
     let mut out = format!(
-        "Feature #{n} \"{title}\" is cut into {} slices.\n\nWhy you are asked: {}.\n",
+        "{}\n\nFeature #{n} \"{title}\" is cut into {} slices.\n\nWhy you are asked: {}.\n",
+        facts.check.first_line(),
         facts.slices.len(),
         facts.why.join("; ")
     );
@@ -68,6 +72,7 @@ pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
             s.spec.trim()
         ));
     }
+    out.push_str(&facts.check.section());
     out.push_str(&format!(
         "\nWhat each answer does:\n\
          - {APPROVE}: the plan goes into the merge queue and, once merged, its slices are loaded\n\
@@ -425,7 +430,7 @@ impl FeatureLane {
 
     /// Why T2 cannot auto-pass (SYS-23); empty when it can. The daemon
     /// checks it on the pull request's files and `slices.toml`, not an agent.
-    async fn t2_reasons(&self, f: &Feature, repo: &RepoRef) -> Result<T2Facts> {
+    async fn t2_reasons(&self, f: &Feature, repo: &RepoRef, check: Note) -> Result<T2Facts> {
         let n = f.issue_number;
         let pr = f.pr_number.context("cut without a pull request")?;
         let adr_dir = Layout::default().adr_dir;
@@ -469,10 +474,23 @@ impl FeatureLane {
                 "slice {id} may touch {glob}, which overlaps the never path {never}"
             ));
         }
+        // SYS-31: T2 does not pass on its own while a finding is open, or when nothing checked
+        // the plan.
+        match &check {
+            Note::NotChecked(why_not) => {
+                why.push(format!("the Check step did not run: {}", why_not.trim()))
+            }
+            Note::Checked { open, .. } if !open.is_empty() => why.push(format!(
+                "the Check step left {} finding(s) open",
+                open.len()
+            )),
+            Note::Checked { .. } => {}
+        }
         Ok(T2Facts {
             why,
             slices,
             adrs: adr_texts,
+            check,
         })
     }
 
@@ -481,12 +499,22 @@ impl FeatureLane {
         let n = f.issue_number;
         f.pr_number.context("cut without a pull request")?;
         let Some(item) = f.inbox_item_id else {
-            let facts = self.t2_reasons(f, repo).await?;
+            // SYS-31: the design and the plan are checked before T2 is decided; a revise round
+            // sends the feature back once to the earliest step a finding names.
+            let check = match self.gate(f, repo, Stage::T2).await? {
+                Gate::Done(note) => note,
+                Gate::Revised => return Ok(Outcome::Advanced),
+            };
+            let facts = self.t2_reasons(f, repo, check).await?;
             if facts.why.is_empty() {
                 // Auto-pass: no ADR and no overlap with a `never:` path.
                 self.ports
                     .forge
-                    .comment(repo, n, "T2 passed on its own: no ADR, no `never` path.")
+                    .comment(
+                        repo,
+                        n,
+                        "T2 passed on its own: no ADR, no `never` path, no open Check finding.",
+                    )
                     .await?;
                 f.retries = 0;
                 f.transition(State::CutOk)?;

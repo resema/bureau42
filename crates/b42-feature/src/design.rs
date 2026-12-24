@@ -1,8 +1,10 @@
 //! The Design step of a feature (SYS-21, SYS-25). It runs when the owner has
 //! approved T1 (`intent-ok`), adds a commit with the changed arc42 sections
 //! (3 to 9) and any new ADRs to the design pull request, and moves the
-//! feature to `designed`. There is no send-back of Design in G2 (SYS-20 names
-//! only `shaped -> idea` and `cut -> designed`); Cut (F5) picks up `designed`.
+//! feature to `designed`. The owner cannot send Design back (SYS-20 names
+//! only `shaped -> idea` and `cut -> designed`), but the Check before T2 can:
+//! a finding that names Design moves `cut -> intent-ok` once (ADR-0011,
+//! SYS-31). Cut (F5) picks up `designed`.
 //!
 //! Failures follow Shape: a rejected result or an agent error is rerun once
 //! with the reason as new input, then an `exception` item (SYS-9).

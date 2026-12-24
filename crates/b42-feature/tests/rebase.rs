@@ -130,7 +130,13 @@ impl World {
     }
 
     fn runs(&self) -> Vec<StepRequest> {
-        self.fake.with(|f| f.runs.clone())
+        self.fake.with(|f| {
+            f.runs
+                .iter()
+                .filter(|r| r.step != Step::Check)
+                .cloned()
+                .collect()
+        })
     }
 
     async fn slice_count(&self) -> i64 {

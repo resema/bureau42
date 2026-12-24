@@ -11,6 +11,7 @@ b42-bug.workspace = true
 b42-pack.workspace = true
 globset.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 toml.workspace = true
 

@@ -7,6 +7,7 @@
 //! forge ports, the same one-rerun-then-exception rule, the same "a retry
 //! needs new input" (SYS-9).
 
+use crate::check::{Gate, Stage};
 use crate::ids::{self, Block};
 use crate::ports::{DesignHost, FeatureInbox};
 use crate::state::State;
@@ -492,14 +493,23 @@ impl FeatureLane {
         let n = f.issue_number;
         f.pr_number.context("shaped without a pull request")?;
         let Some(item) = f.inbox_item_id else {
+            // SYS-31: the proposal is checked before the owner reads it. A revise round sends
+            // the feature back to Shape once; a failed check does not stop the item.
+            let note = match self.gate(f, repo, Stage::T1).await? {
+                Gate::Done(note) => note,
+                Gate::Revised => return Ok(Outcome::Advanced),
+            };
             let intent = self.intent_for(f, repo).await?;
             let body = format!(
-                "Feature #{n} \"{}\" is shaped. {}\n\
+                "{}\n\nFeature #{n} \"{}\" is shaped. {}{}\n\
                  What each answer does:\n\
                  - {APPROVE}: Design runs next\n\
                  - {SEND_BACK}: Shape runs again with your note\n\
                  - {DROP}: the feature is dropped\n",
-                f.title, intent,
+                note.first_line(),
+                f.title,
+                intent,
+                note.section(),
             );
             let id = self
                 .ports
