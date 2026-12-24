@@ -20,7 +20,7 @@ own parts, styled on the owner's herdr.
 | Sidebar, spaces | `bureau`: "2 need you", daemon state; `demo`: what runs | `workspace report-metadata` tokens in `[ui.sidebar.spaces] rows` |
 | Sidebar, agents | One row per run (`run-35` working, shape demo#23); an `inbox` row | named run panes, `pane report-metadata`; `agent_panel_sort = "priority"` |
 | Sidebar, collapsed | Status dots only, by default | `sidebar_collapsed_mode = "compact"`, `prefix+b` |
-| Tab bar | Tabs `1 board`, `2 runs`, `3 plan`; on the right: daemon, need-you count, shipped, cost | `tab_bar_right` command entry: `b42 status --line` |
+| Tab bar | Tabs `1 board`, `2 runs`, `3 plan`, `4 data`; on the right: daemon, need-you count, shipped, cost | `tab_bar_right` command entry: `b42 status --line` |
 | board: bureau42 panel | Three views: needs you, running, shipped | a pane running `b42 board` |
 | board: inbox pane | Lower left. The selected item, a note line, `[a]` approve `[s]` send back `[d]` drop; also design decisions (Q6) | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
 | board: chat pane | A Claude session that reads bureau42's state and runs `b42` | a pane running `claude` in `~/dev/bureau42` |
@@ -29,6 +29,9 @@ own parts, styled on the owner's herdr.
 | runs tab: daemon pane | The `b42d` log, a strip at the top of the tab | a pane labelled `daemon`; `b42 up` moves the daemon there (SYS-33) |
 | runs tab | One interactive chat window per run, titled on its border | SYS-29; Q1 |
 | plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
+| data tab: cost pane | Left. Totals (today, since reset, per feature, budget this month), the plan window with a mark at 85 %, today by step kind, one row per container with the selected run's handoff and transcript (SYS-45) | a pane running `b42 cost`; read only, $4 per pu, budget $200 |
+| data tab: DB pane | Right, about 35 %. Migration, size, daemon heartbeat, "to watch", row counts per table (SYS-45) | a pane running `b42 db`; read only |
+| runs tab: cost line | One line above the run panes: today's cost, the plan window, what runs now, `4 data ›` (SYS-45) | `b42 cost --line` (`--watch` refreshes it every 30 s). not placed in a pane yet (bottom strip, follow-up PR): see section 2a |
 | Toast | A new inbox item, when you are on another tab | `[ui.toast]` (UI Q1) |
 
 Change to an earlier decision: UI Q4 B (sidebar tokens) was dropped in G1,
@@ -46,6 +49,21 @@ every pass, so a restart loses them for one pass only.
 │ ○                  │ inbox · demo#21    │                     │ prs · 4 open │
 └────────────────────┴────────────────────┴─────────────────────┴──────────────┘
 ```
+
+### 2a. The data tab (SYS-45)
+
+The `data` tab sits after `plan`: the `cost` pane on the left and the `db` pane
+on the right (`ASSUMPTION`: 65 % | 35 %). `b42 up` builds it once; an existing
+workspace gets it on the next `up`, and a tab or pane the owner closed stays
+closed (as for `plan`). Both panes are read only and reload every 2 s; `j`/`k`
+select a run (cost) or a line to watch (db).
+
+The cost line of the runs tab is `b42 cost --line` (`--watch` refreshes it). The
+owner decided (2026-12-24) that the `daemon` pane sits in a bottom strip of 20 %
+on the runs tab, split into columns as needed (daemon, a cost line, a CLI
+shell). That strip is built in a follow-up PR, so this PR ships
+`b42 cost --line --watch` without a pane; today the `daemon` pane is still at
+the top of the runs tab.
 
 ## 3. What you decide
 

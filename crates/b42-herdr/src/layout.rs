@@ -7,6 +7,8 @@
 //!
 //! The `plan` tab (U9) sits beside it: the plan pane on the left, a chat on
 //! the right. Zoom the plan pane (herdr's pane zoom) to hide the chat.
+//!
+//! The `data` tab (SYS-45) comes after it: the cost pane on the left, the DB pane on the right.
 
 use crate::Herdr;
 use crate::panes::{
@@ -30,6 +32,10 @@ pub const PRS_LABEL: &str = "prs";
 pub const PLAN_TAB: &str = "plan";
 pub const PLAN_LABEL: &str = "plan";
 pub const PLAN_CHAT_LABEL: &str = "plan-chat";
+/// The data tab (SYS-45) and its two panes: the cost pane on the left, the DB pane on the right.
+pub const DATA_TAB: &str = "data";
+pub const COST_LABEL: &str = "cost";
+pub const DB_LABEL: &str = "db";
 
 /// Share of the pane that is split which the old pane keeps, per split.
 /// herdr 0.9.5's `--ratio` is the share the original pane keeps (seen live on
@@ -43,6 +49,8 @@ pub const KEEP_BOARD_ROW: f32 = 0.5;
 /// The plan pane keeps 60 %, the chat takes about 40 % (`ASSUMPTION`, as the
 /// ratios above).
 pub const KEEP_PLAN_COLUMN: f32 = 0.6;
+/// The cost pane keeps 65 %, the DB pane takes about 35 % (`ASSUMPTION`, as the ratios above).
+pub const KEEP_COST_COLUMN: f32 = 0.65;
 
 /// What the layout needs to know.
 #[derive(Debug, Clone)]
@@ -84,12 +92,16 @@ pub enum Kind {
     Prs,
     Plan,
     PlanChat,
+    Cost,
+    Db,
 }
 
 /// The panes of the `board` tab.
 pub const KINDS: [Kind; 5] = [Kind::Board, Kind::Inbox, Kind::Steps, Kind::Chat, Kind::Prs];
 /// The panes of the `plan` tab.
 pub const PLAN_KINDS: [Kind; 2] = [Kind::Plan, Kind::PlanChat];
+/// The panes of the `data` tab.
+pub const DATA_KINDS: [Kind; 2] = [Kind::Cost, Kind::Db];
 
 /// Which way a split cuts: `Right` puts the new pane to the right of the old one, `Down` below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,10 +259,23 @@ pub fn plan_layout() -> TabLayout {
     }
 }
 
+/// The `data` tab (SYS-45): the cost pane and the DB pane.
+pub fn data_layout() -> TabLayout {
+    TabLayout {
+        tab: DATA_TAB,
+        root: cut(
+            Dir::Right,
+            KEEP_COST_COLUMN,
+            pane(Kind::Cost),
+            pane(Kind::Db),
+        ),
+    }
+}
+
 /// Every tab of the layout, in tab order. A new tab or pane added here (and to the builders
 /// above) joins the look test without an edit there.
 pub fn tabs() -> Vec<TabLayout> {
-    vec![board_layout(), runs_layout(), plan_layout()]
+    vec![board_layout(), runs_layout(), plan_layout(), data_layout()]
 }
 
 /// A rectangle in cells.
@@ -346,6 +371,8 @@ impl Kind {
             Kind::Prs => PRS_LABEL,
             Kind::Plan => PLAN_LABEL,
             Kind::PlanChat => PLAN_CHAT_LABEL,
+            Kind::Cost => COST_LABEL,
+            Kind::Db => DB_LABEL,
         }
     }
 
@@ -357,6 +384,8 @@ impl Kind {
             Kind::Steps => Some("steps"),
             Kind::Prs => Some("prs"),
             Kind::Plan => Some("plan"),
+            Kind::Cost => Some("cost"),
+            Kind::Db => Some("db"),
             Kind::Chat | Kind::PlanChat => None,
         }
     }
@@ -502,6 +531,7 @@ pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>
         }
     };
     plan_tab_best_effort(h, ws, o);
+    data_tab_best_effort(h, ws, o);
     Ok(daemon)
 }
 
@@ -559,6 +589,59 @@ fn plan_tab_best_effort(h: &Herdr, ws: &str, o: &Opts) {
     }
 }
 
+/// The `data` tab (SYS-45), made like the plan tab: when neither its panes nor a tab of that
+/// name exist (a closed tab or pane stays closed). The tab's own first pane becomes the cost pane;
+/// the DB pane is split off to its right ([`data_layout`]). Returns whether it was created.
+pub fn ensure_data_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
+    let panes = list_panes(h, ws)?;
+    if panes
+        .iter()
+        .any(|p| matches!(p.label.as_deref(), Some(COST_LABEL) | Some(DB_LABEL)))
+    {
+        return Ok(false);
+    }
+    let tabs = list_tabs(h)?;
+    let on_ws = |t: &&Tab| t.workspace_id.as_deref() == Some(ws);
+    if tabs
+        .iter()
+        .filter(on_ws)
+        .any(|t| t.label.as_deref() == Some(DATA_TAB))
+    {
+        return Ok(false);
+    }
+    let out = h.run(&[
+        "tab",
+        "create",
+        "--workspace",
+        ws,
+        "--label",
+        DATA_TAB,
+        "--no-focus",
+    ])?;
+    let tab = match parse_created_tab(&out) {
+        Some(id) => id,
+        None => list_tabs(h)?
+            .into_iter()
+            .find(|t| t.workspace_id.as_deref() == Some(ws) && t.label.as_deref() == Some(DATA_TAB))
+            .map(|t| t.id)
+            .context("tab create made no `data` tab")?,
+    };
+    // The new tab has one pane of its own.
+    let first = list_panes(h, ws)?
+        .into_iter()
+        .find(|p| p.tab_id.as_deref() == Some(tab.as_str()))
+        .context("the data tab has no pane")?;
+    start_leaves(h, &data_layout().root, &first.id, o)?;
+    Ok(true)
+}
+
+/// The data tab must not take the board layout down with it.
+fn data_tab_best_effort(h: &Herdr, ws: &str, o: &Opts) {
+    if let Err(e) = ensure_data_tab(h, ws, o) {
+        eprintln!("b42: data tab: {e:#}");
+    }
+}
+
 /// What a pass did: the labels of the panes started again.
 pub type Restarted = Vec<&'static str>;
 
@@ -581,7 +664,7 @@ pub fn ensure(h: &Herdr, o: &Opts) -> Result<Restarted> {
 pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
     let panes = list_panes(h, ws)?;
     let mut done = vec![];
-    for kind in KINDS.into_iter().chain(PLAN_KINDS) {
+    for kind in KINDS.into_iter().chain(PLAN_KINDS).chain(DATA_KINDS) {
         let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(kind.label()))
@@ -604,6 +687,10 @@ pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
         // A workspace built before U9 gets its plan tab on the next `up`.
         if ensure_plan_tab(h, ws, o)? {
             done.extend(PLAN_KINDS.iter().map(|k| k.label()));
+        }
+        // The same for the data tab (SYS-45).
+        if ensure_data_tab(h, ws, o)? {
+            done.extend(DATA_KINDS.iter().map(|k| k.label()));
         }
     }
     Ok(done)
@@ -684,7 +771,12 @@ pub fn up_existing(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
             let seed = split(h, &legacy, "right", KEEP_LEFT_COLUMN, None)?;
             build(h, ws, &seed, o)?;
             h.run(&["pane", "close", &legacy])?;
-            return Ok(KINDS.iter().chain(&PLAN_KINDS).map(|k| k.label()).collect());
+            return Ok(KINDS
+                .iter()
+                .chain(&PLAN_KINDS)
+                .chain(&DATA_KINDS)
+                .map(|k| k.label())
+                .collect());
         }
     }
     done.extend(ensure_in(h, ws, o)?);

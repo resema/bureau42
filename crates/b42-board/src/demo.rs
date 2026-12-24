@@ -1,11 +1,14 @@
 //! Fixed fake data for `b42 board --demo` and `b42 steps --demo`, the same
 //! as the click dummy (docs/design/prototypes/board).
 
+use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
+use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
 use crate::plan::{Epic, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
+use b42_store::usage::PlanWindow;
 
 pub fn board() -> BoardView {
     let run = |reference: &str, step: &str, id: i64, secs: u64, cost: f64, note: &str| Running {
@@ -274,4 +277,215 @@ pub fn prs() -> PrsView {
     );
     stopped.handoff_step = Some("fix".into());
     prs::build(&[queued, shaped, fixing, stopped])
+}
+
+/// The cost pane's input, as the click dummy's data tab shows it (2026-12-24 drawing). The
+/// figures are fake: today's kinds add up to the 0.95 pu of the runs-tab line.
+pub fn cost_input() -> CostInput {
+    // (id, time, step, task, tokens, pu, wall seconds, status, exit reason, handoff)
+    type Spec = (
+        i64,
+        &'static str,
+        &'static str,
+        (&'static str, &'static str),
+        Option<i64>,
+        Option<f64>,
+        Option<f64>,
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+    );
+    let t30 = ("demo#30", "percent discount line");
+    let t28 = ("demo#28", "gift wrapping fee");
+    let specs: [Spec; 9] = [
+        (
+            36, "12:44", "check", t30, None, None, None, "running", None, "",
+        ),
+        (
+            35,
+            "12:41",
+            "cut",
+            t30,
+            Some(1_400),
+            Some(0.073),
+            Some(143.0),
+            "succeeded",
+            None,
+            "## State\nCut wrote docs/features/30/slices.toml: 2 slices.\n\n## Next\nT2: approve the cut.\n",
+        ),
+        (
+            34,
+            "12:30",
+            "design",
+            t30,
+            Some(1_700),
+            Some(0.082),
+            Some(661.0),
+            "succeeded",
+            None,
+            "",
+        ),
+        (
+            33,
+            "12:26",
+            "shape",
+            t30,
+            Some(2_600),
+            Some(0.192),
+            Some(166.0),
+            "succeeded",
+            None,
+            "",
+        ),
+        (
+            32,
+            "12:21",
+            "cut",
+            t28,
+            Some(500),
+            Some(0.057),
+            Some(16.0),
+            "succeeded",
+            None,
+            "",
+        ),
+        (
+            31,
+            "12:20",
+            "design",
+            t28,
+            Some(600),
+            Some(0.071),
+            Some(25.0),
+            "succeeded",
+            None,
+            "",
+        ),
+        (
+            30,
+            "12:19",
+            "shape",
+            t28,
+            Some(600),
+            Some(0.062),
+            Some(18.0),
+            "succeeded",
+            None,
+            "",
+        ),
+        (
+            28,
+            "12:11",
+            "shape",
+            t28,
+            None,
+            None,
+            None,
+            "failed",
+            Some("lost"),
+            "",
+        ),
+        (
+            27,
+            "12:09",
+            "shape",
+            t28,
+            Some(0),
+            Some(0.0),
+            Some(101.0),
+            "failed",
+            Some("agent-error"),
+            "",
+        ),
+    ];
+    let runs = specs
+        .into_iter()
+        .map(
+            |(id, time, step, task, tokens, pu, wall, status, reason, handoff)| RunInput {
+                id,
+                started: time.into(),
+                step: step.into(),
+                reference: Some(task.0.into()),
+                title: task.1.into(),
+                tokens_in: tokens.map(|t| t / 100),
+                tokens_out: tokens.map(|t| t / 10),
+                cache_read: tokens.map(|t| t - t / 100 - t / 10 - t / 20),
+                cache_write: tokens.map(|t| t / 20),
+                plan_usage: pu,
+                wall_s: wall,
+                status: status.into(),
+                exit_reason: reason.map(Into::into),
+                model: tokens.map(|_| "claude-sonnet-5-5".into()),
+                has_transcript: tokens.is_some(),
+                handoff: handoff.into(),
+            },
+        )
+        .collect();
+    CostInput {
+        today_pu: 0.95,
+        month_pu: 10.3,
+        all_pu: 4.2,
+        all_runs: 46,
+        all_features: 9,
+        planned_pu: 0.84,
+        planned_features: 4,
+        running_pu: 0.07,
+        window: PlanWindow {
+            used_pu: 0.95,
+            window_pu: 2.5,
+            frees_at: Some("16:00".into()),
+        },
+        kinds: [
+            ("shape", 4, 3_200, 0.45),
+            ("design", 2, 2_300, 0.25),
+            ("cut", 2, 2_000, 0.20),
+            ("check", 1, 900, 0.05),
+        ]
+        .into_iter()
+        .map(|(step, count, tokens, pu)| KindInput {
+            step: step.into(),
+            count,
+            tokens,
+            pu,
+        })
+        .collect(),
+        runs,
+    }
+}
+
+/// The cost pane with fake data.
+pub fn cost() -> CostView {
+    cost::build(cost_input())
+}
+
+/// The DB pane with fake data, as the drawing shows it.
+pub fn db() -> DbView {
+    let table = |name: &str, rows, detail: &str| TableRow {
+        name: name.into(),
+        rows,
+        detail: detail.into(),
+    };
+    dbpane::build(DbInput {
+        name: "b42".into(),
+        migration: Some((20, "handoff".into())),
+        size_bytes: 761 * 1024 * 1024,
+        heartbeat_age: Some(2.0),
+        running: vec![(36, 190.0)],
+        stuck: vec![],
+        old_items: vec![],
+        failed: vec![(31, "conflict with main".into())],
+        reruns: vec![("demo#28".into(), "shape".into(), 3)],
+        id_blocks: vec![("StR".into(), 4), ("SYS".into(), 4), ("ADR".into(), 4)],
+        tables: vec![
+            table("features", 4, "planned 4"),
+            table("bugs", 0, ""),
+            table("step_runs", 15, "succeeded 12 · failed 3"),
+            table("inbox_items", 11, "open 0 · answered 11"),
+            table("queue_entries", 5, "merged 4 · failed 1"),
+            table("slices", 10, "planned 10"),
+            table("feature_ids", 12, "ADR 4 · StR 4 · SYS 4"),
+            table("decision_items", 0, ""),
+            table("repos", 1, "demo"),
+        ],
+    })
 }

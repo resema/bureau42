@@ -38,6 +38,24 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
+    /// The cost pane: totals, plan window, today by kind, and the step runs with their cost (reads Postgres)
+    Cost {
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+        /// Print one line for the runs tab and exit
+        #[arg(long)]
+        line: bool,
+        /// With --line: print it again every 30 s (for a pane of the runs tab)
+        #[arg(long, requires = "line")]
+        watch: bool,
+    },
+    /// The DB pane: the database, what to watch, the tables (reads Postgres, read only)
+    Db {
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+    },
     /// The plan pane: features as epics, their slices as stories (reads Postgres)
     Plan {
         /// Show fake data, no database
@@ -211,6 +229,31 @@ fn block_answer(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
+/// `b42 cost --line`: the cost line of the runs tab. Like `b42 status --line` it never fails:
+/// a database that cannot be read gives a line that says so. `watch` prints it again every 30 s.
+async fn cost_line(demo: bool, watch: bool) -> anyhow::Result<i32> {
+    loop {
+        let line = if demo {
+            b42_board::demo::cost().line()
+        } else {
+            match b42_store::connect_from_env().await {
+                Ok(pool) => b42_board::db::load_cost_line(&pool)
+                    .await
+                    .unwrap_or_else(|e| format!("cost  unavailable: {e:#}")),
+                Err(e) => format!("cost  unavailable: {e:#}"),
+            }
+        };
+        if !watch {
+            println!("{line}");
+            return Ok(0);
+        }
+        // Clear the pane, then the line: the pane is two or three rows tall.
+        println!("\x1b[2J\x1b[H{line}");
+        std::io::Write::flush(&mut std::io::stdout())?;
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    }
+}
+
 async fn run(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
         Command::Migrate => {
@@ -259,6 +302,31 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pool = b42_store::connect_from_env().await?;
                 let pane = b42_board::prs::PrsApp::new(b42_board::db::load_prs(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_prs(&pool)))?;
+            }
+            Ok(0)
+        }
+        Command::Cost { demo, line, watch } => {
+            if line {
+                return cost_line(demo, watch).await;
+            }
+            if demo {
+                let pane = b42_board::cost::CostApp::new(b42_board::demo::cost());
+                b42_board::tui::run(pane, || Ok(b42_board::demo::cost()))?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                let pane = b42_board::cost::CostApp::new(b42_board::db::load_cost(&pool).await?);
+                b42_board::tui::run(pane, || block(b42_board::db::load_cost(&pool)))?;
+            }
+            Ok(0)
+        }
+        Command::Db { demo } => {
+            if demo {
+                let pane = b42_board::dbpane::DbApp::new(b42_board::demo::db());
+                b42_board::tui::run(pane, || Ok(b42_board::demo::db()))?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                let pane = b42_board::dbpane::DbApp::new(b42_board::db::load_db(&pool).await?);
+                b42_board::tui::run(pane, || block(b42_board::db::load_db(&pool)))?;
             }
             Ok(0)
         }

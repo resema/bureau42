@@ -1,0 +1,566 @@
+//! The cost pane's data (SYS-45): what the step runs cost, in pu and in dollars, today, since
+//! the demo reset and this month, the plan window, one row per step kind, and one row per
+//! container (step run), newest first. Everything comes from Postgres; [`build`] is pure.
+//!
+//! ## Money
+//!
+//! Tokens are `tokens_in + tokens_out + cache_read + cache_write` of a step run. A run's
+//! cost is its `plan_usage` in pu; dollars are `pu x` [`USD_PER_PU`]; the share of the budget
+//! is dollars over [`BUDGET_USD`]. Both figures were confirmed by the owner on 2026-12-24.
+//!
+//! The plan window comes from [`b42_store::usage::PlanWindow`], the same figures the usage
+//! guard (SYS-38) uses.
+//!
+//! `ASSUMPTION`: CI minutes and the cost of sessions outside bureau42 (the orchestrator, the
+//! board chat) are not recorded yet; their rows say so. The merge queue costs no tokens itself.
+
+use crate::model::Key;
+use b42_store::usage::{GUARD_SHARE, PlanWindow};
+
+/// Dollars per pu (owner, 2026-12-24).
+pub const USD_PER_PU: f64 = 4.0;
+/// The monthly budget in dollars (owner, 2026-12-24).
+pub const BUDGET_USD: f64 = 200.0;
+
+/// Dollars for `pu`.
+pub fn usd(pu: f64) -> f64 {
+    pu * USD_PER_PU
+}
+
+/// Share of the monthly budget that `usd` is, in percent.
+pub fn budget_pct(usd: f64) -> f64 {
+    usd / BUDGET_USD * 100.0
+}
+
+/// `0.073`: pu with three decimals.
+pub fn fmt_pu(pu: f64) -> String {
+    format!("{pu:.3}")
+}
+
+/// `$0.29`.
+pub fn fmt_usd(pu: f64) -> String {
+    format!("${:.2}", usd(pu))
+}
+
+/// `0.15 %`: the share of the budget that `pu` costs.
+pub fn fmt_pct(pu: f64) -> String {
+    format!("{:.2} %", budget_pct(usd(pu)))
+}
+
+/// `1.4k`, `1.2M`, or the number itself below a thousand.
+pub fn fmt_tokens(n: i64) -> String {
+    match n {
+        n if n < 1_000 => n.to_string(),
+        n if n < 1_000_000 => format!("{:.1}k", n as f64 / 1_000.0),
+        n => format!("{:.1}M", n as f64 / 1_000_000.0),
+    }
+}
+
+/// `2:23`: wall seconds as minutes and seconds.
+pub fn fmt_wall(secs: f64) -> String {
+    let s = secs.max(0.0).round() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Tokens of a run: the four counters added; `None` when none of them was recorded.
+pub fn tokens(parts: [Option<i64>; 4]) -> Option<i64> {
+    parts
+        .iter()
+        .any(Option::is_some)
+        .then(|| parts.iter().map(|p| p.unwrap_or(0)).sum())
+}
+
+/// The step kinds the schema allows, in the order the pane shows them, with what each does.
+/// A kind the database holds that is not listed here comes after them, by name.
+pub const KINDS: [(&str, &str); 7] = [
+    ("shape", "intent, StR, SYS, acceptance demo"),
+    ("design", "arc42 sections and ADRs"),
+    ("cut", "slices.toml"),
+    ("check", "reviews before T1 and T2 (ADR-0011)"),
+    ("rebase", "merges main into a design PR"),
+    ("reproduce", "bug lane: failing test"),
+    ("fix", "bug lane: the fix"),
+];
+
+/// How a step run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Running,
+    Ok,
+    /// Failed, with the reason (`agent-error`, `infra`, ...).
+    Failed(String),
+    /// The daemon found its container gone (ADR-0010).
+    Lost,
+}
+
+impl Outcome {
+    pub fn of(status: &str, exit_reason: Option<&str>) -> Outcome {
+        match (status, exit_reason) {
+            ("running", _) => Outcome::Running,
+            ("succeeded", _) => Outcome::Ok,
+            (_, Some("lost")) => Outcome::Lost,
+            (_, Some(r)) if !r.is_empty() => Outcome::Failed(r.to_owned()),
+            _ => Outcome::Failed("failed".into()),
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Outcome::Running => "running",
+            Outcome::Ok => "ok",
+            Outcome::Failed(r) => r,
+            Outcome::Lost => "lost",
+        }
+    }
+}
+
+/// A step run as the database holds it, with the owner it belongs to.
+#[derive(Debug, Clone)]
+pub struct RunInput {
+    pub id: i64,
+    /// Start time, `HH:MM` in the host's time zone.
+    pub started: String,
+    pub step: String,
+    /// `demo#30` of the feature or bug.
+    pub reference: Option<String>,
+    pub title: String,
+    pub tokens_in: Option<i64>,
+    pub tokens_out: Option<i64>,
+    pub cache_read: Option<i64>,
+    pub cache_write: Option<i64>,
+    pub plan_usage: Option<f64>,
+    pub wall_s: Option<f64>,
+    pub status: String,
+    pub exit_reason: Option<String>,
+    pub model: Option<String>,
+    pub has_transcript: bool,
+    /// The handoff of the run's feature or bug when this run is the newest of the step that
+    /// wrote it; empty otherwise.
+    pub handoff: String,
+}
+
+/// One step kind's runs of today.
+#[derive(Debug, Clone)]
+pub struct KindInput {
+    pub step: String,
+    pub count: i64,
+    pub tokens: i64,
+    pub pu: f64,
+}
+
+/// What the loader reads.
+#[derive(Debug, Clone)]
+pub struct CostInput {
+    pub today_pu: f64,
+    pub month_pu: f64,
+    /// Every step run in the database (since the demo reset).
+    pub all_pu: f64,
+    pub all_runs: i64,
+    pub all_features: i64,
+    /// Plan usage of the features that reached `planned`, and how many there are.
+    pub planned_pu: f64,
+    pub planned_features: i64,
+    /// Plan usage of the runs in flight.
+    pub running_pu: f64,
+    pub window: PlanWindow,
+    pub kinds: Vec<KindInput>,
+    /// Newest first.
+    pub runs: Vec<RunInput>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct KindRow {
+    pub kind: String,
+    pub what: String,
+    pub count: i64,
+    pub tokens: i64,
+    pub pu: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunRow {
+    pub id: i64,
+    pub time: String,
+    pub step: String,
+    /// `demo#30 percent discount line`.
+    pub task: String,
+    pub tokens: Option<i64>,
+    pub pu: Option<f64>,
+    pub wall_s: Option<f64>,
+    pub outcome: Outcome,
+    pub model: Option<String>,
+    pub has_transcript: bool,
+    pub handoff: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostView {
+    pub today_pu: f64,
+    pub month_pu: f64,
+    pub all_pu: f64,
+    pub all_runs: i64,
+    pub all_features: i64,
+    /// Average pu of a feature that reached `planned`, and how many that is.
+    pub per_feature: Option<(f64, i64)>,
+    pub running_pu: f64,
+    pub window: PlanWindow,
+    pub kinds: Vec<KindRow>,
+    pub runs: Vec<RunRow>,
+}
+
+impl Default for CostView {
+    fn default() -> CostView {
+        build(CostInput {
+            today_pu: 0.0,
+            month_pu: 0.0,
+            all_pu: 0.0,
+            all_runs: 0,
+            all_features: 0,
+            planned_pu: 0.0,
+            planned_features: 0,
+            running_pu: 0.0,
+            window: PlanWindow {
+                used_pu: 0.0,
+                window_pu: b42_store::usage::DEFAULT_WINDOW_PU,
+                frees_at: None,
+            },
+            kinds: vec![],
+            runs: vec![],
+        })
+    }
+}
+
+fn kind_rank(step: &str) -> (usize, String) {
+    let at = KINDS.iter().position(|(k, _)| *k == step);
+    (at.unwrap_or(KINDS.len()), step.to_owned())
+}
+
+/// The view: every schema kind has a row (an empty one is shown dim), runs keep their order.
+pub fn build(i: CostInput) -> CostView {
+    let mut kinds: Vec<KindRow> = KINDS
+        .iter()
+        .map(|(k, what)| KindRow {
+            kind: (*k).to_owned(),
+            what: (*what).to_owned(),
+            count: 0,
+            tokens: 0,
+            pu: 0.0,
+        })
+        .collect();
+    for k in &i.kinds {
+        match kinds.iter_mut().find(|r| r.kind == k.step) {
+            Some(r) => {
+                r.count = k.count;
+                r.tokens = k.tokens;
+                r.pu = k.pu;
+            }
+            None => kinds.push(KindRow {
+                kind: k.step.clone(),
+                what: String::new(),
+                count: k.count,
+                tokens: k.tokens,
+                pu: k.pu,
+            }),
+        }
+    }
+    kinds.sort_by_key(|r| kind_rank(&r.kind));
+    let runs = i
+        .runs
+        .into_iter()
+        .map(|r| {
+            let task = match (&r.reference, r.title.is_empty()) {
+                (Some(x), false) => format!("{x} {}", r.title),
+                (Some(x), true) => x.clone(),
+                (None, _) => r.title.clone(),
+            };
+            RunRow {
+                id: r.id,
+                time: r.started,
+                step: r.step,
+                task,
+                tokens: tokens([r.tokens_in, r.tokens_out, r.cache_read, r.cache_write]),
+                pu: r.plan_usage,
+                wall_s: r.wall_s,
+                outcome: Outcome::of(&r.status, r.exit_reason.as_deref()),
+                model: r.model,
+                has_transcript: r.has_transcript,
+                handoff: r.handoff,
+            }
+        })
+        .collect();
+    CostView {
+        today_pu: i.today_pu,
+        month_pu: i.month_pu,
+        all_pu: i.all_pu,
+        all_runs: i.all_runs,
+        all_features: i.all_features,
+        per_feature: (i.planned_features > 0)
+            .then(|| (i.planned_pu / i.planned_features as f64, i.planned_features)),
+        running_pu: i.running_pu,
+        window: i.window,
+        kinds,
+        runs,
+    }
+}
+
+impl CostView {
+    /// The one line of the runs tab: `cost  today 0.95 pu · $3.80   plan window 38 % · runs
+    /// wait at 85 %   running now 0.07 pu   4 data ›`. CI is left out until it is recorded.
+    pub fn line(&self) -> String {
+        line(self.today_pu, self.running_pu, &self.window)
+    }
+}
+
+/// See [`CostView::line`]; the loader of `b42 cost --line` has only these three figures.
+pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
+    let win = if w.held() {
+        match &w.frees_at {
+            Some(t) => format!("{:.0} % · runs wait, free {t}", w.share() * 100.0),
+            None => format!("{:.0} % · runs wait", w.share() * 100.0),
+        }
+    } else {
+        format!(
+            "{:.0} % · runs wait at {:.0} %",
+            w.share() * 100.0,
+            GUARD_SHARE * 100.0
+        )
+    };
+    format!(
+        "cost  today {today_pu:.2} pu · ${:.2}   plan window {win}   running now {running_pu:.2} pu   4 data ›",
+        usd(today_pu)
+    )
+}
+
+/// The pane: the data and the selected run.
+#[derive(Debug, Clone, Default)]
+pub struct CostApp {
+    pub view: CostView,
+    pub selected: usize,
+    pub scroll: usize,
+    pub message: Option<String>,
+}
+
+/// Lines a page key scrolls the handoff.
+const PAGE: usize = 5;
+
+impl CostApp {
+    pub fn new(view: CostView) -> CostApp {
+        CostApp {
+            view,
+            ..Default::default()
+        }
+    }
+
+    pub fn current(&self) -> Option<&RunRow> {
+        self.view.runs.get(self.selected)
+    }
+
+    pub fn set_data(&mut self, view: CostView) {
+        // Keep the selection on the same run when the list changes.
+        let id = self.current().map(|r| r.id);
+        self.view = view;
+        self.message = None;
+        if let Some(at) = id.and_then(|n| self.view.runs.iter().position(|r| r.id == n)) {
+            self.selected = at;
+        }
+        self.selected = self.selected.min(self.view.runs.len().saturating_sub(1));
+    }
+
+    /// `true` to quit.
+    pub fn key(&mut self, key: Key) -> bool {
+        match key {
+            Key::Quit | Key::Esc => return true,
+            Key::Down => {
+                self.selected = (self.selected + 1).min(self.view.runs.len().saturating_sub(1));
+                self.scroll = 0;
+            }
+            Key::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                self.scroll = 0;
+            }
+            Key::PageDown => self.scroll += PAGE,
+            Key::PageUp => self.scroll = self.scroll.saturating_sub(PAGE),
+            _ => {}
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    fn run(id: i64, step: &str) -> RunInput {
+        RunInput {
+            id,
+            started: "12:41".into(),
+            step: step.into(),
+            reference: Some("demo#30".into()),
+            title: "percent discount line".into(),
+            tokens_in: Some(13),
+            tokens_out: Some(1000),
+            cache_read: Some(300),
+            cache_write: Some(87),
+            plan_usage: Some(0.1),
+            wall_s: Some(143.0),
+            status: "succeeded".into(),
+            exit_reason: None,
+            model: Some("claude-sonnet-5-5".into()),
+            has_transcript: true,
+            handoff: String::new(),
+        }
+    }
+
+    #[test]
+    fn cost_money_is_four_dollars_per_pu_of_a_200_dollar_budget() {
+        assert_eq!(usd(0.95), 3.8);
+        assert_eq!(budget_pct(usd(0.5)), 1.0);
+        assert_eq!(fmt_usd(0.95), "$3.80");
+        assert_eq!(fmt_pct(0.073), "0.15 %");
+        assert_eq!(fmt_pu(0.0730), "0.073");
+    }
+
+    #[test]
+    fn cost_tokens_add_the_four_counters_and_none_stays_none() {
+        assert_eq!(
+            tokens([Some(11), Some(1967), Some(210770), Some(14704)]),
+            Some(227452)
+        );
+        assert_eq!(tokens([None, Some(5), None, None]), Some(5));
+        assert_eq!(tokens([None; 4]), None);
+        assert_eq!(fmt_tokens(950), "950");
+        assert_eq!(fmt_tokens(1400), "1.4k");
+        assert_eq!(fmt_tokens(1_200_000), "1.2M");
+        assert_eq!(fmt_wall(143.0), "2:23");
+    }
+
+    #[test]
+    fn cost_an_outcome_is_running_ok_lost_or_failed_with_its_reason() {
+        assert_eq!(Outcome::of("running", None), Outcome::Running);
+        assert_eq!(Outcome::of("succeeded", None), Outcome::Ok);
+        assert_eq!(Outcome::of("failed", Some("lost")), Outcome::Lost);
+        assert_eq!(
+            Outcome::of("failed", Some("agent-error")).label(),
+            "agent-error"
+        );
+        assert_eq!(Outcome::of("failed", None).label(), "failed");
+    }
+
+    #[test]
+    fn cost_every_schema_kind_has_a_row_and_an_unknown_kind_comes_last() {
+        let mut i = demo::cost_input();
+        i.kinds = vec![
+            KindInput {
+                step: "cut".into(),
+                count: 2,
+                tokens: 2000,
+                pu: 0.13,
+            },
+            KindInput {
+                step: "zeta".into(),
+                count: 1,
+                tokens: 10,
+                pu: 0.01,
+            },
+        ];
+        let v = build(i);
+        let names: Vec<&str> = v.kinds.iter().map(|k| k.kind.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "shape",
+                "design",
+                "cut",
+                "check",
+                "rebase",
+                "reproduce",
+                "fix",
+                "zeta"
+            ]
+        );
+        assert_eq!((v.kinds[2].count, v.kinds[0].count), (2, 0));
+    }
+
+    #[test]
+    fn cost_a_run_row_names_its_task_and_adds_its_tokens() {
+        let mut i = demo::cost_input();
+        let mut lost = run(28, "shape");
+        lost.tokens_in = None;
+        lost.tokens_out = None;
+        lost.cache_read = None;
+        lost.cache_write = None;
+        lost.plan_usage = None;
+        lost.status = "failed".into();
+        lost.exit_reason = Some("lost".into());
+        i.runs = vec![run(35, "cut"), lost];
+        let v = build(i);
+        assert_eq!(v.runs[0].task, "demo#30 percent discount line");
+        assert_eq!(v.runs[0].tokens, Some(1400));
+        assert_eq!(
+            (v.runs[1].tokens, v.runs[1].outcome.clone()),
+            (None, Outcome::Lost)
+        );
+    }
+
+    #[test]
+    fn cost_the_average_per_feature_needs_a_planned_feature() {
+        let mut i = demo::cost_input();
+        i.planned_features = 0;
+        assert_eq!(build(i.clone()).per_feature, None);
+        i.planned_features = 4;
+        i.planned_pu = 0.84;
+        let (avg, n) = build(i).per_feature.unwrap();
+        assert_eq!(n, 4);
+        assert!((avg - 0.21).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cost_the_line_says_runs_wait_with_the_free_time_when_held() {
+        let w = |used_pu| PlanWindow {
+            used_pu,
+            window_pu: 2.5,
+            frees_at: Some("16:00".into()),
+        };
+        assert_eq!(
+            line(0.95, 0.07, &w(0.95)),
+            "cost  today 0.95 pu · $3.80   plan window 38 % · runs wait at 85 %   running now 0.07 pu   4 data ›"
+        );
+        let held = line(0.95, 0.0, &w(2.2));
+        assert!(
+            held.contains("plan window 88 % · runs wait, free 16:00"),
+            "{held}"
+        );
+        assert!(!held.contains("wait at"), "{held}");
+    }
+
+    #[test]
+    fn cost_keys_move_the_selection_scroll_the_handoff_and_quit() {
+        let mut app = CostApp::new(demo::cost());
+        app.key(Key::PageDown);
+        assert_eq!(app.scroll, PAGE);
+        app.key(Key::Down);
+        assert_eq!((app.selected, app.scroll), (1, 0));
+        for _ in 0..40 {
+            app.key(Key::Down);
+        }
+        assert_eq!(app.selected, app.view.runs.len() - 1);
+        app.key(Key::Up);
+        assert_eq!(app.selected, app.view.runs.len() - 2);
+        assert!(app.key(Key::Quit) && app.key(Key::Esc));
+    }
+
+    #[test]
+    fn cost_a_reload_keeps_the_selection_on_the_same_run() {
+        let mut app = CostApp::new(demo::cost());
+        app.key(Key::Down);
+        let id = app.current().unwrap().id;
+        let mut v = demo::cost();
+        v.runs.remove(0);
+        app.set_data(v);
+        assert_eq!(app.current().unwrap().id, id);
+        app.set_data(CostView::default());
+        assert!(app.current().is_none());
+        app.key(Key::Down);
+    }
+}
