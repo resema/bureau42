@@ -370,3 +370,23 @@ conflicts; S1 goes first, before G3 B3 and B4 change the runner (Q5 B).
 - Claude Code status line: <https://code.claude.com/docs/en/statusline.md>
   (as cited in `crates/b42-runner/src/rate_limits.rs`).
 - This repository at `09c7e29`: the files named in §2.
+
+## B. S3 status (2026-12-24)
+
+Built: `b42-agent-codex` (headless `codex exec --json`), `b42-agents` (the
+`[agent]` table of `bureau42.toml` and the one name-to-adapter map), the Codex
+install in `images/agent/Dockerfile`.
+
+- Verified here: npm package `@openai/codex` 0.180.0 (`npm view`); the image
+  builds on Alpine (arm64) and `codex --version` runs in it; every flag of the
+  argv appears in `codex exec --help`.
+- `ASSUMPTION`: the event fixture is written from the docs' format, not
+  recorded; usage per turn, `input_tokens` including the cached part;
+  `CODEX_API_KEY` alone authenticates `exec` with no `codex login`; `medium` is
+  a valid `--effort`; `bureau42.toml` for the daemon is read from its working
+  directory or `$B42_CONFIG`; x86-64 Alpine.
+- Not done (S4): the agent is not recorded per run, so a rerun of the same
+  input on another agent is refused as the same input, and `b42 step follow`
+  renders with Claude's decoder.
+- Owner before the first real run: store the key in the Keychain item
+  `bureau42-codex-api-key`, then a real run replaces the fixture.

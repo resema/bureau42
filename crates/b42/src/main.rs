@@ -380,8 +380,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
-        Command::Step(StepCommand::Run(args)) => {
-            b42_runner::cli::run(args, &b42_agent_claude::ClaudeAgent).await
+        Command::Step(StepCommand::Run(mut args)) => {
+            // The agent, model and effort of this step from `[agent]` of bureau42.toml; a flag wins.
+            let route = b42_agents::Registry::from_env()?.route(args.step.as_str());
+            args.model = args.model.or(route.model);
+            args.effort = args.effort.or(route.effort);
+            b42_runner::cli::run(args, route.agent.as_ref()).await
         }
         Command::Step(StepCommand::Follow { run_id }) => {
             b42_runner::follow::run(&b42_agent_claude::ClaudeAgent, run_id).await

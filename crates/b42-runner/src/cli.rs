@@ -26,10 +26,12 @@ pub struct StepRunArgs {
     pub pack_dir: PathBuf,
     #[arg(long, default_value_t = DEFAULT_BUDGET_TOKENS)]
     pub budget_tokens: u64,
-    #[arg(long, default_value = DEFAULT_MODEL)]
-    pub model: String,
-    #[arg(long, default_value = DEFAULT_EFFORT)]
-    pub effort: String,
+    /// Default: the `[agent]` config of bureau42.toml, else claude-sonnet-5-5
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Default: the `[agent]` config of bureau42.toml, else medium
+    #[arg(long)]
+    pub effort: Option<String>,
     #[arg(long, default_value = "b42-agent:dev")]
     pub image: String,
     /// Wall timeout in seconds
@@ -57,8 +59,8 @@ pub async fn run(args: StepRunArgs, agent: &dyn AgentCli) -> Result<i32> {
         std::fs::read_to_string(&args.prompt_file)
             .with_context(|| format!("cannot read {}", args.prompt_file.display()))?,
     );
-    spec.model = args.model;
-    spec.effort = args.effort;
+    spec.model = args.model.unwrap_or_else(|| DEFAULT_MODEL.into());
+    spec.effort = args.effort.unwrap_or_else(|| DEFAULT_EFFORT.into());
     spec.budget_tokens = args.budget_tokens;
     spec.wall_timeout = Duration::from_secs(args.timeout_s);
     spec.pack = read_pack(&args.pack_dir)?;

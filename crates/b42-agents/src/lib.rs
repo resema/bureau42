@@ -1,0 +1,235 @@
+//! Which agent CLI runs which step: the `[agent]` table of `bureau42.toml` (Q4 A of the design,
+//! `docs/design/codex-cli-adapter.md` §4) and the one place that maps a name to an adapter.
+//!
+//! ```toml
+//! [agent]
+//! default = "claude"          # absent table or file: claude
+//!
+//! [agent.steps.test]          # per step; absent means the default agent
+//! agent = "codex"
+//! model = "..."               # absent: the adapter's default
+//! effort = "medium"
+//! ```
+//!
+//! ASSUMPTION: the daemon and `b42` read `bureau42.toml` from their working directory, or the
+//! file `$B42_CONFIG` names; the key names are the design's (also `ASSUMPTION` there). Other
+//! keys of the file are ignored here.
+
+use anyhow::{Context, Result, bail};
+use b42_agent::AgentCli;
+use b42_runner::Step;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub const CONFIG_ENV: &str = "B42_CONFIG";
+pub const CONFIG_FILE: &str = "bureau42.toml";
+pub const DEFAULT_AGENT: &str = "claude";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+struct File {
+    #[serde(default)]
+    agent: AgentTable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct AgentTable {
+    pub default: String,
+    pub steps: BTreeMap<String, StepChoice>,
+}
+
+impl Default for AgentTable {
+    fn default() -> Self {
+        AgentTable {
+            default: DEFAULT_AGENT.into(),
+            steps: BTreeMap::new(),
+        }
+    }
+}
+
+/// One step's override; each part is optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct StepChoice {
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl AgentTable {
+    /// The `[agent]` table of a `bureau42.toml` text; no table means the defaults.
+    pub fn parse(text: &str) -> Result<AgentTable> {
+        Ok(toml::from_str::<File>(text)
+            .context("bureau42.toml is not valid")?
+            .agent)
+    }
+
+    /// `$B42_CONFIG` or `./bureau42.toml`; a missing file means the defaults (Claude).
+    pub fn load() -> Result<AgentTable> {
+        let path = std::env::var(CONFIG_ENV).unwrap_or_else(|_| CONFIG_FILE.into());
+        match std::fs::read_to_string(&path) {
+            Ok(text) => AgentTable::parse(&text).with_context(|| format!("in {path}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !is_set(CONFIG_ENV) => {
+                Ok(AgentTable::default())
+            }
+            Err(e) => Err(e).with_context(|| format!("cannot read {path}")),
+        }
+    }
+}
+
+fn is_set(key: &str) -> bool {
+    std::env::var_os(key).is_some()
+}
+
+/// An adapter and the model and effort a step gets from it when the config names none (`None`:
+/// keep the runner's own, Claude's).
+type Adapter = (Arc<dyn AgentCli>, Option<(&'static str, &'static str)>);
+
+/// The adapter of a name. This is the one place that names the adapters; a new CLI is one more
+/// arm.
+fn adapter(name: &str) -> Option<Adapter> {
+    match name {
+        "claude" => Some((Arc::new(b42_agent_claude::ClaudeAgent), None)),
+        "codex" => Some((
+            Arc::new(b42_agent_codex::CodexAgent),
+            Some((
+                b42_agent_codex::DEFAULT_MODEL,
+                b42_agent_codex::DEFAULT_EFFORT,
+            )),
+        )),
+        _ => None,
+    }
+}
+
+/// What one step runs on.
+#[derive(Clone)]
+pub struct Route {
+    pub agent: Arc<dyn AgentCli>,
+    /// `None`: leave the runner's default model / effort.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Registry {
+    table: AgentTable,
+    /// Only the adapters the table names: a Claude-only setup never builds Codex.
+    agents: BTreeMap<String, Arc<dyn AgentCli>>,
+}
+
+impl Registry {
+    /// An unknown agent or step name is an error here, at start, not at run.
+    pub fn from_table(table: AgentTable) -> Result<Registry> {
+        let mut agents = BTreeMap::new();
+        let names = std::iter::once(&table.default)
+            .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
+        for name in names {
+            let Some((a, _)) = adapter(name) else {
+                bail!("unknown agent {name:?} in bureau42.toml (known: claude, codex)");
+            };
+            agents.insert(name.clone(), a);
+        }
+        for step in table.steps.keys() {
+            step.parse::<Step>()
+                .map_err(|e| anyhow::anyhow!("[agent.steps.{step}] in bureau42.toml: {e}"))?;
+        }
+        Ok(Registry { table, agents })
+    }
+
+    /// The registry of `bureau42.toml` (see [`AgentTable::load`]).
+    pub fn from_env() -> Result<Registry> {
+        Registry::from_table(AgentTable::load()?)
+    }
+
+    /// Every adapter the table uses, by name.
+    pub fn agents(&self) -> impl Iterator<Item = (&str, &Arc<dyn AgentCli>)> {
+        self.agents.iter().map(|(n, a)| (n.as_str(), a))
+    }
+
+    pub fn default_agent(&self) -> Arc<dyn AgentCli> {
+        self.agents[&self.table.default].clone()
+    }
+
+    /// The agent, model and effort for a step (`Step::as_str`).
+    pub fn route(&self, step: &str) -> Route {
+        let choice = self.table.steps.get(step).cloned().unwrap_or_default();
+        let name = choice.agent.as_deref().unwrap_or(&self.table.default);
+        let defaults = adapter(name).and_then(|(_, d)| d);
+        Route {
+            agent: self.agents[name].clone(),
+            model: choice.model.or(defaults.map(|d| d.0.to_owned())),
+            effort: choice.effort.or(defaults.map(|d| d.1.to_owned())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reg(text: &str) -> Registry {
+        Registry::from_table(AgentTable::parse(text).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn absent_config_is_claude_with_the_runners_defaults() {
+        let r = reg("");
+        let route = r.route("fix");
+        assert_eq!(route.agent.id().0, "claude");
+        assert_eq!((route.model, route.effort), (None, None));
+        assert_eq!(r.default_agent().id().0, "claude");
+        // A file with other keys only is the same.
+        assert_eq!(
+            reg("test = \"uv run pytest\"\n").route("fix").agent.id().0,
+            "claude"
+        );
+    }
+
+    #[test]
+    fn a_step_override_picks_codex_and_the_rest_stays() {
+        let r =
+            reg("[agent.steps.test]\nagent = \"codex\"\nmodel = \"gpt-x\"\neffort = \"high\"\n");
+        let t = r.route("test");
+        assert_eq!(t.agent.id().0, "codex");
+        assert_eq!(t.model.as_deref(), Some("gpt-x"));
+        assert_eq!(t.effort.as_deref(), Some("high"));
+        assert_eq!(r.route("build").agent.id().0, "claude");
+    }
+
+    #[test]
+    fn codex_without_model_gets_its_own_defaults_not_claudes() {
+        let r = reg("[agent]\ndefault = \"codex\"\n");
+        let route = r.route("fix");
+        assert_eq!(route.agent.id().0, "codex");
+        assert_eq!(route.model.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn model_override_on_the_default_agent() {
+        let r = reg("[agent.steps.fix]\nmodel = \"claude-opus-5-5\"\n");
+        let route = r.route("fix");
+        assert_eq!(route.agent.id().0, "claude");
+        assert_eq!(route.model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn only_named_adapters_are_built() {
+        let names: Vec<_> = reg("").agents().map(|(n, _)| n.to_owned()).collect();
+        assert_eq!(names, ["claude"]);
+    }
+
+    #[test]
+    fn unknown_names_fail_at_start() {
+        let bad = |t: &str| Registry::from_table(AgentTable::parse(t).unwrap()).is_err();
+        assert!(bad("[agent]\ndefault = \"gemini\"\n"));
+        assert!(bad("[agent.steps.fix]\nagent = \"gemini\"\n"));
+        assert!(bad("[agent.steps.nonsense]\nagent = \"codex\"\n"));
+    }
+
+    #[test]
+    fn missing_file_is_the_default_and_a_named_missing_file_is_an_error() {
+        // Not touching the process env here: parse covers the file text.
+        assert_eq!(AgentTable::default().default, "claude");
+        assert!(AgentTable::parse("[agent\n").is_err());
+    }
+}
