@@ -581,6 +581,36 @@ async fn sys35_ci_red_after_build_reruns_build_with_the_ci_output() {
 }
 
 #[tokio::test]
+async fn sys35_red_ci_on_a_test_outside_the_slice_names_it_when_build_cannot_fix_it() {
+    let w = world().await;
+    w.good_test();
+    w.good_build();
+    // Build reruns with the red output and changes nothing: it may not touch the old test.
+    w.fake.with(|f| f.build.push_back(StepScript::ok(vec![])));
+    w.ci(vec![
+        red_ok(),
+        ci_red(vec![failed_test(
+            "tests.test_gift_wrap_fee",
+            "test_totals_unchanged",
+        )]),
+    ]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::EXCEPTION);
+    let d = &s.detail;
+    assert!(d.contains("tests/test_gift_wrap_fee.py"), "{d}");
+    assert!(d.contains("test_totals_unchanged"), "{d}");
+    assert!(
+        d.contains("not written by this slice and lie outside its paths"),
+        "{d}"
+    );
+    assert!(d.contains("Build may not change tests (SYS-35)"), "{d}");
+    assert!(d.contains("The Build step produced no commit."), "{d}");
+    assert!(!d.contains("step step"), "{d}");
+    w.db.drop().await;
+}
+
+#[tokio::test]
 async fn sys35_pending_ci_waits_and_times_out_into_an_exception() {
     let db_world = world().await;
     let now = Arc::new(Mutex::new(Instant::now()));

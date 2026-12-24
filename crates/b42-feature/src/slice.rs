@@ -279,6 +279,55 @@ fn failure_text(failed: &[FailedTest], log: &str) -> String {
         .join("\n")
 }
 
+/// First words of the note on red tests that this slice neither wrote nor may fix (SYS-35).
+const OUTSIDE_NOTE: &str = "These tests were not written by this slice and lie outside its paths;";
+
+/// The test file a JUnit `classname` names. For pytest it is the dotted module path, maybe
+/// followed by a class (ASSUMPTION: a component that starts with an upper-case letter is a class).
+fn test_file_of(classname: &str) -> String {
+    let parts: Vec<&str> = classname
+        .split('.')
+        .take_while(|p| !p.starts_with(|c: char| c.is_uppercase()))
+        .collect();
+    format!("{}.py", parts.join("/"))
+}
+
+/// SYS-35: failing tests in files that are neither this slice's own Test commit (`test_files`)
+/// nor inside its `paths`. Build may not change test files, so it cannot fix these: they most
+/// likely pin behaviour the slice is meant to change. `None` when there are none.
+fn outside_tests_note(
+    failed: &[FailedTest],
+    test_files: &[String],
+    paths: &[String],
+) -> Option<String> {
+    let set = globset(paths).ok()?;
+    let lines: Vec<String> = failed
+        .iter()
+        .filter_map(|f| {
+            let file = test_file_of(&f.classname);
+            let own = test_files.contains(&file) || set.is_match(&file);
+            (!own).then(|| format!("- {file}: {}", f.name))
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{OUTSIDE_NOTE} Build may not change tests (SYS-35). \
+         They likely pin behaviour this slice is meant to change. \
+         Options: drop, or have the owner fix that test on the default branch / widen the plan.\n\
+         Failing tests outside the slice:\n{}",
+        lines.join("\n")
+    ))
+}
+
+/// The outside-tests note that `check_green` put at the head of the input, if any.
+fn outside_note_in(input: Option<&str>) -> Option<&str> {
+    let t = input?;
+    t.starts_with(OUTSIDE_NOTE)
+        .then(|| t.split("\n\n").next().unwrap_or(t))
+}
+
 /// Prompt and pack of the Test step (`playbooks/test.md`). `feature_md` is the feature's design
 /// document (its acceptance demo), when the default branch has it.
 pub fn test_prompt(
@@ -896,7 +945,12 @@ impl SliceLane {
         match policy::check_fix(&policy, &commits, &s.test_files) {
             FixVerdict::Accept => {}
             FixVerdict::Reject(m) | FixVerdict::Never(m) => {
-                let m = m.replace("The fix", "The Build step");
+                let mut m = m.replace("The fix step", "The Build step");
+                m = m.replace("The fix", "The Build step");
+                // Red CI on tests that Build cannot touch: say why the rerun cannot help.
+                if let Some(note) = outside_note_in(s.input.as_deref()) {
+                    m = format!("{m}\n\n{note}");
+                }
                 return self
                     .retry_or_raise(s, n, state::BUILDING, "Build rejected", m)
                     .await;
@@ -943,7 +997,10 @@ impl SliceLane {
                 Ok(Outcome::Advanced)
             }
             CiStatus::Failure { failed, log, .. } => {
-                let text = failure_text(&failed, &log);
+                let mut text = failure_text(&failed, &log);
+                if let Some(note) = outside_tests_note(&failed, &s.test_files, &s.paths) {
+                    text = format!("{note}\n\n{text}");
+                }
                 self.retry_or_raise(s, n, state::BUILDING, "CI is red after Build", text)
                     .await
             }
