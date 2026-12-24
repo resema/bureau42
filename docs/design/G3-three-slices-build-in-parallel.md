@@ -369,8 +369,8 @@ second queue.
   an owner's `retry` or `drop` on a slice exception was never read).
 - SYS-40: the queue's own update of the branch with `main` is the Rebase of a
   slice PR. Owner's decision (24 Dec): a mechanical merge needs no agent, and
-  G2's Rebase step (`playbooks/rebase.md`, documents only, keeps both sides) does not fit
-  code, so there is no `Step::Rebase` for slices. When the queue ends the entry
+  G2's Rebase step (`playbooks/rebase.md`, documents only, keeps both
+  sides) does not fit code, so there is no `Step::Rebase` for slices. When the queue ends the entry
   `failed` or `cancelled` (the text is "conflict with main", or the failing
   checks after its merge), `Step::Resolve` runs once
   (`playbooks/resolve.md`, Sonnet, medium effort, runner defaults:
