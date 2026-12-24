@@ -2,8 +2,10 @@
 
 use crate::error::RunnerError;
 use crate::runtime::{
-    ContainerRuntime, ContainerSpec, RunningContainer, Secret, TokenSource, claude_command,
+    ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource,
+    claude_command, claude_interactive_command, container_name,
 };
+use crate::session::{SessionState, SessionTail};
 use crate::spec::StepSpec;
 use crate::usage::{Usage, UsageTracker};
 use crate::workspace;
@@ -11,7 +13,7 @@ use anyhow::{Context, Result};
 use sqlx::PgPool;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub struct RunRequest {
     pub spec: StepSpec,
@@ -120,19 +122,34 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
         Some(f) => ("feature_id", f),
         None => ("bug_id", spec.bug_id),
     };
+    // An interactive run has a Claude session id from the start: the pane manager reads it to
+    // decide between attaching and following.
+    let session_id: Option<String> = match spec.mode {
+        RunMode::Interactive => Some(
+            sqlx::query_scalar("select gen_random_uuid()::text")
+                .fetch_one(pool)
+                .await?,
+        ),
+        RunMode::Headless => None,
+    };
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
-        "insert into step_runs ({owner_col}, step, input_hash, status, model) \
-         values ($1, $2, $3, 'running', $4) returning id"
+        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id) \
+         values ($1, $2, $3, 'running', $4, $5) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
     .bind(&hash)
     .bind(&spec.model)
+    .bind(&session_id)
     .fetch_one(pool)
     .await;
     let run_id = match inserted {
         Ok(id) => id,
         Err(e) if run_unique_error(&e) => {
+            // TODO(U8, SYS-9): a run with `step_runs.typed_into` counts as having new input, but the
+            // unique key (owner, step, input_hash) refuses a rerun with the same hash whatever
+            // the earlier run's `typed_into`. How a typed-into run releases the key is open;
+            // `run_step` is the one place that refuses a rerun.
             let _ = std::fs::remove_dir_all(&staging);
             let existing: i64 = sqlx::query_scalar(&format!(
                 "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3"
@@ -168,6 +185,7 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
         merge_head,
         &staging,
         &run_dir,
+        session_id.as_deref(),
         &mut token,
         &mut started,
     )
@@ -213,6 +231,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     merge_head: Option<String>,
     staging: &Path,
     run_dir: &Path,
+    session_id: Option<&str>,
     token_out: &mut Option<Secret>,
     started: &mut bool,
 ) -> Result<StepOutcome> {
@@ -235,17 +254,32 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         r#"{"hasCompletedOnboarding":true,"projects":{"/work":{"hasTrustDialogAccepted":true}}}"#,
     )?;
 
+    if session_id.is_some() {
+        // ASSUMPTION: this key skips the first-use confirmation of --dangerously-skip-permissions
+        // in an interactive session. Check it in the first real interactive run.
+        std::fs::write(
+            home_dir.join(".claude/settings.json"),
+            r#"{"skipDangerousModePermissionPrompt":true}"#,
+        )?;
+    }
+
     let token = tokens.token()?;
     *token_out = Some(token.clone());
     let container = ContainerSpec {
-        name: format!("b42-run-{run_id}"),
+        name: container_name(run_id),
         image: req.image.clone(),
         work_dir: work_dir.clone(),
         context_dir,
-        home_dir,
-        command: claude_command(&spec.full_prompt(), &spec.model, &spec.effort),
+        home_dir: home_dir.clone(),
+        command: match session_id {
+            Some(sid) => {
+                claude_interactive_command(&spec.full_prompt(), &spec.model, &spec.effort, sid)
+            }
+            None => claude_command(&spec.full_prompt(), &spec.model, &spec.effort),
+        },
         token: token.clone(),
         user: format!("{}:{}", id_cmd("-u")?, id_cmd("-g")?),
+        session_id: session_id.map(str::to_owned),
     };
 
     let transcript_path = run_dir.join("transcript.jsonl");
@@ -256,26 +290,77 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
 
     let mut tracker = UsageTracker::new();
     let mut reason: Option<&str> = None;
+    let mut stopped_idle = false;
     let deadline = tokio::time::sleep(spec.wall_timeout);
     tokio::pin!(deadline);
-    loop {
-        tokio::select! {
-            biased;
-            () = &mut deadline => {
-                running.kill().await?;
-                reason = Some("timeout");
+    if let Some(sid) = session_id {
+        // Interactive: tail the session JSONL; the run is over when the last turn ended and
+        // nothing new arrived for the grace (a typed line resets it), or the container exited.
+        let mut tail = SessionTail::new(&home_dir, sid);
+        let mut state = SessionState::default();
+        let mut last_new = Instant::now();
+        let poll =
+            (spec.idle_grace / 4).clamp(Duration::from_millis(10), Duration::from_millis(500));
+        let mut over = false;
+        'run: loop {
+            tokio::select! {
+                biased;
+                () = &mut deadline => {
+                    running.kill().await?;
+                    reason = Some("timeout");
+                    break;
+                }
+                () = tokio::time::sleep(poll) => {}
+            }
+            let alive = running.is_running().await?;
+            for l in tail.poll().context("cannot read the session file")? {
+                let l = token.redact(&l);
+                writeln!(transcript, "{l}")?;
+                tracker.feed_line(&l);
+                last_new = Instant::now();
+                if state.feed(&l) {
+                    sqlx::query("update step_runs set typed_into = true where id = $1")
+                        .bind(run_id)
+                        .execute(pool)
+                        .await
+                        .context("cannot mark the run as typed into")?;
+                }
+                if tracker.usage().total_tokens() > spec.budget_tokens {
+                    running.kill().await?;
+                    reason = Some("budget");
+                    break 'run;
+                }
+            }
+            if over || !alive {
                 break;
             }
-            line = running.next_line() => match line? {
-                None => break,
-                Some(l) => {
-                    let l = token.redact(&l);
-                    writeln!(transcript, "{l}")?;
-                    tracker.feed_line(&l);
-                    if tracker.usage().total_tokens() > spec.budget_tokens {
-                        running.kill().await?;
-                        reason = Some("budget");
-                        break;
+            if state.turn_ended && last_new.elapsed() >= spec.idle_grace {
+                running.stop().await?;
+                stopped_idle = true;
+                // One more pass picks up what was written while it stopped.
+                over = true;
+            }
+        }
+    } else {
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut deadline => {
+                    running.kill().await?;
+                    reason = Some("timeout");
+                    break;
+                }
+                line = running.next_line() => match line? {
+                    None => break,
+                    Some(l) => {
+                        let l = token.redact(&l);
+                        writeln!(transcript, "{l}")?;
+                        tracker.feed_line(&l);
+                        if tracker.usage().total_tokens() > spec.budget_tokens {
+                            running.kill().await?;
+                            reason = Some("budget");
+                            break;
+                        }
                     }
                 }
             }
@@ -283,8 +368,10 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     }
     transcript.flush()?;
     let exit = running.wait().await?;
+    let _ = running.remove().await;
     let wall_s = t0.elapsed().as_secs_f64();
-    if reason.is_none() && exit.code != 0 {
+    // A container we stopped after the idle grace exits non-zero (SIGTERM); that is not an error.
+    if reason.is_none() && exit.code != 0 && !stopped_idle {
         reason = Some("agent-error");
     }
     let agent_stderr = token.redact(&exit.stderr_tail);

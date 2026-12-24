@@ -69,6 +69,10 @@ pub fn render_line(line: &str) -> Vec<String> {
             }
             out
         }
+        // Session JSONL (interactive runs): what was typed, one line.
+        Some("user") => crate::session::user_text(&v)
+            .map(|t| vec![format!("< {}", clip(&t))])
+            .unwrap_or_default(),
         Some("result") => {
             let ok = !v["is_error"].as_bool().unwrap_or(false);
             vec![format!(

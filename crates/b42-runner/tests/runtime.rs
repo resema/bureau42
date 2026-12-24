@@ -12,6 +12,7 @@ fn spec(token: &str) -> ContainerSpec {
         command: claude_command("do it", "claude-sonnet-5-5", "medium"),
         token: Secret::new(token),
         user: "501:20".into(),
+        session_id: None,
     }
 }
 

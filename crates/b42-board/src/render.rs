@@ -232,3 +232,18 @@ pub fn buffer_text(buf: &Buffer, area: Rect) -> String {
     }
     lines.join("\n") + "\n"
 }
+
+#[cfg(test)]
+mod u8_tests {
+    use super::*;
+    use crate::demo;
+
+    #[test]
+    fn u8_the_demo_marks_a_typed_into_run() {
+        let mut app = App::new(demo::board());
+        app.view = View::Running;
+        let text = frame_text(&app, 60, 20);
+        assert_eq!(text.matches('✎').count(), 1, "{text}");
+        assert!(text.contains("fix · run 34 ✎"), "{text}");
+    }
+}

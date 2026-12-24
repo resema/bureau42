@@ -632,3 +632,40 @@ fn sys29_a_created_tab_is_found_by_listing_when_its_answer_has_no_id() {
     assert_eq!(panes::parse_created_tab(r#"{"result":{}}"#), None);
     assert_eq!(panes::parse_created_tab("nope"), None);
 }
+
+#[test]
+fn u8_an_interactive_run_pane_gets_the_attach_command_a_headless_one_the_follow_command() {
+    let root = tmp("u8attach");
+    let f = fake(&root, WORKSPACES, PANES, true);
+    std::fs::write(root.join("after-create-panes.json"), PANES_NEW_TAB).unwrap();
+    std::fs::write(root.join("after-create-tabs.json"), TABS_WITH_RUNS).unwrap();
+    let opened =
+        panes::ensure_run_panes_for(&f.herdr, &[8], &[], &[8], Path::new("/bin/b42")).unwrap();
+    assert_eq!(opened, vec![8]);
+    let runs: Vec<String> = tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane run"))
+        .collect();
+    assert_eq!(runs.len(), 1);
+    assert!(
+        runs[0].contains("docker attach --detach-keys=ctrl-] b42-run-8"),
+        "{runs:?}"
+    );
+    assert!(!runs[0].contains("step follow"));
+    assert_eq!(
+        panes::pane_command(Path::new("/bin/b42"), 8, false),
+        "'/bin/b42' step follow 8"
+    );
+    assert!(panes::pane_command(Path::new("/bin/b42"), 8, true).contains("docker attach"));
+}
+
+#[test]
+fn u8_attach_is_recognised_in_a_restored_pane() {
+    let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert!(panes::is_attach(
+        &a(&["docker", "attach", "--detach-keys=ctrl-]", "b42-run-8"]),
+        8
+    ));
+    assert!(!panes::is_attach(&a(&["docker", "attach", "b42-run-9"]), 8));
+    assert!(!panes::is_attach(&a(&["zsh"]), 8));
+}

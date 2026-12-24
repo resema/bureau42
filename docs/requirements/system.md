@@ -189,6 +189,6 @@ shipped today. `b42 board --demo` SHALL show the same screen with fake data.
 
 ### SYS-29 Runs tab
 
-THE SYSTEM SHALL open each agent run's follow pane on a Runs tab and SHALL
+THE SYSTEM SHALL open each agent run's run pane on a Runs tab and SHALL
 close it 10 minutes after the run ends; the run's transcript SHALL stay in
 `runs/<id>` and be listed on the Board.

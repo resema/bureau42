@@ -13,6 +13,7 @@ pub fn board() -> BoardView {
         elapsed_secs: secs,
         cost_pu: Some(cost),
         note: note.into(),
+        typed_into: false,
     };
     let wait = |reference: &str, step: &str, secs: u64, note: &str| Running {
         reference: reference.into(),
@@ -21,6 +22,7 @@ pub fn board() -> BoardView {
         elapsed_secs: secs,
         cost_pu: None,
         note: note.into(),
+        typed_into: false,
     };
     let shipped = |reference: &str, title: &str, minutes: f64, pr: u64, commit: &str| Shipped {
         reference: reference.into(),
@@ -28,6 +30,7 @@ pub fn board() -> BoardView {
         minutes,
         pr,
         commit: commit.into(),
+        typed_into: false,
     };
     BoardView {
         needs_you: vec![
@@ -50,7 +53,10 @@ pub fn board() -> BoardView {
         ],
         running: vec![
             run("demo#23", "shape", 35, 95, 0.05, "VAT inside gross"),
-            run("demo#17", "fix", 34, 41, 0.02, ""),
+            Running {
+                typed_into: true,
+                ..run("demo#17", "fix", 34, 41, 0.02, "")
+            },
             wait("demo#18", "waiting for CI", 180, "on 5b6f9a5"),
             wait("queue", "PR #19", 60, "CI on main"),
         ],
