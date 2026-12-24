@@ -1,8 +1,7 @@
 # G3 design: three slices build in parallel and merge without me
 
-Status: proposed, 2026-12-24. Waiting for the owner's answers in §1. The
-**bold** option in each question is the orchestrator's recommendation, not a
-decision. Goal G3 of the
+Status: decided, 2026-12-24. The owner took every recommendation ("as
+recommended") and vetoed no choice in §2 (ADR-0012 to ADR-0015). Goal G3 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), with the flow of
 Part 4.2, principles 4.1 (2, 4, 6) and the merge model of 4.3. It builds on
 [G2](G2-a-feature-walks-shape-to-cut.md) and its
@@ -34,7 +33,7 @@ G3 ends at a built feature. Accept, the monitor and goals are G4.
 
 ## 1. What you decide
 
-Each question has options; the **bold** one is recommended.
+Each question has options; the **bold** one was recommended and chosen.
 
 ### Q1 — What is one slice build?
 
@@ -101,7 +100,7 @@ reads usage limits today.
 
 ### Q8 — Slice plan for building G3
 
-Approve or change. B1 and B2 can run in parallel.
+Approved as written. B1 and B2 can run in parallel.
 
 | Slice | Contents | After |
 | --- | --- | --- |
@@ -112,7 +111,7 @@ Approve or change. B1 and B2 can run in parallel.
 | B5 | Demo seed of a three-slice feature; `b42 demo reset` clears slice branches | — |
 | B6 | End to end: the seeded feature reaches `built` with no touch | all |
 
-## 2. Choices I made — veto by comment
+## 2. Choices I made — not vetoed
 
 | Choice | Why |
 | --- | --- |
@@ -152,10 +151,11 @@ Approve or change. B1 and B2 can run in parallel.
 | `step_runs.step` | add `test`, `build`, `resolve`; a slice id column |
 | Postgres only | slice runs, queue entries and the guard's usage; nothing live goes into git (decision 2) |
 
-## 5. Requirements and ADRs this will add (proposed, not in `system.md` yet)
+## 5. Requirements and ADRs this adds
 
-Numbers start at SYS-35 and ADR-0014 because other work in flight will take
-SYS-32 to SYS-34 and ADR-0012 and ADR-0013.
+Numbers start at SYS-35 because other work in flight takes SYS-32 and SYS-33
+(the PRs pane) and SYS-34 (the duplicate-feature fix). No ADR is in flight,
+so the ADRs are ADR-0012 to ADR-0015.
 
 | ID | Says |
 | --- | --- |
@@ -171,10 +171,10 @@ SYS-32 to SYS-34 and ADR-0012 and ADR-0013.
 
 | ADR | Records |
 | --- | --- |
-| ADR-0014 | A slice build is Test then Build (Q1) |
-| ADR-0015 | Slice PRs and DAG scheduling: from `main`, cap, usage guard (Q2, Q3) |
-| ADR-0016 | Resolve step (Q4) |
-| ADR-0017 | G3 building blocks: Q5 to Q8 and §2 |
+| ADR-0012 | A slice build is Test then Build (Q1) |
+| ADR-0013 | Slice PRs and DAG scheduling: from `main`, cap, usage guard (Q2, Q3) |
+| ADR-0014 | Resolve step (Q4) |
+| ADR-0015 | G3 building blocks: Q5 to Q8 and §2 |
 
 ## 6. Risks and what we measure
 

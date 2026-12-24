@@ -1,0 +1,53 @@
+# ADR-0013: Slice PRs come from main; the daemon schedules the DAG
+
+- Status: accepted (owner, 2026-12-24: G3 design Q2 and Q3 as recommended,
+  A, A)
+- Requirements: SYS-36, SYS-37, SYS-38, SYS-39
+
+## Context
+
+Cut writes a slice plan with a DAG (`after`) and `paths` per slice. G3 builds
+the slices in parallel. Principle 2 says pull requests never stack on one
+another. The usage-limit stops of RC4 show that unbounded parallel runs
+exhaust the plan window.
+
+## Decision
+
+1. **One pull request per slice, from `main`** (Q2). Branch
+   `slice/<n>/<id>`, base `main`, merged by the queue on its CI proof, with no
+   owner approval, on the demo project only (as ADR-0002 and decision 3).
+2. **A slice starts when every `after` slice is `shipped`**, meaning merged to
+   `main` (Q3). The child branches from a `main` that has its parents.
+3. **At most 3 slices build at once per repo.** The cap is in
+   `bureau42.toml`. `ASSUMPTION`: cap 3.
+4. **A usage guard.** No new run starts while the plan window is at 85 % or
+   more; runs in flight finish. The 85 % is an owner decision. The guard is
+   built with the cost pane, before G3 needs it, and G3 reuses it. Its source
+   is `ASSUMPTION`: the sum of `step_runs` plan usage in the last 5 hours
+   against a window size in `bureau42.toml`. No code reads usage limits today.
+5. The scheduler is plain daemon code, no LLM (RC4).
+6. **The daemon checks paths.** It rejects a slice diff that touches a file
+   outside the slice's `paths`, or a `never:` path; one rerun with the
+   reason, then an exception. An agent does not check this (principle 4).
+7. **A slice exception does not stop independent slices;** its dependants
+   wait.
+
+## Options considered
+
+| Option | Means |
+| --- | --- |
+| **Q2 A. One PR per slice from `main` (decided)** | Principle 2; no stacked PRs |
+| Q2 B. A feature branch with slice PRs into it | One merge to review, but the branch drifts from `main` and needs its own Rebase |
+| Q2 C. One PR per feature | Slices become commits; no parallel PRs, no per-slice CI proof |
+| **Q3 A. After parents `shipped`, cap, usage guard (decided)** | No stacked PRs; bounded usage |
+| Q3 B. After the parent's PR is green | Faster, but the child builds on code that may not merge |
+| Q3 C. No cap | Fastest; invites the usage-limit stops of RC4 |
+
+## Consequences
+
+- Good: every slice builds on merged code; a parent failure invalidates
+  nothing.
+- Bad: a child waits for its parent's queue and CI, which is most of the wall
+  time (G1 results).
+- Open: the guard may be blind. Compare its estimate with the plan's real
+  window.
