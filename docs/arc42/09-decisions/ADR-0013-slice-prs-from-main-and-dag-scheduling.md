@@ -24,7 +24,12 @@ exhaust the plan window.
    more; runs in flight finish. The 85 % is an owner decision. The guard is
    built with the cost pane, before G3 needs it, and G3 reuses it. Its source
    is `ASSUMPTION`: the sum of `step_runs` plan usage in the last 5 hours
-   against a window size in `bureau42.toml`. No code reads usage limits today.
+   against a window size. No code reads usage limits today. Amended
+   2026-12-24 (owner, on PR #65): the window size is a daemon setting
+   (`B42_PLAN_WINDOW_PU`), not in `bureau42.toml`, because the plan window
+   belongs to the Claude account and every repository shares it. The owner
+   asked for the real usage instead of a guessed size; that source is being
+   found.
 5. The scheduler is plain daemon code, no LLM (RC4).
 6. **The daemon checks paths.** It rejects a slice diff that touches a file
    outside the slice's `paths`, or a `never:` path; one rerun with the
