@@ -7,6 +7,7 @@
 Export: Share, Export, PNG, 2x, all artboards (one zip). File names are the
 artboard titles. The artboard `<name> tab (look-test reference)` becomes the
 tab `<name>`; the one artboard that does not match is the board tab.
+Artboards titled `full window …` (view-only pages for the owner) are skipped.
 
 Each export is the whole 1840 x 1180 frame at 2x. The herdr window is cropped
 at (60,60), size 2840 x 1880, and scaled to 1420 x 940 (docs/design/look-test.md).
@@ -28,6 +29,7 @@ FRAME = (3680, 2360)
 CROP = (60, 60, 60 + 2840, 60 + 1880)
 SIZE = (1420, 940)
 TAB = re.compile(r"^(.+?) tab \(look-test reference\)\.png$")
+SKIP = re.compile(r"^full window", re.IGNORECASE)
 
 
 def tab_of(name: str) -> str | None:
@@ -49,6 +51,9 @@ def main() -> None:
     tabs: dict[str, str] = {}
     boards = []
     for n in pngs:
+        if SKIP.match(Path(n).name):
+            print(f"skipped: {n}")
+            continue
         t = tab_of(n)
         if t is None:
             boards.append(n)
