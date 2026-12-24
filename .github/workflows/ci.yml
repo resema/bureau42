@@ -75,7 +75,7 @@ jobs:
         with:
           cache-on-failure: true
           # Only main (the warm-up) saves; a PR only restores what main saved.
-          save-if: true
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --check
         if: steps.changes.outputs.rust == 'true'
       - run: cargo clippy --all-targets -- -D warnings
