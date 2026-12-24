@@ -1,7 +1,7 @@
 # G4 design: a goal is reached and closes itself
 
 Status: proposed, 2026-12-25. Nothing here is decided. Every recommendation is
-a proposal until the owner answers Q1 to Q12. Goal G4 of the
+a proposal until the owner answers Q1 to Q13. Goal G4 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), with the flow
 of Part 4.2 (the Accept and monitor line), principles 4.1 (1, 6) and the Plan
 group of Part 5.2. It builds on [G3](G3-three-slices-build-in-parallel.md)
@@ -148,6 +148,24 @@ events to a pane is not known (`ASSUMPTION`: unchecked).
 | --- | --- |
 | **A. B1 to B8 of section 5** | B2 to B5 and B6 can overlap after B1 |
 | B. Fewer, larger PRs | Fewer reviews, harder to test one thing |
+
+### Q13 - Containers for the orchestrator's own workers
+
+Owner decision (2026-12-25): the Claude Code workers that write bureau42's
+pull requests keep running on the host, in their own worktrees, until G5.
+bureau42's own steps already run in containers. The question for G4 is only
+what G5 must bring.
+
+| Option | Means |
+| --- | --- |
+| **A. G5 moves all code work into bureau42 steps** | Self-hosting runs every change as a containerized step; no separate worker setup |
+| B. A worker container before G5 | Each worker's build and tests run in the step image with only its worktree mounted |
+| C. Nothing changes in G5 | Workers stay on the host also after self-hosting |
+
+Today the isolation is by convention: one worktree and one build directory per
+worker, and rules in each brief (never touch the owner's herdr config, no
+`b42e up/down`). On 2026-12-24 a read-only `herdr pane list` reached the
+owner's own herdr through the session's environment; nothing changed.
 
 ## 2. Choices I made - for you to veto
 
@@ -324,7 +342,8 @@ SYS-47 and up, ADR-0017 and up. Other work in flight must not take them
 
 ## 8. Out of scope
 
-- G5: self-hosting.
+- G5: self-hosting, including running the orchestrator's code work in
+  containers (Q13; the owner keeps workers on the host until then).
 - Runtime probes of a deployed app, deploy itself (Q7 B).
 - A feature DAG across features (Q9 B) and a roadmap with time estimates.
 - A T3 touch for goals; a goal-level scenario run (Q6 B and C).
