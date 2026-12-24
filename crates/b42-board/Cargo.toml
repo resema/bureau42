@@ -17,3 +17,4 @@ sqlx.workspace = true
 tokio.workspace = true
 b42-herdr.workspace = true
 png.workspace = true
+ab_glyph.workspace = true

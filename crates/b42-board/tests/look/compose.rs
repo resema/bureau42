@@ -17,37 +17,25 @@ use ratatui::{
 
 const BG: Color = Color::Rgb(0x1A, 0x1B, 0x26);
 const RAIL_BG: Color = Color::Rgb(0x16, 0x16, 0x1E);
+const WINDOW_EDGE: Color = Color::Rgb(47, 51, 73);
 const BORDER: Color = Color::Rgb(55, 62, 91);
 const BORDER_FOCUS: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
 const TAB_FILL: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
 
-/// Grid of the dummy's terminal. Measured on <tab>-tab.png (1420×940): the
-/// window title bar is 30 px (its bottom edge at y=29); JetBrains Mono 13px
-/// advances 7.8 px, so 1420/7.8 = 182 columns; (940-30)/18 = 50.6 rows, the
-/// last one cut off by the image. ASSUMPTION: the dummy is HTML, so its
-/// panes sit a few px off an exact grid; the grid is the best fit, not exact.
+/// Grid of the dummy's terminal. Measured on <tab>-tab.png (2840x1880, the 2x export): the
+/// window title bar is 60 px; JetBrains Mono 13px advances 7.8 px (15.6 at 2x), so
+/// 2840/15.6 = 182 columns; the line height is 18 px (36 at 2x), (1880-60)/36 = 50.6 rows,
+/// the last one cut off by the image. ASSUMPTION: the dummy is HTML, so its panes sit a few px
+/// off an exact grid (the lower panes of the board tab sit about half a row higher); the grid
+/// is the best fit, not exact.
 pub const COLS: u16 = 182;
 pub const ROWS: u16 = 51;
-pub const TOP_PX: u32 = 30;
-pub const CELL_H: u32 = 18;
+pub const TOP_PX: u32 = 60;
 
-/// The rail is 46 px = 6 cells wide in the dummy (not 2).
-pub const RAIL_W: u16 = 6;
-/// The dummy has the tab bar on row 0 and a spacer row; the panes start on
-/// row 2. (Real herdr's tab bar is one row.)
-pub const PANES_TOP: u16 = 2;
-/// The `runs` tab has a one-line cost strip (not a pane of the layout, not built yet) above
-/// its panes: they start on row 4. ASSUMPTION: measured on the dummy.
-const RUNS_PANES_TOP: u16 = 4;
-
-fn panes_top(tab: &str) -> u16 {
-    if tab == "runs" {
-        RUNS_PANES_TOP
-    } else {
-        PANES_TOP
-    }
-}
-
+/// The rail is 4 cells wide in the grid-true dummy (62 px at 2x).
+pub const RAIL_W: u16 = 4;
+/// The dummy has the tab bar on row 0; the panes start on row 1. (Real herdr's tab bar is one row.)
+pub const PANES_TOP: u16 = 1;
 pub struct Region {
     pub name: String,
     pub rect: Rect,
@@ -55,7 +43,7 @@ pub struct Region {
 
 /// The panes of `layout` with their rectangles, from the same tree `b42 up` builds.
 pub fn panes(layout: &TabLayout) -> Vec<(Leaf, Region)> {
-    let top = panes_top(layout.tab);
+    let top = PANES_TOP;
     let area = Area {
         x: RAIL_W,
         y: top,
@@ -79,7 +67,7 @@ pub fn regions(layout: &TabLayout) -> Vec<Region> {
     let mut v = vec![
         Region {
             name: "tab bar".into(),
-            rect: Rect::new(RAIL_W, 0, COLS - RAIL_W, panes_top(layout.tab)),
+            rect: Rect::new(RAIL_W, 0, COLS - RAIL_W, PANES_TOP),
         },
         Region {
             name: "rail".into(),
@@ -108,28 +96,28 @@ fn frame(buf: &mut Buffer, r: Rect, title: &str, focus: bool) {
         put(buf, r.x, y, "│", st);
         put(buf, x1, y, "│", st);
     }
-    put(buf, r.x, r.y, "╭", st);
-    put(buf, x1, r.y, "╮", st);
-    put(buf, r.x, y1, "╰", st);
-    put(buf, x1, y1, "╯", st);
+    put(buf, r.x, r.y, "┌", st);
+    put(buf, x1, r.y, "┐", st);
+    put(buf, r.x, y1, "└", st);
+    put(buf, x1, y1, "┘", st);
     let t = Style::default()
         .fg(if focus { BORDER_FOCUS } else { render::DIM })
         .bg(BG);
     put(buf, r.x + 2, r.y, &format!(" {title} "), t);
 }
 
-/// Border plus one column of padding left and right, as in the dummy.
+/// Inside the border, as in the grid-true dummy (no padding column).
 fn inner(r: Rect) -> Rect {
     Rect::new(
-        r.x + 2,
+        r.x + 1,
         r.y + 1,
-        r.width.saturating_sub(4),
+        r.width.saturating_sub(2),
         r.height.saturating_sub(2),
     )
 }
 
-/// Column of the label of tab `i` (measured on the dummy: 9, 22, 34, 46).
-const TAB_X: [u16; 4] = [9, 22, 34, 46];
+/// Column of the label of tab `i` (measured on the grid-true dummy: 7, 20, 32, 44).
+const TAB_X: [u16; 4] = [7, 20, 32, 44];
 
 fn tab_bar(buf: &mut Buffer, tabs: &[&str], active: usize) {
     let dim = Style::default().fg(render::DIM).bg(BG);
@@ -138,10 +126,10 @@ fn tab_bar(buf: &mut Buffer, tabs: &[&str], active: usize) {
         let x = TAB_X
             .get(i)
             .copied()
-            .unwrap_or_else(|| 46 + 12 * (i as u16 - 3));
+            .unwrap_or_else(|| 44 + 12 * (i as u16 - 3));
         let text = format!("{} {name}", i + 1);
         if i == active {
-            for fx in x - 2..x + 9 {
+            for fx in x - 3..x + 10 {
                 put(buf, fx, 0, " ", on);
             }
         }
@@ -150,10 +138,10 @@ fn tab_bar(buf: &mut Buffer, tabs: &[&str], active: usize) {
     let last = TAB_X
         .get(tabs.len().saturating_sub(1))
         .copied()
-        .unwrap_or(46);
-    put(buf, last + 11, 0, "+", dim);
+        .unwrap_or(44);
+    put(buf, last + 10, 0, "+", dim);
     // ASSUMPTION: a fixed status text; the real one comes from tokens/heartbeat.
-    let mut x = 134;
+    let mut x = 135;
     for (s, c) in [
         ("daemon ", render::DIM),
         ("●", render::GREEN),
@@ -173,6 +161,10 @@ fn rail(buf: &mut Buffer) {
         for x in 0..RAIL_W {
             put(buf, x, y, " ", st(render::DIM));
         }
+    }
+    // The window's left edge: a 2 px line (47, 51, 73) down the whole height.
+    for y in 0..ROWS {
+        put(buf, 0, y, "▏", Style::default().fg(WINDOW_EDGE).bg(RAIL_BG));
     }
     put(buf, 1, 0, "»", st(render::DIM));
     for (y, s, c) in [

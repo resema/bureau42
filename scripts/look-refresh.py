@@ -9,7 +9,7 @@ artboard titles. The artboard `<name> tab (look-test reference)` becomes the
 tab `<name>`; every other artboard (pages that fill the window) is skipped.
 
 Each export is the whole 1840 x 1180 frame at 2x. The herdr window is cropped
-at (60,60), size 2840 x 1880, and scaled to 1420 x 940 (docs/design/look-test.md).
+at (60,60), size 2840 x 1880, and kept at 2x, 2840 x 1880, so the look test compares real pixels (docs/design/look-test.md).
 
     uv run scripts/look-refresh.py <export.zip>
 """
@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs/design/prototypes/board"
 FRAME = (3680, 2360)
 CROP = (60, 60, 60 + 2840, 60 + 1880)
-SIZE = (1420, 940)
 TAB = re.compile(r"^(.+?) tab \(look-test reference\)\.png$")
 
 
@@ -63,7 +62,7 @@ def main() -> None:
         if img.size != FRAME:
             sys.exit(f"{n!r} is {img.size}, want {FRAME}: export at 2x")
         out = OUT / f"{t}-tab.png"
-        img.crop(CROP).resize(SIZE, Image.LANCZOS).save(out, optimize=True)
+        img.crop(CROP).save(out, optimize=True)
         print(f"{t}: {n} -> {out.relative_to(ROOT)}")
 
 
