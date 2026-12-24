@@ -10,8 +10,8 @@
 
 use crate::Herdr;
 use crate::panes::{
-    LEGACY_DAEMON_LABEL, Pane, Tab, WORKSPACE, ensure_daemon_pane, list_panes, list_tabs,
-    parse_created_tab, shell_quote, workspace_id,
+    DAEMON_LABEL, KEEP_DAEMON_ROW, LEGACY_DAEMON_LABEL, Pane, RUNS_TAB, Tab, WORKSPACE,
+    ensure_daemon_pane, list_panes, list_tabs, parse_created_tab, shell_quote, workspace_id,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -90,6 +90,251 @@ pub enum Kind {
 pub const KINDS: [Kind; 5] = [Kind::Board, Kind::Inbox, Kind::Steps, Kind::Chat, Kind::Prs];
 /// The panes of the `plan` tab.
 pub const PLAN_KINDS: [Kind; 2] = [Kind::Plan, Kind::PlanChat];
+
+/// Which way a split cuts: `Right` puts the new pane to the right of the old one, `Down` below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Right,
+    Down,
+}
+
+impl Dir {
+    fn as_str(self) -> &'static str {
+        match self {
+            Dir::Right => "right",
+            Dir::Down => "down",
+        }
+    }
+}
+
+/// What sits in a leaf of a tab's split tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaf {
+    /// A pane that runs a [`Kind`].
+    Kind(Kind),
+    /// The `daemon` pane of the `runs` tab (made by `panes::ensure_daemon_pane`).
+    Daemon,
+    /// The room the run panes share (`panes::ensure_run_panes`): they are made while runs
+    /// exist, so the layout can only reserve the area.
+    Runs,
+}
+
+impl Leaf {
+    /// The pane label (`Runs`: the name of the area).
+    pub fn label(self) -> &'static str {
+        match self {
+            Leaf::Kind(k) => k.label(),
+            Leaf::Daemon => DAEMON_LABEL,
+            Leaf::Runs => "run panes",
+        }
+    }
+
+    /// The `b42` subcommand whose `--demo` data fills the pane; `None` when its content is not
+    /// ours (a chat, the daemon, the run panes).
+    pub fn demo_sub(self) -> Option<&'static str> {
+        match self {
+            Leaf::Kind(k) => k.sub(),
+            Leaf::Daemon | Leaf::Runs => None,
+        }
+    }
+}
+
+/// The split tree of a tab. `Split` cuts the room of its first child: the first child keeps
+/// `keep` of it, the second takes the rest. herdr 0.9.5's `--ratio` is that same share.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Node {
+    Leaf(Leaf),
+    Split {
+        dir: Dir,
+        keep: f32,
+        first: Box<Node>,
+        second: Box<Node>,
+    },
+}
+
+fn pane(k: Kind) -> Node {
+    Node::Leaf(Leaf::Kind(k))
+}
+
+fn cut(dir: Dir, keep: f32, first: Node, second: Node) -> Node {
+    Node::Split {
+        dir,
+        keep,
+        first: Box::new(first),
+        second: Box::new(second),
+    }
+}
+
+impl Node {
+    /// The leftmost, topmost leaf: the pane that exists before the splits.
+    pub fn first_leaf(&self) -> Leaf {
+        match self {
+            Node::Leaf(l) => *l,
+            Node::Split { first, .. } => first.first_leaf(),
+        }
+    }
+
+    /// Every leaf, depth first, first child first.
+    pub fn leaves(&self) -> Vec<Leaf> {
+        match self {
+            Node::Leaf(l) => vec![*l],
+            Node::Split { first, second, .. } => {
+                let mut v = first.leaves();
+                v.extend(second.leaves());
+                v
+            }
+        }
+    }
+}
+
+/// A tab of the layout: its label and the split tree of its panes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabLayout {
+    pub tab: &'static str,
+    pub root: Node,
+}
+
+/// The `board` tab: bureau42 and the inbox left, the chat in the middle, the steps and the PRs
+/// right. Left and middle column shares are `KEEP_LEFT_COLUMN` and `KEEP_MIDDLE_COLUMN`.
+pub fn board_layout() -> TabLayout {
+    let left = cut(
+        Dir::Down,
+        KEEP_BOARD_ROW,
+        pane(Kind::Board),
+        pane(Kind::Inbox),
+    );
+    let right = cut(
+        Dir::Down,
+        KEEP_STEPS_ROW,
+        pane(Kind::Steps),
+        pane(Kind::Prs),
+    );
+    TabLayout {
+        tab: TAB_LABEL,
+        root: cut(
+            Dir::Right,
+            KEEP_LEFT_COLUMN,
+            left,
+            cut(Dir::Right, KEEP_MIDDLE_COLUMN, pane(Kind::Chat), right),
+        ),
+    }
+}
+
+/// The `runs` tab: the `daemon` strip on top, the run panes below it. The strip's share is
+/// `KEEP_DAEMON_ROW` (the first run pane is split off the daemon pane that way).
+pub fn runs_layout() -> TabLayout {
+    TabLayout {
+        tab: RUNS_TAB,
+        root: cut(
+            Dir::Down,
+            KEEP_DAEMON_ROW,
+            Node::Leaf(Leaf::Daemon),
+            Node::Leaf(Leaf::Runs),
+        ),
+    }
+}
+
+/// The `plan` tab: the plan pane and its chat.
+pub fn plan_layout() -> TabLayout {
+    TabLayout {
+        tab: PLAN_TAB,
+        root: cut(
+            Dir::Right,
+            KEEP_PLAN_COLUMN,
+            pane(Kind::Plan),
+            pane(Kind::PlanChat),
+        ),
+    }
+}
+
+/// Every tab of the layout, in tab order. A new tab or pane added here (and to the builders
+/// above) joins the look test without an edit there.
+pub fn tabs() -> Vec<TabLayout> {
+    vec![board_layout(), runs_layout(), plan_layout()]
+}
+
+/// A rectangle in cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+/// Where each leaf of `node` lies in `area`. Pure: the kept share is rounded to the nearest
+/// cell. `ASSUMPTION`: herdr rounds the same way.
+pub fn place(node: &Node, area: Area) -> Vec<(Leaf, Area)> {
+    match node {
+        Node::Leaf(l) => vec![(*l, area)],
+        Node::Split {
+            dir,
+            keep,
+            first,
+            second,
+        } => {
+            let (a, b) = match dir {
+                Dir::Right => {
+                    let k = (f32::from(area.w) * keep).round() as u16;
+                    (
+                        Area { w: k, ..area },
+                        Area {
+                            x: area.x + k,
+                            w: area.w - k,
+                            ..area
+                        },
+                    )
+                }
+                Dir::Down => {
+                    let k = (f32::from(area.h) * keep).round() as u16;
+                    (
+                        Area { h: k, ..area },
+                        Area {
+                            y: area.y + k,
+                            h: area.h - k,
+                            ..area
+                        },
+                    )
+                }
+            };
+            let mut v = place(first, a);
+            v.extend(place(second, b));
+            v
+        }
+    }
+}
+
+/// Make the splits of `node` in herdr, starting from `seed`, the pane that holds the first
+/// leaf. Returns each leaf's pane id. A split whose new pane starts with a chat gets the
+/// checkout as working directory.
+fn realize(
+    h: &Herdr,
+    node: &Node,
+    seed: &str,
+    o: &Opts,
+    out: &mut Vec<(String, Leaf)>,
+) -> Result<()> {
+    match node {
+        Node::Leaf(l) => out.push((seed.to_owned(), *l)),
+        Node::Split {
+            dir,
+            keep,
+            first,
+            second,
+        } => {
+            let cwd = matches!(second.first_leaf(), Leaf::Kind(Kind::Chat | Kind::PlanChat))
+                .then_some(o.repo.as_path());
+            let new = split(h, seed, dir.as_str(), *keep, cwd)?;
+            // The new pane's subtree is split first (the order `b42 up` always made its splits
+            // in); the leaves still come out in tree order.
+            let mut later = vec![];
+            realize(h, second, &new, o, &mut later)?;
+            realize(h, first, seed, o, out)?;
+            out.extend(later);
+        }
+    }
+    Ok(())
+}
 
 impl Kind {
     pub fn label(self) -> &'static str {
@@ -222,34 +467,32 @@ fn rename_tab(h: &Herdr, ws: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Make the splits of a tab from `seed`, then name and start every pane that runs a program.
+fn start_leaves(h: &Herdr, root: &Node, seed: &str, o: &Opts) -> Result<()> {
+    let mut leaves = vec![];
+    realize(h, root, seed, o, &mut leaves)?;
+    for (pane, leaf) in leaves {
+        let Leaf::Kind(kind) = leaf else { continue };
+        h.run(&["pane", "rename", &pane, kind.label()])?;
+        if let Some(cmd) = kind.command(o) {
+            h.run(&["pane", "run", &pane, &cmd])?;
+        }
+    }
+    Ok(())
+}
+
 /// Build the layout in the tab of `seed`, a pane that is alone in its tab
 /// (it becomes the bureau42 panel), and start the programs.
 ///
-/// Splits, in this order: seed right (the left column keeps
-/// `KEEP_LEFT_COLUMN`; the new pane is the chat, in the checkout), chat right
-/// (the new pane is the steps panel), steps down (the PRs pane), seed down
-/// (the inbox).
+/// The splits are those of [`board_layout`]: the seed splits right (the left column keeps
+/// `KEEP_LEFT_COLUMN`; the new pane is the chat column, in the checkout), then each side is
+/// split by its own subtree.
 ///
 /// Then the `daemon` pane on the `runs` tab is made, before the `plan` tab, so the tabs read
 /// `board`, `runs`, `plan`. Its id is returned (the caller starts the daemon in it), or `None`
 /// when it could not be made.
 pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>> {
-    let chat = split(h, seed, "right", KEEP_LEFT_COLUMN, Some(&o.repo))?;
-    let steps = split(h, &chat, "right", KEEP_MIDDLE_COLUMN, None)?;
-    let prs = split(h, &steps, "down", KEEP_STEPS_ROW, None)?;
-    let inbox = split(h, seed, "down", KEEP_BOARD_ROW, None)?;
-    for (pane, kind) in [
-        (seed, Kind::Board),
-        (inbox.as_str(), Kind::Inbox),
-        (chat.as_str(), Kind::Chat),
-        (steps.as_str(), Kind::Steps),
-        (prs.as_str(), Kind::Prs),
-    ] {
-        h.run(&["pane", "rename", pane, kind.label()])?;
-        if let Some(cmd) = kind.command(o) {
-            h.run(&["pane", "run", pane, &cmd])?;
-        }
-    }
+    start_leaves(h, &board_layout().root, seed, o)?;
     rename_tab(h, ws)?;
     let daemon = match ensure_daemon_pane(h, ws) {
         Ok((pane, _)) => Some(pane),
@@ -305,16 +548,7 @@ pub fn ensure_plan_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
         .into_iter()
         .find(|p| p.tab_id.as_deref() == Some(tab.as_str()))
         .context("the plan tab has no pane")?;
-    let chat = split(h, &first.id, "right", KEEP_PLAN_COLUMN, Some(&o.repo))?;
-    for (pane, kind) in [
-        (first.id.as_str(), Kind::Plan),
-        (chat.as_str(), Kind::PlanChat),
-    ] {
-        h.run(&["pane", "rename", pane, kind.label()])?;
-        if let Some(cmd) = kind.command(o) {
-            h.run(&["pane", "run", pane, &cmd])?;
-        }
-    }
+    start_leaves(h, &plan_layout().root, &first.id, o)?;
     Ok(true)
 }
 
@@ -455,4 +689,50 @@ pub fn up_existing(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
     }
     done.extend(ensure_in(h, ws, o)?);
     Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(l: &TabLayout) -> Vec<Kind> {
+        l.root
+            .leaves()
+            .into_iter()
+            .filter_map(|l| match l {
+                Leaf::Kind(k) => Some(k),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tree_holds_the_panes_of_kinds() {
+        let mut got = kinds(&board_layout());
+        got.sort_by_key(|k| k.label());
+        let mut want = KINDS.to_vec();
+        want.sort_by_key(|k| k.label());
+        assert_eq!(got, want);
+        assert_eq!(kinds(&plan_layout()), PLAN_KINDS);
+    }
+
+    #[test]
+    fn place_splits_by_the_kept_share() {
+        let area = Area {
+            x: 6,
+            y: 2,
+            w: 176,
+            h: 49,
+        };
+        let got = place(&board_layout().root, area);
+        let rect = |k: Kind| got.iter().find(|(l, _)| *l == Leaf::Kind(k)).unwrap().1;
+        assert_eq!(rect(Kind::Board).w, 56);
+        assert_eq!(rect(Kind::Chat).w, 85);
+        assert_eq!(rect(Kind::Steps).w, 35);
+        let total: u32 = got
+            .iter()
+            .map(|(_, a)| u32::from(a.w) * u32::from(a.h))
+            .sum();
+        assert_eq!(total, 176 * 49);
+    }
 }

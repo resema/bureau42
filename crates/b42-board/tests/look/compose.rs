@@ -1,9 +1,13 @@
-//! The board tab on the dummy's grid: tab bar, rail, pane frames and the
-//! content of our own panes, drawn with `--demo` data into the rectangles
-//! herdr's splits give them. Test support, not product code.
+//! A tab on the dummy's grid: tab bar, rail, pane frames and the content of our own panes,
+//! drawn with `--demo` data into the rectangles herdr's splits give them. The panes and
+//! rectangles come from `b42_herdr::layout` (the tree `b42 up` builds), so a pane added there
+//! is framed here without an edit. Test support, not product code.
 
-use b42_board::{demo, inbox::InboxPane, model::App, render, steps_render, tui::Pane};
-use b42_herdr::layout::{KEEP_BOARD_ROW, KEEP_LEFT_COLUMN, KEEP_MIDDLE_COLUMN, KEEP_STEPS_ROW};
+use b42_board::{
+    demo, inbox::InboxPane, model::App, plan::PlanApp, plan_render, prs::PrsApp, prs_render,
+    render, steps_render, tui::Pane,
+};
+use b42_herdr::layout::{Area, Leaf, TabLayout, place};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -17,7 +21,7 @@ const BORDER: Color = Color::Rgb(55, 62, 91);
 const BORDER_FOCUS: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
 const TAB_FILL: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
 
-/// Grid of the dummy's terminal. Measured on board-tab.png (1420×940): the
+/// Grid of the dummy's terminal. Measured on <tab>-tab.png (1420×940): the
 /// window title bar is 30 px (its bottom edge at y=29); JetBrains Mono 13px
 /// advances 7.8 px, so 1420/7.8 = 182 columns; (940-30)/18 = 50.6 rows, the
 /// last one cut off by the image. ASSUMPTION: the dummy is HTML, so its
@@ -32,73 +36,57 @@ pub const RAIL_W: u16 = 6;
 /// The dummy has the tab bar on row 0 and a spacer row; the panes start on
 /// row 2. (Real herdr's tab bar is one row.)
 pub const PANES_TOP: u16 = 2;
+/// The `runs` tab has a one-line cost strip (not a pane of the layout, not built yet) above
+/// its panes: they start on row 4. ASSUMPTION: measured on the dummy.
+const RUNS_PANES_TOP: u16 = 4;
+
+fn panes_top(tab: &str) -> u16 {
+    if tab == "runs" {
+        RUNS_PANES_TOP
+    } else {
+        PANES_TOP
+    }
+}
 
 pub struct Region {
-    pub name: &'static str,
+    pub name: String,
     pub rect: Rect,
 }
 
-fn split_right(r: Rect, keep: f32) -> (Rect, Rect) {
-    let k = (f32::from(r.width) * keep).round() as u16;
-    (
-        Rect::new(r.x, r.y, k, r.height),
-        Rect::new(r.x + k, r.y, r.width - k, r.height),
-    )
-}
-
-fn split_down(r: Rect, keep: f32) -> (Rect, Rect) {
-    let k = (f32::from(r.height) * keep).round() as u16;
-    (
-        Rect::new(r.x, r.y, r.width, k),
-        Rect::new(r.x, r.y + k, r.width, r.height - k),
-    )
-}
-
-/// Pane rectangles, splits in the order of `b42_herdr::layout::build`.
-/// ASSUMPTION: herdr rounds the kept share to the nearest cell.
-pub fn panes() -> [Region; 5] {
-    let seed = Rect::new(RAIL_W, PANES_TOP, COLS - RAIL_W, ROWS - PANES_TOP);
-    let (seed, chat) = split_right(seed, KEEP_LEFT_COLUMN);
-    let (chat, steps) = split_right(chat, KEEP_MIDDLE_COLUMN);
-    let (steps, daemon) = split_down(steps, KEEP_STEPS_ROW);
-    let (board, inbox) = split_down(seed, KEEP_BOARD_ROW);
-    [
-        Region {
-            name: "board",
-            rect: board,
-        },
-        Region {
-            name: "inbox",
-            rect: inbox,
-        },
-        Region {
-            name: "chat",
-            rect: chat,
-        },
-        Region {
-            name: "steps",
-            rect: steps,
-        },
-        Region {
-            name: "daemon",
-            rect: daemon,
-        },
-    ]
+/// The panes of `layout` with their rectangles, from the same tree `b42 up` builds.
+pub fn panes(layout: &TabLayout) -> Vec<(Leaf, Region)> {
+    let top = panes_top(layout.tab);
+    let area = Area {
+        x: RAIL_W,
+        y: top,
+        w: COLS - RAIL_W,
+        h: ROWS - top,
+    };
+    place(&layout.root, area)
+        .into_iter()
+        .map(|(leaf, a)| {
+            let region = Region {
+                name: leaf.label().to_owned(),
+                rect: Rect::new(a.x, a.y, a.w, a.h),
+            };
+            (leaf, region)
+        })
+        .collect()
 }
 
 /// Tab bar, rail and the panes, as regions for the breakdown.
-pub fn regions() -> Vec<Region> {
+pub fn regions(layout: &TabLayout) -> Vec<Region> {
     let mut v = vec![
         Region {
-            name: "tab bar",
-            rect: Rect::new(RAIL_W, 0, COLS - RAIL_W, PANES_TOP),
+            name: "tab bar".into(),
+            rect: Rect::new(RAIL_W, 0, COLS - RAIL_W, panes_top(layout.tab)),
         },
         Region {
-            name: "rail",
+            name: "rail".into(),
             rect: Rect::new(0, 0, RAIL_W, ROWS),
         },
     ];
-    v.extend(panes());
+    v.extend(panes(layout).into_iter().map(|(_, r)| r));
     v
 }
 
@@ -140,16 +128,30 @@ fn inner(r: Rect) -> Rect {
     )
 }
 
-fn tab_bar(buf: &mut Buffer) {
+/// Column of the label of tab `i` (measured on the dummy: 9, 22, 34, 46).
+const TAB_X: [u16; 4] = [9, 22, 34, 46];
+
+fn tab_bar(buf: &mut Buffer, tabs: &[&str], active: usize) {
     let dim = Style::default().fg(render::DIM).bg(BG);
     let on = Style::default().fg(BG).bg(TAB_FILL);
-    for x in 7..=18 {
-        put(buf, x, 0, " ", on);
+    for (i, name) in tabs.iter().enumerate() {
+        let x = TAB_X
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| 46 + 12 * (i as u16 - 3));
+        let text = format!("{} {name}", i + 1);
+        if i == active {
+            for fx in x - 2..x + 9 {
+                put(buf, fx, 0, " ", on);
+            }
+        }
+        put(buf, x, 0, &text, if i == active { on } else { dim });
     }
-    put(buf, 9, 0, "1 board", on);
-    put(buf, 22, 0, "2 runs", dim);
-    put(buf, 34, 0, "3 plan", dim);
-    put(buf, 45, 0, "+", dim);
+    let last = TAB_X
+        .get(tabs.len().saturating_sub(1))
+        .copied()
+        .unwrap_or(46);
+    put(buf, last + 11, 0, "+", dim);
     // ASSUMPTION: a fixed status text; the real one comes from tokens/heartbeat.
     let mut x = 134;
     for (s, c) in [
@@ -186,33 +188,77 @@ fn rail(buf: &mut Buffer) {
     }
 }
 
-/// The whole board tab as a buffer of `COLS`×`ROWS` cells.
-pub fn board_tab() -> Buffer {
+/// What the dummy titles a pane; a label without an entry titles itself.
+fn title(label: &str) -> &str {
+    match label {
+        "board" => "bureau42",
+        "inbox" => "inbox · demo#21",
+        "chat" => "chat · demo#16",
+        "steps" => "steps",
+        "prs" => "open PRs · 5",
+        "daemon" => "daemon · b42d",
+        "run panes" => "run-35 · shape demo#23",
+        "plan" => "ideas → epics",
+        "plan-chat" => "chat · plan",
+        other => other,
+    }
+}
+
+/// The pane the dummy draws focused.
+fn focus(layout: &TabLayout) -> &'static str {
+    match layout.tab {
+        "board" => "inbox",
+        "runs" => "run panes",
+        _ => layout.root.first_leaf().label(),
+    }
+}
+
+/// Draw the real render function of a pane whose content is ours, with its `--demo` data.
+/// `sub` is the `b42` subcommand (`Leaf::demo_sub`). Returns false for a subcommand this
+/// function does not know: that pane stays a frame, and the test says so.
+fn draw_demo(sub: &str, area: Rect, buf: &mut Buffer) -> bool {
+    match sub {
+        "board" => render::Screen(&App::new(demo::board())).render(area, buf),
+        "inbox" => InboxPane::new(demo::inbox(), Box::new(|_, _, _| Ok(()))).draw(area, buf),
+        "steps" => steps_render::Screen(&demo::steps()).render(area, buf),
+        "prs" => prs_render::Screen(&PrsApp::new(demo::prs())).render(area, buf),
+        "plan" => plan_render::Screen(&PlanApp::new(demo::plan())).render(area, buf),
+        _ => return false,
+    }
+    true
+}
+
+/// The whole tab as a buffer of `COLS`×`ROWS` cells. `tabs` are the tab names of the bar.
+/// Returns the buffer and the panes that have content of ours but no renderer here.
+pub fn tab(layout: &TabLayout, tabs: &[&str]) -> (Buffer, Vec<&'static str>) {
     let area = Rect::new(0, 0, COLS, ROWS);
     let mut buf = Buffer::empty(area);
     for c in buf.content.iter_mut() {
         c.set_bg(BG).set_fg(render::TEXT);
     }
-    tab_bar(&mut buf);
+    let active = tabs.iter().position(|t| *t == layout.tab).unwrap_or(0);
+    tab_bar(&mut buf, tabs, active);
     rail(&mut buf);
 
-    let titles = [
-        "bureau42",
-        "inbox · demo#21",
-        "chat · bureau42",
-        "steps",
-        "daemon · b42d",
-    ];
-    let [board, inbox, chat, steps, daemon] = panes();
-    for (reg, title) in [&board, &inbox, &chat, &steps, &daemon].iter().zip(titles) {
-        frame(&mut buf, reg.rect, title, reg.name == "inbox");
+    let focused = focus(layout);
+    let panes = panes(layout);
+    for (leaf, reg) in &panes {
+        frame(
+            &mut buf,
+            reg.rect,
+            title(leaf.label()),
+            leaf.label() == focused,
+        );
     }
-
-    // Our own panes, with demo data. The chat and the daemon (b42d) belong to
-    // claude and the daemon: frame only.
-    render::Screen(&App::new(demo::board())).render(inner(board.rect), &mut buf);
-    let inbox_pane = InboxPane::new(demo::inbox(), Box::new(|_, _, _| Ok(())));
-    inbox_pane.draw(inner(inbox.rect), &mut buf);
-    steps_render::Screen(&demo::steps()).render(inner(steps.rect), &mut buf);
-    buf
+    // Our own panes, with demo data. Chats, the daemon and the run panes belong to claude and
+    // the daemon: frame only.
+    let mut missing = vec![];
+    for (leaf, reg) in &panes {
+        if let Some(sub) = leaf.demo_sub()
+            && !draw_demo(sub, inner(reg.rect), &mut buf)
+        {
+            missing.push(leaf.label());
+        }
+    }
+    (buf, missing)
 }
