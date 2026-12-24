@@ -1,7 +1,7 @@
 # Design: Codex CLI as an alternative to Claude Code
 
-Status: proposed, 2026-12-24. Nothing here is decided until the owner
-answers §1. Owner's words (2026-12-24): start the Codex integration, with
+Status: decided, 2026-12-24. The owner took every recommendation of §1,
+except Q5, where the owner chose B: the pure refactor S1 starts now. Owner's words (2026-12-24): start the Codex integration, with
 "clear package separation and good Rust patterns used to minimize duplication
 and complicated specific handling". Earlier notes: later bureau42 chooses the
 CLI and model per step from recorded results (not now, but this design must
@@ -13,6 +13,10 @@ Facts about Codex come from `codex --version` (0.180.0) and `codex exec
 status`: "Not logged in"), so no Codex run was made for this design.
 
 ## 1. What you decide
+
+**Owner, 2026-12-24:** "all recommendations on #75" with the orchestrator's Q5:
+Q1 A, Q2 A, Q3 A, Q4 A, **Q5 B** (S1 now, before G3 B3 and B4 start, so they build
+on the seam), Q6 A. Q3's order stays the recorded ranking for the later chooser.
 
 Each question has options; the **bold** one is recommended.
 
@@ -296,7 +300,7 @@ Each slice is one PR, based on `main`, and follows the usual rail.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| **S1 Pure refactor, Claude only** (after G3 B6) | Create `b42-agent` and `b42-agent-claude`; move code per §5; runner takes `&dyn AgentCli`. No new feature, no migration, no config change | All existing tests pass unchanged; a golden test shows the Claude argv, home files and hook script are byte-identical to `main`'s; `git diff --stat` shows moves, not rewrites |
+| **S1 Pure refactor, Claude only** (now, Q5 B) | Create `b42-agent` and `b42-agent-claude`; move code per §5; runner takes `&dyn AgentCli`. No new feature, no migration, no config change | All existing tests pass unchanged; a golden test shows the Claude argv, home files and hook script are byte-identical to `main`'s; `git diff --stat` shows moves, not rewrites |
 | **S2 Contract suite and fake** | `b42-agent::contract`: a function every adapter calls with its recorded fixture (event normalisation, usage dedup, outcome classes, launch has no secret on the argv, capabilities honest); `FakeAgent` | Claude passes; the fake passes; a deliberately wrong fake fails |
 | **S3 Codex adapter, headless** | `b42-agent-codex`; image with Codex; `[agent]` config; auth per Q2; one recorded `exec --json` fixture from a real run | Contract suite passes for Codex; one real step (the Reproduce step of a seeded bug) runs on Codex and is recorded as a fixture; unverified rows of §3 are updated or kept `ASSUMPTION` |
 | **S4 Record the agent** | `step_runs.agent` (default `claude`, migration `0024`, `ASSUMPTION`: next free number), `Source::Plan(agent)`, guard window per agent, cost pane shows the agent | Old rows read as `claude`; guard of one agent does not hold the other |
@@ -304,7 +308,8 @@ Each slice is one PR, based on `main`, and follows the usual rail.
 | Later (not planned) | Automatic choice: a pure function from S5's data to an `AgentId` per step; manual override always wins | Separate design and ADR |
 
 The reason for S1 before S3 is the owner's wish: the second CLI should land
-into a seam, not into an `if`. S1 is risky only for conflicts; Q5 handles that.
+into a seam, not into an `if`. S1 is risky only for conflicts; S1 goes first, before G3 B3 and B4 change
+the runner (Q5 B).
 
 ## 7. Tests
 
@@ -330,7 +335,7 @@ into a seam, not into an `if`. S1 is risky only for conflicts; Q5 handles that.
 
 | Risk | Handling |
 | --- | --- |
-| The trait is shaped by Claude, then Codex does not fit | The Codex facts of §3 were read before the sketch; S2's contract suite plus one real Codex fixture in S3 test it; the trait may change in S3 before ADR-0016 is accepted |
+| The trait is shaped by Claude, then Codex does not fit | The Codex facts of §3 were read before the sketch; S2's contract suite plus one real Codex fixture in S3 test it; the trait may still change in S3, with an open amendment of ADR-0016 |
 | Codex event shapes change between versions (`0.180.0` is fast moving) | Pin the version in the image `ARG`; decoder ignores unknown events (`Other`); fixture records the version |
 | No plan reading for Codex | `Capabilities.plan_readings = false`; the guard falls back to its estimate, as for Claude with an API key; with an API key the cost is money, not plan share (Q2) |
 | `auth.json` shared by parallel containers (Q2 B) | API key first (Q2 A); test refresh behaviour before choosing B |

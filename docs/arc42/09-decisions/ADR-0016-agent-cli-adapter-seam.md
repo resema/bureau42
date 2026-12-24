@@ -1,6 +1,6 @@
 # ADR-0016: An adapter seam for the agent CLI
 
-- Status: proposed (2026-12-24); not yet decided by the owner
+- Status: accepted (owner, 2026-12-24)
 - Requirements: SYS-15 (usage per run), SYS-35 to SYS-43 (G3 scheduler and
   usage guard); no new requirement yet
 - Design: [Codex CLI as an alternative to Claude Code](../../design/codex-cli-adapter.md)
