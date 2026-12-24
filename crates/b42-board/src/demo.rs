@@ -1,6 +1,7 @@
 //! Fixed fake data for `b42 board --demo` and `b42 steps --demo`, the same
 //! as the click dummy (docs/design/prototypes/board).
 
+use crate::inbox::InboxItem;
 use crate::model::*;
 use crate::steps::{self, BugRow, FeatureRow};
 
@@ -64,6 +65,57 @@ pub fn board() -> BoardView {
             detail: "last pass ok 18:29:40".into(),
         },
     }
+}
+
+/// The inbox pane's items, as in the click dummy.
+pub fn inbox() -> Vec<InboxItem> {
+    let item = |id: i64,
+                reference: &str,
+                kind: &str,
+                title: &str,
+                body: &str,
+                options: &[&str],
+                age_secs: u64| {
+        InboxItem {
+            id,
+            reference: reference.into(),
+            kind: kind.into(),
+            title: title.into(),
+            body: body.into(),
+            options: options.iter().map(|o| (*o).into()).collect(),
+            age_secs,
+        }
+    };
+    vec![
+        item(
+            21,
+            "demo#21",
+            "intent",
+            "Gift wrapping: is this what you meant?",
+            "Shape (run 32) wrote the intent:\nAdd a gift-wrapping option at checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo:\n  given a basket of 100.00\n  when gift wrapping is chosen\n  then the total is 114.28",
+            &["approve", "send back", "drop"],
+            240,
+        ),
+        item(
+            16,
+            "demo#16",
+            "exception",
+            "The fix for demo#16 is still red after one retry.",
+            "vat::odd_rates fails on fix commit 9c1e2aa.\nThe agent tried twice.",
+            &["retry", "drop"],
+            720,
+        ),
+        // ASSUMPTION: kind `decision` comes with U10 (Q6 B); the demo shows it already.
+        item(
+            29,
+            "PR #29",
+            "decision",
+            "Q2 of 3 in PR #29: may the board chat act?",
+            "A  explain only: reads state, never changes anything\nB  act on your yes: answers an item or retries only after you say yes (recommended)\nC  act freely: answers inbox items itself\n\nYour answer and note are committed to the PR as the decision.",
+            &["B (recommended)", "A", "C"],
+            120,
+        ),
+    ]
 }
 
 pub fn steps() -> steps::StepsView {

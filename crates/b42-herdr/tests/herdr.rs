@@ -290,3 +290,97 @@ fn u2_a_config_that_defines_ui_itself_is_left_alone() {
         "[ui]\nagent_panel_sort = \"name\"\n"
     );
 }
+
+/// Run the plugin's `open-inbox.sh` against a fake herdr that prints `panes`
+/// for `pane list`; the panes in `live` run the Inbox (their `process-info`
+/// shows `b42 inbox`). Returns the calls it made.
+fn open_inbox_calls(name: &str, panes: &str, live: &[&str]) -> Vec<String> {
+    let root = common::tmp(name);
+    let f = common::fake(&root, "{}", panes, true);
+    for id in live {
+        std::fs::write(
+            root.join(format!("proc-{id}.json")),
+            r#"{"result":{"process_info":{"foreground_processes":[{"argv":["b42","inbox"],"cmdline":"b42 inbox","name":"b42"}]}}}"#,
+        )
+        .unwrap();
+    }
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../herdr/plugin/open-inbox.sh"
+    );
+    let bin = root.join("herdr");
+    let st = std::process::Command::new("sh")
+        .arg(script)
+        .env("HERDR_BIN_PATH", &bin)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    f.calls()
+        .iter()
+        .map(|c| c.split(" :: ").nth(1).unwrap().to_string())
+        .collect()
+}
+
+/// herdr 0.9.5's real `pane list` line: "label" before "pane_id", more fields
+/// around them.
+const PANES_WITH_INBOX: &str = r#"{"id":"cli:pane:list","result":{"panes":[{"agent_status":"unknown","cwd":"/x","focused":false,"label":"b42d","pane_id":"w2:p1","revision":0,"scroll":{"max_offset_from_bottom":3,"offset_from_bottom":0,"viewport_rows":2},"tab_id":"w2:t1"},{"agent_status":"unknown","cwd":"/x/plugin","focused":false,"label":"b42 Inbox","pane_id":"w2:p4","revision":0,"scroll":{"max_offset_from_bottom":0,"offset_from_bottom":0,"viewport_rows":57},"tab_id":"w2:t1"}]}}"#;
+
+#[test]
+fn prefix_i_opens_the_inbox_when_none_is_open() {
+    let calls = open_inbox_calls(
+        "inbox-none",
+        r#"{"result":{"panes":[{"label":"b42d","pane_id":"w2:p1"}]}}"#,
+        &[],
+    );
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0], "pane list");
+    assert!(calls[1].starts_with("plugin pane open --plugin bureau42 --entrypoint inbox"));
+}
+
+#[test]
+fn prefix_i_focuses_the_open_inbox_instead_of_opening_another() {
+    let calls = open_inbox_calls("inbox-open", PANES_WITH_INBOX, &["w2:p4"]);
+    assert_eq!(
+        calls,
+        vec![
+            "pane list",
+            "pane process-info --pane w2:p4",
+            "plugin pane focus w2:p4"
+        ]
+    );
+}
+
+#[test]
+fn prefix_i_closes_an_inbox_pane_that_a_restart_left_as_a_shell() {
+    let calls = open_inbox_calls("inbox-stale", PANES_WITH_INBOX, &[]);
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert_eq!(calls[1], "pane process-info --pane w2:p4");
+    assert_eq!(calls[2], "pane close w2:p4");
+    assert!(calls[3].starts_with("plugin pane open --plugin bureau42 --entrypoint inbox"));
+}
+
+#[test]
+fn prefix_i_finds_the_inbox_whatever_the_field_order() {
+    let calls = open_inbox_calls(
+        "inbox-order",
+        r#"{"result":{"panes":[{"pane_id":"w2:p4","label":"b42 Inbox"}]}}"#,
+        &["w2:p4"],
+    );
+    assert_eq!(calls.last().unwrap(), "plugin pane focus w2:p4");
+}
+
+#[test]
+fn the_inbox_entrypoint_runs_the_pane_program_directly() {
+    // herdr spawns this argv without a shell (checked on a running herdr
+    // 0.9.5: `exec` failed with "Unable to spawn exec"), and the pane closes
+    // when the program exits.
+    let manifest = include_str!("../../../herdr/plugin/herdr-plugin.toml");
+    let t: toml::Table = manifest.parse().unwrap();
+    let cmd: Vec<&str> = t["panes"][0]["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(cmd, ["b42", "inbox"]);
+}
