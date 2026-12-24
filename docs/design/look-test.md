@@ -1,13 +1,35 @@
-# Look test: the board tab against the click dummy
+# Look test: every tab against the click dummy
 
-`crates/b42-board/tests/look/` compares the click dummy of the board tab
-(`docs/design/prototypes/board/board-tab.png`) with the real board tab,
-cell by cell. The real tab is composed in a ratatui buffer: tab bar, rail,
-pane frames, and our own panes (bureau42, inbox, steps) drawn by their real
-render functions with `--demo` data into the rectangles that the herdr split
-ratios in `b42-herdr/src/layout.rs` give them. The chat and the bottom
-right pane (the click dummy still calls it `daemon · b42d`; since SYS-33 it
-is the PRs pane) are frames only.
+`crates/b42-board/tests/look/` compares the click dummy of each tab
+(`docs/design/prototypes/board/<tab>-tab.png`: `board`, `runs`, `plan`,
+`data`) with the real tab, cell by cell. The real tab is composed in a
+ratatui buffer: tab bar, rail, pane frames, and our own panes drawn by their
+real render functions with `--demo` data.
+
+## Panes come from the layout
+
+The tabs, their panes and the rectangles are not listed in the test. They
+come from `b42_herdr::layout` (`tabs()`, a split tree per tab, and `place()`
+that turns a tree into rectangles), the same tree `b42 up` builds. Add a pane
+or a tab to the layout and the look test frames it with no test edit.
+
+- A pane with a `b42 <cmd> --demo` path (`board`, `inbox`, `steps`, `prs`,
+  `plan`) is drawn by its real render function. When a new such pane has no
+  renderer in `draw_demo` (`tests/look/compose.rs`) the test prints a `note`
+  and frames it only; add the one match arm there.
+- Panes whose content is not ours (the chats, the `daemon` pane, the run
+  panes) are frames only.
+- The `runs` tab has a `daemon` strip and one `run panes` area: the run panes
+  are made while runs exist, so the layout only reserves the room
+  (`KEEP_DAEMON_ROW`). The dummy's cost strip on that tab is not built and not
+  in the layout, so the panes start on row 4 there (`ASSUMPTION`, measured on
+  the dummy).
+- The tab bar lists the layout's tabs. A tab that the dummy has and the layout
+  does not (today `data`) is reported as `missing tab` at 100 % and is not
+  part of the ratchet; it never fails the build. The same for a pane that the
+  dummy has and the layout does not: geometry alone cannot tell, so it is not
+  looked for.
+- A tab in the layout without a reference image is reported and skipped.
 
 Both sides become one colour per terminal cell (182 x 51 cells of 7.8 x 18
 px; the reference is cropped below its 30 px title bar). No font is
@@ -20,28 +42,71 @@ when a colour channel differs by more than 10.
 cargo test -p b42-board --test look -- --nocapture
 ```
 
-The test prints the mismatch percentage, a breakdown per region (tab bar,
-rail, each pane) and the image paths. On every run, pass or fail, it writes
-to `target/look/` (`$CARGO_TARGET_DIR/look/` when set):
+The test prints, per tab, the mismatch percentage, a breakdown per region
+(tab bar, rail, each pane) and the image paths. On every run, pass or fail,
+it writes to `target/look/` (`$CARGO_TARGET_DIR/look/` when set), per tab:
 
-- `board-tab.ref.png`: the reference, cell-averaged
-- `board-tab.impl.png`: the real tab, same scale
-- `board-tab.diff.png`: the real tab with mismatched cells tinted red
+- `<tab>.ref.png`: the reference, cell-averaged
+- `<tab>.impl.png`: the real tab, same scale
+- `<tab>.diff.png`: the real tab with mismatched cells tinted red
 
 Change the layout or colours, run again, and minimise the red. CI uploads
-the three images as the `look` artifact.
+all of them as the `look` artifact.
 
 ## Ratchet
 
-`MAX_MISMATCH_PERCENT` in `tests/look/main.rs` is set just above the
-measured value, rounded up to a whole percent. It may only go down: lower
-it in the same change that brings the measure down.
+`MAX_MISMATCH_PERCENT` in `tests/look/main.rs` has one entry per tab that
+exists in code, set just above the measured value, rounded up to a whole
+percent. It may only go down: lower it in the same change that brings the
+measure down. A tab in the layout that has a reference but no entry fails the
+test with its measured value: measure it, add it.
+
+Reset of 2026-12-24 (visible on purpose): the reference was exported again
+(new 2x export of the dummy with the PRs pane, the `runs`, `plan` and `data`
+artboards) and the test now compares every tab, so the numbers are not
+comparable with the old ones.
+
+| Tab | Before | Now (max) | Regions now (percent) |
+| --- | --- | --- | --- |
+| board | 20.66 % (max 21) | 25.22 % (max 26) | tab bar 16.8, rail 2.3, board 13.7, inbox 49.6, chat 18.7, steps 32.5, prs 44.3 |
+| runs | not compared | 23.48 % (max 24) | tab bar 22.0, rail 2.3, daemon 25.4, run panes 24.1 |
+| plan | not compared | 25.30 % (max 26) | tab bar 20.7, rail 2.3, plan 32.9, plan-chat 16.2 |
+| data | not compared | missing tab, 100 % | not in the layout, not in the ratchet |
+
+The board tab got worse because the reference changed, not the code: the
+dummy changed (the PRs pane replaced the daemon pane, other text and rows),
+and the PRs pane is now drawn with its real render function instead of a
+frame. The next step is to bring it back down.
+
+Second export the same day (15:16): the canvas got the merge-queue strip in
+the PRs pane and a full-width `queue` pane on the runs tab (approved, not
+built yet). The runs tab went from 17.16 % to 23.48 % and the board from
+24.96 % to 25.22 % because the reference changed, not the code. The maxima
+were raised to 24 and 26. Building the queue pane should bring runs back
+down.
 
 ## Refresh the reference
 
-Export the dummy from the Claude Design canvas (Share, Export, PNG, 2x).
-Crop the herdr window at (60,60), size 2840 x 1880, scale it to 1420 x 940
-and save it over `docs/design/prototypes/board/board-tab.png`. If the
-window size or title bar changed, update the grid constants at the top of
-`tests/look/compose.rs`, then re-measure and lower or reset the ratchet
-openly.
+The orchestrator exports through the owner's Chrome after each canvas edit:
+Claude Design canvas, Share, Export, PNG, 2x, all artboards. That gives one
+zip; its file names are the artboard titles:
+
+- `<name> tab (look-test reference).png` for every tab (`board`, `runs`,
+  `plan`, `data`); a new artboard with that title pattern becomes the tab
+  `<name>` automatically
+- any other artboard (the board page that fills the window, the full-window
+  view) is skipped
+
+Then:
+
+```sh
+uv run scripts/look-refresh.py <export.zip>
+```
+
+The script crops the herdr window at (60,60), size 2840 x 1880 (the export is
+the 1840 x 1180 frame at 2x, 3680 x 2360), scales it to 1420 x 940 and writes
+`docs/design/prototypes/board/<tab>-tab.png` for each tab. Look at the images
+and check that the window sits at the same place in all of them. If the window
+size or title bar changed, update the grid constants at the top of
+`tests/look/compose.rs`. Re-measure, and lower or reset the ratchet openly
+(a table like the one above).
