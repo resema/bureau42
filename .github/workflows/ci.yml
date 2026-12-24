@@ -31,6 +31,11 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: target/look/*.png
 
   markdown:
     runs-on: ubuntu-latest

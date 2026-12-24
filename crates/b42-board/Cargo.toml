@@ -15,3 +15,5 @@ sqlx.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+b42-herdr.workspace = true
+png.workspace = true
