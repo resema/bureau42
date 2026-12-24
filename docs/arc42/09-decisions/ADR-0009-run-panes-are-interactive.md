@@ -2,6 +2,7 @@
 
 - Status: accepted (owner, 2026-12-23, UI design Q1 A, PR #29); amends
   [ADR-0005](ADR-0005-shape-is-one-agent-step.md)
+- Amended by [ADR-0010](ADR-0010-run-permissions-in-the-inbox.md)
 - Requirements: [SYS-29](../../requirements/system.md#sys-29-runs-tab),
   [SYS-9](../../requirements/system.md#sys-9-rerun-only-with-new-input)
 

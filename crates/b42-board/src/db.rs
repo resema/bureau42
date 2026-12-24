@@ -196,7 +196,9 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
                     as reference, \
                 coalesce(f.title, '') as note, \
                 extract(epoch from now() - s.started_at)::float8 as elapsed, \
-                s.plan_usage::float8 as cost, s.typed_into \
+                s.plan_usage::float8 as cost, s.typed_into, \
+                exists (select 1 from inbox_items i where i.kind = 'permission' \
+                        and i.answer is null and i.subject = 'run ' || s.id) as blocked \
          from step_runs s \
          left join bugs b on b.id = s.bug_id \
          left join repos rb on rb.id = b.repo_id \
@@ -218,6 +220,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             // A feature run names the idea; a bug run needs no note.
             note: r.try_get("note")?,
             typed_into: r.try_get("typed_into")?,
+            blocked: r.try_get("blocked")?,
         });
     }
     let waits = sqlx::query(
@@ -241,6 +244,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             elapsed_secs: secs(r.try_get("waited")?),
             cost_pu: None,
             typed_into: false,
+            blocked: false,
             note: if sha.is_empty() {
                 String::new()
             } else {
@@ -264,6 +268,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             elapsed_secs: secs(r.try_get("waited")?),
             cost_pu: None,
             typed_into: false,
+            blocked: false,
             note: match state.as_str() {
                 "checking" => "CI on main".into(),
                 other => other.into(),

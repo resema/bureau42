@@ -222,3 +222,26 @@ async fn u3_the_heartbeat_time_uses_a_known_zone_and_falls_back_to_utc() {
     assert_eq!(got, want, "an unknown zone shows UTC instead of failing");
     db.drop().await;
 }
+
+#[tokio::test]
+async fn perm_the_kind_check_takes_permission_and_decision_but_not_others() {
+    let db = TestDb::migrated().await;
+    let ins = |kind: &str| {
+        format!(
+            "insert into inbox_items (kind, subject, title, options) \
+             values ('{kind}', 'run 1', 't', '{{allow,deny}}')"
+        )
+    };
+    for kind in [
+        "intent",
+        "cut",
+        "question",
+        "exception",
+        "decision",
+        "permission",
+    ] {
+        db.exec(&ins(kind)).await.unwrap();
+    }
+    assert!(db.exec(&ins("bogus")).await.is_err());
+    db.drop().await;
+}

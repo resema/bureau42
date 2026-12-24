@@ -1,5 +1,6 @@
 //! Container runtime and token source, each behind a trait so tests use fakes.
 
+use crate::permission;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -146,6 +147,11 @@ pub trait RunningContainer: Send {
 pub trait ContainerRuntime {
     type Running: RunningContainer;
     async fn start(&self, spec: &ContainerSpec) -> Result<Self::Running>;
+    /// Remove a container by name, running or not; absent is not an error. Used for the
+    /// containers of runs a restarted daemon lost.
+    async fn remove_container(&self, _name: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// The spike's `claude -p` command: headless, stream-json, no MCP, no sub-agents or web.
@@ -199,11 +205,13 @@ pub const INTERACTIVE_ALLOWED_TOOLS: &[&str] = &[
     "Bash(grep:*)",
     "Bash(diff:*)",
     "Bash(mkdir:*)",
+    "Bash(cd:*)",
 ];
 
 /// The interactive command: `claude` without `-p`, a known session id (so the runner finds the
 /// session JSONL), the same model/effort/MCP flags as `claude_command`, and
-/// `--permission-mode acceptEdits` with [`INTERACTIVE_ALLOWED_TOOLS`]. The prompt is the
+/// `--permission-mode acceptEdits` with [`INTERACTIVE_ALLOWED_TOOLS`], `--add-dir /context` and
+/// the permission hook (`--settings`, ADR-0010). The prompt is the
 /// positional argument; it comes first because the tool flags take many values.
 pub fn claude_interactive_command(
     prompt: &str,
@@ -225,9 +233,15 @@ pub fn claude_interactive_command(
         "--strict-mcp-config",
         "--setting-sources",
         "project",
+        // The steps read their pack in /context, outside the working dir.
+        "--add-dir",
+        "/context",
+        // The PermissionRequest hook that raises the owner's prompts as inbox items (ADR-0010).
+        "--settings",
     ] {
         c.push(a.to_owned());
     }
+    c.push(permission::settings_json());
     c.push("--allowedTools".to_owned());
     c.extend(INTERACTIVE_ALLOWED_TOOLS.iter().map(|t| (*t).to_owned()));
     for a in ["--disallowedTools", "Agent", "WebFetch", "WebSearch"] {
@@ -300,6 +314,16 @@ impl DockerCli {
 
 impl ContainerRuntime for DockerCli {
     type Running = DockerRun;
+
+    async fn remove_container(&self, name: &str) -> Result<()> {
+        // `rm -f` of a missing container fails; that is fine.
+        Command::new("docker")
+            .args(["rm", "-f", name])
+            .output()
+            .await
+            .context("cannot run `docker rm`")?;
+        Ok(())
+    }
 
     async fn start(&self, spec: &ContainerSpec) -> Result<DockerRun> {
         if spec.interactive() {

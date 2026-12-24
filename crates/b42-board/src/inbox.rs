@@ -33,6 +33,8 @@ pub fn option_key(option: &str, index: usize) -> char {
         "drop" => 'd',
         "retry" => 'r',
         "yes" => 'y',
+        "allow" => 'a',
+        "deny" => 'd',
         "no" => 'o',
         _ => char::from_digit((index + 1).min(9) as u32, 10).unwrap_or('9'),
     }

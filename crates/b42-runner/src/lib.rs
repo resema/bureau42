@@ -4,6 +4,8 @@ pub mod cli;
 pub mod error;
 pub mod fake;
 pub mod follow;
+pub mod lost;
+pub mod permission;
 pub mod runner;
 pub mod runtime;
 pub mod session;

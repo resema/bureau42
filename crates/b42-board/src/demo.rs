@@ -15,6 +15,7 @@ pub fn board() -> BoardView {
         cost_pu: Some(cost),
         note: note.into(),
         typed_into: false,
+        blocked: false,
     };
     let wait = |reference: &str, step: &str, secs: u64, note: &str| Running {
         reference: reference.into(),
@@ -24,6 +25,7 @@ pub fn board() -> BoardView {
         cost_pu: None,
         note: note.into(),
         typed_into: false,
+        blocked: false,
     };
     let shipped = |reference: &str, title: &str, minutes: f64, pr: u64, commit: &str| Shipped {
         reference: reference.into(),

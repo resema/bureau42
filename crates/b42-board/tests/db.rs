@@ -408,3 +408,41 @@ async fn u10_a_decision_item_shows_k_of_m_open_under_it() {
     assert_eq!(inbox[0].options, ["B", "A", "C"]);
     db.drop().await;
 }
+
+#[tokio::test]
+async fn perm_a_run_with_an_open_permission_item_is_blocked_and_the_item_needs_you() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    bug(&db, 17, "fixing").await;
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         select id, 'fix', 'h1', 'running' from bugs where issue_number = 17",
+    )
+    .await
+    .unwrap();
+    let run: i64 = sqlx::query_scalar("select id from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(!v.running[0].blocked);
+    db.exec(&format!(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('permission', 'run {run}', 'Fix demo#17 asks: Bash ls', '{{allow,deny}}')"
+    ))
+    .await
+    .unwrap();
+    let v = load_board(&db.pool).await.unwrap();
+    assert!(v.running[0].blocked);
+    assert_eq!(v.needs_you.len(), 1);
+    assert_eq!(v.needs_you[0].kind, "permission");
+    let rows = b42_board::model::BoardView::rows(&v, b42_board::model::View::Running);
+    assert!(rows[0].title.ends_with(" ⏸ asks you"), "{}", rows[0].title);
+    assert_eq!(rows[0].icon, '⏸');
+    // Answered: the run is running again.
+    db.exec("update inbox_items set answer = 'allow'")
+        .await
+        .unwrap();
+    assert!(!load_board(&db.pool).await.unwrap().running[0].blocked);
+    db.drop().await;
+}

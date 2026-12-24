@@ -3,7 +3,14 @@
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 
-pub const KINDS: [&str; 5] = ["intent", "cut", "question", "exception", "decision"];
+pub const KINDS: [&str; 6] = [
+    "intent",
+    "cut",
+    "question",
+    "exception",
+    "decision",
+    "permission",
+];
 
 /// Open items first by kind (intent, cut, exception, question), then id.
 const ORDER: &str = "order by case kind when 'intent' then 0 when 'cut' then 1 \

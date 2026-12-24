@@ -232,6 +232,7 @@ name = "b42-runner"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-inbox",
  "b42-store",
  "clap",
  "serde_json",
@@ -281,6 +282,7 @@ dependencies = [
  "b42-herdr",
  "b42-inbox",
  "b42-queue",
+ "b42-runner",
  "b42-store",
  "b42-wire",
  "clap",

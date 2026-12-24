@@ -38,6 +38,8 @@ pub struct FakeRuntime {
     pub exit_after_script: bool,
     pub stops: Arc<AtomicUsize>,
     pub removes: Arc<AtomicUsize>,
+    /// Names given to `remove_container` (lost runs).
+    pub removed_names: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeRuntime {
@@ -76,6 +78,11 @@ pub struct FakeRun {
 
 impl ContainerRuntime for FakeRuntime {
     type Running = FakeRun;
+
+    async fn remove_container(&self, name: &str) -> Result<()> {
+        self.removed_names.lock().unwrap().push(name.to_owned());
+        Ok(())
+    }
 
     async fn start(&self, spec: &ContainerSpec) -> Result<FakeRun> {
         if let Some(e) = &self.start_error {

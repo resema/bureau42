@@ -43,6 +43,8 @@ pub struct Running {
     pub note: String,
     /// The owner typed into this run's session (U8, SYS-9).
     pub typed_into: bool,
+    /// The run waits for the owner: an open `permission` inbox item (ADR-0010).
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +135,9 @@ pub struct Row {
 
 /// Marks a run you typed into (it counts as having new input, SYS-9).
 pub const TYPED_MARK: &str = " ✎";
+
+/// Marks a run that waits for the owner's answer to a permission prompt (ADR-0010).
+pub const BLOCKED_MARK: &str = " ⏸ asks you";
 
 /// `4m`, `2h`, `3d`; `now` under a minute.
 pub fn age(secs: u64) -> String {
@@ -235,8 +240,15 @@ impl BoardView {
                             if !r.note.is_empty() {
                                 sub = format!("{} · {sub}", r.note);
                             }
-                            let mark = if r.typed_into { TYPED_MARK } else { "" };
-                            ('●', format!("{} · run {id}{mark}", r.step), sub)
+                            let mut mark = String::new();
+                            if r.typed_into {
+                                mark.push_str(TYPED_MARK);
+                            }
+                            if r.blocked {
+                                mark.push_str(BLOCKED_MARK);
+                            }
+                            let icon = if r.blocked { '⏸' } else { '●' };
+                            (icon, format!("{} · run {id}{mark}", r.step), sub)
                         }
                         None => {
                             let mut sub = r.note.clone();
