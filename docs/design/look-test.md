@@ -17,12 +17,15 @@ or a tab to the layout and the look test frames it with no test edit.
   `plan`, `cost`, `db`) is drawn by its real render function. When a new such
   pane has no renderer in `draw_demo` (`tests/look/compose.rs`) the test prints
   a `note` and frames it only; add the one match arm there.
-- Panes whose content is not ours (the chats, the `daemon` pane, the run
-  panes) are frames only.
-- The `runs` tab has a `daemon` strip and one `run panes` area: the run panes
-  are made while runs exist, so the layout only reserves the room
-  (`KEEP_DAEMON_ROW`). The dummy's cost strip on that tab is not built and not
-  in the layout, so the panes start on row 4 there (`ASSUMPTION`, measured on
+- Panes whose content is not ours (the chats, the `runs`, `daemon` and `cli` panes, the run
+  panes) are frames only; the `cost-line` pane of the strip is a frame too.
+- The `runs` tab (SYS-46) has the `runs` pane (a hint) on top, one `run panes`
+  area below it, and a strip of 20 % along the bottom with the `daemon`, `cost-line` and
+  `cli` columns (50 / 25 / 25 %, `panes::STRIP`). The run panes are made while runs
+  exist, and they stand side by side (up to three columns, then a grid), so the layout
+  reserves one `run panes` area for them. A column added to `STRIP` joins the look test
+  with no edit here. The dummy draws its cost strip above the panes; the owner put it in
+  the bottom strip, and the panes start on row 4 in the test (`ASSUMPTION`, measured on
   the dummy).
 - The tab bar lists the layout's tabs. A tab that the dummy has and the layout
   does not is reported as `missing tab` at 100 % and is not part of the
@@ -93,6 +96,14 @@ panes were drawn from the code, not tuned to the dummy yet. The other tabs
 did not get a ratchet change; their measures moved down a little because the
 tab bar now lists `data` too: board 25.16 % (tab bar 15.1), runs 23.41 %
 (tab bar 21.2), plan 25.23 % (tab bar 19.0); the maxima stay 26, 24 and 26.
+Runs strip (2026-12-24, SYS-46): the layout of the `runs` tab changed (the
+`runs` pane on top, the `daemon` and `cli` strip along the bottom) before the
+reference was exported again, which still shows the old drawing. The runs tab
+measures 24.84 % (regions: tab bar 22.0, rail 2.3, runs 23.4, run panes 30.3,
+daemon 17.1, cli 0.5), up from 23.48 %, because the reference differs, not the
+code. The ratchet stays at 24, so the look test fails for the `runs` tab until
+the reference is re-exported from the updated canvas; then the number is
+measured again and the ratchet set from it (a table, openly, as above).
 
 ## Refresh the reference
 

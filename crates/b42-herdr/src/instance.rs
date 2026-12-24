@@ -1,7 +1,7 @@
 //! `b42 up` and `b42 down`: set up, start and stop bureau42's own herdr.
 
 use crate::panes::{
-    DAEMON_LABEL, LEGACY_DAEMON_LABEL, WORKSPACE, ensure_daemon_pane, shell_quote, workspace_id,
+    DAEMON_LABEL, LEGACY_DAEMON_LABEL, WORKSPACE, ensure_strip, shell_quote, workspace_id,
 };
 use crate::{Herdr, layout, panes};
 use anyhow::{Context, Result};
@@ -231,8 +231,8 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
             let root = v["result"]["root_pane"]["pane_id"]
                 .as_str()
                 .context("workspace create returned no pane")?;
-            // The daemon has its own pane at the top of the `runs` tab (SYS-33), made with
-            // the layout. When the layout cannot be built the daemon runs in the first pane,
+            // The daemon has its own pane in the strip along the bottom of the `runs` tab (SYS-33,
+            // SYS-46), made with the layout. When it cannot be built the daemon runs in the first pane,
             // as before.
             let pane = match layout_fresh(&s, root, o) {
                 Ok((labels, daemon)) => {
@@ -261,8 +261,10 @@ fn layout_opts(o: &UpOpts) -> layout::Opts {
 }
 
 /// What `b42 up` does for a workspace that exists (SYS-33): move a daemon pane out of the
-/// board layout, lay out what is missing, and start the daemon in its `daemon` pane on the
-/// `runs` tab. `daemon` is the quoted command that starts it.
+/// board layout, lay out what is missing, build the strip of the `runs` tab (an old tab, with the
+/// daemon pane on top, is rebuilt and the daemon pane moved to the bottom, SYS-46), and start the
+/// daemon in its `daemon` pane.
+/// `daemon` is the quoted command that starts it.
 pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) -> Result<()> {
     // The layout first: a daemon pane of the board tab is closed there (which stops the daemon
     // in it) and its place becomes the `prs` pane.
@@ -273,29 +275,27 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
     // After a herdr restart the panes come back as plain shells.
     // The label survives, the program does not: check what runs.
     let panes = panes::list_panes(s, ws)?;
-    if let Some(p) = panes
+    let has_daemon_pane = panes
         .iter()
-        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
-    {
-        if !panes::pane_runs(s, &p.id, panes::is_daemon) {
-            s.run(&["pane", "run", &p.id, daemon])?;
-            r.daemon_started = true;
-        }
-        return Ok(());
-    }
+        .any(|p| p.label.as_deref() == Some(DAEMON_LABEL));
     // The old pane could not be closed (the layout above failed): its daemon still runs, and
     // a second one must not start.
-    if let Some(old) = panes
-        .iter()
-        .find(|p| p.label.as_deref() == Some(LEGACY_DAEMON_LABEL))
+    if !has_daemon_pane
+        && let Some(old) = panes
+            .iter()
+            .find(|p| p.label.as_deref() == Some(LEGACY_DAEMON_LABEL))
         && panes::pane_runs(s, &old.id, panes::is_daemon)
     {
         eprintln!("b42: the daemon still runs in the old pane `{LEGACY_DAEMON_LABEL}`; not moved");
         return Ok(());
     }
-    let (pane, _) = ensure_daemon_pane(s, ws)?;
-    start_daemon_pane(s, &pane, daemon)?;
-    r.daemon_started = true;
+    // The strip (SYS-46): the daemon pane is found, moved or made. A daemon that lives on in
+    // its pane is left alone; a pane made now, or left a plain shell by a herdr restart, gets it.
+    let (pane, made) = ensure_strip(s, ws, &layout_opts(o).strip())?;
+    if made || !panes::pane_runs(s, &pane, panes::is_daemon) {
+        start_daemon_pane(s, &pane, daemon)?;
+        r.daemon_started = true;
+    }
     Ok(())
 }
 

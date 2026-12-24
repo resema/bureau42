@@ -1,28 +1,127 @@
 //! The panes of the `bureau` workspace: one pane per running agent step
 //! (SYS-14), each following that run's transcript, on the `runs` tab and
-//! closed 10 minutes after the run ended (SYS-29). The `runs` tab also holds the `daemon`
-//! pane (SYS-33), at the top.
+//! closed 10 minutes after the run ended (SYS-29). The `runs` tab also holds a fixed strip
+//! along its bottom (20 %, SYS-46): the `daemon` pane (SYS-33) and the `cli` pane, as columns.
+//! Above the strip sit the `runs` pane, a placeholder that the run panes split off, and the run
+//! panes themselves.
 
 use crate::Herdr;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use sqlx::PgPool;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The workspace bureau42 keeps in its own herdr.
 pub const WORKSPACE: &str = "bureau";
-/// Label of the pane that runs the daemon: on the `runs` tab (SYS-33).
+/// Label of the pane that runs the daemon: a column of the strip on the `runs` tab (SYS-33).
 pub const DAEMON_LABEL: &str = "daemon";
+/// Label of the strip's interactive shell: where the owner runs `b42` commands, and can start
+/// another daemon (SYS-46).
+pub const CLI_LABEL: &str = "cli";
 /// What the daemon pane was called while it sat on the board tab. A workspace made before
 /// SYS-33 still has it; `b42 up` moves the daemon out of it (see `layout::plan_migration`).
 pub const LEGACY_DAEMON_LABEL: &str = "b42d";
 /// Label of the tab that holds the run panes (SYS-29).
 pub const RUNS_TAB: &str = "runs";
-/// Share of the `daemon` pane that a run pane split off it leaves to the daemon: its log is a
-/// strip above the runs (`ASSUMPTION`: 20 %, not confirmed by the owner).
-pub const KEEP_DAEMON_ROW: f32 = 0.2;
+/// Label of the pane at the top of the `runs` tab that the run panes split off: it holds the
+/// place while no run exists, so the strip never moves to the top (a pane label, not the tab's).
+pub const RUNS_PANE_LABEL: &str = "runs";
+/// Share of the tab's height that the run area keeps above the strip: the strip is 20 % (owner,
+/// 2026-12-24).
+pub const KEEP_RUNS_ROW: f32 = 0.8;
+/// Share of the `runs` pane that a run pane split off it leaves to it. `ASSUMPTION`: 10 %, a
+/// few rows for the hint; not confirmed by the owner.
+pub const KEEP_HINT_ROW: f32 = 0.1;
 /// Minutes a run's pane stays open after the run ended (SYS-29).
 pub const RUN_PANE_KEEP_MIN: i64 = 10;
+
+/// What starts a strip column's program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// The caller: `b42 up` types the daemon's command into the `daemon` pane.
+    Caller,
+    /// The owner's `$SHELL`, a login shell, in the checkout.
+    Shell,
+    /// `b42 <args>`.
+    B42(&'static str),
+}
+
+/// A column of the strip along the bottom of the `runs` tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Column {
+    pub label: &'static str,
+    /// Share of the strip's width, in percent; the shares of all columns need not add to 100.
+    pub share: u32,
+    pub start: Start,
+}
+
+/// The columns of the strip, left to right. A new column is one entry here; the layout tree,
+/// the splits, the restart after a herdr restart and the look test follow. `ASSUMPTION`: 60 %
+/// daemon, 40 % cli (the owner gave no widths). A `cost` column (`b42 cost --line --watch`)
+/// follows when that subcommand exists on `main`.
+pub const STRIP: [Column; 2] = [
+    Column {
+        label: DAEMON_LABEL,
+        share: 60,
+        start: Start::Caller,
+    },
+    Column {
+        label: CLI_LABEL,
+        share: 40,
+        start: Start::Shell,
+    },
+];
+
+/// The share that column `i` keeps when the room of columns `i..` is split between it and the
+/// columns after it: what `herdr pane split --ratio` and the layout tree take.
+pub fn strip_keep(cols: &[Column], i: usize) -> f32 {
+    let rest: u32 = cols[i..].iter().map(|c| c.share).sum();
+    cols[i].share as f32 / rest as f32
+}
+
+/// What the strip's panes need to know.
+#[derive(Debug, Clone)]
+pub struct StripOpts {
+    pub b42: PathBuf,
+    /// bureau42's checkout: the `cli` pane's working directory.
+    pub repo: PathBuf,
+    /// The owner's shell.
+    pub shell: PathBuf,
+}
+
+/// The owner's shell: `$SHELL`, else `/bin/sh`.
+pub fn user_shell() -> PathBuf {
+    std::env::var_os("SHELL")
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| "/bin/sh".into(), PathBuf::from)
+}
+
+/// The command typed into the `cli` pane: a login shell in the checkout. A pane starts a plain
+/// non-login `sh` (the instance's config), so the shell replaces it.
+pub fn cli_command(repo: &Path, shell: &Path) -> String {
+    format!(
+        "cd {} && exec {} -l",
+        shell_quote(&repo.display().to_string()),
+        shell_quote(&shell.display().to_string())
+    )
+}
+
+/// The command typed into the `runs` pane: a line of hint, then wait for good.
+pub fn hint_command() -> String {
+    "echo 'step runs open below this line'; exec tail -f /dev/null".to_owned()
+}
+
+/// What `col`'s pane runs; `None` when the caller starts it.
+pub fn column_command(col: &Column, o: &StripOpts) -> Option<String> {
+    match col.start {
+        Start::Caller => None,
+        Start::Shell => Some(cli_command(&o.repo, &o.shell)),
+        Start::B42(args) => Some(format!(
+            "{} {args}",
+            shell_quote(&o.b42.display().to_string())
+        )),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pane {
@@ -296,18 +395,22 @@ pub fn ensure_run_panes_for(
                     .context("pane split returned no pane id")?
                     .to_owned()
             }
-            // The first run takes a pane of the tab that has no label yet (the tab's own
-            // first pane); with only the `daemon` pane there it splits that one, below it.
-            None => match on_tab.iter().find(|p| p.label.is_none()) {
-                Some(own) => own.id.clone(),
-                None => {
-                    let daemon = on_tab
-                        .iter()
-                        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
-                        .or(on_tab.first())
-                        .context("the runs tab has no pane")?;
-                    split_pane(h, &daemon.id, KEEP_DAEMON_ROW)?
-                }
+            // The first run splits the `runs` pane (SYS-46), below it, which keeps a few rows
+            // for its hint; the strip below stays where it is. A tab without that pane (not
+            // yet laid out by `b42 up`) gives the run its own first pane, with no label yet,
+            // else splits its first pane in half.
+            None => match on_tab
+                .iter()
+                .find(|p| p.label.as_deref() == Some(RUNS_PANE_LABEL))
+            {
+                Some(top) => split_pane(h, &top.id, "down", KEEP_HINT_ROW, None)?,
+                None => match on_tab.iter().find(|p| p.label.is_none()) {
+                    Some(own) => own.id.clone(),
+                    None => {
+                        let first = on_tab.first().context("the runs tab has no pane")?;
+                        split_pane(h, &first.id, "down", 0.5, None)?
+                    }
+                },
             },
         };
         h.run(&["pane", "rename", &id, &label])?;
@@ -326,19 +429,17 @@ pub fn ensure_run_panes_for(
     Ok(done)
 }
 
-/// Split `pane` downwards, leaving `keep` of it to the old pane; the id of the new pane.
-fn split_pane(h: &Herdr, pane: &str, keep: f32) -> Result<String> {
+/// Split `pane` in `dir` (`right` or `down`), leaving `keep` of it to the old pane, and with
+/// `cwd` as the new pane's working directory; the id of the new pane.
+fn split_pane(h: &Herdr, pane: &str, dir: &str, keep: f32, cwd: Option<&Path>) -> Result<String> {
     let keep = keep.to_string();
-    let out = h.run(&[
-        "pane",
-        "split",
-        pane,
-        "--direction",
-        "down",
-        "--ratio",
-        &keep,
-        "--no-focus",
-    ])?;
+    let cwd = cwd.map(|c| c.display().to_string());
+    let mut a = vec!["pane", "split", pane, "--direction", dir, "--ratio", &keep];
+    if let Some(c) = &cwd {
+        a.extend(["--cwd", c]);
+    }
+    a.push("--no-focus");
+    let out = h.run(&a)?;
     let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
     Ok(v["result"]["pane"]["pane_id"]
         .as_str()
@@ -346,37 +447,239 @@ fn split_pane(h: &Herdr, pane: &str, keep: f32) -> Result<String> {
         .to_owned())
 }
 
-/// The pane that runs the daemon (SYS-33): the pane labelled `daemon`, else a new one on the
-/// `runs` tab, which is created when missing. A pane of the tab that has no label takes the
-/// role; with only run panes on the tab the daemon pane is split off the first of them, below
-/// it. Returns the pane and whether it was made now. The label is set here.
-pub fn ensure_daemon_pane(h: &Herdr, ws: &str) -> Result<(String, bool)> {
-    let mut panes = list_panes(h, ws)?;
-    if let Some(p) = panes
-        .iter()
-        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
-    {
-        return Ok((p.id.clone(), false));
+/// Where a rebuilt strip starts from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seed {
+    /// The daemon's own pane, which stays alive: a new pane is split off below it and the daemon
+    /// pane is moved below that one.
+    Daemon(String),
+    /// A pane of the tab that is alone and has no label: it becomes the `runs` pane.
+    Own(String),
+    /// Every pane of the tab is in the way: a new pane is split off this one, becomes the `runs`
+    /// pane, and the old panes are closed.
+    SplitOff(String),
+}
+
+/// What `b42 up` must do about the strip of the `runs` tab. Pure: it only looks at the panes of
+/// the tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StripPlan {
+    /// The `runs` pane and every column are there.
+    Ready,
+    /// The `runs` pane and the first columns are there; the columns from index `first` on are
+    /// missing and are split off `after`, the pane of the column before them.
+    AddColumns { after: String, first: usize },
+    /// The strip is not there or not whole, so the tab is built again from `seed`: the panes
+    /// in `close` go (the run panes, which the pane manager opens again for the runs that still
+    /// run; a half strip). The daemon pane is never in `close`.
+    Rebuild { seed: Seed, close: Vec<String> },
+}
+
+/// Plan the strip from the panes of the `runs` tab. A tab built the old way (the `daemon` pane
+/// on top, or at the bottom, with run panes beside it) has no `runs` pane and gets `Rebuild`.
+pub fn plan_strip(on_tab: &[Pane]) -> StripPlan {
+    let by = |label: &str| {
+        on_tab
+            .iter()
+            .find(|p| p.label.as_deref() == Some(label))
+            .map(|p| p.id.clone())
+    };
+    let cols: Vec<Option<String>> = STRIP.iter().map(|c| by(c.label)).collect();
+    if by(RUNS_PANE_LABEL).is_some() {
+        let present = cols.iter().take_while(|c| c.is_some()).count();
+        if present == cols.len() {
+            return StripPlan::Ready;
+        }
+        // The columns that exist must be the first ones: a hole cannot be filled in place.
+        if present > 0 && cols[present..].iter().all(Option::is_none) {
+            return StripPlan::AddColumns {
+                after: cols[present - 1].clone().unwrap_or_default(),
+                first: present,
+            };
+        }
     }
+    let Some(first) = on_tab.first() else {
+        // No pane: the caller makes the tab first, so this does not happen; nothing to seed.
+        return StripPlan::Ready;
+    };
+    match &cols[0] {
+        Some(daemon) => StripPlan::Rebuild {
+            seed: Seed::Daemon(daemon.clone()),
+            close: on_tab
+                .iter()
+                .filter(|p| p.id != *daemon)
+                .map(|p| p.id.clone())
+                .collect(),
+        },
+        None if on_tab.len() == 1 && first.label.is_none() => StripPlan::Rebuild {
+            seed: Seed::Own(first.id.clone()),
+            close: vec![],
+        },
+        None => StripPlan::Rebuild {
+            seed: Seed::SplitOff(first.id.clone()),
+            close: on_tab.iter().map(|p| p.id.clone()).collect(),
+        },
+    }
+}
+
+/// Split the columns from `first` on, each off the pane of the one before (`after`), and start
+/// the programs that are not the caller's. Returns the labels started.
+fn add_columns(
+    h: &Herdr,
+    mut after: String,
+    first: usize,
+    o: &StripOpts,
+) -> Result<Vec<&'static str>> {
+    let mut started = vec![];
+    for (i, col) in STRIP.iter().enumerate().skip(first) {
+        let cwd = matches!(col.start, Start::Shell).then_some(o.repo.as_path());
+        let id = split_pane(h, &after, "right", strip_keep(&STRIP, i - 1), cwd)?;
+        h.run(&["pane", "rename", &id, col.label])?;
+        if let Some(cmd) = column_command(col, o) {
+            h.run(&["pane", "run", &id, &cmd])?;
+            started.push(col.label);
+        }
+        after = id;
+    }
+    Ok(started)
+}
+
+/// The panes of the strip (SYS-46) and the daemon's pane among them: the pane labelled
+/// `daemon`, else a new one. The `runs` tab is created when missing. Along the bottom of the
+/// tab, 20 % high, the columns of [`STRIP`] stand side by side; above them the `runs` pane (a
+/// hint) holds the place that the run panes split off. A tab built the old way is rebuilt
+/// (`plan_strip`): its daemon pane is kept alive and moved to the bottom; when herdr cannot
+/// move it, it is closed and made again (the caller starts the daemon in a pane made now).
+/// Returns the daemon's pane and whether it was made now. Labels and the programs of every pane
+/// but the daemon are set here.
+pub fn ensure_strip(h: &Herdr, ws: &str, o: &StripOpts) -> Result<(String, bool)> {
+    let mut panes = list_panes(h, ws)?;
     let (tab, created) = runs_tab(h, ws)?;
     if created {
         // The new tab has one pane of its own.
         panes = list_panes(h, ws)?;
     }
-    let on_tab: Vec<&Pane> = panes
-        .iter()
+    let on_tab: Vec<Pane> = panes
+        .into_iter()
         .filter(|p| p.tab_id.as_deref() == Some(tab.as_str()))
         .collect();
-    let id = match on_tab.iter().find(|p| p.label.is_none()) {
-        Some(own) => own.id.clone(),
-        None => {
-            let first = on_tab.first().context("the runs tab has no pane")?;
-            // The run pane keeps the larger share; the daemon's strip is below it.
-            split_pane(h, &first.id, 1.0 - KEEP_DAEMON_ROW)?
+    match plan_strip(&on_tab) {
+        StripPlan::Ready => {
+            let daemon = on_tab
+                .iter()
+                .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
+                .context("the strip has no daemon pane")?;
+            Ok((daemon.id.clone(), false))
+        }
+        StripPlan::AddColumns { after, first } => {
+            add_columns(h, after, first, o)?;
+            let daemon = on_tab
+                .iter()
+                .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
+                .context("the strip has no daemon pane")?;
+            Ok((daemon.id.clone(), false))
+        }
+        StripPlan::Rebuild { seed, close } => rebuild_strip(h, seed, &close, o),
+    }
+}
+
+/// Build the strip from `seed` once the panes in `close` are gone.
+fn rebuild_strip(h: &Herdr, seed: Seed, close: &[String], o: &StripOpts) -> Result<(String, bool)> {
+    // The pane that becomes `runs`, and the daemon pane when it lives on.
+    let (top, kept): (String, Option<String>) = match &seed {
+        Seed::Own(p) => (p.clone(), None),
+        Seed::SplitOff(p) => (split_pane(h, p, "right", 0.5, None)?, None),
+        Seed::Daemon(d) => {
+            for id in close {
+                h.run(&["pane", "close", id])?;
+            }
+            // The daemon pane is alone in its tab now. A pane split off below it takes the
+            // 80 % the run area needs; the daemon pane then moves below that one, into the
+            // 20 % strip.
+            let n = split_pane(h, d, "down", KEEP_RUNS_ROW, None)?;
+            let keep = KEEP_RUNS_ROW.to_string();
+            match h.run(&[
+                "pane",
+                "move",
+                d,
+                "--target-pane",
+                &n,
+                "--split",
+                "down",
+                "--ratio",
+                &keep,
+                "--no-focus",
+            ]) {
+                Ok(_) => (n, Some(d.clone())),
+                Err(e) => {
+                    // Not movable: the daemon restarts in a new pane.
+                    eprintln!("b42: cannot move the daemon pane, restarting it: {e:#}");
+                    h.run(&["pane", "close", d])?;
+                    (n, None)
+                }
+            }
         }
     };
-    h.run(&["pane", "rename", &id, DAEMON_LABEL])?;
-    Ok((id, true))
+    if !matches!(seed, Seed::Daemon(_)) {
+        for id in close {
+            h.run(&["pane", "close", id])?;
+        }
+    }
+    h.run(&["pane", "rename", &top, RUNS_PANE_LABEL])?;
+    h.run(&["pane", "run", &top, &hint_command()])?;
+    let (daemon, made) = match kept {
+        Some(d) => (d, false),
+        None => {
+            let d = split_pane(h, &top, "down", KEEP_RUNS_ROW, None)?;
+            h.run(&["pane", "rename", &d, DAEMON_LABEL])?;
+            (d, true)
+        }
+    };
+    add_columns(h, daemon.clone(), 1, o)?;
+    Ok((daemon, made))
+}
+
+/// Type the program of every strip pane that a herdr restart left as a plain shell: the hint in
+/// the `runs` pane, the shell in `cli`, and any other column with a command. The daemon is the
+/// caller's. Nothing is typed when herdr cannot say what runs in a pane, and nothing when the
+/// owner's shell is `sh` itself (a plain shell cannot be told from the owner's). Returns the
+/// labels started.
+pub fn restart_strip(h: &Herdr, panes: &[Pane], o: &StripOpts) -> Result<Vec<&'static str>> {
+    let mut want: Vec<(&'static str, String)> = vec![(RUNS_PANE_LABEL, hint_command())];
+    let owner_is_sh = o.shell.file_name().is_some_and(|f| f == "sh");
+    for col in &STRIP {
+        if let Some(cmd) = column_command(col, o)
+            && !(matches!(col.start, Start::Shell) && owner_is_sh)
+        {
+            want.push((col.label, cmd));
+        }
+    }
+    let mut done = vec![];
+    for (label, cmd) in want {
+        let Some(p) = panes.iter().find(|p| p.label.as_deref() == Some(label)) else {
+            continue;
+        };
+        if is_plain_shell_pane(h, &p.id) {
+            h.run(&["pane", "run", &p.id, &cmd])?;
+            done.push(label);
+        }
+    }
+    Ok(done)
+}
+
+/// The process is herdr's default shell, a plain non-login `sh` at its prompt.
+pub fn is_plain_shell(argv: &[String]) -> bool {
+    argv.first()
+        .and_then(|a| Path::new(a).file_name())
+        .is_some_and(|f| f.to_string_lossy().trim_start_matches('-') == "sh")
+}
+
+/// True when a foreground process of `pane` is a plain shell. When herdr cannot say, false:
+/// better nothing typed than a command typed into the owner's program.
+fn is_plain_shell_pane(h: &Herdr, pane: &str) -> bool {
+    h.run(&["pane", "process-info", "--pane", pane])
+        .and_then(|out| parse_foreground(&out))
+        .is_ok_and(|procs| procs.iter().any(|argv| is_plain_shell(argv)))
 }
 
 /// The area (width x height) of each pane in a `pane layout` answer.
