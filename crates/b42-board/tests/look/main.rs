@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 /// above the measured value, rounded up to a whole percent, and may only go down. Lower it
 /// whenever a change brings the measure down. A tab of the layout that has a reference but no
 /// entry here fails the test: measure it and add it.
-const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[("board", 25.0), ("runs", 18.0), ("plan", 26.0)];
+const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[("board", 26.0), ("runs", 24.0), ("plan", 26.0)];
 
 /// Largest per-channel difference (0-255) between two cells that still counts
 /// as the same colour.

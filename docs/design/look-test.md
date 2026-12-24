@@ -68,8 +68,8 @@ comparable with the old ones.
 
 | Tab | Before | Now (max) | Regions now (percent) |
 | --- | --- | --- | --- |
-| board | 20.66 % (max 21) | 24.96 % (max 25) | tab bar 16.8, rail 2.3, board 13.7, inbox 49.6, chat 18.3, steps 32.6, prs 42.7 |
-| runs | not compared | 17.16 % (max 18) | tab bar 22.0, rail 2.3, daemon 25.4, run panes 15.4 |
+| board | 20.66 % (max 21) | 25.22 % (max 26) | tab bar 16.8, rail 2.3, board 13.7, inbox 49.6, chat 18.7, steps 32.5, prs 44.3 |
+| runs | not compared | 23.48 % (max 24) | tab bar 22.0, rail 2.3, daemon 25.4, run panes 24.1 |
 | plan | not compared | 25.30 % (max 26) | tab bar 20.7, rail 2.3, plan 32.9, plan-chat 16.2 |
 | data | not compared | missing tab, 100 % | not in the layout, not in the ratchet |
 
@@ -77,6 +77,13 @@ The board tab got worse because the reference changed, not the code: the
 dummy changed (the PRs pane replaced the daemon pane, other text and rows),
 and the PRs pane is now drawn with its real render function instead of a
 frame. The next step is to bring it back down.
+
+Second export the same day (15:16): the canvas got the merge-queue strip in
+the PRs pane and a full-width `queue` pane on the runs tab (approved, not
+built yet). The runs tab went from 17.16 % to 23.48 % and the board from
+24.96 % to 25.22 % because the reference changed, not the code. The maxima
+were raised to 24 and 26. Building the queue pane should bring runs back
+down.
 
 ## Refresh the reference
 
