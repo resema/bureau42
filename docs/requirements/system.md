@@ -267,6 +267,16 @@ scenarios as tests only, and CI SHALL fail on exactly them; THEN THE SYSTEM
 SHALL run a Build step that writes the code, SHALL NOT let it change those
 tests, and CI SHALL pass. (Owner, 2026-12-24, ADR-0012.)
 
+ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): IF
+the slice's behaviour is already on the default branch, THEN the Test step MAY
+end with a verdict `satisfied` instead of a failing test: it commits nothing,
+writes `.b42/test.json` (`{"verdict": "satisfied", "tests": [...]}`) and its
+handoff naming the existing tests that cover each acceptance point. THE SYSTEM
+SHALL accept the verdict only if every named test exists in the clone (the file
+is there and the function name is found); otherwise it SHALL reject it like any
+Test run, rerun once with the reason, then raise an exception. An accepted
+slice is `satisfied`: no branch, no pull request.
+
 ### SYS-36 Slice pull request
 
 THE SYSTEM SHALL open one pull request per slice from the default branch, on
@@ -275,7 +285,8 @@ with no owner approval on the demo project. (Owner, 2026-12-24, ADR-0013.)
 
 ### SYS-37 Slice scheduling
 
-WHEN every slice in a slice's `after` list is `shipped`, THE SYSTEM SHALL
+WHEN every slice in a slice's `after` list is `shipped` (ASSUMPTION: or
+`satisfied`, see SYS-35), THE SYSTEM SHALL
 start it, with at most 3 slices building at once per repository
 (`ASSUMPTION`: cap 3, set in `bureau42.toml`). THE SYSTEM SHALL schedule
 without an agent. (Owner, 2026-12-24, ADR-0013.)
@@ -303,6 +314,14 @@ SHALL raise an Inbox exception. (Owner, 2026-12-24, ADR-0014.)
 WHEN every slice of a feature is `shipped` and CI on the default branch is
 green, THE SYSTEM SHALL set the feature to `built`. (Owner, 2026-12-24,
 ADR-0015.)
+
+ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): a
+slice that is `satisfied` counts as `shipped` here. CI is judged at the merge
+commit of the last shipped slice's pull request; when every slice is
+`satisfied` there is none, and ASSUMPTION: CI is judged at the current head of
+the default branch. A `dropped` slice still keeps the feature from `built`; an
+Inbox item "mark the feature built anyway / leave it" is an open point, not
+built.
 
 ### SYS-42 Feature workspace
 

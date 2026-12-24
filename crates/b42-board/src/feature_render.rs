@@ -112,10 +112,14 @@ fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
         ])),
         plain(Line::styled(
             format!(
-                "{} · {} of {} shipped · {} running",
+                "{} · {} of {} shipped{} · {} running",
                 v.state,
                 v.shipped(),
                 v.slices.len(),
+                match v.satisfied() {
+                    0 => String::new(),
+                    n => format!(" · {n} satisfied"),
+                },
                 v.active()
             ),
             Style::default().fg(BLUE),
@@ -308,6 +312,17 @@ build running · run 51";
             s.state = "shipped".into();
         }
         assert_eq!(v.spec_slices().len(), 3);
+    }
+
+    #[test]
+    fn a_satisfied_slice_is_green_and_counted() {
+        let mut v = demo();
+        v.slices[0].state = "satisfied".into();
+        assert_eq!(v.slices[0].color(), crate::render::GREEN);
+        assert_eq!(v.satisfied(), 1);
+        assert_ne!(v.spec_slices()[0].id, "fee-type", "not an open slice");
+        let text = frame_text(&FeatureApp::new(v, Mode::Rail), 100, 30);
+        assert!(text.contains("1 satisfied"), "{text}");
     }
 
     #[test]

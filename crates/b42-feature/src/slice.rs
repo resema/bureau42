@@ -22,6 +22,11 @@
 //!                                                               green ──queue──► queued ──merged──► shipped
 //! ```
 //!
+//! A Test run may also end `ready ──Test──► satisfied` (ASSUMPTION, owner's decision 24 Dec): the
+//! behaviour is already on the default branch. The run makes no commit and writes
+//! `.b42/test.json` (`{"verdict":"satisfied","tests":["path::name", ...]}`) and its handoff; the
+//! lane accepts it only when every named test exists in the clone ([`check_satisfied`]).
+//!
 //! `green` is not in design §2's list: ASSUMPTION, it is where the pull request is open and CI is
 //! green, before it is queued.
 //!
@@ -67,6 +72,10 @@ pub mod state {
     pub const GREEN: &str = "green";
     pub const QUEUED: &str = "queued";
     pub const SHIPPED: &str = "shipped";
+    /// ASSUMPTION (owner's decision, 24 Dec; no ID yet): terminal. The Test step found the
+    /// slice's behaviour already on the default branch, covered by existing tests; no branch,
+    /// no pull request.
+    pub const SATISFIED: &str = "satisfied";
     pub const EXCEPTION: &str = "exception";
     pub const DROPPED: &str = "dropped";
 }
@@ -149,7 +158,7 @@ async fn save(pool: &PgPool, s: &SliceRow) -> Result<()> {
          red_ci_url=$8, green_ci_url=$9, inbox_item_id=$10, retries=$11, input=$12, \
          resume_state=$13, test_files=$14, test_ids=$15, failing_tests=$16, detail=$17, \
          queue_entry_id=$18, resolves=$19, merge_sha=$20, \
-         shipped_at = case when $3 = 'shipped' then coalesce(shipped_at, now()) else shipped_at end \
+         shipped_at = case when $3 in ('shipped', 'satisfied') then coalesce(shipped_at, now()) else shipped_at end \
          where feature_id=$1 and slice_id=$2",
     )
     .bind(s.feature_id)
@@ -250,6 +259,91 @@ pub fn check_slice_paths(
 /// The bug lane's messages say "reproduce"; for a slice it is the Test step.
 fn as_test_step(m: String) -> String {
     m.replace("reproduce", "Test")
+}
+
+/// Where a Test run that finds the slice already satisfied writes its verdict, relative to the
+/// work directory (ASSUMPTION: the owner named a "small machine-readable verdict", not a path;
+/// it mirrors Check's `.b42/check.json`).
+pub const TEST_VERDICT_PATH: &str = ".b42/test.json";
+
+#[derive(serde::Deserialize)]
+struct TestVerdict {
+    verdict: String,
+    #[serde(default)]
+    tests: Vec<String>,
+}
+
+/// The module of the name `id` of a test: `tests/test_x.py::Class::test_y[p]` has the file
+/// `tests/test_x.py` and the name `test_y`.
+fn split_test_id(id: &str) -> (&str, &str) {
+    let (file, rest) = id.split_once("::").unwrap_or((id, ""));
+    let name = rest.rsplit("::").next().unwrap_or("");
+    (file.trim(), name.split('[').next().unwrap_or("").trim())
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(i, _)| {
+        !text[..i].chars().next_back().is_some_and(ident)
+            && !text[i + word.len()..].chars().next().is_some_and(ident)
+    })
+}
+
+/// Check the verdict a Test run left in `dir`: valid JSON with `"verdict": "satisfied"` and at
+/// least one test, and every test exists in the clone (the file is there and the function name
+/// is found in it). `Err` is the reason, fed back as new input. `Ok` has the test ids.
+pub fn check_satisfied(dir: &std::path::Path, text: &str) -> Result<Vec<String>, String> {
+    let t = text.trim();
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .and_then(|r| r.trim().strip_suffix("```"))
+        .unwrap_or(t);
+    let v: TestVerdict = serde_json::from_str(t.trim()).map_err(|e| {
+        format!(
+            "{TEST_VERDICT_PATH} is not a valid verdict ({e}). It needs \
+             {{\"verdict\": \"satisfied\", \"tests\": [\"path/to/test_file.py::test_name\", ...]}}"
+        )
+    })?;
+    if v.verdict != "satisfied" {
+        return Err(format!(
+            "{TEST_VERDICT_PATH} has the verdict {:?}; the only verdict is \"satisfied\". If the \
+             behaviour is not on the default branch, write the failing tests and commit them.",
+            v.verdict
+        ));
+    }
+    if v.tests.is_empty() {
+        return Err(format!(
+            "{TEST_VERDICT_PATH} names no test. Name the existing tests that cover each \
+             acceptance point."
+        ));
+    }
+    let mut missing = vec![];
+    for id in &v.tests {
+        let (file, name) = split_test_id(id);
+        let p = std::path::Path::new(file);
+        let safe = !file.is_empty()
+            && !p.is_absolute()
+            && !p
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+        let found = safe
+            && !name.is_empty()
+            && std::fs::read_to_string(dir.join(p)).is_ok_and(|c| has_word(&c, name));
+        if !found {
+            missing.push(id.as_str());
+        }
+    }
+    if missing.is_empty() {
+        Ok(v.tests)
+    } else {
+        Err(format!(
+            "These tests named in {TEST_VERDICT_PATH} do not exist in the clone (the file is \
+             missing or the function name is not in it): {}. Name only tests that exist on the \
+             default branch, as `path/to/test_file.py::test_name`.",
+            missing.join(", ")
+        ))
+    }
 }
 
 fn slice_block(n: i32, s: &SliceRow) -> String {
@@ -599,7 +693,7 @@ impl SliceLane {
 
     /// Do the next unit of work for slice `slice_id` of feature `feature_id`: the one call B1's
     /// scheduler makes. `Advanced`: tick again. `Waiting`: CI or the owner's answer is not in
-    /// yet. `Stopped`: nothing more happens in this lane (`shipped`, `dropped`).
+    /// yet. `Stopped`: nothing more happens in this lane (`shipped`, `satisfied`, `dropped`).
     pub async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
         let mut s = get(&self.pool, feature_id, slice_id)
             .await?
@@ -622,7 +716,7 @@ impl SliceLane {
                 self.enqueue(&mut s, &repo).await?
             }
             state::QUEUED => self.queued(&mut s, &repo, n, feature_id, &f.title).await?,
-            state::SHIPPED | state::DROPPED => Outcome::Stopped,
+            state::SHIPPED | state::SATISFIED | state::DROPPED => Outcome::Stopped,
             // The scheduler turns `waiting` into `ready` (B1).
             state::WAITING => Outcome::Waiting,
             other => anyhow::bail!("unknown slice state {other:?}"),
@@ -827,6 +921,12 @@ impl SliceLane {
                 .step_failed(s, n, state::READY, Step::Test, reason, detail)
                 .await;
         }
+        // No commit and a verdict file: the behaviour is already on the default branch.
+        if res.commits.is_empty()
+            && let Ok(text) = std::fs::read_to_string(res.repo_dir.join(TEST_VERDICT_PATH))
+        {
+            return self.satisfied(s, n, &res.repo_dir, &hpath, &text).await;
+        }
         // The handoff is the step's own output (SYS-32), not part of the red commit.
         let commits = handoff::strip(&res.commits, &hpath);
         if let Err(m) = check_slice_paths(&policy, &s.paths, &commits) {
@@ -837,8 +937,15 @@ impl SliceLane {
         let red = match policy::check_reproduce(&policy, &commits) {
             Ok(r) => r,
             Err(m) => {
+                let mut m = as_test_step(m);
+                if commits.is_empty() {
+                    m.push_str(&format!(
+                        " If the slice's behaviour is already on the default branch, commit \
+                         nothing and write {TEST_VERDICT_PATH} instead (see the prompt)."
+                    ));
+                }
                 return self
-                    .retry_or_raise(s, n, state::READY, "Test rejected", as_test_step(m))
+                    .retry_or_raise(s, n, state::READY, "Test rejected", m)
                     .await;
             }
         };
@@ -864,6 +971,40 @@ impl SliceLane {
         s.test_ids = red.tests.iter().map(|t| t.id()).collect();
         s.input = None;
         s.state = state::TESTING.into();
+        Ok(Outcome::Advanced)
+    }
+
+    /// The Test run made no commit and left a verdict: accept it when every named test exists,
+    /// else reject it like any Test run (one rerun with the reason, then an exception).
+    async fn satisfied(
+        &self,
+        s: &mut SliceRow,
+        n: i32,
+        dir: &std::path::Path,
+        hpath: &str,
+        verdict: &str,
+    ) -> Result<Outcome> {
+        let tests = match check_satisfied(dir, verdict) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                    .await;
+            }
+        };
+        let brief = match handoff::read(dir, &[], hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                    .await;
+            }
+        };
+        set_handoff(&self.pool, s, Step::Test, &brief).await?;
+        s.detail = format!("already on main: covered by {}", tests.join(", "));
+        s.input = None;
+        s.retries = 0;
+        s.state = state::SATISFIED.into();
         Ok(Outcome::Advanced)
     }
 

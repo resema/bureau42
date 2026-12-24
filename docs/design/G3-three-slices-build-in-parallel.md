@@ -396,3 +396,36 @@ second queue.
   (24 Dec). After a Resolve the PR description is rebuilt with the Resolve
   handoff, as after Test and Build (SYS-32). The Resolve handoff is
   `docs/features/<n>/handoffs/<slice>-resolve.md`.
+
+## Amendment: a slice already satisfied (24 Dec)
+
+Live finding on the demo: slice `discount-line` of feature #30 asked for
+behaviour an overlapping earlier slice had built. Test correctly found no
+failing test and made no commit; the lane rejected it twice ("exactly one
+commit, it produced 0"), and the only ways out were retry or drop, a dropped
+slice keeps the feature from `built`. The owner approved this change. The
+requirement text has no ID yet (`ASSUMPTION`, see SYS-35, SYS-37, SYS-41 in
+`docs/requirements/system.md`).
+
+- Test may end `satisfied`: no commit, `.b42/test.json` with
+  `{"verdict": "satisfied", "tests": ["tests/test_x.py::test_y", ...]}` (the
+  path is `ASSUMPTION`, it mirrors Check's `.b42/check.json`), and the handoff
+  (read from the work directory, as no commit holds it) naming the tests per
+  acceptance point. `slice::check_satisfied` accepts it only if each test's file
+  exists in the clone and the function name is found in it (`ASSUMPTION`: a
+  whole-word match of the name, parametrization suffix and class path ignored).
+  A rejection goes through the usual rerun once, then exception.
+- New terminal slice state `satisfied`, detail "already on main: covered by
+  <tests>"; no branch, no pull request; the handoff is kept (`set_handoff`).
+  Migration `0025_slice_satisfied.sql` adds it to the state check. `shipped_at`
+  is stamped too, so the slice's span ends.
+- Scheduler: `satisfied` counts as `shipped` for `after` and for `built`. CI is
+  judged at the merge commit of the last shipped slice's PR; with no shipped
+  slice, at the current head of the default branch (`ASSUMPTION`; the branch
+  name is given to the forge's check-runs call).
+- `dropped` still blocks `built`. The Inbox item for "mark built anyway" is not
+  built: the feature lane has no feature item that is answered while the
+  feature stays `building`, so it needs a place to remember the item and its
+  answer. Open point for the owner.
+- Board: the feature view colours `satisfied` green and counts it
+  ("1 of 3 shipped, 1 satisfied, ...").

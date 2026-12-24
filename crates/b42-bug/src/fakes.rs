@@ -30,6 +30,9 @@ pub struct StepScript {
     /// For a Check run: the text the fake writes to `.b42/check.json` of the run's work dir.
     /// `None`: no file.
     pub check_json: Option<String>,
+    /// For a Test run that makes no commit: files the fake writes into the run's work dir
+    /// (path, text), besides the handoff. Empty: the dir is the fixed fake path.
+    pub work_files: Vec<(String, String)>,
 }
 
 impl StepScript {
@@ -39,6 +42,7 @@ impl StepScript {
             commits,
             handoff: HandoffScript::Auto,
             check_json: None,
+            work_files: vec![],
         }
     }
 
@@ -48,6 +52,16 @@ impl StepScript {
             check_json: Some(json.into()),
             ..StepScript::ok(vec![])
         }
+    }
+
+    /// A run without commit that leaves `files` (path, text) in its work dir: the clone's
+    /// existing tests and `.b42/test.json` of a Test run that finds the slice satisfied.
+    pub fn with_work_files(mut self, files: &[(&str, &str)]) -> StepScript {
+        self.work_files = files
+            .iter()
+            .map(|(p, t)| ((*p).into(), (*t).into()))
+            .collect();
+        self
     }
 
     /// The run writes no handoff file.
@@ -71,6 +85,7 @@ impl StepScript {
             commits: vec![],
             handoff: HandoffScript::Missing,
             check_json: None,
+            work_files: vec![],
         }
     }
 }
@@ -407,6 +422,27 @@ impl StepRunner for Fake {
                         .join(format!("b42-fake-check-{}-{n}", std::process::id()));
                     std::fs::create_dir_all(dir.join(".b42"))?;
                     std::fs::write(dir.join(".b42/check.json"), json)?;
+                    dir
+                }
+                _ if !script.work_files.is_empty() => {
+                    static DIRS: std::sync::atomic::AtomicU32 =
+                        std::sync::atomic::AtomicU32::new(0);
+                    let n = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let dir = std::env::temp_dir()
+                        .join(format!("b42-fake-work-{}-{n}", std::process::id()));
+                    let mut files = script.work_files.clone();
+                    if let Some(path) = &req.handoff {
+                        match &script.handoff {
+                            HandoffScript::Auto => files.push((path.clone(), GOOD_HANDOFF.into())),
+                            HandoffScript::Text(t) => files.push((path.clone(), t.clone())),
+                            HandoffScript::Missing => {}
+                        }
+                    }
+                    for (path, text) in files {
+                        let f = dir.join(path);
+                        std::fs::create_dir_all(f.parent().unwrap())?;
+                        std::fs::write(f, text)?;
+                    }
                     dir
                 }
                 _ => PathBuf::from(format!("/fake/bug-{}", req.bug_id)),

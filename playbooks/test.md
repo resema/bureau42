@@ -10,6 +10,8 @@ You are the Test step of slice `{id}` of feature #{n}. The working directory is 
 
 The Build step comes next, with the failing tests as its input. It may not change your tests, so make them complete and exact: each asserts what the scenario says, nothing weaker. Do not build the slice. You cannot ask questions: whatever you cannot know, write down as an assumption in the handoff.
 
+If the slice's behaviour is already on the default branch (an earlier slice built it), you cannot write a test that fails, and you must not write one that passes. Then commit nothing, and write `.b42/test.json` with `{"verdict": "satisfied", "tests": ["path/to/test_file.py::test_name", ...]}`: the existing tests on the default branch that cover each acceptance point of this slice. The step is accepted only if every named test exists in the clone (the file is there and the function name is found in it). Name the tests in `## State` of the handoff, per acceptance point, and write the handoff file without committing it. Use this only when every scenario of the slice is covered; if one is not, write the failing tests for it as usual.
+
 Handoff (required): write `{handoff}` and commit it together with the tests, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the Build step needs to know). The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Test {n}/{id}: {title}`, and include the handoff in that commit.
