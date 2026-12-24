@@ -44,6 +44,8 @@ pub enum Step {
     Test,
     /// A slice's Build step: ADR-0012.
     Build,
+    /// A slice's Resolve step: ADR-0014.
+    Resolve,
 }
 
 impl Step {
@@ -58,6 +60,7 @@ impl Step {
             Step::Check => "check",
             Step::Test => "test",
             Step::Build => "build",
+            Step::Resolve => "resolve",
         }
     }
 }
@@ -75,8 +78,9 @@ impl std::str::FromStr for Step {
             "check" => Ok(Step::Check),
             "test" => Ok(Step::Test),
             "build" => Ok(Step::Build),
+            "resolve" => Ok(Step::Resolve),
             other => Err(format!(
-                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check|test|build)"
+                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check|test|build|resolve)"
             )),
         }
     }
@@ -89,7 +93,7 @@ pub struct StepSpec {
     /// Set for a feature's step (Shape, Design, Cut, Rebase, Check): the run belongs to this feature and
     /// `bug_id` is not used.
     pub feature_id: Option<i64>,
-    /// Set for a slice's step (Test, Build): the slice within `feature_id`. Runs of different slices of
+    /// Set for a slice's step (Test, Build, Resolve): the slice within `feature_id`. Runs of different slices of
     /// one feature do not share typed text.
     pub slice_id: Option<String>,
     pub model: String,

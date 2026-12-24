@@ -354,3 +354,45 @@ SYS-42, Q6 option A. No migration: the panes read `slices`, `features` and
 - Not done: sidebar text for the feature workspace (owner, 2026-12-24: not for
   now; its label is its only sidebar text), and `enter` on a slice to open its
   run.
+
+### B3 is built (slice queueing, Rebase, Resolve)
+
+B3 is in `crates/b42-feature/src/slice.rs`, in the same `SliceLane::tick`. It
+reuses the bug lane's merge queue (`Queue` port, `b42-queue`); there is no
+second queue.
+
+- SYS-36: a `green` slice is queued once (`queued`, the entry id on the row),
+  from `slice/<n>/<id>`. When the queue has merged it, the slice is `shipped`
+  with `merge_sha`, `pr_number` and `shipped_at` (stamped by `save`), which
+  B1's `built` check reads. The scheduler now also ticks `green`, `queued` and
+  `exception` slices every pass (B1 ticked `testing` and `building` only, so
+  an owner's `retry` or `drop` on a slice exception was never read).
+- SYS-40: the queue's own update of the branch with `main` is the Rebase of a
+  slice PR. Owner's decision (24 Dec): a mechanical merge needs no agent, and
+  G2's Rebase step (`playbooks/rebase.md`, documents only, keeps both
+  sides) does not fit code, so there is no `Step::Rebase` for slices. When
+  the queue ends the entry `failed` or `cancelled` (the text is "conflict
+  with main", or the failing checks after its merge), `Step::Resolve` runs once
+  (`playbooks/resolve.md`, Sonnet, medium effort, runner defaults:
+  `ASSUMPTION`, as Test and Build) with that text as its input, the slice's
+  spec, the specs of the slices already `shipped` and the PR's file list; the
+  agent reads the two diffs in its clone. The daemon checks the result: one
+  merge commit on top of the branch with `origin/main` as its second parent,
+  no conflict marker, and every file the PR now differs in from `main` inside
+  the slice's `paths` and on no `never:` path (SYS-39). A rejected result or an
+  agent error is rerun once with the reason as new input. The merge is pushed
+  (never forced) and the PR is queued again; the queue's own checks are "CI
+  again". A second queue failure, or a Resolve that fails twice, is an Inbox
+  exception (`retry`, `drop`). `retry` starts a fresh round with the text and
+  the owner's note.
+- Data: migration `0024_slice_queue.sql` (`ASSUMPTION`: 0024 was free; the
+  Codex design reserved it for its S4, which is not started, so one of the two
+  renumbers if S4 lands first): `step_runs.step` gets `resolve`; `slices` gets
+  `queue_entry_id` (kept after shipping: the link from a slice to its queue
+  entry, for queue wait), `resolves` and `merge_sha`; `resume_state` may be
+  `queued`. No new slice state.
+- Dropping a slice in the Inbox closes its pull request and deletes its branch
+  (`DesignHost::delete_branch`, as `b42 demo reset` does), owner's decision
+  (24 Dec). After a Resolve the PR description is rebuilt with the Resolve
+  handoff, as after Test and Build (SYS-32). The Resolve handoff is
+  `docs/features/<n>/handoffs/<slice>-resolve.md`.

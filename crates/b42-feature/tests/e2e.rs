@@ -1,9 +1,8 @@
 //! G3 B6: a three-slice feature (A and B in parallel, C after both) from `planned` to `built`,
 //! through the scheduler and the slice lane with the fake runner, code host and Inbox.
 //!
-//! B3 (slice queueing) is not on main yet, so the lane leaves a slice `green`. The first test
-//! plays the queue by hand (`shipped`); the ignored one is the same run with no hand and waits
-//! for B3.
+//! The fake queue merges every entry at once, so a slice that turns green is shipped in the same
+//! pass (B3).
 
 mod common;
 
@@ -70,7 +69,9 @@ async fn world() -> World {
         Ports {
             code: fake.clone(),
             runner: fake.clone(),
+            queue: fake.clone(),
             inbox: design.clone(),
+            host: design.clone(),
         },
     );
     let sched = Scheduler::new(
@@ -147,13 +148,13 @@ async fn b6_a_and_b_start_together_c_waits_and_the_feature_reaches_built() {
     w.script("b");
     w.script("c");
 
-    // One pass: the feature turns `building`; A and B both start (the cap is 3) and run to a
-    // green PR; C waits for both.
+    // One pass: the feature turns `building`; A and B both start (the cap is 3), run to a
+    // green PR, and the lane queues and ships them; C waits for both.
     w.pass().await;
     assert_eq!(w.feature_state().await, "building");
     let s = w.states().await;
-    assert_eq!(state_of(&s, "a"), "green");
-    assert_eq!(state_of(&s, "b"), "green");
+    assert_eq!(state_of(&s, "a"), "shipped");
+    assert_eq!(state_of(&s, "b"), "shipped");
     assert_eq!(state_of(&s, "c"), "waiting");
     let started: Vec<(String, bool)> = sqlx::query_as(
         "select slice_id, started_at is not null from slices where feature_id = $1 order by position",
@@ -168,17 +169,15 @@ async fn b6_a_and_b_start_together_c_waits_and_the_feature_reaches_built() {
     );
     w.fake.with(|f| assert_eq!(f.prs.len(), 2));
 
-    // TODO(B3): the queue ships a green slice. Played by hand here: PR merged -> `shipped`.
-    ship(&w, &["a", "b"]).await;
+    w.fake.with(|f| assert_eq!(f.enqueued.len(), 2));
 
-    // C is released once both are shipped, and runs to green.
+    // C is released once both are shipped, and runs to shipped.
     w.pass().await;
-    assert_eq!(state_of(&w.states().await, "c"), "green");
+    assert_eq!(state_of(&w.states().await, "c"), "shipped");
     assert_eq!(w.feature_state().await, "building");
     w.fake.with(|f| assert_eq!(f.prs.len(), 3));
 
     // Everything shipped and CI on main green: `built`, with no Inbox item raised on the way.
-    ship(&w, &["c"]).await;
     w.pass().await;
     assert_eq!(w.feature_state().await, "built");
     let (n,): (i64,) = sqlx::query_as("select count(*) from inbox_items")
@@ -196,9 +195,7 @@ async fn b6_main_ci_not_green_keeps_the_feature_building() {
         w.script(id);
     }
     w.pass().await;
-    ship(&w, &["a", "b"]).await;
     w.pass().await;
-    ship(&w, &["c"]).await;
     w.fake.with(|f| f.main_ci = CiStatus::Pending);
     w.pass().await;
     assert_eq!(w.feature_state().await, "building");
@@ -208,11 +205,10 @@ async fn b6_main_ci_not_green_keeps_the_feature_building() {
     w.db.drop().await;
 }
 
-/// The same run with no hand: the lane must queue each green slice and mark it `shipped` when
-/// the queue merges it. Needs B3 (slice queueing).
+/// The lane queues each green slice and marks it `shipped` when the queue merges it (B3), with
+/// `pr_number` and `shipped_at` set for the `built` check.
 #[tokio::test]
-#[ignore = "TODO(B3): slice queueing; the lane leaves a green slice green until B3"]
-async fn b6_todo_b3_green_slices_are_queued_and_shipped_by_the_lane() {
+async fn b6_green_slices_are_queued_and_shipped_by_the_lane() {
     let w = world().await;
     for id in ["a", "b", "c"] {
         w.script(id);
@@ -222,20 +218,13 @@ async fn b6_todo_b3_green_slices_are_queued_and_shipped_by_the_lane() {
     }
     assert_eq!(w.feature_state().await, "built");
     w.fake.with(|f| assert_eq!(f.enqueued.len(), 3));
+    let (n,): (i64,) = sqlx::query_as(
+        "select count(*) from slices where pr_number is not null and shipped_at is not null \
+         and queue_entry_id is not null",
+    )
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 3);
     w.db.drop().await;
-}
-
-/// Stand in for the merge queue: the slices' pull requests are merged.
-async fn ship(w: &World, ids: &[&str]) {
-    for id in ids {
-        sqlx::query(
-            "update slices set state = 'shipped', shipped_at = now() \
-             where feature_id = $1 and slice_id = $2 and state = 'green'",
-        )
-        .bind(w.feature)
-        .bind(*id)
-        .execute(&w.db.pool)
-        .await
-        .unwrap();
-    }
 }

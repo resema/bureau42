@@ -62,6 +62,8 @@ pub struct DesignState {
     pub answers: std::collections::HashMap<i64, Answer>,
     /// (pr, comment)
     pub closed_prs: Vec<(i32, String)>,
+    /// Branches `delete_branch` was asked to delete.
+    pub deleted_branches: Vec<String>,
 }
 
 impl FakeDesign {
@@ -125,6 +127,11 @@ impl FeatureInbox for FakeDesign {
 impl DesignHost for FakeDesign {
     async fn close_pr(&self, _repo: &RepoRef, pr: i32, comment: &str) -> Result<()> {
         self.with(|s| s.closed_prs.push((pr, comment.into())));
+        Ok(())
+    }
+
+    async fn delete_branch(&self, _repo: &RepoRef, branch: &str) -> Result<()> {
+        self.with(|s| s.deleted_branches.push(branch.into()));
         Ok(())
     }
 }

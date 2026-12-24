@@ -42,7 +42,7 @@ fn allowed_in_pr(issue: i32, path: &str) -> bool {
 /// A line a conflict leaves in a file. ASSUMPTION: a line that is exactly
 /// seven `=` counts too, so a Markdown heading underline of exactly seven
 /// `=` is rejected; that is the price of catching a half-cleaned conflict.
-fn is_marker(line: &str) -> bool {
+pub(crate) fn is_marker(line: &str) -> bool {
     line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>") || line == "======="
 }
 

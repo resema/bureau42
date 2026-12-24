@@ -451,4 +451,16 @@ impl b42_feature::DesignHost for GitHub {
         .await?;
         Ok(())
     }
+
+    async fn delete_branch(&self, repo: &RepoRef, branch: &str) -> Result<()> {
+        // 422 or 404: the branch is already gone, which is what the caller wants.
+        let _ = self
+            .api(
+                "DELETE",
+                &format!("repos/{}/git/refs/heads/{branch}", repo.github),
+                &[],
+            )
+            .await;
+        Ok(())
+    }
 }

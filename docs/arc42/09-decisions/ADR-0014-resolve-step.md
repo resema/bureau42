@@ -21,6 +21,11 @@ new input (the failure text); identical reruns are refused (principle 7).
 Resolve uses Sonnet at medium effort with a token budget and a wall timeout
 (`ASSUMPTION`: as Test and Build).
 
+Amended (owner, 2026-12-24, G3 B3): the Rebase of a slice PR is the merge
+queue's own update of the branch with `main`; it needs no agent, so there is no
+Rebase run for a slice. "Rebase fails" is the queue's "conflict with main",
+"CI red" is a failing check after that update; both start Resolve.
+
 ## Options considered
 
 | Option | Means |

@@ -64,6 +64,8 @@ impl Ports {
         crate::slice::Ports {
             code: self.code.clone(),
             runner: self.runner.clone(),
+            queue: self.queue.clone(),
+            host: self.host.clone(),
             inbox: self.inbox.clone(),
         }
     }
