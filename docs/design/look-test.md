@@ -136,8 +136,8 @@ Regions of the aligned dummy (percent of cells that mismatch):
 
 | Tab | Regions |
 | --- | --- |
-| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 18.8, prs 62.7 |
-| runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cost-line 26.4, cli 27.7 |
+| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 0.6, prs 62.7 (export of 2026-12-24 b) |
+| runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cli 13.7 (export of 2026-12-24 b, no cost line) |
 | plan | tab bar 5.6, rail 4.4, plan 33.6, plan-chat 8.3 |
 | data | tab bar 0.6, rail 4.4, cost 46.9, db 27.8 |
 
@@ -171,10 +171,26 @@ and plan did not move. Ratchets of this change: board 20 to 22 and plan 23 to
 and data 39 unchanged. Whichever change lands after this one re-measures and
 sets its ratchet in a table like the one above.
 
-Cost line removed (owner, 2026-12-24): the strip is `daemon` 50 %, `cli` 50 %.
-The runs tab measures 24.78 % (was 24.88 %), ratchet 25 unchanged. The runs
-reference is not exported again yet, so it still shows the old strip; the number
-moves with that export, not with the code.
+Re-export of 2026-12-24 (b), after the owner removed the cost line from the
+runs strip (`daemon` 50 %, `cli` 50 %) and redrew the `steps` pane (building
+and built rows, legend, demo#19). Only the board and runs references changed;
+plan and data are the same pixels. Measured, with the code of this change
+(the strip with no `cost-line` pane, 50 / 50, and the steps label
+column of #79):
+
+| Tab | Before (max) | Now | Ratchet |
+| --- | --- | --- | --- |
+| board | 20.97 % (22) | 18.38 % | 19 (lowered from 21, the value on main) |
+| runs | 17.55 % (18) | 16.27 % | 17 (lowered from 18) |
+| plan | 22.73 % (24) | 22.73 % | 24 unchanged (0.27 above) |
+| data | 38.69 % (39) | 38.69 % | 39 unchanged |
+
+Regions now. board: tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6,
+steps 0.6 (was 23.4; 18.8 on main before this export), prs 62.7. runs: tab
+bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cli 13.7 (was 27.7
+beside a cost-line column). The runs diff shows the strip aligned with the
+dummy's; what is left is text that the frames-only panes do not draw, and the
+dummy's three run columns against the layout's one `run panes` area.
 
 ## Refresh the reference
 
