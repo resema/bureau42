@@ -1,7 +1,9 @@
 # G4 design: a goal is reached and closes itself
 
-Status: proposed, 2026-12-25. Nothing here is decided. Every recommendation is
-a proposal until the owner answers Q1 to Q13. Goal G4 of the
+Status: decided, 2026-12-25. The owner took every recommendation ("go with
+recommendations"): Q1 to Q13 are A, and no choice in section 2 was vetoed.
+Numbers marked `ASSUMPTION` (the demo bar) stay assumptions until measured.
+Goal G4 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), with the flow
 of Part 4.2 (the Accept and monitor line), principles 4.1 (1, 6) and the Plan
 group of Part 5.2. It builds on [G3](G3-three-slices-build-in-parallel.md)
@@ -37,7 +39,7 @@ feature first needs it.
 
 ## 1. What you decide
 
-Each question has options; the **bold** one is recommended.
+Each question has options; the **bold** one is recommended and was chosen.
 
 ### Q1 - What does Accept run, and who judges?
 
@@ -301,9 +303,9 @@ the Plan tab. A missed item is reported as missed, with a proposed new bar.
 
 ## 6. Requirements and ADRs this adds
 
-All `ASSUMPTION` until you confirm them. Numbers are the next free ones:
-SYS-47 and up, ADR-0017 and up. Other work in flight must not take them
-(PR #90 adds none).
+Confirmed with the decisions of 2026-12-25 (Q1 to Q13 A); the numbers inside
+them that are marked `ASSUMPTION` stay so until measured. The IDs are the next
+free ones: SYS-47 and up, ADR-0017 and up. Other work must not take them.
 
 | ID | Says |
 | --- | --- |
