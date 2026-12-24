@@ -91,11 +91,11 @@ The orchestrator exports through the owner's Chrome after each canvas edit:
 Claude Design canvas, Share, Export, PNG, 2x, all artboards. That gives one
 zip; its file names are the artboard titles:
 
-- the board artboard (any title, for example `bureau42's herdr Board tab,
-  agents panel, Inbox popup.png`)
-- `<name> tab (look-test reference).png` for every other tab (`runs`, `plan`,
-  `data`); a new artboard with that title pattern becomes the tab `<name>`
-  automatically
+- `<name> tab (look-test reference).png` for every tab (`board`, `runs`,
+  `plan`, `data`); a new artboard with that title pattern becomes the tab
+  `<name>` automatically
+- any other artboard (the board page that fills the window, the full-window
+  view) is skipped
 
 Then:
 
