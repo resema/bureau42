@@ -1,7 +1,7 @@
 mod common;
 
 use b42_bug::fakes::{Fake, StepScript, commit};
-use b42_bug::ports::{FailReason, StepRequest};
+use b42_bug::ports::{FailReason, Step, StepRequest};
 use b42_feature::fakes::FakeDesign;
 use b42_feature::state::State;
 use b42_feature::store::{self, Feature};
@@ -107,7 +107,13 @@ impl World {
     }
 
     fn runs(&self) -> Vec<StepRequest> {
-        self.fake.with(|f| f.runs.clone())
+        self.fake.with(|f| {
+            f.runs
+                .iter()
+                .filter(|r| r.step != Step::Check)
+                .cloned()
+                .collect()
+        })
     }
 }
 

@@ -327,6 +327,16 @@ impl CodeHost for GitHub {
         Ok(String::from_utf8_lossy(&head.stdout).trim().to_owned())
     }
 
+    async fn pr_head_sha(&self, repo: &RepoRef, pr: i32) -> Result<String> {
+        let v = self
+            .api("GET", &format!("repos/{}/pulls/{pr}", repo.github), &[])
+            .await?;
+        Ok(v["head"]["sha"]
+            .as_str()
+            .context("pull request answer without head sha")?
+            .to_owned())
+    }
+
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         self.ci(repo, sha).await
     }

@@ -73,6 +73,7 @@ pub enum Step {
     Design,
     Cut,
     Rebase,
+    Check,
 }
 
 impl Step {
@@ -84,6 +85,7 @@ impl Step {
             Step::Design => "design",
             Step::Cut => "cut",
             Step::Rebase => "rebase",
+            Step::Check => "check",
         }
     }
 }
@@ -92,7 +94,7 @@ impl Step {
 pub struct StepRequest {
     pub repo: RepoRef,
     pub step: Step,
-    /// The bug's id; for `Step::Shape`, `Step::Design`, `Step::Cut` and `Step::Rebase` the
+    /// The bug's id; for `Step::Shape`, `Step::Design`, `Step::Cut`, `Step::Rebase` and `Step::Check` the
     /// feature's id.
     pub bug_id: i64,
     pub prompt: String,
@@ -174,6 +176,8 @@ pub trait CodeHost: Send + Sync {
     ) -> Result<String>;
     /// Paths the pull request changes against its base branch (all pages).
     async fn pr_files(&self, repo: &RepoRef, pr: i32) -> Result<Vec<String>>;
+    /// The head commit of the pull request (what a check of the pull request is keyed by).
+    async fn pr_head_sha(&self, repo: &RepoRef, pr: i32) -> Result<String>;
     /// CI of the commit `sha` (pull request or branch run).
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
     /// Open a pull request from `branch` into the default branch.

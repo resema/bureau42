@@ -12,6 +12,9 @@ use std::sync::Mutex;
 pub struct StepScript {
     pub status: StepStatus,
     pub commits: Vec<CommitInfo>,
+    /// For a Check run: the text the fake writes to `.b42/check.json` of the run's work dir.
+    /// `None`: no file.
+    pub check_json: Option<String>,
 }
 
 impl StepScript {
@@ -19,6 +22,15 @@ impl StepScript {
         StepScript {
             status: StepStatus::Succeeded,
             commits,
+            check_json: None,
+        }
+    }
+
+    /// A Check run that succeeds, makes no commit and writes `json` as its report.
+    pub fn check(json: &str) -> StepScript {
+        StepScript {
+            check_json: Some(json.into()),
+            ..StepScript::ok(vec![])
         }
     }
 
@@ -29,6 +41,7 @@ impl StepScript {
                 detail: detail.into(),
             },
             commits: vec![],
+            check_json: None,
         }
     }
 }
@@ -94,6 +107,13 @@ pub struct FakeState {
     pub design: VecDeque<StepScript>,
     pub cut: VecDeque<StepScript>,
     pub rebase: VecDeque<StepScript>,
+    /// Scripts of the Check step; with none left the fake reports "pass" with no finding.
+    pub check: VecDeque<StepScript>,
+    /// Files by path on the default branch, when it differs from `files` (read with the ref
+    /// `main`).
+    pub main_files: HashMap<String, String>,
+    /// The head `pr_head_sha` reports: the sha of the last push.
+    pub pr_head: String,
     /// The head of the branch a Rebase run is asked to make available.
     pub merge_head: String,
     /// What `pr_files` reports for every pull request.
@@ -138,6 +158,9 @@ impl Default for Fake {
                 design: VecDeque::new(),
                 cut: VecDeque::new(),
                 rebase: VecDeque::new(),
+                check: VecDeque::new(),
+                main_files: HashMap::new(),
+                pr_head: "base0".into(),
                 merge_head: "main0".into(),
                 pr_files: vec![],
                 runs: vec![],
@@ -186,12 +209,14 @@ impl CodeHost for Fake {
     async fn read_file(
         &self,
         _repo: &RepoRef,
-        _git_ref: &str,
+        git_ref: &str,
         path: &str,
     ) -> Result<Option<String>> {
         Ok(self.with(|s| {
             if path == "bureau42.toml" {
                 s.config.clone()
+            } else if git_ref == "main" && s.main_files.contains_key(path) {
+                s.main_files.get(path).cloned()
             } else {
                 s.files.get(path).cloned()
             }
@@ -227,11 +252,16 @@ impl CodeHost for Fake {
         Ok(self.with(|s| {
             let sha = s.last_head.clone();
             s.pushes.push((branch.into(), sha.clone(), force));
+            s.pr_head = sha.clone();
             if let Some(ci) = s.ci_for_pushes.pop_front() {
                 s.ci.insert(sha.clone(), ci);
             }
             sha
         }))
+    }
+
+    async fn pr_head_sha(&self, _repo: &RepoRef, _pr: i32) -> Result<String> {
+        Ok(self.with(|s| s.pr_head.clone()))
     }
 
     async fn ci_status(&self, _repo: &RepoRef, sha: &str) -> Result<CiStatus> {
@@ -265,14 +295,18 @@ impl StepRunner for Fake {
     async fn run(&self, req: &StepRequest) -> Result<StepResult> {
         self.with(|s| {
             s.runs.push(req.clone());
-            let script = match req.step {
-                Step::Reproduce => s.reproduce.pop_front(),
-                Step::Fix => s.fix.pop_front(),
-                Step::Shape => s.shape.pop_front(),
-                Step::Design => s.design.pop_front(),
-                Step::Cut => s.cut.pop_front(),
-                Step::Rebase => s.rebase.pop_front(),
-            };
+            let script =
+                match req.step {
+                    Step::Reproduce => s.reproduce.pop_front(),
+                    Step::Fix => s.fix.pop_front(),
+                    Step::Shape => s.shape.pop_front(),
+                    Step::Design => s.design.pop_front(),
+                    Step::Cut => s.cut.pop_front(),
+                    Step::Rebase => s.rebase.pop_front(),
+                    Step::Check => Some(s.check.pop_front().unwrap_or_else(|| {
+                        StepScript::check(r#"{"verdict":"pass","findings":[]}"#)
+                    })),
+                };
             let Some(mut script) = script else {
                 bail!("fake: no {} script left", req.step.as_str());
             };
@@ -285,9 +319,22 @@ impl StepRunner for Fake {
                 c.sha = format!("sha{}", s.counter);
                 s.last_head = c.sha.clone();
             }
+            let repo_dir = match (&script.check_json, req.step) {
+                (Some(json), Step::Check) => {
+                    static DIRS: std::sync::atomic::AtomicU32 =
+                        std::sync::atomic::AtomicU32::new(0);
+                    let n = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let dir = std::env::temp_dir()
+                        .join(format!("b42-fake-check-{}-{n}", std::process::id()));
+                    std::fs::create_dir_all(dir.join(".b42"))?;
+                    std::fs::write(dir.join(".b42/check.json"), json)?;
+                    dir
+                }
+                _ => PathBuf::from(format!("/fake/bug-{}", req.bug_id)),
+            };
             Ok(StepResult {
                 status: script.status,
-                repo_dir: PathBuf::from(format!("/fake/bug-{}", req.bug_id)),
+                repo_dir,
                 base_sha,
                 commits: script.commits,
                 merge_head: req.merge_branch.as_ref().map(|_| s.merge_head.clone()),

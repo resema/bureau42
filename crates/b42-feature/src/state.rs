@@ -78,7 +78,9 @@ impl State {
 /// - one step forward along `idea -> shaped -> intent-ok -> designed -> cut
 ///   -> cut-ok -> planned`, never a skip;
 /// - the two send-backs of SYS-20: T1 `shaped -> idea` (Shape runs again)
-///   and T2 `cut -> designed` (Cut runs again); no other step back;
+///   and T2 `cut -> designed` (Cut runs again), and the Check step's revise round
+///   (ADR-0011, SYS-31) that adds `cut -> intent-ok` (Design runs again); no other step
+///   back;
 /// - from any state that is not final, to `exception` or `dropped`;
 /// - from `exception`, back to `resume` or to `dropped`;
 /// - nothing leaves `planned` or `dropped`.
@@ -91,8 +93,9 @@ pub fn allowed(from: State, to: State, resume: Option<State>) -> bool {
         (State::Exception, State::Exception) => false,
         (State::Exception, to) => resume == Some(to),
         (_, State::Exception | State::Dropped) => true,
-        // Send-backs at T1 and T2 (SYS-20, ADR-0006).
-        (State::Shaped, State::Idea) | (State::Cut, State::Designed) => true,
+        // Send-backs at T1 and T2 (SYS-20, ADR-0006), and the Check step's one revise round
+        // (ADR-0011): at T2 it may rerun Design too.
+        (State::Shaped, State::Idea) | (State::Cut, State::Designed | State::IntentOk) => true,
         (from, to) => from.next() == Some(to),
     }
 }
@@ -122,7 +125,6 @@ mod tests {
     fn sys16_skips_and_steps_back_are_forbidden() {
         assert!(!allowed(Idea, IntentOk, None));
         assert!(!allowed(Idea, Planned, None));
-        assert!(!allowed(Cut, IntentOk, None));
         assert!(!allowed(Designed, IntentOk, None));
         assert!(!allowed(CutOk, Cut, None));
         assert!(!allowed(Idea, Idea, None));
@@ -132,6 +134,8 @@ mod tests {
     fn sys20_send_back_at_t1_and_t2_reruns_the_step() {
         assert!(allowed(Shaped, Idea, None));
         assert!(allowed(Cut, Designed, None));
+        // ADR-0011: the Check step's revise round may rerun Design from `cut`.
+        assert!(allowed(Cut, IntentOk, None));
     }
 
     #[test]

@@ -200,3 +200,16 @@ THE SYSTEM SHALL put into every inbox item all the owner needs to decide it:
 what is proposed or happened, its context, each option and what it does. An
 item SHALL NOT refer the owner to GitHub, a file or another document. (Owner,
 2026-12-24.)
+
+### SYS-31 Check
+
+WHEN Shape succeeds, and WHEN Cut succeeds, THE SYSTEM SHALL run a Check step
+that reviews the design pull request against the accepted ADRs and arc42
+sections, the requirements, the code and the upcoming work, before it raises
+T1 or decides T2. THE SYSTEM SHALL keep only findings whose quoted source it
+finds verbatim, SHALL rerun the named step once with them as new input, and
+SHALL show the findings still open in the T1 or T2 item. T2 SHALL NOT pass on
+its own while a finding is open. WHEN Check itself fails (budget, timeout, no
+usable report, a commit), THE SYSTEM SHALL rerun it once and then raise the
+item anyway, saying in its first line that it was not checked. (Owner,
+2026-12-24, ADR-0011.)

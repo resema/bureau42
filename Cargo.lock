@@ -170,6 +170,7 @@ dependencies = [
  "b42-store",
  "globset",
  "serde",
+ "serde_json",
  "sqlx",
  "tokio",
  "toml",

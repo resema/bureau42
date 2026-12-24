@@ -7,6 +7,7 @@
 //! way round), and the daemon and the CLI need it without the bug lane's
 //! runner, policy and CI ports.
 
+pub mod check;
 pub mod cut;
 pub mod design;
 pub mod fakes;

@@ -9,11 +9,21 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 pub const DEFAULT_EFFORT: &str = "medium";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 pub const DEFAULT_BUDGET_TOKENS: u64 = 5_000_000;
+/// The Check step reads and reports, it writes no code: a smaller budget than the other steps
+/// (ADR-0011). ASSUMPTION: the ADR guesses a Check run costs about a third of a Shape run (0.06
+/// pu against 0.19 pu); 2 000 000 tokens is that guess with room; measure it on the demo.
+pub const CHECK_BUDGET_TOKENS: u64 = 2_000_000;
 
 /// Appended to every prompt: where the context is and what to do with the result.
 pub const PROMPT_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
 Do your work in /work. When you are done, commit your result in /work with git. \
 Do not push.";
+
+/// Appended to the prompt of the Check step instead: it reads, writes one report and commits
+/// nothing (ADR-0011).
+pub const CHECK_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
+The clone in /work is read-only for you: change no file except `.b42/check.json`, the report \
+the prompt describes. Make no commit. Do not push.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -23,6 +33,7 @@ pub enum Step {
     Design,
     Cut,
     Rebase,
+    Check,
 }
 
 impl Step {
@@ -34,6 +45,7 @@ impl Step {
             Step::Design => "design",
             Step::Cut => "cut",
             Step::Rebase => "rebase",
+            Step::Check => "check",
         }
     }
 }
@@ -48,8 +60,9 @@ impl std::str::FromStr for Step {
             "design" => Ok(Step::Design),
             "cut" => Ok(Step::Cut),
             "rebase" => Ok(Step::Rebase),
+            "check" => Ok(Step::Check),
             other => Err(format!(
-                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase)"
+                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check)"
             )),
         }
     }
@@ -59,7 +72,7 @@ impl std::str::FromStr for Step {
 pub struct StepSpec {
     pub step: Step,
     pub bug_id: i64,
-    /// Set for a feature's step (Shape, Design, Cut, Rebase): the run belongs to this feature and
+    /// Set for a feature's step (Shape, Design, Cut, Rebase, Check): the run belongs to this feature and
     /// `bug_id` is not used.
     pub feature_id: Option<i64>,
     pub model: String,
@@ -103,7 +116,11 @@ impl StepSpec {
 
     /// The prompt the agent receives.
     pub fn full_prompt(&self) -> String {
-        format!("{}{}", self.prompt, PROMPT_FOOTER)
+        let footer = match self.step {
+            Step::Check => CHECK_FOOTER,
+            _ => PROMPT_FOOTER,
+        };
+        format!("{}{}", self.prompt, footer)
     }
 
     /// SYS-9: sha256 over model, effort, prompt, pack files (sorted by name) and base sha.
