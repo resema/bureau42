@@ -1284,5 +1284,10 @@ mod tests {
         // The shape the playbook pins is the shape the parser reads.
         let p = playbook::section(CHECK, "prompt").unwrap();
         assert!(p.contains("\"verdict\"") && p.contains("\"ref\"") && p.contains(REPORT_PATH));
+        // A slice spec that pins interim behaviour is an `upcoming` finding on `cut`.
+        assert!(
+            p.contains("pinning behaviour a later slice of the same plan changes"),
+            "{p}"
+        );
     }
 }

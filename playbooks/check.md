@@ -11,7 +11,7 @@ Review the proposal against these four kinds of finding, and report only these:
 1. `adr`: it conflicts with an accepted ADR or an arc42 section.
 2. `requirement`: a requirement it adds duplicates or contradicts an existing one (StR or SYS).
 3. `code`: it states something about the code that the code does not support.
-4. `upcoming`: it overlaps upcoming work: the same files, the same requirement, or an order that breaks.
+4. `upcoming`: it overlaps upcoming work: the same files, the same requirement, or an order that breaks. A slice spec in `slices.toml` that asks for a test pinning behaviour a later slice of the same plan changes ("unchanged in this slice", "not yet", the absence of what a later slice adds) is an `upcoming` finding on step `cut`: the later slice cannot change that test.
 
 Style, wording, taste and "could be better" are not findings. Report a finding only when you can quote the text that shows it. Every finding names the step whose output has the problem: `shape` (the intent in `docs/features/{n}/feature.md` and the requirements it adds), `design` (the arc42 sections and ADRs it adds) or `cut` (`docs/features/{n}/slices.toml`). Review only: {steps}. Do not report a problem in text that is not from the pull request, except as the source you quote.
 

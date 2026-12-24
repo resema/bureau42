@@ -1049,3 +1049,12 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
     );
     w.db.drop().await;
 }
+
+#[test]
+fn the_test_prompt_forbids_tests_that_pin_interim_behaviour() {
+    let p = b42_bug::playbook::section(b42_feature::slice::TEST, "prompt").unwrap();
+    assert!(
+        p.contains("do not write a test that pins behaviour a later slice changes"),
+        "{p}"
+    );
+}
