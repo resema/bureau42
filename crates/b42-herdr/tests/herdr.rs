@@ -91,7 +91,8 @@ fn run_panes_are_found_by_label() {
         panes[1],
         Pane {
             id: "w2:p2".into(),
-            label: Some("run-7".into())
+            label: Some("run-7".into()),
+            tab_id: Some("w2:t1".into())
         }
     );
     assert_eq!(panes::missing_runs(&[7, 8, 9], &panes), vec![8, 9]);
@@ -102,31 +103,74 @@ fn run_panes_are_found_by_label() {
     assert_eq!(panes::parse_workspace_id(WORKSPACES, "nope").unwrap(), None);
 }
 
+fn tails(f: &Fake) -> Vec<String> {
+    f.calls()
+        .iter()
+        .map(|c| c.split(" :: ").nth(1).unwrap().to_owned())
+        .collect()
+}
+
 #[test]
-fn a_missing_pane_is_opened_with_the_follow_command_and_only_that_one() {
+fn sys29_the_runs_tab_is_created_once_and_its_own_pane_follows_the_first_run() {
     let root = tmp("open");
     let f = fake(&root, WORKSPACES, PANES, true);
-    let opened = panes::ensure_run_panes(&f.herdr, &[7, 8], Path::new("/bin/b42")).unwrap();
+    std::fs::write(root.join("after-create-panes.json"), PANES_NEW_TAB).unwrap();
+    std::fs::write(root.join("after-create-tabs.json"), TABS_WITH_RUNS).unwrap();
+    let opened = panes::ensure_run_panes(&f.herdr, &[7, 8], &[], Path::new("/bin/b42")).unwrap();
     assert_eq!(opened, vec![8]);
     let calls = f.calls();
     let xdg = f.herdr.dir().display().to_string();
     assert!(calls.iter().all(|c| c.starts_with(&format!("XDG={xdg} "))));
-    let tail: Vec<&str> = calls
-        .iter()
-        .map(|c| c.split(" :: ").nth(1).unwrap())
-        .collect();
     assert_eq!(
-        tail,
+        tails(&f),
         vec![
             "workspace list",
             "workspace list",
             "pane list --workspace w2",
             "pane process-info --pane w2:p2",
-            "pane split w2:p1 --direction down --no-focus",
-            "pane rename w1:p9 run-8",
-            "pane run w1:p9 '/bin/b42' step follow 8",
+            "tab list",
+            "tab create --workspace w2 --label runs --no-focus",
+            "pane list --workspace w2",
+            "pane rename w2:p20 run-8",
+            "pane run w2:p20 '/bin/b42' step follow 8",
         ]
     );
+}
+
+#[test]
+fn sys29_a_second_run_splits_down_off_the_last_run_pane_on_the_runs_tab() {
+    let root = tmp("second");
+    let panes_json = r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"},{"pane_id":"w2:p20","label":"run-8","tab_id":"w2:t2"}]}}"#;
+    let f = fake(&root, WORKSPACES, panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    std::fs::write(
+        root.join("proc-w2:p20.json"),
+        r#"{"result":{"process_info":{"foreground_processes":[{"argv":["/bin/b42","step","follow","8"]}]}}}"#,
+    )
+    .unwrap();
+    let opened = panes::ensure_run_panes(&f.herdr, &[8, 9], &[], Path::new("b42")).unwrap();
+    assert_eq!(opened, vec![9]);
+    let t = tails(&f);
+    assert!(!t.iter().any(|c| c.starts_with("tab create")));
+    assert!(t.contains(&"pane split w2:p20 --direction down --no-focus".to_owned()));
+    assert!(t.contains(&"pane rename w1:p9 run-9".to_owned()));
+    assert!(!t.iter().any(|c| c.starts_with("pane close")));
+}
+
+#[test]
+fn sys29_run_panes_of_ended_and_unknown_runs_are_closed_wherever_they_are() {
+    let root = tmp("close");
+    let panes_json = r#"{"result":{"panes":[{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"},{"pane_id":"w2:p2","label":"run-3","tab_id":"w2:t1"},{"pane_id":"w2:p20","label":"run-4","tab_id":"w2:t2"},{"pane_id":"w2:p21","label":"run-5","tab_id":"w2:t2"},{"pane_id":"w2:p22","label":"run-6","tab_id":"w2:t2"},{"pane_id":"w2:p23","label":"notes","tab_id":"w2:t2"}]}}"#;
+    let f = fake(&root, WORKSPACES, panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    // 3: old pane on tab 1 (unknown or over); 4: over; 5: ended 9 min ago; 6: running.
+    let opened = panes::ensure_run_panes(&f.herdr, &[6], &[5], Path::new("b42")).unwrap();
+    assert!(opened.is_empty());
+    let closed: Vec<String> = tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane close"))
+        .collect();
+    assert_eq!(closed, vec!["pane close w2:p2", "pane close w2:p20"]);
 }
 
 #[test]
@@ -134,7 +178,7 @@ fn all_panes_present_opens_nothing() {
     let root = tmp("present");
     let f = fake(&root, WORKSPACES, PANES, true);
     assert!(
-        panes::ensure_run_panes(&f.herdr, &[7], Path::new("b42"))
+        panes::ensure_run_panes(&f.herdr, &[7], &[], Path::new("b42"))
             .unwrap()
             .is_empty()
     );
@@ -146,7 +190,7 @@ fn without_a_running_herdr_the_panes_are_skipped_silently() {
     let root = tmp("down");
     let f = fake(&root, WORKSPACES, PANES, false);
     assert!(
-        panes::ensure_run_panes(&f.herdr, &[7, 8], Path::new("b42"))
+        panes::ensure_run_panes(&f.herdr, &[7, 8], &[], Path::new("b42"))
             .unwrap()
             .is_empty()
     );
@@ -159,7 +203,7 @@ fn without_a_bureau_workspace_nothing_is_opened() {
     let ws = r#"{"result":{"workspaces":[{"label":"other","workspace_id":"w1"}]}}"#;
     let f = fake(&root, ws, PANES, true);
     assert!(
-        panes::ensure_run_panes(&f.herdr, &[8], Path::new("b42"))
+        panes::ensure_run_panes(&f.herdr, &[8], &[], Path::new("b42"))
             .unwrap()
             .is_empty()
     );
@@ -536,4 +580,55 @@ mod u7 {
         assert!(layout::ensure(&f.herdr, &opts()).unwrap().is_empty());
         assert!(f.calls().is_empty());
     }
+}
+
+#[tokio::test]
+async fn sys29_sync_closes_the_pane_of_a_run_ended_11_minutes_ago_not_9_and_not_a_running_one() {
+    let db = test_db().await;
+    let (old, fresh, live) = (
+        db.run(Some(11)).await,
+        db.run(Some(9)).await,
+        db.run(None).await,
+    );
+    let root = tmp("sync");
+    let pane = |id: &str, run: i64| {
+        format!(r#"{{"pane_id":"{id}","label":"run-{run}","tab_id":"w2:t2"}}"#)
+    };
+    let panes_json = format!(
+        r#"{{"result":{{"panes":[{{"pane_id":"w2:p1","label":"b42d","tab_id":"w2:t1"}},{},{},{}]}}}}"#,
+        pane("w2:p20", old),
+        pane("w2:p21", fresh),
+        pane("w2:p22", live)
+    );
+    let f = fake(&root, WORKSPACES, &panes_json, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    let follow = |run: i64| {
+        format!(
+            r#"{{"result":{{"process_info":{{"foreground_processes":[{{"argv":["/bin/b42","step","follow","{run}"]}}]}}}}}}"#
+        )
+    };
+    std::fs::write(root.join("proc-w2:p22.json"), follow(live)).unwrap();
+    let opened = panes::sync(&f.herdr, &db.pool, Path::new("/bin/b42"))
+        .await
+        .unwrap();
+    assert!(opened.is_empty());
+    let closed: Vec<String> = tails(&f)
+        .into_iter()
+        .filter(|c| c.starts_with("pane close"))
+        .collect();
+    assert_eq!(closed, vec!["pane close w2:p20"]);
+}
+
+#[test]
+fn sys29_a_created_tab_is_found_by_listing_when_its_answer_has_no_id() {
+    assert_eq!(
+        panes::parse_created_tab(r#"{"result":{"tab":{"tab_id":"w2:t2"}}}"#).as_deref(),
+        Some("w2:t2")
+    );
+    assert_eq!(
+        panes::parse_created_tab(r#"{"result":{"tab_id":"w2:t3"}}"#).as_deref(),
+        Some("w2:t3")
+    );
+    assert_eq!(panes::parse_created_tab(r#"{"result":{}}"#), None);
+    assert_eq!(panes::parse_created_tab("nope"), None);
 }
