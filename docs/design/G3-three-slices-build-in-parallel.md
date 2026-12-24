@@ -182,8 +182,16 @@ so the ADRs are ADR-0012 to ADR-0015.
   slice.
 - Sibling slices share a file despite Cut: count path rejections and Resolve
   runs.
-- The usage guard is blind (no usage source exists): compare its estimate with
-  the plan's real window.
+- The usage guard was blind (it estimated the window from the runs' pu).
+  It now reads the real 5 h share that Claude Code reports to the status line
+  of an interactive run (`rate_limits`), and falls back to the estimate when
+  no valid reading exists; both show their source. `ASSUMPTION`: the status
+  line fires in our interactive container runs, and every run uses the
+  owner's claude.ai subscription login (with an API key `rate_limits` is
+  absent and the guard stays on the estimate). Measure: the share of guard
+  checks answered from a reading rather than the estimate; compare the two
+  while both exist. Headless runs add no reading. The 7 day window is shown,
+  not guarded.
 - Interactive runs stop at Claude permission prompts (ADR-0009, ADR-0010;
   run 33 stopped once). Each prompt is a touch and breaks the zero-touch
   bar. Test and Build need their tool permissions settled before the demo:

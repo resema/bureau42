@@ -1,5 +1,7 @@
 //! Errors the runner reports on purpose.
 
+use b42_store::usage::Source;
+
 /// A refusal or failure with a stable meaning for callers.
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
@@ -11,20 +13,33 @@ pub enum RunnerError {
         step: String,
     },
     /// SYS-38: the plan window is at 85 % or more; no run starts, nothing is recorded.
-    /// `ASSUMPTION`: the window size is a daemon setting (`B42_PLAN_WINDOW_PU`), not read
-    /// from the plan.
-    #[error("{}", usage_guard_text(*used_pu, *window_pu, frees_at.as_deref()))]
+    /// The share is Claude Code's own reading when a valid one exists, else the estimate
+    /// (`ASSUMPTION`: the estimate's window size is a daemon setting, `B42_PLAN_WINDOW_PU`).
+    #[error("{}", usage_guard_text(*used_pu, *window_pu, *share, *basis, frees_at.as_deref()))]
     UsageGuard {
         used_pu: f64,
         window_pu: f64,
+        /// Used share of the window, 0.0 to 1.0 and above, from `basis`.
+        share: f64,
+        basis: Source,
         frees_at: Option<String>,
     },
 }
 
-fn usage_guard_text(used_pu: f64, window_pu: f64, frees_at: Option<&str>) -> String {
+fn usage_guard_text(
+    used_pu: f64,
+    window_pu: f64,
+    share: f64,
+    source: Source,
+    frees_at: Option<&str>,
+) -> String {
+    let basis = match source {
+        Source::Claude => "claude".to_owned(),
+        Source::Estimate => format!("estimate: {used_pu:.2} of {window_pu:.2} pu"),
+    };
     format!(
-        "waiting: plan window at {:.0} % ({used_pu:.2} of {window_pu:.2} pu), new runs wait from {:.0} %{}",
-        used_pu / window_pu * 100.0,
+        "waiting: plan window at {:.0} % ({basis}), new runs wait from {:.0} %{}",
+        share * 100.0,
         b42_store::usage::GUARD_SHARE * 100.0,
         frees_at.map_or(String::new(), |t| format!("; frees from {t}"))
     )

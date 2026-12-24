@@ -38,3 +38,92 @@ async fn sys38_window_sums_runs_of_the_last_five_hours() {
     assert_eq!(at.len(), 5, "{at}");
     db.drop().await;
 }
+
+fn now_plus(secs: i64) -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + secs
+}
+
+fn reading(at: i64, five: Option<(f64, i64)>, seven: Option<(f64, i64)>) -> Reading {
+    let l = |(pct, resets_at)| RawLimit { pct, resets_at };
+    Reading {
+        at,
+        five_hour: five.map(l),
+        seven_day: seven.map(l),
+    }
+}
+
+use b42_store::usage::{RawLimit, Reading, Source, record_reading};
+
+#[tokio::test]
+async fn real_usage_a_valid_reading_replaces_the_estimate_and_holds_from_85_percent() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    db.exec(BUG).await.unwrap();
+    // No reading: the estimate.
+    run(&db, "a", Some(0.5), 1.0).await;
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!(
+        (w.source, w.claude_pct, w.held()),
+        (Source::Estimate, None, false)
+    );
+    assert_eq!(w.seven_day, None);
+
+    // 42 % from Claude, with the seven day window; the estimate would say 20 %.
+    let r = reading(
+        now_plus(-60),
+        Some((42.0, now_plus(3600))),
+        Some((11.0, now_plus(86_400))),
+    );
+    record_reading(&db.pool, None, &r).await.unwrap();
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!(
+        (w.source, w.claude_pct, w.held()),
+        (Source::Claude, Some(42.0), false)
+    );
+    assert_eq!(w.frees_at.as_deref().map(str::len), Some(5));
+    assert_eq!(w.seven_day.unwrap().pct, 11.0);
+
+    // A newer reading at 85 % holds, however little the estimate says.
+    let r = reading(now_plus(-10), Some((85.0, now_plus(3600))), None);
+    record_reading(&db.pool, None, &r).await.unwrap();
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!((w.source, w.held()), (Source::Claude, true));
+    assert!(w.used_pu < 1.0, "the estimate's figure is kept: {w:?}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn real_usage_a_reading_after_its_reset_falls_back_to_the_estimate() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    db.exec(BUG).await.unwrap();
+    run(&db, "a", Some(2.3), 1.0).await; // estimate: 92 %
+    let r = reading(
+        now_plus(-7200),
+        Some((10.0, now_plus(-5))),
+        Some((20.0, now_plus(-5))),
+    );
+    record_reading(&db.pool, None, &r).await.unwrap();
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!(
+        (w.source, w.claude_pct, w.held()),
+        (Source::Estimate, None, true)
+    );
+    assert_eq!(w.seven_day, None);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn real_usage_a_reading_with_only_seven_day_leaves_the_five_hour_estimated() {
+    let db = TestDb::migrated().await;
+    let r = reading(now_plus(-5), None, Some((70.0, now_plus(86_400))));
+    record_reading(&db.pool, None, &r).await.unwrap();
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!(w.source, Source::Estimate);
+    assert_eq!(w.seven_day.unwrap().pct, 70.0);
+    db.drop().await;
+}

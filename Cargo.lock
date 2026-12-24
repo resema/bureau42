@@ -251,6 +251,7 @@ name = "b42-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "serde_json",
  "sqlx",
  "tokio",
 ]

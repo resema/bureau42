@@ -6,6 +6,7 @@ pub mod fake;
 pub mod follow;
 pub mod lost;
 pub mod permission;
+pub mod rate_limits;
 pub mod runner;
 pub mod runtime;
 pub mod session;
