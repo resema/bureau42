@@ -259,10 +259,23 @@ pub fn plan_layout() -> TabLayout {
     }
 }
 
+/// The `data` tab (SYS-45): the cost pane and the DB pane.
+pub fn data_layout() -> TabLayout {
+    TabLayout {
+        tab: DATA_TAB,
+        root: cut(
+            Dir::Right,
+            KEEP_COST_COLUMN,
+            pane(Kind::Cost),
+            pane(Kind::Db),
+        ),
+    }
+}
+
 /// Every tab of the layout, in tab order. A new tab or pane added here (and to the builders
 /// above) joins the look test without an edit there.
 pub fn tabs() -> Vec<TabLayout> {
-    vec![board_layout(), runs_layout(), plan_layout()]
+    vec![board_layout(), runs_layout(), plan_layout(), data_layout()]
 }
 
 /// A rectangle in cells.
@@ -577,8 +590,8 @@ fn plan_tab_best_effort(h: &Herdr, ws: &str, o: &Opts) {
 }
 
 /// The `data` tab (SYS-45), made like the plan tab: when neither its panes nor a tab of that
-/// name exist. The tab's own first pane becomes the cost pane; the DB pane is split off to its
-/// right. Returns whether it was created.
+/// name exist (a closed tab or pane stays closed). The tab's own first pane becomes the cost pane;
+/// the DB pane is split off to its right ([`data_layout`]). Returns whether it was created.
 pub fn ensure_data_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
     let panes = list_panes(h, ws)?;
     if panes
@@ -618,13 +631,7 @@ pub fn ensure_data_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
         .into_iter()
         .find(|p| p.tab_id.as_deref() == Some(tab.as_str()))
         .context("the data tab has no pane")?;
-    let db = split(h, &first.id, "right", KEEP_COST_COLUMN, None)?;
-    for (pane, kind) in [(first.id.as_str(), Kind::Cost), (db.as_str(), Kind::Db)] {
-        h.run(&["pane", "rename", pane, kind.label()])?;
-        if let Some(cmd) = kind.command(o) {
-            h.run(&["pane", "run", pane, &cmd])?;
-        }
-    }
+    start_leaves(h, &data_layout().root, &first.id, o)?;
     Ok(true)
 }
 

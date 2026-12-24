@@ -6,7 +6,7 @@
 //! | Line | Source | Warns when |
 //! | --- | --- | --- |
 //! | runs running | `step_runs.status = 'running'` | the oldest is over 1 h old |
-//! | features unchanged over 1 h | `features.updated_at`, state not `planned` or `dropped` | any |
+//! | features unchanged over 1 h | `features.updated_at`, state not `planned` or `dropped`, no open inbox item | any |
 //! | inbox items open over 24 h | `inbox_items.created_at`, no answer | any |
 //! | queue entries failed today | `queue_entries.state = 'failed'` | any |
 //! | reruns today | a step run of the same owner and step started more than once | any |
@@ -14,7 +14,8 @@
 //!
 //! `features.updated_at` is set on every save of a feature (`b42_feature::store`), so it is the
 //! time of its last change. `ASSUMPTION`: "final" is `planned` or `dropped`; the 1 h and 24 h
-//! limits are the owner's drawing of 2026-12-24.
+//! limits are the owner's drawing of 2026-12-24. A feature with an open inbox item waits for the
+//! owner, so it is not counted as stuck; the 24 h inbox line covers that.
 //!
 //! Left out: "runs over 80 % of their token budget". No step run stores a budget (the
 //! `step_runs` columns hold tokens used, not a limit).
@@ -147,8 +148,9 @@ pub fn build(i: DbInput) -> DbView {
         label: "features unchanged over 1 h".into(),
         count: i.stuck.len() as i64,
         level: level(!i.stuck.is_empty()),
-        why: "A feature that does not move is stuck, or waits for you without an item. Over is \
-              planned or dropped; the time is features.updated_at."
+        why: "A feature that does not move is stuck, or waits for you without an item. One with \
+              an open inbox item waits for you and is not counted; the inbox line covers it. Over \
+              is planned or dropped; the time is features.updated_at."
             .into(),
         holds: none_if_empty(
             i.stuck

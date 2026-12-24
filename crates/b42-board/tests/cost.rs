@@ -242,6 +242,42 @@ async fn sys45_the_cost_line_has_today_the_window_and_the_runs_in_flight() {
 }
 
 #[tokio::test]
+async fn sys45_a_feature_that_waits_on_an_open_inbox_item_is_not_stuck() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec("update features set state = 'shaped', updated_at = now() - interval '2 hours' where issue_number = 30")
+        .await
+        .unwrap();
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('intent', 'demo#30', 't', array['approve'])",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "update features set inbox_item_id = (select max(id) from inbox_items) \
+         where issue_number = 30",
+    )
+    .await
+    .unwrap();
+    let v = load_db(&db.pool).await.unwrap();
+    let stuck = |v: &b42_board::dbpane::DbView| {
+        v.watch
+            .iter()
+            .find(|w| w.label.starts_with("features"))
+            .unwrap()
+            .count
+    };
+    assert_eq!(stuck(&v), 0, "it waits for the owner");
+    // Once the owner answered, the feature that did not move is stuck again.
+    db.exec("update inbox_items set answer = 'approve', answered_at = now()")
+        .await
+        .unwrap();
+    assert_eq!(stuck(&load_db(&db.pool).await.unwrap()), 1);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn sys45_the_db_pane_reports_migration_size_tables_and_what_to_watch() {
     let db = TestDb::migrated().await;
     seed(&db).await;

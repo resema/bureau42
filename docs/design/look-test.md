@@ -14,9 +14,9 @@ that turns a tree into rectangles), the same tree `b42 up` builds. Add a pane
 or a tab to the layout and the look test frames it with no test edit.
 
 - A pane with a `b42 <cmd> --demo` path (`board`, `inbox`, `steps`, `prs`,
-  `plan`) is drawn by its real render function. When a new such pane has no
-  renderer in `draw_demo` (`tests/look/compose.rs`) the test prints a `note`
-  and frames it only; add the one match arm there.
+  `plan`, `cost`, `db`) is drawn by its real render function. When a new such
+  pane has no renderer in `draw_demo` (`tests/look/compose.rs`) the test prints
+  a `note` and frames it only; add the one match arm there.
 - Panes whose content is not ours (the chats, the `daemon` pane, the run
   panes) are frames only.
 - The `runs` tab has a `daemon` strip and one `run panes` area: the run panes
@@ -25,8 +25,9 @@ or a tab to the layout and the look test frames it with no test edit.
   in the layout, so the panes start on row 4 there (`ASSUMPTION`, measured on
   the dummy).
 - The tab bar lists the layout's tabs. A tab that the dummy has and the layout
-  does not (today `data`) is reported as `missing tab` at 100 % and is not
-  part of the ratchet; it never fails the build. The same for a pane that the
+  does not is reported as `missing tab` at 100 % and is not part of the
+  ratchet; it never fails the build (today every tab of the dummy is in the
+  layout). The same for a pane that the
   dummy has and the layout does not: geometry alone cannot tell, so it is not
   looked for.
 - A tab in the layout without a reference image is reported and skipped.
@@ -71,7 +72,7 @@ comparable with the old ones.
 | board | 20.66 % (max 21) | 25.22 % (max 26) | tab bar 16.8, rail 2.3, board 13.7, inbox 49.6, chat 18.7, steps 32.5, prs 44.3 |
 | runs | not compared | 23.48 % (max 24) | tab bar 22.0, rail 2.3, daemon 25.4, run panes 24.1 |
 | plan | not compared | 25.30 % (max 26) | tab bar 20.7, rail 2.3, plan 32.9, plan-chat 16.2 |
-| data | not compared | missing tab, 100 % | not in the layout, not in the ratchet |
+| data | missing tab, 100 % | 36.88 % (max 37) | tab bar 14.2, rail 2.3, cost 46.7, db 25.0 |
 
 The board tab got worse because the reference changed, not the code: the
 dummy changed (the PRs pane replaced the daemon pane, other text and rows),
@@ -84,6 +85,14 @@ built yet). The runs tab went from 17.16 % to 23.48 % and the board from
 24.96 % to 25.22 % because the reference changed, not the code. The maxima
 were raised to 24 and 26. Building the queue pane should bring runs back
 down.
+
+Third step (SYS-45, 2026-12-24): the `data` tab is in the layout (cost pane
+left, DB pane right) and drawn by the real `cost` and `db` render functions, so
+it is measured now: 36.88 %, ratchet 37. It is the worst tab because its
+panes were drawn from the code, not tuned to the dummy yet. The other tabs
+did not get a ratchet change; their measures moved down a little because the
+tab bar now lists `data` too: board 25.16 % (tab bar 15.1), runs 23.41 %
+(tab bar 21.2), plan 25.23 % (tab bar 19.0); the maxima stay 26, 24 and 26.
 
 ## Refresh the reference
 

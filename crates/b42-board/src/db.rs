@@ -563,6 +563,8 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
                 extract(epoch from now() - f.updated_at)::float8 \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> all ($1) and f.updated_at < now() - interval '1 hour' \
+               and not exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
+                               and i.answer is null) \
          order by f.updated_at",
     )
     .bind(

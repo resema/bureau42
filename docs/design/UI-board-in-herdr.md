@@ -31,7 +31,7 @@ own parts, styled on the owner's herdr.
 | plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
 | data tab: cost pane | Left. Totals (today, since reset, per feature, budget this month), the plan window with a mark at 85 %, today by step kind, one row per container with the selected run's handoff and transcript (SYS-45) | a pane running `b42 cost`; read only, $4 per pu, budget $200 |
 | data tab: DB pane | Right, about 35 %. Migration, size, daemon heartbeat, "to watch", row counts per table (SYS-45) | a pane running `b42 db`; read only |
-| runs tab: cost line | One line above the run panes: today's cost, the plan window, what runs now, `4 data ›` (SYS-45) | `b42 cost --line` (`--watch` refreshes it every 30 s). NOT placed in a pane yet: see section 2a |
+| runs tab: cost line | One line above the run panes: today's cost, the plan window, what runs now, `4 data ›` (SYS-45) | `b42 cost --line` (`--watch` refreshes it every 30 s). not placed in a pane yet (bottom strip, follow-up PR): see section 2a |
 | Toast | A new inbox item, when you are on another tab | `[ui.toast]` (UI Q1) |
 
 Change to an earlier decision: UI Q4 B (sidebar tokens) was dropped in G1,
@@ -52,16 +52,18 @@ every pass, so a restart loses them for one pass only.
 
 ### 2a. The data tab (SYS-45)
 
-The `data` tab sits after `plan`: the `cost` pane on the left and the `db` pane on the
-right (`ASSUMPTION`: 65 % | 35 %). `b42 up` builds it once; an existing workspace gets it on the
-next `up`, and a tab or pane the owner closed stays closed (as for `plan`). Both panes are
-read only and reload every 2 s; `j`/`k` select a run (cost) or a line to watch (db).
+The `data` tab sits after `plan`: the `cost` pane on the left and the `db` pane
+on the right (`ASSUMPTION`: 65 % | 35 %). `b42 up` builds it once; an existing
+workspace gets it on the next `up`, and a tab or pane the owner closed stays
+closed (as for `plan`). Both panes are read only and reload every 2 s; `j`/`k`
+select a run (cost) or a line to watch (db).
 
-The cost line of the runs tab is `b42 cost --line`. It is not placed in a herdr pane: the
-`daemon` pane is the only labelled pane of the runs tab, and `ensure_run_panes_for` puts the
-first run pane by splitting it; a third fixed pane would end up between the daemon and the
-runs, or need an upward split that was not tried against herdr. `ASSUMPTION`: the owner
-decides where it goes (a pane above the daemon strip, or in `b42 status --line`).
+The cost line of the runs tab is `b42 cost --line` (`--watch` refreshes it). The
+owner decided (2026-12-24) that the `daemon` pane sits in a bottom strip of 20 %
+on the runs tab, split into columns as needed (daemon, a cost line, a CLI
+shell). That strip is built in a follow-up PR, so this PR ships
+`b42 cost --line --watch` without a pane; today the `daemon` pane is still at
+the top of the runs tab.
 
 ## 3. What you decide
 

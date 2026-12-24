@@ -4,8 +4,8 @@
 //! is framed here without an edit. Test support, not product code.
 
 use b42_board::{
-    demo, inbox::InboxPane, model::App, plan::PlanApp, plan_render, prs::PrsApp, prs_render,
-    render, steps_render, tui::Pane,
+    cost::CostApp, cost_render, dbpane::DbApp, dbpane_render, demo, inbox::InboxPane, model::App,
+    plan::PlanApp, plan_render, prs::PrsApp, prs_render, render, steps_render, tui::Pane,
 };
 use b42_herdr::layout::{Area, Leaf, TabLayout, place};
 use ratatui::{
@@ -223,6 +223,8 @@ fn draw_demo(sub: &str, area: Rect, buf: &mut Buffer) -> bool {
         "steps" => steps_render::Screen(&demo::steps()).render(area, buf),
         "prs" => prs_render::Screen(&PrsApp::new(demo::prs())).render(area, buf),
         "plan" => plan_render::Screen(&PlanApp::new(demo::plan())).render(area, buf),
+        "cost" => cost_render::Screen(&CostApp::new(demo::cost())).render(area, buf),
+        "db" => dbpane_render::Screen(&DbApp::new(demo::db())).render(area, buf),
         _ => return false,
     }
     true
