@@ -22,5 +22,12 @@ Rules for AI agents working in this repository.
   not silently pick one.
 - Python runs through `uv` (`uv run <script>`), never `python`, `python3` or
   `pip` directly.
+- Owner questions and pull request briefs go through three agents in
+  `.claude/agents/`: `author` writes them (30 seconds to read, every claim
+  quoted word for word with its source), `reviewer` opens every source and
+  reports quotes that do not hold, `checker` confirms or rejects each finding,
+  and confirmed findings go back to `author`. A pull request brief covers the
+  concept (model, patterns, structure) and the decisions, not code specifics.
+  Taken over from v1 (its ADR-0048), owner decision of 2026-12-25.
 - Live state (status, queues, runs) never goes into git files; git holds docs,
   specs, ADRs and code (owner decision 2).
