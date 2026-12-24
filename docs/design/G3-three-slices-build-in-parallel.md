@@ -294,3 +294,18 @@ Left to the others:
   not a failure.
 - B3 must write `pr_number` and `shipped_at` when a slice ships (the `built`
   check reads them) and tick `green` and `queued` slices.
+
+### B5 is built (demo idea 4, reset)
+
+- Prepared idea 4, "Payment terms on an invoice: due date and
+  early payment discount" (`demo/seeds/features/feature-4.md`), is the demo
+  feature of the G3 bar: `b42 demo seed-feature 4`. It asks for three things
+  that touch different files: a due date, an early payment amount, and a
+  printout of both. Expected slice DAG, `ASSUMPTION` (Cut decides): slice A
+  (due date) and slice B (early payment amount) with `after = []` and
+  separate new modules; slice C (printout line) with `after = ["a", "b"]`.
+  The same refusal as for ideas 1 to 3 applies to a second seeding (SYS-34).
+- `b42 demo reset` already deletes every branch but `main`, so it removes the
+  `slice/<n>/<id>` branches, closes every open PR (slice PRs included) and
+  deletes the `slices` rows with their feature. B5 adds tests that pin this;
+  the code did not need to change.

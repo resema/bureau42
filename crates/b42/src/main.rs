@@ -120,7 +120,7 @@ enum DemoCommand {
     },
     /// File prepared feature idea N as an issue labelled `feature`
     SeedFeature {
-        /// Idea number, 1 to 3
+        /// Idea number, 1 to 4
         n: u32,
         /// The demo repository `owner/name`; default: the only registered repository
         #[arg(long)]

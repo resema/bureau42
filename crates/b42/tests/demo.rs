@@ -663,3 +663,99 @@ async fn sys34_seed_feature_refuses_when_the_database_holds_a_live_feature_for_t
         .unwrap();
     db.drop().await;
 }
+
+#[test]
+fn b5_idea_4_is_prepared_with_marker_and_refused_twice() {
+    let idea = b42::seeds::feature_idea(4).unwrap();
+    assert!(idea.title.starts_with("Payment terms"), "{}", idea.title);
+    assert!(idea.body.contains("**Acceptance demo:**"));
+    let forge = FakeForge::default();
+    demo::seed_feature(&forge, REPO, 4).unwrap();
+    assert!(forge.issues()[0].body.contains(&demo::seed_marker(4)));
+    assert_eq!(forge.issues()[0].labels, ["feature"]);
+    let err = demo::seed_feature(&forge, REPO, 4).unwrap_err();
+    assert!(is_refusal(&err));
+    assert!(err.to_string().contains("b42 demo reset"), "{err}");
+    assert_eq!(forge.issues().len(), 1);
+    assert!(is_refusal(
+        &demo::seed_feature(&forge, REPO, 5).unwrap_err()
+    ));
+}
+
+#[tokio::test]
+async fn b5_reset_deletes_slice_branches_and_closes_slice_prs() {
+    let fx = Fixture::new(true);
+    fx.push_commit("slice/7/a", "a.txt");
+    fx.push_commit("slice/7/b", "b.txt");
+    fx.push_commit("slice/7/c", "c.txt");
+    fx.push_commit("feature/7", "d.txt");
+    let forge = FakeForge::default();
+    let pr_a = forge.add_pr();
+    let pr_b = forge.add_pr();
+    let db = Db::new().await;
+    let line = demo::reset(&fx.remote(), &forge, &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(fx.bare(&["branch", "--format=%(refname:short)"]), "main");
+    assert_eq!(fx.bare(&["rev-parse", "main"]), fx.baseline);
+    assert!(line.contains("4 branches deleted"), "{line}");
+    assert!(forge.open_prs().is_empty());
+    assert_eq!(forge.closed_prs(), [pr_a, pr_b]);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn b5_reset_without_yes_leaves_slice_branches_alone() {
+    let fx = Fixture::new(true);
+    fx.push_commit("slice/7/a", "a.txt");
+    let db = Db::new().await;
+    let err = demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, false)
+        .await
+        .unwrap_err();
+    assert!(is_refusal(&err));
+    assert!(
+        fx.bare(&["branch", "--format=%(refname:short)"])
+            .contains("slice/7/a")
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn b5_reset_clears_slice_rows_of_the_repo_only() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    for (name, issue) in [(REPO, 7), ("other/repo", 8)] {
+        sqlx::query(
+            "insert into features (repo_id, issue_number, title) \
+             select id, $2, 't' from repos where github = $1",
+        )
+        .bind(name)
+        .bind(issue)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "insert into slices (feature_id, slice_id, position, title, paths, spec) \
+         select id, s, p, 't', '{x}', 's' \
+         from features, (values ('a', 0), ('b', 1), ('c', 2)) as v(s, p)",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(db.count("slices").await, 6);
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(db.count("slices").await, 3);
+    let left: Vec<String> = sqlx::query_scalar(
+        "select r.github from slices s join features f on f.id = s.feature_id \
+         join repos r on r.id = f.repo_id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert!(left.iter().all(|g| g == "other/repo"));
+    db.drop().await;
+}
