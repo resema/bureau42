@@ -365,3 +365,34 @@ async fn the_rebase_migration_lets_the_step_in() {
     .unwrap();
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys32_rebase_without_a_handoff_is_rejected_and_a_good_one_rebuilds_the_brief() {
+    let w = world().await;
+    w.queue(&[(QueueState::Failed, CONFLICT), (QueueState::Merged, "")]);
+    w.script(merge().without_handoff());
+    w.script(merge());
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.state().await, State::Planned);
+    let runs = w.rebase_runs();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        runs[0].handoff.as_deref(),
+        Some("docs/features/3/handoffs/rebase.md")
+    );
+    // The rerun prompt carries the reason.
+    assert!(
+        runs[1].prompt.contains("This is a rerun") && runs[1].prompt.contains("was rejected"),
+        "{}",
+        runs[1].prompt
+    );
+    w.fake.with(|s| {
+        assert_eq!(s.pr_edits.len(), 1);
+        assert!(
+            s.pr_edits[0]
+                .1
+                .contains("## Handoff `docs/features/3/handoffs/rebase.md`")
+        );
+    });
+    w.db.drop().await;
+}

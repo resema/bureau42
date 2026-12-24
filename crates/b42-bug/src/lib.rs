@@ -3,6 +3,7 @@
 //! [`ports`]; [`fakes`] implements them for tests.
 
 pub mod fakes;
+pub mod handoff;
 pub mod junit;
 pub mod lane;
 pub mod playbook;

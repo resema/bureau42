@@ -13,6 +13,7 @@ use crate::ports::{DesignHost, FeatureInbox};
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::{Context, Result, bail};
+use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::ports::{
     CodeHost, CommitInfo, FailReason, IssueForge, Queue, RepoRef, Step, StepRequest, StepRunner,
@@ -225,6 +226,7 @@ fn prompt(
     issue_block: &str,
     previous: Option<&str>,
     (str_block, sys_block): (Block, Block),
+    handoff: &str,
 ) -> String {
     let n = f.issue_number.to_string();
     let rerun = previous.is_some() || f.input.is_some();
@@ -238,6 +240,7 @@ fn prompt(
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
+        ("handoff", handoff),
         (
             "previous_attempt",
             previous.unwrap_or("(none: the earlier attempt left no commit)"),
@@ -407,6 +410,7 @@ impl FeatureLane {
             limit: DEFAULT_LIMIT,
         });
         eprintln!("b42: feature {} (#{n}) shape: {}", f.id, pack.listing());
+        let hpath = handoff::path(Work::Feature, n, Step::Shape).expect("shape has a handoff");
 
         let res = self
             .ports
@@ -415,10 +419,11 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Shape,
                 bug_id: f.id,
-                prompt: prompt(f, &issue_block, previous.as_deref(), blocks),
+                prompt: prompt(f, &issue_block, previous.as_deref(), blocks, &hpath),
                 context_pack: pack.files(),
                 base_branch: base,
                 merge_branch: None,
+                handoff: Some(hpath.clone()),
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -434,10 +439,17 @@ impl FeatureLane {
             };
         }
         let file = std::fs::read_to_string(res.repo_dir.join(feature_md(n))).ok();
-        let intent = intent_text(&res.repo_dir, &res.commits, n, file.clone(), blocks);
-        if let Err(m) = check_shape(n, &res.commits, file, blocks.0, blocks.1) {
+        // The handoff is the step's own output (SYS-32), not part of what Shape may touch.
+        let commits = handoff::strip(&res.commits, &hpath);
+        let intent = intent_text(&res.repo_dir, &commits, n, file.clone(), blocks);
+        if let Err(m) = check_shape(n, &commits, file, blocks.0, blocks.1) {
             return self.retry_or_raise(f, "Shape", "Shape rejected", m).await;
         }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => return self.retry_or_raise(f, "Shape", "Shape rejected", m).await,
+        };
+        self.keep_handoff(f, Step::Shape, &brief).await?;
         // The branch may hold an earlier first attempt: replace it. With a
         // pull request it holds the owner's reviewed draft: only add.
         self.ports
@@ -445,10 +457,14 @@ impl FeatureLane {
             .push_branch(repo, &res.repo_dir, &br, !on_branch)
             .await?;
         if !on_branch {
-            let body = format!(
-                "Design for #{n}.\n\nDrafted by the Shape step (SYS-17). Answer at T1 in the \
-                 Inbox; reviews on this pull request are not read (ADR-0006).\n"
-            );
+            // SYS-32: the brief under the top section; without it the top section alone.
+            let body = match self.brief_body(f, repo, &br, Step::Shape).await {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("b42: brief of feature {n}: {e:#}");
+                    crate::brief::top(n)
+                }
+            };
             let pr = self
                 .ports
                 .code
@@ -461,6 +477,9 @@ impl FeatureLane {
                 .forge
                 .comment(repo, n, &format!("Design proposed in #{pr}."))
                 .await?;
+        } else {
+            // A send-back or an exception retry: the pull request exists, rebuild its brief.
+            self.refresh_brief(f, repo, &br, Step::Shape).await;
         }
         f.input = None;
         f.retries = 0;
@@ -653,6 +672,7 @@ mod tests {
                     ("sys_to", "15"),
                     ("issue", "Feature #1: t"),
                     ("n", "1"),
+                    ("handoff", "docs/features/1/handoffs/x.md"),
                     ("title", "t"),
                     ("previous_attempt", "old"),
                     ("owner_note", "note"),

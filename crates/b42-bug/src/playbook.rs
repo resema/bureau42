@@ -106,6 +106,7 @@ mod tests {
             ("failing_tests", "a::b"),
             ("max_lines", "200"),
             ("ci_output", "out"),
+            ("handoff", "h.md"),
         ];
         for (pb, sections) in [
             (REPRODUCE, &["prompt", "retry"][..]),

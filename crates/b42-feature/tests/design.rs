@@ -396,3 +396,85 @@ async fn ids_design_reserves_an_adr_block_after_the_folder_and_rejects_outside_i
     assert_eq!(rows, [("ADR".into(), 9, 5)]);
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys32_design_without_a_handoff_is_rejected_and_rerun_once_then_an_exception() {
+    let w = world().await;
+    w.script(good().without_handoff());
+    w.script(good().with_handoff("## State\nonly one section\n"));
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let f = w.feature().await;
+    assert_eq!(f.state().unwrap(), State::Exception);
+    let note = pack_file(&w.runs()[1], "30-owner-note.md").unwrap();
+    assert!(
+        note.contains("rejected") && note.contains("docs/features/3/handoffs/design.md"),
+        "{note}"
+    );
+    // The second attempt names what is missing.
+    assert!(f.detail.contains("lacks the sections"), "{}", f.detail);
+    // The step asked for the path in its prompt and its request.
+    assert!(
+        w.runs()[0]
+            .prompt
+            .contains("`docs/features/3/handoffs/design.md`")
+    );
+    assert_eq!(
+        w.runs()[0].handoff.as_deref(),
+        Some("docs/features/3/handoffs/design.md")
+    );
+    // Nothing was pushed, nothing kept.
+    w.fake.with(|s| {
+        assert!(s.pushes.is_empty() && s.pr_edits.is_empty());
+    });
+    let kept: String = sqlx::query_scalar("select handoff from features where id = $1")
+        .bind(w.id)
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, "");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys32_the_handoff_does_not_count_as_a_file_design_may_not_touch() {
+    // A feature that needs no arc42 change: one commit with no file of its own. The handoff
+    // is its only file and is taken out before the paths are checked.
+    let w = world().await;
+    w.script(StepScript::ok(vec![commit(
+        "Design #3: no arc42 change\n\nNothing to add.",
+        &[],
+    )]));
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.feature().await.state().unwrap(), State::Designed);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys32_after_design_the_pr_description_is_rebuilt_and_the_handoff_is_kept() {
+    let w = world().await;
+    w.script(good());
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    let edits = w.fake.with(|s| s.pr_edits.clone());
+    assert_eq!(edits.len(), 1);
+    let (pr, body) = &edits[0];
+    assert_eq!(*pr, 101);
+    // The top section first, then the run line, the commits, each handoff in full.
+    assert!(body.starts_with("Design for #3.\n\n"), "{body}");
+    let (run, commits, handoff) = (
+        body.find("Step design.").unwrap(),
+        body.find("## Commits").unwrap(),
+        body.find("## Handoff `docs/features/3/handoffs/design.md`")
+            .unwrap(),
+    );
+    assert!(run < commits && commits < handoff, "{body}");
+    assert!(body.contains("### Design #3: Export as CSV"));
+    assert!(body.contains("## Owner answers"));
+    let (text, step): (String, Option<String>) =
+        sqlx::query_as("select handoff, handoff_step from features where id = $1")
+            .bind(w.id)
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+    assert!(text.contains("## Next") && step.as_deref() == Some("design"));
+    w.db.drop().await;
+}

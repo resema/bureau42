@@ -544,3 +544,50 @@ async fn ids_a_rerun_keeps_the_block_and_a_second_feature_gets_the_next_one() {
     );
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys32_shape_without_a_handoff_is_rejected_and_rerun_once_then_an_exception() {
+    let w = world().await;
+    w.script(good().without_handoff());
+    w.script(good().without_handoff());
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let f = w.feature().await;
+    assert_eq!(f.state().unwrap(), State::Exception);
+    assert_eq!(w.runs().len(), 2);
+    let note = pack_file(&w.runs()[1], "30-owner-note.md").unwrap();
+    assert!(
+        note.contains("rejected") && note.contains("docs/features/3/handoffs/shape.md"),
+        "{note}"
+    );
+    w.fake
+        .with(|s| assert!(s.pushes.is_empty() && s.prs.is_empty()));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys32_the_design_pr_opens_with_the_top_section_then_the_brief() {
+    let w = world().await;
+    w.script(good());
+    w.drive().await;
+    let body = w.fake.with(|s| s.prs[0].1.clone());
+    assert!(body.starts_with("Design for #3.\n\n"), "{body}");
+    assert!(body.contains("## Commits") && body.contains("### Shape #3: Export as CSV"));
+    assert!(body.contains("## Handoff `docs/features/3/handoffs/shape.md`\n\n## State\n"));
+    // The handoff is not one of the files Shape may not touch, and stays out of the intent.
+    let text: String = sqlx::query_scalar("select handoff from features where id = $1")
+        .bind(w.id)
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    assert!(text.contains("## Assumptions"));
+    // A send-back adds a commit to the same pull request and rebuilds its description.
+    let item = w.design.of_kind("intent")[0];
+    w.design.answer(item, "send back", Some("more"));
+    w.script(good());
+    w.drive().await;
+    let edits = w.fake.with(|s| s.pr_edits.clone());
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].0, 101);
+    assert!(edits[0].1.starts_with("Design for #3.\n\n"));
+    w.db.drop().await;
+}
