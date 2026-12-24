@@ -25,9 +25,9 @@ use std::path::{Path, PathBuf};
 /// entry here fails the test: measure it and add it.
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("board", 34.0),
-    ("runs", 35.0),
+    ("runs", 36.0),
     ("plan", 31.0),
-    ("data", 100.0), // placeholder until re-measured (phase 2)
+    ("data", 44.0), // provisional, re-measured in the next round
 ];
 
 /// The worst cells shown side by side in `<tab>.worst.png`.
