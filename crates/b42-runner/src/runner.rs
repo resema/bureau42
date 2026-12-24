@@ -75,6 +75,26 @@ fn id_cmd(flag: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+/// The id and typed text of the latest run of the same step for the same owner, when the owner
+/// typed into it (SYS-9 A). Only the latest run counts: once a later run took the text in, a
+/// further rerun has no new input from it.
+async fn typed_text_of_last_run(pool: &PgPool, spec: &StepSpec) -> Result<Option<(i64, String)>> {
+    let (owner_col, owner_id) = match spec.feature_id {
+        Some(f) => ("feature_id", f),
+        None => ("bug_id", spec.bug_id),
+    };
+    let row: Option<(i64, Option<String>)> = sqlx::query_as(&format!(
+        "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 \
+         order by id desc limit 1"
+    ))
+    .bind(owner_id)
+    .bind(spec.step.as_str())
+    .fetch_optional(pool)
+    .await
+    .context("cannot read the last run of the step")?;
+    Ok(row.and_then(|(id, t)| t.filter(|t| !t.trim().is_empty()).map(|t| (id, t))))
+}
+
 /// Run one step. Order matters: clone, hash, insert the `step_runs` row (a duplicate input
 /// is refused here, before any token read or container), then run and meter.
 pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
@@ -83,6 +103,29 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     tokens: &T,
     req: &RunRequest,
 ) -> Result<StepOutcome> {
+    // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
+    // input. It goes into the prompt, so the input hash differs from the earlier run's.
+    let amended;
+    let req = match typed_text_of_last_run(pool, &req.spec).await? {
+        Some((id, text)) => {
+            amended = RunRequest {
+                spec: StepSpec {
+                    prompt: format!(
+                        "{}\n\nWhat the owner typed into run {id}:\n{text}",
+                        req.spec.prompt
+                    ),
+                    ..req.spec.clone()
+                },
+                repo_url: req.repo_url.clone(),
+                base_branch: req.base_branch.clone(),
+                merge_branch: req.merge_branch.clone(),
+                image: req.image.clone(),
+                runs_dir: req.runs_dir.clone(),
+            };
+            &amended
+        }
+        None => req,
+    };
     let spec = &req.spec;
     std::fs::create_dir_all(&req.runs_dir).context("cannot create the runs dir")?;
     let staging = req.runs_dir.join(format!(
@@ -146,10 +189,9 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     let run_id = match inserted {
         Ok(id) => id,
         Err(e) if run_unique_error(&e) => {
-            // TODO(U8, SYS-9): a run with `step_runs.typed_into` counts as having new input, but the
-            // unique key (owner, step, input_hash) refuses a rerun with the same hash whatever
-            // the earlier run's `typed_into`. How a typed-into run releases the key is open;
-            // `run_step` is the one place that refuses a rerun.
+            // SYS-9 A: a typed-into run counts as new input because the text the owner typed is
+            // added to the next run's prompt above, so its hash differs and it is not refused.
+            // A run with nothing typed has the same input and is refused here.
             let _ = std::fs::remove_dir_all(&staging);
             let existing: i64 = sqlx::query_scalar(&format!(
                 "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3"
@@ -318,12 +360,17 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 writeln!(transcript, "{l}")?;
                 tracker.feed_line(&l);
                 last_new = Instant::now();
-                if state.feed(&l) {
-                    sqlx::query("update step_runs set typed_into = true where id = $1")
-                        .bind(run_id)
-                        .execute(pool)
-                        .await
-                        .context("cannot mark the run as typed into")?;
+                let typed_before = state.typed_text.len();
+                if state.feed(&l) || state.typed_text.len() != typed_before {
+                    // The text is stored with the mark, so it survives a daemon restart.
+                    sqlx::query(
+                        "update step_runs set typed_into = true, typed_text = $2 where id = $1",
+                    )
+                    .bind(run_id)
+                    .bind(state.typed_text.join("\n"))
+                    .execute(pool)
+                    .await
+                    .context("cannot mark the run as typed into")?;
                 }
                 if tracker.usage().total_tokens() > spec.budget_tokens {
                     running.kill().await?;
