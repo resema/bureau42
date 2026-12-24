@@ -1,0 +1,969 @@
+//! The slice lane of G3 (slice B2): the Test and Build steps of one slice, the red and green
+//! proofs, the paths check and the slice's pull request (SYS-35, SYS-36, SYS-39; ADR-0012,
+//! ADR-0013).
+//!
+//! It is the bug lane's loop (`b42_bug::lane`) for a row of `slices`, and it reuses the bug
+//! lane's checks instead of writing them again: [`b42_bug::policy::check_reproduce`] and
+//! [`check_red_ci`] are the red proof, [`check_fix`] is the green proof's file rule, the
+//! bug lane's ports are the ports. What differs: the branch is `slice/<n>/<id>`, every changed
+//! file must lie inside the slice's `paths` (SYS-39), a `never:` path is rerun once like any
+//! other violation (design §2), and the pull request is left at "CI green" for B3 to queue.
+//!
+//! One entry point, [`SliceLane::tick`]: B1's scheduler sets a slice `ready` and ticks it until
+//! it comes to rest. A tick does at most one unit of work and never blocks on CI: a wait is a
+//! poll.
+//!
+//! The states the lane uses in `slices.state`:
+//!
+//! ```text
+//! ready ──Test──► testing ──red CI ok──► building ──Build──► (green_sha set)
+//!   ▲                                       ▲                     │ green CI ok, PR opened
+//!   └── retry ── exception ── retry ────────┘                     ▼
+//!                                                               green   (B3: queued, shipped)
+//! ```
+//!
+//! `green` is not in design §2's list: ASSUMPTION, it is where B2 stops (the pull request is
+//! open and CI is green) and B3 starts (queueing). B1's check on `slices.state` must allow it.
+
+use crate::ports::FeatureInbox;
+use crate::shape::{DROP, Outcome, RETRY};
+use crate::store as feature_store;
+use anyhow::{Context, Result};
+use b42_bug::handoff::{self, Work};
+use b42_bug::playbook;
+use b42_bug::policy::{self, FixVerdict, Policy};
+use b42_bug::ports::{
+    CiStatus, CodeHost, CommitInfo, FailReason, FailedTest, RepoRef, Step, StepRequest, StepRunner,
+    StepStatus,
+};
+use b42_bug::prompts::tail;
+use globset::{Glob, GlobSet, GlobSetBuilder};
+use sqlx::PgPool;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+pub const TEST: &str = include_str!("../../../playbooks/test.md");
+pub const BUILD: &str = include_str!("../../../playbooks/build.md");
+
+/// The slice states of this lane (see the module doc).
+pub mod state {
+    pub const WAITING: &str = "waiting";
+    pub const READY: &str = "ready";
+    pub const TESTING: &str = "testing";
+    pub const BUILDING: &str = "building";
+    /// ASSUMPTION: pull request open and CI green, waiting for B3's queueing.
+    pub const GREEN: &str = "green";
+    pub const QUEUED: &str = "queued";
+    pub const SHIPPED: &str = "shipped";
+    pub const EXCEPTION: &str = "exception";
+    pub const DROPPED: &str = "dropped";
+}
+
+const MAX_LOG_LINES: usize = 200;
+
+/// The branch of slice `id` of feature issue `n` (SYS-36).
+pub fn branch(n: i32, id: &str) -> String {
+    format!("slice/{n}/{id}")
+}
+
+/// Where a slice's step writes its handoff (SYS-32). ASSUMPTION: the owner named the feature's
+/// folder, `docs/features/<n>/handoffs/`; the file name `<slice>-test.md` / `<slice>-build.md`
+/// keeps two slices of one feature apart in that folder.
+pub fn handoff_path(n: i32, id: &str, step: Step) -> String {
+    format!(
+        "{}/{id}-{}.md",
+        handoff::dir(Work::Feature, n),
+        step.as_str()
+    )
+}
+
+/// One row of `slices`, with what the lane keeps between ticks.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SliceRow {
+    pub feature_id: i64,
+    pub slice_id: String,
+    pub title: String,
+    pub after: Vec<String>,
+    pub paths: Vec<String>,
+    pub spec: String,
+    pub state: String,
+    pub branch: Option<String>,
+    pub pr_number: Option<i32>,
+    pub red_sha: Option<String>,
+    pub green_sha: Option<String>,
+    pub red_ci_url: Option<String>,
+    pub green_ci_url: Option<String>,
+    pub inbox_item_id: Option<i64>,
+    pub retries: i32,
+    pub input: Option<String>,
+    pub resume_state: Option<String>,
+    pub test_files: Vec<String>,
+    pub test_ids: Vec<String>,
+    pub failing_tests: Vec<String>,
+    pub detail: String,
+}
+
+const SELECT: &str = "select feature_id, slice_id, title, after, paths, spec, state, branch, \
+    pr_number, red_sha, green_sha, red_ci_url, green_ci_url, inbox_item_id, retries, input, \
+    resume_state, test_files, test_ids, failing_tests, detail from slices";
+
+pub async fn get(pool: &PgPool, feature_id: i64, slice_id: &str) -> Result<Option<SliceRow>> {
+    Ok(
+        sqlx::query_as::<_, SliceRow>(&format!("{SELECT} where feature_id = $1 and slice_id = $2"))
+            .bind(feature_id)
+            .bind(slice_id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// The slices of a feature in plan order.
+pub async fn list(pool: &PgPool, feature_id: i64) -> Result<Vec<SliceRow>> {
+    Ok(
+        sqlx::query_as::<_, SliceRow>(&format!("{SELECT} where feature_id = $1 order by position"))
+            .bind(feature_id)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+async fn save(pool: &PgPool, s: &SliceRow) -> Result<()> {
+    sqlx::query(
+        "update slices set state=$3, branch=$4, pr_number=$5, red_sha=$6, green_sha=$7, \
+         red_ci_url=$8, green_ci_url=$9, inbox_item_id=$10, retries=$11, input=$12, \
+         resume_state=$13, test_files=$14, test_ids=$15, failing_tests=$16, detail=$17 \
+         where feature_id=$1 and slice_id=$2",
+    )
+    .bind(s.feature_id)
+    .bind(&s.slice_id)
+    .bind(&s.state)
+    .bind(&s.branch)
+    .bind(s.pr_number)
+    .bind(&s.red_sha)
+    .bind(&s.green_sha)
+    .bind(&s.red_ci_url)
+    .bind(&s.green_ci_url)
+    .bind(s.inbox_item_id)
+    .bind(s.retries)
+    .bind(&s.input)
+    .bind(&s.resume_state)
+    .bind(&s.test_files)
+    .bind(&s.test_ids)
+    .bind(&s.failing_tests)
+    .bind(&s.detail)
+    .execute(pool)
+    .await
+    .context("cannot save slice")?;
+    Ok(())
+}
+
+/// SYS-9 on the handoff: keep the newest handoff of the slice's branch for the board.
+async fn set_handoff(pool: &PgPool, s: &SliceRow, step: Step, text: &str) -> Result<()> {
+    sqlx::query(
+        "update slices set handoff = $3, handoff_step = $4 where feature_id = $1 and slice_id = $2",
+    )
+    .bind(s.feature_id)
+    .bind(&s.slice_id)
+    .bind(text)
+    .bind(step.as_str())
+    .execute(pool)
+    .await
+    .context("cannot save the handoff")?;
+    Ok(())
+}
+
+fn globset(patterns: &[String]) -> Result<GlobSet, String> {
+    let mut b = GlobSetBuilder::new();
+    for p in patterns {
+        b.add(Glob::new(p).map_err(|e| format!("slice path {p:?} is not a glob: {e}"))?);
+    }
+    b.build().map_err(|e| e.to_string())
+}
+
+/// SYS-39: every file the commits touch lies inside the slice's `paths` and on no `never:`
+/// path. `Err` is the reason fed back as new input. The handoff is not in `commits` (strip it
+/// first).
+pub fn check_slice_paths(
+    policy: &Policy,
+    paths: &[String],
+    commits: &[CommitInfo],
+) -> Result<(), String> {
+    let set = globset(paths)?;
+    let mut files: Vec<&str> = commits
+        .iter()
+        .flat_map(|c| c.files.iter().map(String::as_str))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    let never: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| policy.is_never_path(f))
+        .collect();
+    let outside: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| !set.is_match(f) && !never.contains(f))
+        .collect();
+    let mut reasons = Vec::new();
+    if !never.is_empty() {
+        reasons.push(format!(
+            "The commit touches paths that are never to change: {}.",
+            never.join(", ")
+        ));
+    }
+    if !outside.is_empty() {
+        reasons.push(format!(
+            "The commit touches files outside the slice's paths ({}): {}.",
+            paths.join(", "),
+            outside.join(", ")
+        ));
+    }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(reasons.join(" "))
+    }
+}
+
+/// The bug lane's messages say "reproduce"; for a slice it is the Test step.
+fn as_test_step(m: String) -> String {
+    m.replace("reproduce", "Test")
+}
+
+fn slice_block(n: i32, s: &SliceRow) -> String {
+    let after = if s.after.is_empty() {
+        "none".to_owned()
+    } else {
+        s.after.join(", ")
+    };
+    format!(
+        "Slice {} of feature #{n}: {}\n\nAfter: {after}\nPaths: {}\n\nSpec:\n{}",
+        s.slice_id,
+        s.title,
+        s.paths.join(", "),
+        s.spec.trim()
+    )
+}
+
+/// The text a failed CI run feeds back: the log tail, else the test messages.
+fn failure_text(failed: &[FailedTest], log: &str) -> String {
+    if !log.trim().is_empty() {
+        return tail(log);
+    }
+    failed
+        .iter()
+        .map(|f| format!("{}::{}: {}\n{}", f.classname, f.name, f.message, f.details))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Prompt and pack of the Test step (`playbooks/test.md`). `feature_md` is the feature's design
+/// document (its acceptance demo), when the default branch has it.
+pub fn test_prompt(
+    n: i32,
+    s: &SliceRow,
+    policy: &Policy,
+    feature_md: Option<&str>,
+    input: Option<&str>,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = slice_block(n, s);
+    let test_paths = policy.test_paths.join(", ");
+    let slice_paths = s.paths.join(", ");
+    let n = n.to_string();
+    let prev = input.map(tail);
+    let mut vars = vec![
+        ("slice", block.as_str()),
+        ("test", policy.test_command.as_str()),
+        ("test_paths", test_paths.as_str()),
+        ("slice_paths", slice_paths.as_str()),
+        ("id", s.slice_id.as_str()),
+        ("n", n.as_str()),
+        ("title", s.title.as_str()),
+        ("handoff", handoff),
+    ];
+    let mut pack = vec![("00-slice.md".to_string(), block.clone())];
+    if let Some(t) = feature_md {
+        pack.push(("10-feature.md".into(), t.to_owned()));
+    }
+    if let Some(t) = &prev {
+        vars.push(("previous_attempt", t.as_str()));
+        pack.push(("20-previous-attempt.txt".into(), t.clone()));
+    }
+    let mut p = playbook::render(
+        playbook::section(TEST, "prompt").expect("test playbook"),
+        &vars,
+    )
+    .expect("test playbook renders");
+    if prev.is_some() {
+        p.push_str(
+            &playbook::render(
+                playbook::section(TEST, "retry").expect("test playbook"),
+                &vars,
+            )
+            .expect("test playbook renders"),
+        );
+    }
+    (p, pack)
+}
+
+/// Prompt and pack of the Build step (`playbooks/build.md`). `output` is the latest CI failure
+/// or the reason the last attempt was rejected.
+pub fn build_prompt(
+    n: i32,
+    s: &SliceRow,
+    policy: &Policy,
+    output: &str,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = slice_block(n, s);
+    let ids = s.failing_tests.join("\n");
+    let out = tail(output);
+    let slice_paths = s.paths.join(", ");
+    let max = MAX_LOG_LINES.to_string();
+    let n = n.to_string();
+    let p = playbook::render(
+        playbook::section(BUILD, "prompt").expect("build playbook"),
+        &[
+            ("slice", &block),
+            ("test", &policy.test_command),
+            ("slice_paths", &slice_paths),
+            ("failing_tests", &ids),
+            ("max_lines", &max),
+            ("ci_output", &out),
+            ("id", &s.slice_id),
+            ("n", &n),
+            ("title", &s.title),
+            ("handoff", handoff),
+        ],
+    )
+    .expect("build playbook renders");
+    let pack = vec![
+        ("00-slice.md".to_string(), block),
+        ("failing-tests.txt".to_string(), ids),
+        ("ci-output.txt".to_string(), out),
+    ];
+    (p, pack)
+}
+
+/// The ports of the slice lane: the bug lane's code host and runner, and the feature lane's
+/// Inbox. B3 adds the merge queue.
+#[derive(Clone)]
+pub struct Ports {
+    pub code: Arc<dyn CodeHost>,
+    pub runner: Arc<dyn StepRunner>,
+    pub inbox: Arc<dyn FeatureInbox>,
+}
+
+pub struct SliceLane {
+    pool: PgPool,
+    ports: Ports,
+    /// Time source; tests replace it to drive the CI timeout.
+    now: Arc<dyn Fn() -> Instant + Send + Sync>,
+    /// When each (feature, slice, commit) was first seen waiting for CI. Lost on a restart,
+    /// which only restarts the wait.
+    ci_waits: Mutex<HashMap<(i64, String, String), Instant>>,
+}
+
+impl SliceLane {
+    pub fn new(pool: PgPool, ports: Ports) -> SliceLane {
+        SliceLane {
+            pool,
+            ports,
+            now: Arc::new(Instant::now),
+            ci_waits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Replace the time source (tests).
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Instant + Send + Sync>) -> SliceLane {
+        self.now = now;
+        self
+    }
+
+    /// Do the next unit of work for slice `slice_id` of feature `feature_id`: the one call B1's
+    /// scheduler makes. `Advanced`: tick again. `Waiting`: CI or the owner's answer is not in
+    /// yet. `Stopped`: nothing more happens in this lane (`green`: B3 queues it; `shipped`,
+    /// `dropped`).
+    pub async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
+        let mut s = get(&self.pool, feature_id, slice_id)
+            .await?
+            .with_context(|| format!("no slice {slice_id} in feature {feature_id}"))?;
+        let f = feature_store::get(&self.pool, feature_id)
+            .await?
+            .with_context(|| format!("no feature {feature_id}"))?;
+        let repo = self.repo(f.repo_id).await?;
+        let n = f.issue_number;
+        let out = match s.state.as_str() {
+            state::READY => self.test(&mut s, &repo, n, feature_id).await?,
+            state::TESTING => self.check_red(&mut s, &repo, n).await?,
+            state::BUILDING if s.green_sha.is_none() => {
+                self.build(&mut s, &repo, n, feature_id).await?
+            }
+            state::BUILDING => self.check_green(&mut s, &repo, n, &f.title).await?,
+            state::EXCEPTION => self.exception(&mut s, n).await?,
+            // TODO(B3): `green` is queued here (slice queueing, Rebase, Resolve).
+            state::GREEN | state::SHIPPED | state::DROPPED => Outcome::Stopped,
+            // TODO(B1): the scheduler turns `waiting` into `ready`; `queued` is B3's.
+            state::WAITING | state::QUEUED => Outcome::Waiting,
+            other => anyhow::bail!("unknown slice state {other:?}"),
+        };
+        save(&self.pool, &s).await?;
+        Ok(out)
+    }
+
+    async fn repo(&self, id: i64) -> Result<RepoRef> {
+        let (id, name, github, default_branch): (i64, String, String, String) =
+            sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .context("unknown repo")?;
+        Ok(RepoRef {
+            id,
+            name,
+            github,
+            default_branch,
+        })
+    }
+
+    async fn policy(&self, repo: &RepoRef) -> Result<Policy> {
+        let toml = self
+            .ports
+            .code
+            .read_file(repo, &repo.default_branch, "bureau42.toml")
+            .await?;
+        Policy::from_toml(toml.as_deref())
+    }
+
+    fn subject(n: i32, s: &SliceRow) -> String {
+        format!("feature #{n} slice {}", s.slice_id)
+    }
+
+    /// Stop the slice and raise an Inbox exception. `resume` is where `retry` goes back to;
+    /// `text` becomes that run's new input.
+    async fn raise(
+        &self,
+        s: &mut SliceRow,
+        n: i32,
+        resume: &str,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
+        let rerun = if s.retries > 0 {
+            " after one automatic rerun"
+        } else {
+            ""
+        };
+        let body = format!(
+            "Slice {} of feature #{n} \"{}\" stopped.\n\n\
+             What happened: {title}.\n\n\
+             What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
+             What each option does:\n\
+             - {RETRY}: run the step again with the error text above (and your note) as new input\n\
+             - {DROP}: leave the slice stopped, nothing more runs; independent slices go on\n",
+            s.slice_id, s.title
+        );
+        let id = self
+            .ports
+            .inbox
+            .raise(
+                "exception",
+                &Self::subject(n, s),
+                &format!("Feature #{n} slice {}: {title}", s.slice_id),
+                &body,
+                &[RETRY, DROP],
+            )
+            .await?;
+        s.inbox_item_id = Some(id);
+        s.resume_state = Some(resume.into());
+        s.detail = text;
+        s.state = state::EXCEPTION.into();
+        Ok(Outcome::Advanced)
+    }
+
+    /// One automatic rerun with `text` as new input, then an exception (SYS-9, SYS-39).
+    async fn retry_or_raise(
+        &self,
+        s: &mut SliceRow,
+        n: i32,
+        resume: &str,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
+        if s.retries < 1 {
+            s.retries += 1;
+            s.input = Some(text);
+            s.state = resume.into();
+            if resume == state::BUILDING {
+                s.green_sha = None;
+            }
+            Ok(Outcome::Advanced)
+        } else {
+            self.raise(s, n, resume, title, text).await
+        }
+    }
+
+    async fn step_failed(
+        &self,
+        s: &mut SliceRow,
+        n: i32,
+        resume: &str,
+        step: Step,
+        reason: FailReason,
+        detail: String,
+    ) -> Result<Outcome> {
+        let name = step.as_str();
+        let title = match reason {
+            FailReason::Budget => format!("{name} step over budget"),
+            FailReason::Timeout => format!("{name} step timed out"),
+            FailReason::SameInput => format!("{name} step refused: same input"),
+            FailReason::AgentError => format!("{name} step failed"),
+        };
+        match reason {
+            FailReason::AgentError => self.retry_or_raise(s, n, resume, &title, detail).await,
+            _ => self.raise(s, n, resume, &title, detail).await,
+        }
+    }
+
+    /// Has the wait for CI on `sha` run past the policy's `ci_timeout`? The first look starts
+    /// the clock.
+    async fn ci_wait_expired(&self, s: &SliceRow, repo: &RepoRef, sha: &str) -> Result<bool> {
+        let timeout = self.policy(repo).await?.ci_timeout;
+        let now = (self.now)();
+        let key = (s.feature_id, s.slice_id.clone(), sha.to_owned());
+        let first = {
+            let mut waits = self.ci_waits.lock().unwrap();
+            // An older commit of this slice is no longer waited on.
+            waits.retain(|(f, id, c), _| (*f, id) != (s.feature_id, &s.slice_id) || c == sha);
+            *waits.entry(key.clone()).or_insert(now)
+        };
+        if now.saturating_duration_since(first) < timeout {
+            return Ok(false);
+        }
+        self.ci_waits.lock().unwrap().remove(&key);
+        Ok(true)
+    }
+
+    async fn ci_pending(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        sha: &str,
+        resume: &str,
+        what: &str,
+    ) -> Result<Outcome> {
+        if !self.ci_wait_expired(s, repo, sha).await? {
+            return Ok(Outcome::Waiting);
+        }
+        let text = format!("timed out waiting for CI on the {what} commit {sha}");
+        self.raise(s, n, resume, "CI did not finish", text).await
+    }
+
+    // ready: run Test, check the commit (SYS-35, SYS-39), push the branch.
+    async fn test(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_id: i64,
+    ) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let hpath = handoff_path(n, &s.slice_id, Step::Test);
+        let feature_md = self
+            .ports
+            .code
+            .read_file(
+                repo,
+                &repo.default_branch,
+                &format!("docs/features/{n}/feature.md"),
+            )
+            .await?;
+        let (prompt, pack) = test_prompt(
+            n,
+            s,
+            &policy,
+            feature_md.as_deref(),
+            s.input.as_deref(),
+            &hpath,
+        );
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Test,
+                bug_id: feature_id,
+                slice_id: Some(s.slice_id.clone()),
+                prompt,
+                context_pack: pack,
+                base_branch: repo.default_branch.clone(),
+                merge_branch: None,
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(s, n, state::READY, Step::Test, reason, detail)
+                .await;
+        }
+        // The handoff is the step's own output (SYS-32), not part of the red commit.
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_slice_paths(&policy, &s.paths, &commits) {
+            return self
+                .retry_or_raise(s, n, state::READY, "slice paths violated", m)
+                .await;
+        }
+        let red = match policy::check_reproduce(&policy, &commits) {
+            Ok(r) => r,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::READY, "Test rejected", as_test_step(m))
+                    .await;
+            }
+        };
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                    .await;
+            }
+        };
+        set_handoff(&self.pool, s, Step::Test, &brief).await?;
+        let br = branch(n, &s.slice_id);
+        // The branch may hold an earlier Test attempt: replace it.
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &br, true)
+            .await?;
+        s.branch = Some(br);
+        s.red_sha = Some(sha);
+        s.test_files = red.files;
+        s.test_ids = red.tests.iter().map(|t| t.id()).collect();
+        s.input = None;
+        s.state = state::TESTING.into();
+        Ok(Outcome::Advanced)
+    }
+
+    // testing: wait for CI on the Test commit (red proof, SYS-35).
+    async fn check_red(&self, s: &mut SliceRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
+        let sha = s.red_sha.clone().context("testing without red_sha")?;
+        match self.ports.code.ci_status(repo, &sha).await? {
+            CiStatus::Pending => {
+                self.ci_pending(s, repo, n, &sha, state::READY, "Test")
+                    .await
+            }
+            CiStatus::Success { .. } => {
+                let m = "CI is green on the Test commit: the new tests do not fail.".to_string();
+                self.retry_or_raise(s, n, state::READY, "Test rejected", m)
+                    .await
+            }
+            CiStatus::Failure { url, failed, log } => {
+                let text = failure_text(&failed, &log);
+                match policy::check_red_ci(&failed, &s.test_ids) {
+                    Err(m) => {
+                        let m = format!("{}\n\n{text}", as_test_step(m));
+                        self.retry_or_raise(s, n, state::READY, "Test rejected", m)
+                            .await
+                    }
+                    Ok(ids) => {
+                        s.red_ci_url = Some(url);
+                        s.failing_tests = ids;
+                        s.input = Some(text);
+                        s.retries = 0;
+                        s.green_sha = None;
+                        s.state = state::BUILDING.into();
+                        Ok(Outcome::Advanced)
+                    }
+                }
+            }
+        }
+    }
+
+    // building, no green_sha yet: run Build, check the files, push (SYS-35, SYS-39).
+    async fn build(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_id: i64,
+    ) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let br = s.branch.clone().context("building without branch")?;
+        let hpath = handoff_path(n, &s.slice_id, Step::Build);
+        let (prompt, pack) = build_prompt(n, s, &policy, s.input.as_deref().unwrap_or(""), &hpath);
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Build,
+                bug_id: feature_id,
+                slice_id: Some(s.slice_id.clone()),
+                prompt,
+                context_pack: pack,
+                base_branch: br.clone(),
+                merge_branch: None,
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(s, n, state::BUILDING, Step::Build, reason, detail)
+                .await;
+        }
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_slice_paths(&policy, &s.paths, &commits) {
+            return self
+                .retry_or_raise(s, n, state::BUILDING, "slice paths violated", m)
+                .await;
+        }
+        // Green proof, file rules: no change to a test file (SYS-35). `never` is already
+        // rejected above; a rerun is the same for both (design §2).
+        match policy::check_fix(&policy, &commits, &s.test_files) {
+            FixVerdict::Accept => {}
+            FixVerdict::Reject(m) | FixVerdict::Never(m) => {
+                let m = m.replace("The fix", "The Build step");
+                return self
+                    .retry_or_raise(s, n, state::BUILDING, "Build rejected", m)
+                    .await;
+            }
+        }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::BUILDING, "Build rejected", m)
+                    .await;
+            }
+        };
+        set_handoff(&self.pool, s, Step::Build, &brief).await?;
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &br, false)
+            .await?;
+        s.green_sha = Some(sha);
+        s.input = None;
+        Ok(Outcome::Advanced)
+    }
+
+    // building, green_sha set: wait for CI on the Build head (green proof), then open the PR.
+    async fn check_green(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_title: &str,
+    ) -> Result<Outcome> {
+        let sha = s.green_sha.clone().context("no green_sha")?;
+        match self.ports.code.ci_status(repo, &sha).await? {
+            CiStatus::Pending => {
+                self.ci_pending(s, repo, n, &sha, state::BUILDING, "Build")
+                    .await
+            }
+            CiStatus::Success { url } => {
+                s.green_ci_url = Some(url);
+                self.open_pr(s, repo, n, feature_title).await?;
+                // TODO(B3): enqueue the pull request here (slice queueing); until then the
+                // slice rests in `green` with its PR open and CI green.
+                s.state = state::GREEN.into();
+                Ok(Outcome::Advanced)
+            }
+            CiStatus::Failure { failed, log, .. } => {
+                let text = failure_text(&failed, &log);
+                self.retry_or_raise(s, n, state::BUILDING, "CI is red after Build", text)
+                    .await
+            }
+        }
+    }
+
+    /// SYS-36: one pull request per slice, from `slice/<n>/<id>` into the default branch.
+    async fn open_pr(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_title: &str,
+    ) -> Result<()> {
+        if s.pr_number.is_some() {
+            return Ok(());
+        }
+        let br = s.branch.clone().context("green without branch")?;
+        let top = format!(
+            "Slice `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
+             Red proof: {} (CI fails only on the added tests: {}) {}\n\
+             Green proof: {} (CI passes) {}\n",
+            s.slice_id,
+            s.title,
+            s.red_sha.as_deref().unwrap_or("?"),
+            s.test_ids.join(", "),
+            s.red_ci_url.as_deref().unwrap_or(""),
+            s.green_sha.as_deref().unwrap_or("?"),
+            s.green_ci_url.as_deref().unwrap_or(""),
+        );
+        // SYS-32: the brief: the run line, the commits, the handoffs of this slice's two steps
+        // (not the feature's earlier ones, which are already on the default branch).
+        let mut handoffs = Vec::new();
+        for step in [Step::Test, Step::Build] {
+            let p = handoff_path(n, &s.slice_id, step);
+            if let Some(t) = self.ports.code.read_file(repo, &br, &p).await? {
+                handoffs.push((p, t));
+            }
+        }
+        let run = handoff::last_run(&self.pool, Work::Feature, s.feature_id, Step::Build).await;
+        let line = handoff::run_line(Step::Build, run);
+        let body = match self.ports.code.branch_commits(repo, &br).await {
+            Ok(commits) => handoff::pr_body(&top, &line, &commits, &handoffs),
+            Err(e) => {
+                eprintln!("b42: brief of slice {}: {e:#}", s.slice_id);
+                top.clone()
+            }
+        };
+        let pr = self
+            .ports
+            .code
+            .open_pr(
+                repo,
+                &br,
+                &format!("Slice {n}/{}: {}", s.slice_id, s.title),
+                &body,
+            )
+            .await?;
+        // Persist at once: a crash after this must not open a second PR.
+        s.pr_number = Some(pr);
+        save(&self.pool, s).await?;
+        Ok(())
+    }
+
+    // exception: wait for the owner's answer.
+    async fn exception(&self, s: &mut SliceRow, n: i32) -> Result<Outcome> {
+        let item = s.inbox_item_id.context("exception without inbox item")?;
+        let Some(a) = self.ports.inbox.answer(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match a.option.as_str() {
+            RETRY => {
+                let resume = s.resume_state.take().unwrap_or_else(|| state::READY.into());
+                let detail = std::mem::take(&mut s.detail);
+                s.input = Some(match a.note.filter(|t| !t.trim().is_empty()) {
+                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
+                    None => detail,
+                });
+                s.retries = 0;
+                s.inbox_item_id = None;
+                if resume == state::BUILDING {
+                    s.green_sha = None;
+                }
+                s.state = resume;
+                Ok(Outcome::Advanced)
+            }
+            DROP => {
+                s.resume_state = None;
+                s.inbox_item_id = None;
+                s.state = state::DROPPED.into();
+                Ok(Outcome::Stopped)
+            }
+            other => anyhow::bail!(
+                "unknown answer {other:?} to the exception of slice {} of feature #{n}",
+                s.slice_id
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use b42_bug::fakes::commit;
+
+    fn policy() -> Policy {
+        Policy::from_toml(Some("never = [\".github/**\"]")).unwrap()
+    }
+
+    fn paths() -> Vec<String> {
+        vec!["src/export/**".into(), "tests/test_export.py".into()]
+    }
+
+    #[test]
+    fn sys39_paths_inside_the_slice_pass() {
+        let c = commit(
+            "m",
+            &[
+                ("src/export/csv.py", &["x"]),
+                ("tests/test_export.py", &["x"]),
+            ],
+        );
+        assert!(check_slice_paths(&policy(), &paths(), &[c]).is_ok());
+    }
+
+    #[test]
+    fn sys39_a_file_outside_or_on_a_never_path_is_named() {
+        let c = commit(
+            "m",
+            &[
+                ("src/other.py", &["x"]),
+                (".github/workflows/ci.yml", &["x"]),
+            ],
+        );
+        let e = check_slice_paths(&policy(), &paths(), &[c]).unwrap_err();
+        assert!(
+            e.contains("never to change: .github/workflows/ci.yml"),
+            "{e}"
+        );
+        assert!(
+            e.contains("outside the slice's paths") && e.contains("src/other.py"),
+            "{e}"
+        );
+        assert!(
+            !e.contains("outside the slice's paths (src/export/**, tests/test_export.py): .github")
+        );
+    }
+
+    #[test]
+    fn sys32_the_slice_handoff_names_the_slice() {
+        assert_eq!(
+            handoff_path(3, "csv-writer", Step::Test),
+            "docs/features/3/handoffs/csv-writer-test.md"
+        );
+        assert_eq!(branch(3, "csv-writer"), "slice/3/csv-writer");
+    }
+
+    #[test]
+    fn the_embedded_playbooks_render() {
+        let s = SliceRow {
+            feature_id: 1,
+            slice_id: "a".into(),
+            title: "A".into(),
+            after: vec![],
+            paths: paths(),
+            spec: "Do a.".into(),
+            state: "ready".into(),
+            branch: None,
+            pr_number: None,
+            red_sha: None,
+            green_sha: None,
+            red_ci_url: None,
+            green_ci_url: None,
+            inbox_item_id: None,
+            retries: 0,
+            input: None,
+            resume_state: None,
+            test_files: vec![],
+            test_ids: vec![],
+            failing_tests: vec!["tests/test_export.py::test_a".into()],
+            detail: String::new(),
+        };
+        let (p, pack) = test_prompt(3, &s, &policy(), Some("# F"), Some("no"), "h.md");
+        assert!(p.contains("`Test 3/a: A`") && p.contains("Your previous attempt was rejected"));
+        assert_eq!(pack.len(), 3);
+        let (p, _) = build_prompt(3, &s, &policy(), "out", "h.md");
+        assert!(p.contains("`Build 3/a: A`") && p.contains("tests/test_export.py::test_a"));
+        assert!(p.contains("Do not change, move, delete or add any test file"));
+    }
+}

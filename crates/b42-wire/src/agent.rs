@@ -62,6 +62,8 @@ fn spec_step(s: p::Step) -> b42_runner::Step {
         p::Step::Cut => b42_runner::Step::Cut,
         p::Step::Rebase => b42_runner::Step::Rebase,
         p::Step::Check => b42_runner::Step::Check,
+        p::Step::Test => b42_runner::Step::Test,
+        p::Step::Build => b42_runner::Step::Build,
     }
 }
 
@@ -172,17 +174,24 @@ pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p:
 impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
     /// Run one step with this runtime (the trait impl below fixes Docker).
     pub async fn execute(&self, req: &p::StepRequest) -> Result<p::StepResult> {
-        // Shape, Design, Cut, Rebase and Check are a feature's steps: `bug_id` of the request is the
+        // Shape, Design, Cut, Rebase, Check, Test and Build are a feature's steps: `bug_id` of the request is the
         // feature id.
         let mut spec = if matches!(
             req.step,
-            p::Step::Shape | p::Step::Design | p::Step::Cut | p::Step::Rebase | p::Step::Check
+            p::Step::Shape
+                | p::Step::Design
+                | p::Step::Cut
+                | p::Step::Rebase
+                | p::Step::Check
+                | p::Step::Test
+                | p::Step::Build
         ) {
             StepSpec::for_feature(spec_step(req.step), req.bug_id, req.prompt.clone())
         } else {
             StepSpec::new(spec_step(req.step), req.bug_id, req.prompt.clone())
         };
         spec.budget_tokens = self.budget_tokens;
+        spec.slice_id = req.slice_id.clone();
         if req.step == p::Step::Check {
             spec.budget_tokens = spec
                 .budget_tokens

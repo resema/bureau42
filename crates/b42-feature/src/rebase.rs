@@ -192,6 +192,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Rebase,
                 bug_id: f.id,
+                slice_id: None,
                 prompt: prompt(f, repo, &issue_block, None, &hpath),
                 context_pack: vec![
                     ("00-issue.md".into(), issue_block.clone()),

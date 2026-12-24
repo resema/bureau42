@@ -804,6 +804,7 @@ impl FeatureLane {
                     repo: repo.clone(),
                     step: Step::Check,
                     bug_id: f.id,
+                    slice_id: None,
                     prompt: prompt(
                         f,
                         repo,

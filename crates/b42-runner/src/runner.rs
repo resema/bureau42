@@ -86,11 +86,12 @@ async fn typed_text_of_last_run(pool: &PgPool, spec: &StepSpec) -> Result<Option
         None => ("bug_id", spec.bug_id),
     };
     let row: Option<(i64, Option<String>)> = sqlx::query_as(&format!(
-        "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 \
+        "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 and slice_id is not distinct from $3 \
          order by id desc limit 1"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
+    .bind(&spec.slice_id)
     .fetch_optional(pool)
     .await
     .context("cannot read the last run of the step")?;
@@ -200,14 +201,15 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         RunMode::Headless => None,
     };
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
-        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id) \
-         values ($1, $2, $3, 'running', $4, $5) returning id"
+        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, slice_id) \
+         values ($1, $2, $3, 'running', $4, $5, $6) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
     .bind(&hash)
     .bind(&spec.model)
     .bind(&session_id)
+    .bind(&spec.slice_id)
     .fetch_one(pool)
     .await;
     let run_id = match inserted {
