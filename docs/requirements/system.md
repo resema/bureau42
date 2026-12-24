@@ -214,6 +214,34 @@ usable report, a commit), THE SYSTEM SHALL rerun it once and then raise the
 item anyway, saying in its first line that it was not checked. (Owner,
 2026-12-24, ADR-0011.)
 
+### SYS-32 Brief on every pull request
+
+WHEN a step that commits to a pull request branch (Shape, Design, Cut, Rebase,
+Reproduce, Fix) succeeds, THE SYSTEM SHALL require it to have written a
+handoff file in the branch with the sections State, Assumptions, Owner answers
+and Next, and SHALL treat a missing file or a missing section like any other
+missing output of the step. THE SYSTEM SHALL build the description of every
+pull request it opens from the run, the commits of the branch (oldest first,
+without merge commits and `Co-Authored-By:` lines) and each handoff file in
+full, capped at 60 000 characters, and SHALL rebuild it after each later step
+that pushes. THE SYSTEM SHALL keep the newest handoff of each pull request in
+the database. The Check step makes no commit (ADR-0011) and so writes no
+handoff. ASSUMPTION: the handoff of a feature is
+`docs/features/<n>/handoffs/<step>.md`; that of a bug is
+`docs/bugs/<n>/handoffs/<step>.md`. (Owner, 2026-12-24.)
+
+### SYS-33 PRs pane
+
+THE SYSTEM SHALL show, in a pane `prs` of the board tab in place of the daemon
+pane, every open pull request bureau42 made, read from the database: its
+number, its feature or bug, its current step, what it waits for (a step
+running, CI, the merge queue, the owner at T1 or T2, or an exception) and its
+CI state, and below the list the brief of the selected pull request, its
+newest handoff. THE SYSTEM SHALL run the daemon in a pane `daemon` on the
+`runs` tab, and WHEN `b42 up` finds the daemon in the board tab's old pane, it
+SHALL restart the daemon in the new pane and turn the old pane into `prs`.
+(Owner, 2026-12-24.)
+
 ## G3: three slices build in parallel
 
 From [the G3 design](../design/G3-three-slices-build-in-parallel.md),

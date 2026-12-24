@@ -2,6 +2,7 @@
 
 use crate::model::{App, BoardView, Key};
 use crate::plan::{PlanApp, PlanView};
+use crate::prs::{PrsApp, PrsView};
 use crate::steps::StepsView;
 use ratatui::{
     Terminal,
@@ -69,6 +70,25 @@ impl Pane for StepsPane {
     }
     fn key(&mut self, key: Key) -> bool {
         matches!(key, Key::Quit | Key::Esc)
+    }
+}
+
+/// The PRs pane: j/k select a pull request, page keys scroll its brief, `q` quits.
+impl Pane for PrsApp {
+    type Data = PrsView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::prs_render::Screen(self).render(area, buf);
+    }
+    fn set_data(&mut self, data: PrsView) {
+        PrsApp::set_data(self, data);
+    }
+    fn key(&mut self, key: Key) -> bool {
+        PrsApp::key(self, key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        if error.is_some() {
+            self.message = error;
+        }
     }
 }
 
@@ -167,7 +187,7 @@ fn event_loop<P: Pane>(
 #[cfg(test)]
 mod tests {
     use crate::model::App;
-    use crate::{demo, plan_render, render, steps_render};
+    use crate::{demo, plan_render, prs_render, render, steps_render};
 
     const SIZES: [(u16, u16); 2] = [(60, 30), (40, 30)];
 
@@ -413,6 +433,11 @@ mod tests {
             std::fs::write(
                 format!("{dir}/plan.txt"),
                 plan_render::frame_text(&crate::plan::PlanApp::new(demo::plan()), 80, 30),
+            )
+            .unwrap();
+            std::fs::write(
+                format!("{dir}/prs.txt"),
+                prs_render::frame_text(&crate::prs::PrsApp::new(demo::prs()), 80, 30),
             )
             .unwrap();
             std::fs::write(

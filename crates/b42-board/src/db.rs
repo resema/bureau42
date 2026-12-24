@@ -4,6 +4,7 @@
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Epic, PlanView, Story};
+use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use sqlx::{PgPool, Row};
 
@@ -143,6 +144,58 @@ pub async fn load_steps(pool: &PgPool) -> anyhow::Result<StepsView> {
         })
         .collect::<Result<_, _>>()?;
     Ok(steps::build(&features, &bugs))
+}
+
+/// The open pull requests: features and bugs that have one and are not over, with the newest
+/// handoff of each. Postgres only; the CI column comes from the merge queue's entry (see
+/// [`crate::prs`]).
+pub async fn load_prs(pool: &PgPool) -> anyhow::Result<PrsView> {
+    let mut inputs = Vec::new();
+    for (kind, table, running, extra, done) in [
+        (
+            PrKind::Feature,
+            "features",
+            "s.feature_id = x.id",
+            "false",
+            "x.state not in ('planned', 'dropped')",
+        ),
+        (
+            PrKind::Bug,
+            "bugs",
+            "s.bug_id = x.id",
+            "x.green_ci_url is not null",
+            "x.state <> 'done'",
+        ),
+    ] {
+        let rows = sqlx::query(&format!(
+            "select r.name || '#' || x.issue_number as reference, x.pr_number, x.state, \
+                    x.resume_state, x.handoff, x.handoff_step, {extra} as green, \
+                    (select s.step from step_runs s where {running} and s.status = 'running' \
+                     order by s.id desc limit 1) as running_step, \
+                    (select q.state from queue_entries q where q.repo_id = x.repo_id \
+                     and q.pr_number = x.pr_number order by q.id desc limit 1) as queue_state \
+             from {table} x join repos r on r.id = x.repo_id \
+             where x.pr_number is not null and {done} \
+             order by x.pr_number"
+        ))
+        .fetch_all(pool)
+        .await?;
+        for r in &rows {
+            inputs.push(PrInput {
+                kind,
+                number: r.try_get("pr_number")?,
+                reference: r.try_get("reference")?,
+                state: r.try_get("state")?,
+                resume_state: r.try_get("resume_state")?,
+                running_step: r.try_get("running_step")?,
+                queue_state: r.try_get("queue_state")?,
+                green: r.try_get("green")?,
+                handoff: r.try_get("handoff")?,
+                handoff_step: r.try_get("handoff_step")?,
+            });
+        }
+    }
+    Ok(prs::build(&inputs))
 }
 
 /// Open inbox items; the reference comes from the bug or feature that holds

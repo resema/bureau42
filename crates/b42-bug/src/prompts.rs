@@ -29,6 +29,7 @@ pub fn reproduce(
     issue: &Issue,
     policy: &Policy,
     input: Option<&str>,
+    handoff: &str,
 ) -> (String, Vec<(String, String)>) {
     let block = issue_block(issue);
     let test_paths = policy.test_paths.join(", ");
@@ -39,6 +40,7 @@ pub fn reproduce(
         ("test_paths", test_paths.as_str()),
         ("n", n.as_str()),
         ("title", issue.title.as_str()),
+        ("handoff", handoff),
     ];
     let mut pack = vec![("issue.md".to_string(), block.clone())];
     let prev = input.map(tail);
@@ -70,6 +72,7 @@ pub fn fix(
     policy: &Policy,
     failing: &[String],
     output: &str,
+    handoff: &str,
 ) -> (String, Vec<(String, String)>) {
     let ids = failing.join("\n");
     let out = tail(output);
@@ -86,6 +89,7 @@ pub fn fix(
             ("ci_output", &out),
             ("n", &n),
             ("title", &issue.title),
+            ("handoff", handoff),
         ],
     )
     .expect("fix playbook renders");
@@ -112,7 +116,7 @@ mod tests {
     #[test]
     fn sys2_reproduce_prompt_has_issue_command_and_rules() {
         let pol = Policy::from_toml(Some("test = \"uv run pytest\"")).unwrap();
-        let (p, pack) = reproduce(&issue(), &pol, None);
+        let (p, pack) = reproduce(&issue(), &pol, None, "docs/bugs/12/handoffs/reproduce.md");
         assert!(p.contains("Discount rounds wrongly") && p.contains("gives -0.00"));
         assert!(p.contains("uv run pytest") && p.contains("tests/**"));
         assert!(p.contains("`Reproduce #12: Discount rounds wrongly`"));
@@ -124,7 +128,7 @@ mod tests {
     fn sys4_fix_prompt_truncates_output_to_last_200_lines() {
         let log: String = (1..=300).map(|i| format!("line {i}\n")).collect();
         let pol = Policy::from_toml(None).unwrap();
-        let (p, _) = fix(&issue(), &pol, &["tests/t.py::test_a".into()], &log);
+        let (p, _) = fix(&issue(), &pol, &["tests/t.py::test_a".into()], &log, "h.md");
         assert!(p.contains("line 300") && p.contains("line 101"));
         assert!(!p.contains("line 100\n"));
         assert!(p.contains("tests/t.py::test_a"));
@@ -133,22 +137,29 @@ mod tests {
     }
 
     #[test]
-    fn prompts_are_byte_equal_to_the_former_inline_text() {
+    fn prompts_are_the_playbook_text_and_name_the_handoff() {
         let pol = Policy::from_toml(Some("test = \"uv run pytest\"")).unwrap();
         let i = issue();
         let block = format!("Bug #12: {}\n\n{}", i.title, i.body.trim());
-        let (p, _) = reproduce(&i, &pol, Some("nope"));
-        let want = format!(
-            "{block}\n\nTest command: uv run pytest\nTest paths: {}\n\nWrite the smallest failing test(s) that show this bug under the test paths. Change nothing else. Commit with message `Reproduce #12: {}`. Do not fix the bug.\n\nYour previous attempt was rejected:\nnope\nTry again.\n",
-            pol.test_paths.join(", "),
-            i.title
+        let h = "docs/bugs/12/handoffs/reproduce.md";
+        let (p, _) = reproduce(&i, &pol, Some("nope"), h);
+        assert!(p.starts_with(&format!(
+            "{block}\n\nTest command: uv run pytest\nTest paths: {}\n\nWrite the smallest failing test(s)",
+            pol.test_paths.join(", ")
+        )));
+        // SYS-32: the handoff and its four sections are a required output.
+        assert!(p.contains(&format!("write `{h}`")), "{p}");
+        for s in ["## State", "## Assumptions", "## Owner answers", "## Next"] {
+            assert!(p.contains(s), "{s}");
+        }
+        assert!(p.ends_with("Your previous attempt was rejected:\nnope\nTry again.\n"));
+        let h = "docs/bugs/12/handoffs/fix.md";
+        let (p, _) = fix(&i, &pol, &["a".into(), "b".into()], "out", h);
+        assert!(p.starts_with(&format!(
+            "{block}\n\nTest command: uv run pytest\n\nFailing tests:\na\nb\n\nCI failure output (last 200 lines at most):\nout\n\nMake these tests pass without changing any test file."
+        )));
+        assert!(
+            p.contains(&format!("write `{h}`")) && p.contains("`Fix #12: Discount rounds wrongly`")
         );
-        assert_eq!(p, want);
-        let (p, _) = fix(&i, &pol, &["a".into(), "b".into()], "out");
-        let want = format!(
-            "{block}\n\nTest command: uv run pytest\n\nFailing tests:\na\nb\n\nCI failure output (last 200 lines at most):\nout\n\nMake these tests pass without changing any test file. Commit with message `Fix #12: {}`.\n",
-            i.title
-        );
-        assert_eq!(p, want);
     }
 }

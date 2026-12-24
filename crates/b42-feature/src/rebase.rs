@@ -17,6 +17,7 @@ use crate::design::section_of;
 use crate::shape::{FeatureLane, Outcome, allowed_path, branch};
 use crate::store::{self, Feature};
 use anyhow::{Context, Result};
+use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::ports::{CommitInfo, FailReason, RepoRef, Step, StepRequest, StepStatus};
 
@@ -123,12 +124,19 @@ pub fn check_rebase(
 
 /// Prompt of the Rebase step: the `prompt` section, plus `retry` when there
 /// is a note or a rejection to act on.
-fn prompt(f: &Feature, repo: &RepoRef, issue_block: &str, previous: Option<&str>) -> String {
+fn prompt(
+    f: &Feature,
+    repo: &RepoRef,
+    issue_block: &str,
+    previous: Option<&str>,
+    handoff: &str,
+) -> String {
     let n = f.issue_number.to_string();
     let vars = [
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
+        ("handoff", handoff),
         ("default_branch", repo.default_branch.as_str()),
         (
             "previous_attempt",
@@ -176,6 +184,7 @@ impl FeatureLane {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+        let hpath = handoff::path(Work::Feature, n, Step::Rebase).expect("rebase has a handoff");
         let res = self
             .ports
             .runner
@@ -183,13 +192,14 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Rebase,
                 bug_id: f.id,
-                prompt: prompt(f, repo, &issue_block, None),
+                prompt: prompt(f, repo, &issue_block, None, &hpath),
                 context_pack: vec![
                     ("00-issue.md".into(), issue_block.clone()),
                     ("10-pr-files.md".into(), listing),
                 ],
                 base_branch: br.clone(),
                 merge_branch: Some(repo.default_branch.clone()),
+                handoff: Some(hpath.clone()),
             })
             .await?;
         if let StepStatus::Failed { reason, detail } = res.status {
@@ -204,11 +214,19 @@ impl FeatureLane {
                 _ => self.raise(f, "Rebase", title, detail).await,
             };
         }
-        if let Err(m) = check_rebase(n, &res.base_sha, res.merge_head.as_deref(), &res.commits) {
+        // The handoff is the step's own output (SYS-32), part of the merge commit.
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_rebase(n, &res.base_sha, res.merge_head.as_deref(), &commits) {
             return self.retry_or_raise(f, "Rebase", "Rebase rejected", m).await;
         }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => return self.retry_or_raise(f, "Rebase", "Rebase rejected", m).await,
+        };
+        self.keep_handoff(f, Step::Rebase, &brief).await?;
         // A merge on top of the branch: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
+        self.refresh_brief(f, repo, &br, Step::Rebase).await;
         self.ports
             .forge
             .comment(
@@ -305,6 +323,7 @@ mod tests {
                 &[
                     ("issue", "Feature #1: t"),
                     ("n", "1"),
+                    ("handoff", "docs/features/1/handoffs/x.md"),
                     ("title", "t"),
                     ("default_branch", "main"),
                     ("previous_attempt", "old"),

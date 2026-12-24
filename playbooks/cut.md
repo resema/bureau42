@@ -4,7 +4,7 @@
 
 You are the Cut step of a feature (issue #{n}). The design is done: the working directory is a clone of the target repository on the branch `feature/{n}`, with the feature's design document at `docs/features/{n}/feature.md` and the arc42 sections and ADRs that Design added. Cut the feature into slices that can be built one after the other, and write the plan. You cannot ask questions: whatever you cannot know, write down as an assumption. Do not run spikes: no experiments, no prototypes, no measurements. Decide from what you read.
 
-Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the owner's note if there is one). Then write exactly one file, `docs/features/{n}/slices.toml`, and change nothing else. It holds one `[[slice]]` table per slice with these keys, all required:
+Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the owner's note if there is one). Then write exactly one plan file, `docs/features/{n}/slices.toml`, and change nothing else except the handoff below. It holds one `[[slice]]` table per slice with these keys, all required:
 
 - `id`: a short unique name, for example `s1` or `csv-writer`. Letters, digits, `-`, `_` and `.` only.
 - `title`: one line.
@@ -13,6 +13,8 @@ Read the context files in /context first (the issue, the intent, the requirement
 - `spec`: an outline of what the slice builds and how to tell that it is done, in a few lines, in terms of the feature's acceptance demo and the requirements it cites.
 
 Cut thin: each slice should be small enough to build and review on its own, and the last slice should make the acceptance demo of `feature.md` pass. Do not change code, requirements, arc42, ADRs or the feature's design document.
+
+Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Cut #{n}: {title}`. Do not push.
 <!-- section: retry -->

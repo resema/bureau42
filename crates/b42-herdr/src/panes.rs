@@ -1,6 +1,7 @@
 //! The panes of the `bureau` workspace: one pane per running agent step
 //! (SYS-14), each following that run's transcript, on the `runs` tab and
-//! closed 10 minutes after the run ended (SYS-29).
+//! closed 10 minutes after the run ended (SYS-29). The `runs` tab also holds the `daemon`
+//! pane (SYS-33), at the top.
 
 use crate::Herdr;
 use anyhow::{Context, Result};
@@ -10,10 +11,16 @@ use std::path::Path;
 
 /// The workspace bureau42 keeps in its own herdr.
 pub const WORKSPACE: &str = "bureau";
-/// Label of the pane that runs the daemon.
-pub const DAEMON_LABEL: &str = "b42d";
+/// Label of the pane that runs the daemon: on the `runs` tab (SYS-33).
+pub const DAEMON_LABEL: &str = "daemon";
+/// What the daemon pane was called while it sat on the board tab. A workspace made before
+/// SYS-33 still has it; `b42 up` moves the daemon out of it (see `layout::plan_migration`).
+pub const LEGACY_DAEMON_LABEL: &str = "b42d";
 /// Label of the tab that holds the run panes (SYS-29).
 pub const RUNS_TAB: &str = "runs";
+/// Share of the `daemon` pane that a run pane split off it leaves to the daemon: its log is a
+/// strip above the runs (`ASSUMPTION`: 20 %, not confirmed by the owner).
+pub const KEEP_DAEMON_ROW: f32 = 0.2;
 /// Minutes a run's pane stays open after the run ended (SYS-29).
 pub const RUN_PANE_KEEP_MIN: i64 = 10;
 
@@ -278,10 +285,10 @@ pub fn ensure_run_panes_for(
             .iter()
             .filter(|p| p.label.as_deref().and_then(run_of_label).is_some())
             .collect();
-        let id = match (largest_run_pane(h, &run_panes), on_tab.first()) {
+        let id = match largest_run_pane(h, &run_panes) {
             // Later run panes split off the largest run pane, downwards, so the panes stay
             // about even (halving the newest one left the fifth pane 3 rows tall).
-            (Some(big), _) => {
+            Some(big) => {
                 let out = h.run(&["pane", "split", &big, "--direction", "down", "--no-focus"])?;
                 let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
                 v["result"]["pane"]["pane_id"]
@@ -289,9 +296,19 @@ pub fn ensure_run_panes_for(
                     .context("pane split returned no pane id")?
                     .to_owned()
             }
-            // The first run takes the tab's own first pane.
-            (None, Some(first)) => first.id.clone(),
-            (None, None) => anyhow::bail!("the runs tab has no pane"),
+            // The first run takes a pane of the tab that has no label yet (the tab's own
+            // first pane); with only the `daemon` pane there it splits that one, below it.
+            None => match on_tab.iter().find(|p| p.label.is_none()) {
+                Some(own) => own.id.clone(),
+                None => {
+                    let daemon = on_tab
+                        .iter()
+                        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
+                        .or(on_tab.first())
+                        .context("the runs tab has no pane")?;
+                    split_pane(h, &daemon.id, KEEP_DAEMON_ROW)?
+                }
+            },
         };
         h.run(&["pane", "rename", &id, &label])?;
         let cmd = pane_command(b42, *run, interactive.contains(run));
@@ -307,6 +324,59 @@ pub fn ensure_run_panes_for(
     }
     done.extend(missing);
     Ok(done)
+}
+
+/// Split `pane` downwards, leaving `keep` of it to the old pane; the id of the new pane.
+fn split_pane(h: &Herdr, pane: &str, keep: f32) -> Result<String> {
+    let keep = keep.to_string();
+    let out = h.run(&[
+        "pane",
+        "split",
+        pane,
+        "--direction",
+        "down",
+        "--ratio",
+        &keep,
+        "--no-focus",
+    ])?;
+    let v: Value = serde_json::from_str(&out).context("pane split is not JSON")?;
+    Ok(v["result"]["pane"]["pane_id"]
+        .as_str()
+        .context("pane split returned no pane id")?
+        .to_owned())
+}
+
+/// The pane that runs the daemon (SYS-33): the pane labelled `daemon`, else a new one on the
+/// `runs` tab, which is created when missing. A pane of the tab that has no label takes the
+/// role; with only run panes on the tab the daemon pane is split off the first of them, below
+/// it. Returns the pane and whether it was made now. The label is set here.
+pub fn ensure_daemon_pane(h: &Herdr, ws: &str) -> Result<(String, bool)> {
+    let mut panes = list_panes(h, ws)?;
+    if let Some(p) = panes
+        .iter()
+        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL))
+    {
+        return Ok((p.id.clone(), false));
+    }
+    let (tab, created) = runs_tab(h, ws)?;
+    if created {
+        // The new tab has one pane of its own.
+        panes = list_panes(h, ws)?;
+    }
+    let on_tab: Vec<&Pane> = panes
+        .iter()
+        .filter(|p| p.tab_id.as_deref() == Some(tab.as_str()))
+        .collect();
+    let id = match on_tab.iter().find(|p| p.label.is_none()) {
+        Some(own) => own.id.clone(),
+        None => {
+            let first = on_tab.first().context("the runs tab has no pane")?;
+            // The run pane keeps the larger share; the daemon's strip is below it.
+            split_pane(h, &first.id, 1.0 - KEEP_DAEMON_ROW)?
+        }
+    };
+    h.run(&["pane", "rename", &id, DAEMON_LABEL])?;
+    Ok((id, true))
 }
 
 /// The area (width x height) of each pane in a `pane layout` answer.

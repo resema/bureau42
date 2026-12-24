@@ -4,6 +4,7 @@
 use crate::inbox::InboxItem;
 use crate::model::*;
 use crate::plan::{Epic, PlanView, Story};
+use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
 
 pub fn board() -> BoardView {
@@ -224,4 +225,53 @@ pub fn plan() -> PlanView {
             epic("demo#25", "discount percentage", "idea", vec![]),
         ],
     }
+}
+
+/// The PRs pane with fake data: the same items as the steps panel, each with the brief
+/// its newest handoff would give.
+pub fn prs() -> PrsView {
+    let handoff = |state: &str, assumption: &str, next: &str| {
+        format!(
+            "## State\n{state}\n\n## Assumptions\n- ASSUMPTION: {assumption}\n\n\
+             ## Owner answers\nnone\n\n## Next\n{next}\n"
+        )
+    };
+    let pr = |kind, number, reference: &str, state: &str, resume: Option<&str>| PrInput {
+        kind,
+        number,
+        reference: reference.into(),
+        state: state.into(),
+        resume_state: resume.map(Into::into),
+        running_step: None,
+        queue_state: None,
+        green: false,
+        handoff: String::new(),
+        handoff_step: None,
+    };
+    let mut queued = pr(PrKind::Bug, 19, "demo#19", "queued", None);
+    queued.green = true;
+    queued.handoff = handoff(
+        "The fix makes `abs(total)` the result for a zero discount.",
+        "a discount equal to the subtotal is the only case",
+        "The merge queue runs CI on main, then merges.",
+    );
+    queued.handoff_step = Some("fix".into());
+    let mut shaped = pr(PrKind::Feature, 22, "demo#21", "shaped", None);
+    shaped.handoff = handoff(
+        "feature.md has a vision, two assumptions and one acceptance scenario.",
+        "comma separated, one row per item",
+        "T1: approve, send back or drop the intent.",
+    );
+    shaped.handoff_step = Some("shape".into());
+    let mut fixing = pr(PrKind::Bug, 24, "demo#17", "fixing", None);
+    fixing.running_step = Some("fix".into());
+    fixing.green = false;
+    let mut stopped = pr(PrKind::Bug, 26, "demo#16", "exception", Some("red"));
+    stopped.handoff = handoff(
+        "The fix is still red after one retry.",
+        "the odd VAT rates are the only failing case",
+        "Retry the fix with the error text, or drop the bug.",
+    );
+    stopped.handoff_step = Some("fix".into());
+    prs::build(&[queued, shaped, fixing, stopped])
 }

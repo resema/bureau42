@@ -488,7 +488,7 @@ mod u7 {
         ("inbox", "w2:p5"),
         ("chat", "w2:p2"),
         ("steps", "w2:p3"),
-        ("b42d", "w2:p4"),
+        ("prs", "w2:p4"),
         ("plan", "w2:p6"),
         ("plan-chat", "w2:p7"),
     ];
@@ -510,8 +510,8 @@ mod u7 {
             PANES_WITH_NEW_PLAN_PANE,
         )
         .unwrap();
-        let daemon = layout::build(&f.herdr, "w2", "w2:p1", None, &opts()).unwrap();
-        assert_eq!(daemon, "w1:p11");
+        let daemon = layout::build(&f.herdr, "w2", "w2:p1", &opts()).unwrap();
+        assert_eq!(daemon.as_deref(), Some("w2:p20"));
         assert_eq!(
             tail(&f),
             vec![
@@ -527,8 +527,16 @@ mod u7 {
                 "pane run w1:p9 claude",
                 "pane rename w1:p10 steps",
                 "pane run w1:p10 '/bin/b42' steps",
+                "pane rename w1:p11 prs",
+                "pane run w1:p11 '/bin/b42' prs",
                 "tab list",
                 "tab rename w2:t1 board",
+                "pane list --workspace w2",
+                // The daemon pane is made on the runs tab, before the plan tab.
+                "tab list",
+                "tab create --workspace w2 --label runs --no-focus",
+                "pane list --workspace w2",
+                "pane rename w2:p20 daemon",
                 "pane list --workspace w2",
                 "tab list",
                 "tab create --workspace w2 --label plan --no-focus",
@@ -553,6 +561,7 @@ mod u7 {
         proc(&f, &root, "w2:p5", "b42 inbox");
         proc(&f, &root, "w2:p2", "claude");
         proc(&f, &root, "w2:p3", "/bin/b42 steps");
+        proc(&f, &root, "w2:p4", "/bin/b42 prs");
         proc(&f, &root, "w2:p6", "/bin/b42 plan");
         proc(&f, &root, "w2:p7", "claude");
         let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
@@ -569,10 +578,14 @@ mod u7 {
         proc(&f, &root, "w2:p5", "/bin/b42 inbox");
         proc(&f, &root, "w2:p2", "/bin/sh");
         proc(&f, &root, "w2:p3", "/bin/sh");
+        proc(&f, &root, "w2:p4", "/bin/sh");
         proc(&f, &root, "w2:p6", "/bin/sh");
         proc(&f, &root, "w2:p7", "/bin/sh");
         let done = layout::ensure_in(&f.herdr, "w2", &opts()).unwrap();
-        assert_eq!(done, vec!["board", "steps", "chat", "plan", "plan-chat"]);
+        assert_eq!(
+            done,
+            vec!["board", "steps", "chat", "prs", "plan", "plan-chat"]
+        );
         let runs: Vec<String> = tail(&f)
             .into_iter()
             .filter(|c| c.starts_with("pane run"))
@@ -583,6 +596,7 @@ mod u7 {
                 "pane run w2:p1 '/bin/b42' board",
                 "pane run w2:p3 '/bin/b42' steps",
                 "pane run w2:p2 claude",
+                "pane run w2:p4 '/bin/b42' prs",
                 "pane run w2:p6 '/bin/b42' plan",
                 "pane run w2:p7 claude",
             ]

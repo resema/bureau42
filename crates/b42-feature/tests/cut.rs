@@ -576,3 +576,31 @@ async fn sys22_a_cut_run_with_the_same_input_is_refused_by_the_step_runs_key() {
     );
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys32_cut_without_a_handoff_is_rejected_and_a_good_cut_rebuilds_the_brief() {
+    let w = world().await;
+    w.script(good().without_handoff());
+    w.script(good());
+    w.until(State::Cut).await;
+    assert_eq!(w.state().await, State::Cut);
+    let runs = w.runs();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        runs[0].handoff.as_deref(),
+        Some("docs/features/3/handoffs/cut.md")
+    );
+    let note = pack_file(&runs[1], "30-owner-note.md").unwrap();
+    assert!(note.contains("docs/features/3/handoffs/cut.md"), "{note}");
+    // One push, one rebuild of the description of the existing pull request.
+    w.fake.with(|s| {
+        assert_eq!(s.pushes.len(), 1);
+        assert_eq!(s.pr_edits.len(), 1);
+        assert!(
+            s.pr_edits[0]
+                .1
+                .contains("## Handoff `docs/features/3/handoffs/cut.md`")
+        );
+    });
+    w.db.drop().await;
+}

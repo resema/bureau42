@@ -815,6 +815,8 @@ impl FeatureLane {
                     context_pack: pack.clone(),
                     base_branch: branch(n),
                     merge_branch: None,
+                    // Check makes no commit (ADR-0011): it has no handoff file (SYS-32).
+                    handoff: None,
                 })
                 .await;
             let res = match res {
