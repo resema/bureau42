@@ -6,5 +6,6 @@
 {"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Repo contains docs, sdk, and examples directories."}}
 {"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122}}
 not json at all
+{"type":"turn.started"}
 {"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Second turn."}}
 {"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":50,"reasoning_output_tokens":10}}

@@ -63,7 +63,7 @@ impl AgentCli for CodexAgent {
     }
 
     fn decoder(&self) -> Box<dyn EventDecoder> {
-        Box::new(decode::CodexDecoder)
+        Box::new(decode::CodexDecoder::default())
     }
 
     fn transcript(&self, _home: &Path, _session: &SessionRef) -> Option<PathBuf> {

@@ -8,3 +8,6 @@ publish.workspace = true
 anyhow.workspace = true
 b42-agent.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+b42-agent = { workspace = true, features = ["testing"] }

@@ -17,8 +17,13 @@
 use b42_agent::{AgentEvent, EventDecoder, Usage};
 use serde_json::Value;
 
+/// `turn.completed` has no id, so a usage counts when a turn is open: `turn.started` opens it,
+/// the first `turn.completed` after it counts and closes it. A repeated line adds nothing.
+/// ASSUMPTION: every turn of a real run starts with `turn.started` (as in the docs' example).
 #[derive(Default)]
-pub struct CodexDecoder;
+pub struct CodexDecoder {
+    turn_open: bool,
+}
 
 fn num(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
@@ -29,8 +34,10 @@ impl EventDecoder for CodexDecoder {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
-        if v.get("type").and_then(Value::as_str) != Some("turn.completed") {
-            return vec![];
+        match v.get("type").and_then(Value::as_str) {
+            Some("turn.started") => self.turn_open = true,
+            Some("turn.completed") if self.turn_open => self.turn_open = false,
+            _ => return vec![],
         }
         let Some(u) = v.get("usage").filter(|u| u.is_object()) else {
             return vec![];
