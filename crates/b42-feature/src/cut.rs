@@ -757,6 +757,19 @@ mod tests {
     }
 
     #[test]
+    fn sys22_the_cut_prompt_forbids_tests_that_pin_interim_behaviour() {
+        let p = playbook::section(CUT, "prompt").unwrap();
+        assert!(
+            p.contains("pins behaviour a later slice of this plan changes"),
+            "{p}"
+        );
+        assert!(
+            p.contains("\"unchanged in this slice\"") && p.contains("\"not yet\""),
+            "{p}"
+        );
+    }
+
+    #[test]
     fn sys22_the_cut_playbook_renders_with_no_placeholder_left() {
         for s in ["prompt", "retry"] {
             let out = playbook::render(

@@ -14,6 +14,8 @@ Read the context files in /context first (the issue, the intent, the requirement
 
 Cut thin: each slice should be small enough to build and review on its own, and the last slice should make the acceptance demo of `feature.md` pass. Do not change code, requirements, arc42, ADRs or the feature's design document.
 
+Each slice's spec must ask only for tests that stay true once the whole feature is built. Do not ask for a test that pins behaviour a later slice of this plan changes: no "unchanged in this slice", no "not yet", no assertion that something a later slice adds is absent. The Build step of a later slice may not change tests, so such a test would block it.
+
 Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Cut #{n}: {title}`. Do not push.

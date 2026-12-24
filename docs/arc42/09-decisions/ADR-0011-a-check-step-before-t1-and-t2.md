@@ -65,7 +65,8 @@ What v2 has today (code on `main`, 2026-12-24):
    ADR or arc42 section; a requirement that duplicates or contradicts an
    existing one; a claim about the code that the code does not support; an
    overlap with upcoming work (same files, same requirement, an order that
-   breaks). Style and wording are not findings.
+   breaks), or a slice spec that asks for a test pinning behaviour a later
+   slice of the same plan changes. Style and wording are not findings.
 4. **Every finding quotes its source, and the daemon verifies the quote.**
    A finding is `{stage_step, kind, claim, fix, quote: {ref, path, text}}`,
    where `ref` is the feature branch, the default branch or `upcoming`. The
