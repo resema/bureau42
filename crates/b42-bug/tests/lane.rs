@@ -201,11 +201,14 @@ async fn sys7_a_bug_goes_from_issue_to_done_and_the_issue_is_closed_with_the_mer
         assert_eq!(f.enqueued, [(101, "bug/7".to_string())]);
         assert_eq!(f.closed.len(), 1);
         assert_eq!(f.closed[0].0, ISSUE);
+        // The note says what the fix changed, with no link (SYS-30).
+        let note = &f.closed[0].1;
         assert!(
-            f.closed[0]
-                .1
-                .contains("https://github.com/resema/bureau42-demo/commit/mergesha")
+            note.contains("mergesh") && note.contains("pull request #101"),
+            "{note}"
         );
+        assert!(note.contains("Files changed:"), "{note}");
+        b42_inbox::assert_self_contained(note);
         assert!(f.inbox.is_empty());
         // The fix runs on the bug branch.
         assert_eq!(f.runs[0].base_branch, "main");
@@ -630,6 +633,16 @@ async fn sys8_an_exception_raises_an_inbox_item_with_retry_and_drop() {
         assert!(title.contains("over budget"));
         assert!(body.contains("token budget 200000 used up"));
         assert!(body.contains("Zero discount gives -0.00"));
+        for want in [
+            "What happened:",
+            "What was tried:",
+            "The error text:",
+            "retry: run the step again",
+            "drop: leave the bug stopped",
+        ] {
+            assert!(body.contains(want), "missing {want:?} in:\n{body}");
+        }
+        b42_inbox::assert_self_contained(body);
         assert_eq!(options, &["retry", "drop"]);
     });
     w.db.drop().await;

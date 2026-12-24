@@ -193,3 +193,10 @@ shipped today. `b42 board --demo` SHALL show the same screen with fake data.
 THE SYSTEM SHALL open each agent run's run pane on a Runs tab and SHALL
 close it 10 minutes after the run ends; the run's transcript SHALL stay in
 `runs/<id>` and be listed on the Board.
+
+### SYS-30 Self-contained inbox items
+
+THE SYSTEM SHALL put into every inbox item all the owner needs to decide it:
+what is proposed or happened, its context, each option and what it does. An
+item SHALL NOT refer the owner to GitHub, a file or another document. (Owner,
+2026-12-24.)

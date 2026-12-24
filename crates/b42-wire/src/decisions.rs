@@ -28,10 +28,15 @@ pub fn commit_message(q_id: &str, letter: &str) -> String {
     format!("{q_id} {letter} decided by the owner")
 }
 
-/// The body of an item: the options, recommended first and marked, and a link
-/// to the document on the PR branch.
-pub fn item_body(q: &Question, github: &str, branch: &str, path: &str) -> String {
+/// The body of an item: the question's context, then every option with its full meaning,
+/// the recommended one first and marked. The owner decides from it alone.
+pub fn item_body(q: &Question) -> String {
     let mut out = String::new();
+    if !q.context.is_empty() {
+        out.push_str(&q.context);
+        out.push_str("\n\n");
+    }
+    out.push_str("Options:\n");
     for o in q.options_recommended_first() {
         out.push_str(&format!("{}  {}: {}", o.letter, o.label, o.means));
         if o.recommended {
@@ -39,11 +44,10 @@ pub fn item_body(q: &Question, github: &str, branch: &str, path: &str) -> String
         }
         out.push('\n');
     }
-    out.push_str(&format!(
-        "\nDocument: https://github.com/{github}/blob/{branch}/{path}\n\n\
-         Your answer and note are committed to the document. The PR still merges only on your say."
-    ));
-    out
+    out.push_str(
+        "\nYour answer and note are committed to the document. The change merges only on your say.",
+    );
+    b42_inbox::store::cut_body(&out)
 }
 
 #[derive(Clone)]
@@ -104,7 +108,7 @@ impl DecisionSync {
                 .count();
             for d in &docs {
                 for q in &d.questions {
-                    self.reconcile(repo, github, &pr, d, q, open, total).await?;
+                    self.reconcile(repo, &pr, d, q, open, total).await?;
                 }
             }
         }
@@ -207,7 +211,6 @@ impl DecisionSync {
     async fn reconcile(
         &self,
         repo: i64,
-        github: &str,
         pr: &Pr,
         doc: &Doc,
         q: &Question,
@@ -228,7 +231,7 @@ impl DecisionSync {
         let (open, total) = (open as i32, total as i32);
         match row {
             None if q.is_open() && q.options.len() >= 2 => {
-                self.raise(repo, github, pr, doc, q, open, total).await
+                self.raise(repo, pr, doc, q, open, total).await
             }
             None => Ok(()),
             Some(r) => {
@@ -262,7 +265,6 @@ impl DecisionSync {
     async fn raise(
         &self,
         repo: i64,
-        github: &str,
         pr: &Pr,
         doc: &Doc,
         q: &Question,
@@ -276,7 +278,7 @@ impl DecisionSync {
             .collect();
         let title = format!("{}: {}", q.id, q.text);
         let subject = subject(pr.number);
-        let body = item_body(q, github, &pr.branch, &doc.path);
+        let body = item_body(q);
         let mut tx = self.pool.begin().await?;
         let item: i64 = sqlx::query_scalar(
             "insert into inbox_items (kind, subject, title, body, options, repo_id) \

@@ -20,6 +20,24 @@ const COLUMNS: &str = "id, kind, subject, title, body, options, answer, note, \
     to_char(answered_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as answered_at, \
     to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at";
 
+/// The most bytes of an item's body. A body holds all the owner needs to decide (SYS-30),
+/// so it can be long; beyond this it is cut.
+pub const MAX_BODY: usize = 64 * 1024;
+
+/// `body` as stored: whole up to [`MAX_BODY`], else cut at a line end with a `… (cut)` line.
+pub fn cut_body(body: &str) -> String {
+    if body.len() <= MAX_BODY {
+        return body.to_owned();
+    }
+    let mut end = MAX_BODY;
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &body[..end];
+    let head = head.rfind('\n').map_or(head, |i| &head[..i]);
+    format!("{head}\n… (cut)")
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Item {
     pub id: i64,
@@ -105,7 +123,7 @@ pub async fn add(pool: &PgPool, item: &NewItem) -> Result<i64, sqlx::Error> {
     .bind(&item.kind)
     .bind(&item.subject)
     .bind(&item.title)
-    .bind(&item.body)
+    .bind(cut_body(&item.body))
     .bind(&item.options)
     .fetch_one(pool)
     .await
@@ -172,5 +190,20 @@ pub async fn answer(
         Err(AnswerError::AlreadyAnswered)
     } else {
         Err(AnswerError::Db("answer was not stored".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_body_is_kept_and_a_long_one_is_cut_at_a_line_end() {
+        assert_eq!(cut_body("short"), "short");
+        let line = format!("{}\n", "x".repeat(99));
+        let long = line.repeat(MAX_BODY / 100 + 50);
+        let cut = cut_body(&long);
+        assert!(cut.len() <= MAX_BODY + 10 && cut.ends_with("\n… (cut)"));
+        assert!(cut.lines().rev().nth(1).unwrap().len() == 99);
     }
 }
