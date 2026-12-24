@@ -21,7 +21,10 @@ All of it under `$B42_HOME/herdr` (default
 - Writes `herdr/config.toml` when it is missing: `[ui.toast]
   delivery = "herdr"`, the prefix key `ctrl+space` (the owner's own herdr
   keeps `ctrl+b`) and `prefix+i` bound to `bureau42.open-inbox`.
-  An existing file is left alone.
+  An existing file is left alone, except that `b42 up` moves its prefix to
+  `ctrl+space`: added when the file has none, `"ctrl+b"` replaced, any other
+  value left as the owner set it. A running server keeps the old prefix until
+  it restarts (`b42 down`, then `b42 up`).
 - Writes the plugin (this folder's `plugin/`, built into `b42`) to
   `plugin/` and links it: the Inbox overlay (`b42 inbox`; `q` ends the pane).
   `prefix+i` focuses an open Inbox instead of opening another, and closes an

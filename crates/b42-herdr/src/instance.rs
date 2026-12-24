@@ -34,6 +34,9 @@ rows = [["state_icon", "agent"], ["$b42_run"]]
     };
 }
 
+/// bureau42's herdr prefix key (herdr's own default is `ctrl+b`).
+const PREFIX: &str = "ctrl+space";
+
 /// The look, as appended to an older config that lacks it.
 pub const UI_BLOCK: &str = ui_block!();
 
@@ -106,6 +109,66 @@ pub fn add_ui_if_missing(h: &Herdr) -> Result<bool> {
     new.push('\n');
     new.push_str(UI_BLOCK);
     if new.parse::<toml::Table>().is_err() {
+        return Ok(false);
+    }
+    std::fs::write(&f, new).with_context(|| format!("cannot write {}", f.display()))?;
+    Ok(true)
+}
+
+/// Move an existing config to the `ctrl+space` prefix: no `[keys]` prefix
+/// gets one added (before any `[[keys.command]]`), exactly `"ctrl+b"` (the old
+/// default) is replaced, any other value the owner chose stays. Only bureau42's
+/// own config file is read or written. True when the file changed; left alone
+/// when the result would not parse as TOML with the new prefix. Idempotent.
+pub fn migrate_prefix(h: &Herdr) -> Result<bool> {
+    let f = h.config_file();
+    let Ok(old) = std::fs::read_to_string(&f) else {
+        return Ok(false);
+    };
+    let Ok(table) = old.parse::<toml::Table>() else {
+        return Ok(false);
+    };
+    let current = table
+        .get("keys")
+        .and_then(|k| k.get("prefix"))
+        .map(|p| p.as_str().map(str::to_owned));
+    let mut lines: Vec<String> = old.lines().map(str::to_owned).collect();
+    let line = format!("prefix = \"{PREFIX}\"");
+    match current {
+        // Not a string, or a prefix the owner chose: not ours to change.
+        Some(None) => return Ok(false),
+        Some(Some(p)) if p != "ctrl+b" => return Ok(false),
+        Some(Some(_)) => {
+            let at = lines.iter().position(|l| {
+                l.chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+                    .starts_with("prefix=\"ctrl+b\"")
+            });
+            let Some(at) = at else { return Ok(false) };
+            lines[at] = line;
+        }
+        None => {
+            if let Some(at) = lines.iter().position(|l| l.trim() == "[keys]") {
+                lines.insert(at + 1, line);
+            } else if let Some(at) = lines
+                .iter()
+                .position(|l| l.starts_with("[[keys.") || l.starts_with("[keys."))
+            {
+                lines.splice(at..at, ["[keys]".to_owned(), line, String::new()]);
+            } else {
+                lines.extend([String::new(), "[keys]".to_owned(), line]);
+            }
+        }
+    }
+    let mut new = lines.join("\n");
+    new.push('\n');
+    let ok = new
+        .parse::<toml::Table>()
+        .ok()
+        .and_then(|t| t.get("keys")?.get("prefix")?.as_str().map(|p| p == PREFIX))
+        .unwrap_or(false);
+    if !ok {
         return Ok(false);
     }
     std::fs::write(&f, new).with_context(|| format!("cannot write {}", f.display()))?;
@@ -214,7 +277,8 @@ fn start_server(s: &Herdr) -> Result<()> {
 pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
     let mut r = UpReport::default();
     std::fs::create_dir_all(h.dir().join("herdr"))?;
-    r.config_written = write_config_if_missing(h)? || add_ui_if_missing(h)?;
+    let (written, ui) = (write_config_if_missing(h)?, add_ui_if_missing(h)?);
+    r.config_written = written || ui || migrate_prefix(h)?;
     let plugin = write_plugin(h)?;
     let s = server_handle(h, o);
     if !s.running() {
