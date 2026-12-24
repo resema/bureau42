@@ -17,7 +17,6 @@ use ratatui::{
 
 const BG: Color = Color::Rgb(0x1A, 0x1B, 0x26);
 const RAIL_BG: Color = Color::Rgb(0x16, 0x16, 0x1E);
-const WINDOW_EDGE: Color = Color::Rgb(47, 51, 73);
 const BORDER: Color = Color::Rgb(55, 62, 91);
 const BORDER_FOCUS: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
 const TAB_FILL: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
@@ -129,7 +128,7 @@ fn tab_bar(buf: &mut Buffer, tabs: &[&str], active: usize) {
             .unwrap_or_else(|| 44 + 12 * (i as u16 - 3));
         let text = format!("{} {name}", i + 1);
         if i == active {
-            for fx in x - 3..x + 10 {
+            for fx in x - 3..x + text.chars().count() as u16 + 3 {
                 put(buf, fx, 0, " ", on);
             }
         }
@@ -161,10 +160,6 @@ fn rail(buf: &mut Buffer) {
         for x in 0..RAIL_W {
             put(buf, x, y, " ", st(render::DIM));
         }
-    }
-    // The window's left edge: a 2 px line (47, 51, 73) down the whole height.
-    for y in 0..ROWS {
-        put(buf, 0, y, "▏", Style::default().fg(WINDOW_EDGE).bg(RAIL_BG));
     }
     put(buf, 1, 0, "»", st(render::DIM));
     for (y, s, c) in [

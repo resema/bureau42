@@ -24,10 +24,10 @@ use std::path::{Path, PathBuf};
 /// whenever a change brings the measure down. A tab of the layout that has a reference but no
 /// entry here fails the test: measure it and add it.
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
-    ("board", 34.0),
-    ("runs", 36.0),
-    ("plan", 31.0),
-    ("data", 44.0), // provisional, re-measured in the next round
+    ("board", 20.0),
+    ("runs", 18.0),
+    ("plan", 23.0),
+    ("data", 39.0),
 ];
 
 /// The worst cells shown side by side in `<tab>.worst.png`.
@@ -148,9 +148,9 @@ fn compare(
     let full = raster::read_png(&ref_dir().join(format!("{tab}-tab.png")));
     assert_eq!(
         full.w,
-        pixels::col_x(compose::COLS as usize),
+        pixels::WINDOW_W,
         "the reference must be 2x ({} px wide); run scripts/look-refresh.py",
-        pixels::col_x(compose::COLS as usize)
+        pixels::WINDOW_W
     );
     let h = full.h - top;
     let want = crop_top(&full, top, h);

@@ -16,9 +16,11 @@ use ratatui::{
     style::{Color, Modifier},
 };
 
-/// The window is 2840 px wide at 2x, 182 columns: 15.6 px each.
-const WINDOW_W: usize = 2840;
-const COLS: usize = 182;
+/// The window is 2840 px wide at 2x. Its 1 px border (2 px at 2x) shifts the whole grid to the
+/// right: column 0 starts at x = `ORIGIN_X`, and a column is 15.6 px (`ch` of the 13 px font).
+pub const WINDOW_W: usize = 2840;
+const ORIGIN_X: usize = 2;
+const WINDOW_EDGE: Rgb = [47, 51, 73];
 pub const CELL_H: usize = 36;
 /// Font size at 2x.
 const FONT_PX: f32 = 26.0;
@@ -27,7 +29,7 @@ const FONT_PX: f32 = 26.0;
 /// browser puts a 13 px font in an 18 px line: ascent 1.02 em + half-leading, 2x).
 pub const BASELINE: f32 = 27.0;
 /// Glyphs sit this many pixels right of the cell's left edge (measured on the reference).
-pub const GLYPH_DX: f32 = 2.0;
+pub const GLYPH_DX: f32 = 0.0;
 /// Coverage exponent: macOS font smoothing makes the browser's stems about 0.4 px thicker than
 /// the plain outline coverage. Measured: the value that maximises the structure score on the
 /// tab bar text (1.0: 0.881, 0.7: 0.902, 0.5: 0.912, 0.35: 0.913).
@@ -35,7 +37,7 @@ pub const COVERAGE_GAMMA: f64 = 0.5;
 /// Line thickness at 2x.
 const LINE: usize = 2;
 /// Start of a vertical line from the left edge of its cell (measured on the frames).
-const VLINE_OFFSET: usize = 9;
+const VLINE_OFFSET: usize = 7;
 
 pub const DEFAULT_BG: Rgb = [0x1A, 0x1B, 0x26];
 pub const DEFAULT_FG: Rgb = [0xC0, 0xCA, 0xF5];
@@ -43,14 +45,14 @@ pub const DEFAULT_FG: Rgb = [0xC0, 0xCA, 0xF5];
 const REGULAR: &[u8] = include_bytes!("fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("fonts/JetBrainsMonoNerdFontMono-Bold.ttf");
 
-/// Left edge of column `col` in pixels: col * 15.6, rounded.
+/// Left edge of column `col` in pixels: origin + col * 15.6, rounded.
 pub fn col_x(col: usize) -> usize {
-    (col * WINDOW_W * 2 + COLS) / (2 * COLS)
+    (ORIGIN_X + (col * 156 + 5) / 10).min(WINDOW_W)
 }
 
 /// Exact left edge of column `col` (col * 15.6, not rounded).
 fn exact_x(col: usize) -> f32 {
-    col as f32 * WINDOW_W as f32 / COLS as f32
+    ORIGIN_X as f32 + col as f32 * 15.6
 }
 
 pub fn rgb(c: Color, default: Rgb) -> Rgb {
@@ -166,7 +168,8 @@ fn block(ch: char) -> Option<(usize, usize, usize, usize)> {
 pub fn render(buf: &Buffer, painter: &Painter, missing: &mut Vec<char>) -> Img {
     let a = buf.area;
     let (cols, rows) = (a.width as usize, a.height as usize);
-    let mut img = Img::new(col_x(cols), rows * CELL_H, DEFAULT_BG);
+    let mut img = Img::new(WINDOW_W, rows * CELL_H, DEFAULT_BG);
+    fill(&mut img, 0, 0, ORIGIN_X, rows * CELL_H, WINDOW_EDGE);
     // Glyphs are drawn after every cell's background and lines, so a glyph that leans into
     // its neighbour is not painted over.
     let mut glyphs = vec![];

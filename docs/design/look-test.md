@@ -51,8 +51,9 @@ JetBrains Mono Nerd Font Mono (Regular and Bold) in `tests/look/fonts/` with its
 licence (`OFL.txt`), rasterised by `ab_glyph` (a dev-dependency, pure Rust). The
 measured placement, hard-coded with comments in `pixels.rs`:
 
-- glyphs start 2 px right of the cell's left edge, baseline 27 px below its top,
-  at the exact column position (column x 15.6, not rounded)
+- the grid starts 2 px from the window's left edge (the dummy's 1 px border at
+  2x); glyphs sit at the exact column position (column x 15.6, not rounded),
+  baseline 27 px below the cell top
 - coverage ^ 0.5, because the browser's font smoothing makes stems about 0.4 px
   thicker than the plain outline coverage (the structure score on the tab bar
   text: 0.881 at 1.0, 0.902 at 0.7, 0.912 at 0.5, 0.913 at 0.35)
@@ -118,64 +119,54 @@ measure down. A tab in the layout that has a reference but no entry fails the
 test with its measured value: measure it, add it.
 
 Reset of 2026-12-24 (visible on purpose): the compare changed from one average
-colour per cell to real pixels, and the references are the new grid-true export.
-The numbers are not comparable with the old ones. The old metric could not see a
-wrong word, a shifted text or a text colour; the new one can, so the same layout
-scores worse.
+colour per cell to real pixels, and the references are the new "grid-cells"
+export, in which every split of the dummy sits on the cell row and column that
+`layout::place()` gives for the code's layout (explicit tracks in whole cells).
+The numbers are not comparable with the old ones. The old metric could not see
+a wrong word, a shifted text or a text colour; the new one can.
 
-| Tab | Old (cell average) | New (pixels, max) | Regions new (percent) |
+| Tab | Old (cell average, max) | Pixels, first export (max) | Pixels, aligned dummy (max) |
 | --- | --- | --- | --- |
-| board | 25.22 % (max 26) | 33.81 % (max 34) | tab bar 6.7, rail 4.4, board 25.5, inbox 64.8, chat 21.0, steps 39.1, prs 73.6 |
-| runs | 23.48 % (max 24) | 34.62 % (max 35) | tab bar 6.7, rail 4.4, daemon 38.3, run panes 35.3 |
-| plan | 25.30 % (max 26) | 30.34 % (max 31) | tab bar 11.8, rail 4.4, plan 38.0, plan-chat 21.3 |
-| data | 36.88 % (max 37) | not yet measured | not yet measured |
+| board | 25.16 % (26) | 33.81 % (34) | 19.72 % (20) |
+| runs | 24.88 % (25) | 34.62 % (35, then 36) | 17.55 % (18) |
+| plan | 25.23 % (26) | 30.34 % (31) | 22.73 % (23) |
+| data | 36.88 % (37) | 43.18 % (44) | 38.58 % (39) |
 
-Old regions: board tab bar 16.8, rail 2.3, board 13.7, inbox 49.6, chat 18.7,
-steps 32.5, prs 44.3; runs tab bar 22.0, rail 2.3, daemon 25.4, run panes 24.1;
-plan tab bar 20.7, rail 2.3, plan 32.9, plan-chat 16.2.
+Regions of the aligned dummy (percent of cells that mismatch):
 
-What the worst cells show (see `<tab>.worst.png`): mostly real differences of
-content and layout, not drawing noise. The dummy's lower panes of the board tab
-sit about half a row higher than the cell grid (the inbox and PRs panes, 64.8
-and 73.6 %): the same text is there but shifted by 14 px, which no cell grid can
-match. On the plan tab the dummy has filled buttons and a selection that our
-pane does not draw. The chat panes are frames only, so their text in the dummy
-counts as mismatch.
+| Tab | Regions |
+| --- | --- |
+| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.9, chat 8.6, steps 11.9, prs 63.1 |
+| runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cost-line 26.4, cli 27.7 |
+| plan | tab bar 5.6, rail 4.4, plan 33.6, plan-chat 8.3 |
+| data | tab bar 0.6, rail 4.4, cost 46.7, db 27.8 |
 
-The grid-true export also moved the geometry: the rail is 4 cells wide (was 6),
-the panes start on row 1 (was 2), the tab labels are at columns 7, 20, 32, 44,
-and the panes have no padding column inside the frame. `compose.rs` follows.
-Frames and the window's left edge are drawn as in the dummy.
+The "first export" column used the first grid-true export,
+whose lower panes sat half a row off the code's rows; aligning the dummy took
+board from 33.8 to 19.7 % and runs from 34.6 to 17.6 %.
 
-PRs #65 (adds the `data` tab: `cost` and `db` panes; ratchet `data` 37 under the
-old metric) and #66 (the bottom strip of the runs tab; ratchet `runs` 25) change
-the layout. Whichever merges after this one re-measures, with this metric, and
-sets its own ratchet.
+What the worst cells show (see `<tab>.worst.png`): content and layout
+differences, not drawing noise. The tab bar is at 0.6 %. On the board tab the
+inbox and PRs panes (45.9 and 63.1 %) mostly hold the same text one row off: our
+`inbox` pane starts with a `inbox · ... · 3 open` header line that the dummy
+does not draw, and our PRs pane has a different brief. On the data tab the
+dummy draws spend as bars (full-block rows) where our cost pane has other rows,
+so the cost pane (46.7 %) is one row off from the bars on. On the plan tab the
+dummy has filled buttons and a selection that our pane does not draw. The run
+panes, chats, `daemon`, `cost-line` and `cli` are frames only, so the text of
+the dummy in them counts as mismatch. The 9 mismatches of the rail are the `●`,
+`◆`, `○` and `»` glyphs, which the browser takes from a fallback font.
 
-Third step (SYS-45, 2026-12-24): the `data` tab is in the layout (cost pane
-left, DB pane right) and drawn by the real `cost` and `db` render functions, so
-it is measured now: 36.88 %, ratchet 37. It is the worst tab because its
-panes were drawn from the code, not tuned to the dummy yet. The other tabs
-did not get a ratchet change; their measures moved down a little because the
-tab bar now lists `data` too: board 25.16 % (tab bar 15.1), runs 23.41 %
-(tab bar 21.2), plan 25.23 % (tab bar 19.0); the maxima stay 26, 24 and 26.
-Runs strip (2026-12-24, SYS-46): the layout of the `runs` tab changed (the
-`runs` pane on top, the `daemon` and `cli` strip along the bottom) before the
-reference was exported again, which still shows the old drawing. The runs tab
-measures 24.84 % (regions: tab bar 22.0, rail 2.3, runs 23.4, run panes 30.3,
-daemon 17.1, cli 0.5), up from 23.48 %, because the reference differs, not the
-code. The ratchet goes from 24 to 25 for this reason only, openly. When the
-reference is re-exported from the updated canvas (the pixel look test), the
-number is measured again and the ratchet set from it (a table, as above).
+The dummy's 1 px window border (2 px at 2x) shifts its whole grid right, so the
+renderer starts column 0 at x = 2 (`ORIGIN_X` in `pixels.rs`), and a cell is cut
+from the reference at the same place. The rail is 4 cells wide and the active
+tab fill is `3 + label + 3` cells, both on cell boundaries of that grid. The
+`queue` pane of the dummy is hidden (it gets its own tab `5 queue` when built).
 
-Cost column (SYS-46, same day): the strip is now `daemon` 50 %, `cost-line`
-25 %, `cli` 25 %. The runs tab measures 24.88 % (tab bar 21.2, rail 2.3, runs
-23.4, run panes 30.3, daemon 20.6, cost-line 2.3, cli 0.8); ratchet 25,
-unchanged. The other tabs: board 25.16 %, plan 25.23 %, data 36.88 %
-(ratchets 26, 26, 37). The run panes stand side by side in herdr, but the
-layout keeps one `run panes` area for them, so that number does not move. The
-references are still the old cell-average ones; a separate change replaces
-this test by a pixel comparison.
+Measured against main at PR #66. PRs #67 to #72 are merging; #71 changes the
+cost pane text (source and a 7-day row), which moves the data tab. Whichever
+change lands after this one re-measures and sets its ratchet in a table like
+the one above.
 
 ## Refresh the reference
 
