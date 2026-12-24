@@ -568,6 +568,7 @@ pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>
     };
     plan_tab_best_effort(h, ws, o);
     data_tab_best_effort(h, ws, o);
+    order_tabs(h, ws);
     Ok(daemon)
 }
 
@@ -616,6 +617,50 @@ pub fn ensure_plan_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
         .context("the plan tab has no pane")?;
     start_leaves(h, &plan_layout().root, &first.id, o)?;
     Ok(true)
+}
+
+/// The order of the tabs (UI spec section 1): `board`, `runs`, `plan`, `data`; tabs the owner
+/// added stay after them. `tabs` is the workspace's tabs, `(id, label)`, in their order now.
+/// Returns the moves `(tab id, insert index)` to make, in order.
+pub fn tab_moves(tabs: &[(String, String)]) -> Vec<(String, usize)> {
+    let mut cur: Vec<&str> = tabs.iter().map(|t| t.0.as_str()).collect();
+    let mut moves = vec![];
+    let want = [TAB_LABEL, RUNS_TAB, PLAN_TAB, DATA_TAB];
+    let ids = want
+        .iter()
+        .filter_map(|l| tabs.iter().find(|t| t.1 == *l))
+        .map(|t| t.0.as_str());
+    for (i, id) in ids.enumerate() {
+        if cur[i] != id {
+            cur.retain(|c| *c != id);
+            cur.insert(i, id);
+            moves.push((id.to_owned(), i));
+        }
+    }
+    moves
+}
+
+/// Put the tabs of `ws` in the order of [`tab_moves`]. herdr's CLI cannot move a tab; the API
+/// socket can (`tab.move`). Tab numbers stay as herdr gave them. Best effort: a failure is
+/// printed, never raised.
+pub fn order_tabs(h: &Herdr, ws: &str) {
+    let go = || -> Result<()> {
+        let tabs: Vec<(String, String)> = list_tabs(h)?
+            .into_iter()
+            .filter(|t| t.workspace_id.as_deref() == Some(ws))
+            .filter_map(|t| Some((t.id, t.label?)))
+            .collect();
+        for (id, at) in tab_moves(&tabs) {
+            h.call(
+                "tab.move",
+                serde_json::json!({"tab_id": id, "insert_index": at}),
+            )?;
+        }
+        Ok(())
+    };
+    if let Err(e) = go() {
+        eprintln!("b42: tab order: {e:#}");
+    }
 }
 
 /// The plan tab must not take the board layout down with it.
@@ -935,5 +980,29 @@ mod tests {
             got.iter().map(|(_, a)| a.w).collect::<Vec<_>>(),
             [50, 30, 20]
         );
+    }
+}
+
+#[cfg(test)]
+mod tab_order_tests {
+    use super::tab_moves;
+
+    fn tabs(l: &[&str]) -> Vec<(String, String)> {
+        l.iter()
+            .map(|s| (format!("t-{s}"), (*s).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn runs_made_after_plan_moves_up_to_second_place() {
+        let m = tab_moves(&tabs(&["board", "plan", "runs", "data"]));
+        assert_eq!(m, vec![("t-runs".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn the_spec_order_needs_no_move_and_owner_tabs_stay_behind() {
+        assert!(tab_moves(&tabs(&["board", "runs", "plan", "data", "mine"])).is_empty());
+        let m = tab_moves(&tabs(&["mine", "data", "plan", "runs", "board"]));
+        assert_eq!(m.len(), 4);
     }
 }

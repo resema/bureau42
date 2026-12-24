@@ -617,12 +617,19 @@ pub fn ensure_strip(h: &Herdr, ws: &str, o: &StripOpts) -> Result<(String, bool)
                 .context("the strip has no daemon pane")?;
             Ok((daemon.id.clone(), false))
         }
-        StripPlan::Rebuild { seed, close } => rebuild_strip(h, seed, &close, o),
+        StripPlan::Rebuild { seed, close } => rebuild_strip(h, &tab, seed, &close, o),
     }
 }
 
-/// Build the strip from `seed` once the panes in `close` are gone.
-fn rebuild_strip(h: &Herdr, seed: Seed, close: &[String], o: &StripOpts) -> Result<(String, bool)> {
+/// Build the strip from `seed` once the panes in `close` are gone. `tab` is the `runs` tab
+/// (herdr's `pane move` requires it).
+fn rebuild_strip(
+    h: &Herdr,
+    tab: &str,
+    seed: Seed,
+    close: &[String],
+    o: &StripOpts,
+) -> Result<(String, bool)> {
     // The pane that becomes `runs`, and the daemon pane when it lives on.
     let (top, kept): (String, Option<String>) = match &seed {
         Seed::Own(p) => (p.clone(), None),
@@ -640,6 +647,8 @@ fn rebuild_strip(h: &Herdr, seed: Seed, close: &[String], o: &StripOpts) -> Resu
                 "pane",
                 "move",
                 d,
+                "--tab",
+                tab,
                 "--target-pane",
                 &n,
                 "--split",

@@ -652,6 +652,8 @@ mod u7 {
                 "pane run w2:p20 '/bin/b42' cost",
                 "pane rename w1:p17 db",
                 "pane run w1:p17 '/bin/b42' db",
+                // Then the tabs are put in order (the order is read from the tab list).
+                "tab list",
             ]
         );
 

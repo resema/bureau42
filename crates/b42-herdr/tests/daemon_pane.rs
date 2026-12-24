@@ -549,7 +549,8 @@ fn sys46_an_old_runs_tab_moves_its_live_daemon_pane_to_the_bottom_strip() {
             "pane close w2:p21".to_owned(),
             "pane close w2:p22".to_owned(),
             "pane split w2:p20 --direction down --ratio 0.8 --no-focus".to_owned(),
-            "pane move w2:p20 --target-pane w1:p9 --split down --ratio 0.8 --no-focus".to_owned(),
+            "pane move w2:p20 --tab w2:t2 --target-pane w1:p9 --split down --ratio 0.8 --no-focus"
+                .to_owned(),
             "pane rename w1:p9 runs".to_owned(),
             hint_run("w1:p9"),
             "pane split w2:p20 --direction right --ratio 0.5 --no-focus".to_owned(),
@@ -846,7 +847,8 @@ fn sys46_up_moves_a_running_daemon_to_the_strip_without_typing_it_again() {
     let t = tail(&f);
     assert!(
         t.contains(
-            &"pane move w2:p20 --target-pane w1:p9 --split down --ratio 0.8 --no-focus".to_owned()
+            &"pane move w2:p20 --tab w2:t2 --target-pane w1:p9 --split down --ratio 0.8 --no-focus"
+                .to_owned()
         ),
         "{t:?}"
     );
