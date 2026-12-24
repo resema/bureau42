@@ -3,9 +3,15 @@
 //! daemon on the right. `b42 up` builds it once; every later `up` and every
 //! daemon pass only starts again what a herdr restart left as a plain shell.
 //! Panes are found by label, never by position.
+//!
+//! The `plan` tab (U9) sits beside it: the plan pane on the left, a chat on
+//! the right. Zoom the plan pane (herdr's pane zoom) to hide the chat.
 
 use crate::Herdr;
-use crate::panes::{DAEMON_LABEL, WORKSPACE, list_panes, shell_quote, workspace_id};
+use crate::panes::{
+    DAEMON_LABEL, Tab, WORKSPACE, list_panes, list_tabs, parse_created_tab, shell_quote,
+    workspace_id,
+};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -16,6 +22,11 @@ pub const BOARD_LABEL: &str = "board";
 pub const INBOX_LABEL: &str = "inbox";
 pub const CHAT_LABEL: &str = "chat";
 pub const STEPS_LABEL: &str = "steps";
+/// The plan tab (U9) and its two panes. The chat's label differs from the
+/// board's `chat`: panes are found by label across the whole workspace.
+pub const PLAN_TAB: &str = "plan";
+pub const PLAN_LABEL: &str = "plan";
+pub const PLAN_CHAT_LABEL: &str = "plan-chat";
 
 /// Share of the pane that is split which the old pane keeps, per split.
 /// herdr 0.9.5's `--ratio` is the share the original pane keeps (seen live on
@@ -26,6 +37,9 @@ pub const KEEP_LEFT_COLUMN: f32 = 0.32;
 pub const KEEP_MIDDLE_COLUMN: f32 = 0.71;
 pub const KEEP_STEPS_ROW: f32 = 0.6;
 pub const KEEP_BOARD_ROW: f32 = 0.5;
+/// The plan pane keeps 60 %, the chat takes about 40 % (`ASSUMPTION`, as the
+/// ratios above).
+pub const KEEP_PLAN_COLUMN: f32 = 0.6;
 
 /// What the layout needs to know.
 #[derive(Debug, Clone)]
@@ -64,9 +78,14 @@ pub enum Kind {
     Inbox,
     Steps,
     Chat,
+    Plan,
+    PlanChat,
 }
 
+/// The panes of the `board` tab.
 pub const KINDS: [Kind; 4] = [Kind::Board, Kind::Inbox, Kind::Steps, Kind::Chat];
+/// The panes of the `plan` tab.
+pub const PLAN_KINDS: [Kind; 2] = [Kind::Plan, Kind::PlanChat];
 
 impl Kind {
     pub fn label(self) -> &'static str {
@@ -75,6 +94,8 @@ impl Kind {
             Kind::Inbox => INBOX_LABEL,
             Kind::Steps => STEPS_LABEL,
             Kind::Chat => CHAT_LABEL,
+            Kind::Plan => PLAN_LABEL,
+            Kind::PlanChat => PLAN_CHAT_LABEL,
         }
     }
 
@@ -84,7 +105,8 @@ impl Kind {
             Kind::Board => Some("board"),
             Kind::Inbox => Some("inbox"),
             Kind::Steps => Some("steps"),
-            Kind::Chat => None,
+            Kind::Plan => Some("plan"),
+            Kind::Chat | Kind::PlanChat => None,
         }
     }
 
@@ -112,7 +134,11 @@ impl Kind {
 }
 
 fn program(k: Kind) -> &'static str {
-    if k == Kind::Chat { "claude" } else { "b42" }
+    if matches!(k, Kind::Chat | Kind::PlanChat) {
+        "claude"
+    } else {
+        "b42"
+    }
 }
 
 fn on_path(name: &str) -> bool {
@@ -219,7 +245,71 @@ pub fn build(h: &Herdr, ws: &str, seed: &str, daemon: Option<&str>, o: &Opts) ->
         }
     }
     rename_tab(h, ws)?;
+    plan_tab_best_effort(h, ws, o);
     Ok(daemon)
+}
+
+/// The `plan` tab: created when neither its panes nor a tab of that name
+/// exist (a tab or pane the owner closed stays closed). The tab's own first
+/// pane becomes the plan pane; the chat is split off to its right, in the
+/// checkout. Returns whether it was created.
+pub fn ensure_plan_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
+    let panes = list_panes(h, ws)?;
+    if panes
+        .iter()
+        .any(|p| matches!(p.label.as_deref(), Some(PLAN_LABEL) | Some(PLAN_CHAT_LABEL)))
+    {
+        return Ok(false);
+    }
+    let tabs = list_tabs(h)?;
+    let on_ws = |t: &&Tab| t.workspace_id.as_deref() == Some(ws);
+    if tabs
+        .iter()
+        .filter(on_ws)
+        .any(|t| t.label.as_deref() == Some(PLAN_TAB))
+    {
+        return Ok(false);
+    }
+    let out = h.run(&[
+        "tab",
+        "create",
+        "--workspace",
+        ws,
+        "--label",
+        PLAN_TAB,
+        "--no-focus",
+    ])?;
+    let tab = match parse_created_tab(&out) {
+        Some(id) => id,
+        None => list_tabs(h)?
+            .into_iter()
+            .find(|t| t.workspace_id.as_deref() == Some(ws) && t.label.as_deref() == Some(PLAN_TAB))
+            .map(|t| t.id)
+            .context("tab create made no `plan` tab")?,
+    };
+    // The new tab has one pane of its own.
+    let first = list_panes(h, ws)?
+        .into_iter()
+        .find(|p| p.tab_id.as_deref() == Some(tab.as_str()))
+        .context("the plan tab has no pane")?;
+    let chat = split(h, &first.id, "right", KEEP_PLAN_COLUMN, Some(&o.repo))?;
+    for (pane, kind) in [
+        (first.id.as_str(), Kind::Plan),
+        (chat.as_str(), Kind::PlanChat),
+    ] {
+        h.run(&["pane", "rename", pane, kind.label()])?;
+        if let Some(cmd) = kind.command(o) {
+            h.run(&["pane", "run", pane, &cmd])?;
+        }
+    }
+    Ok(true)
+}
+
+/// The plan tab must not take the board layout down with it.
+fn plan_tab_best_effort(h: &Herdr, ws: &str, o: &Opts) {
+    if let Err(e) = ensure_plan_tab(h, ws, o) {
+        eprintln!("b42: plan tab: {e:#}");
+    }
 }
 
 /// What a pass did: the labels of the panes started again.
@@ -244,7 +334,7 @@ pub fn ensure(h: &Herdr, o: &Opts) -> Result<Restarted> {
 pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
     let panes = list_panes(h, ws)?;
     let mut done = vec![];
-    for kind in KINDS {
+    for kind in KINDS.into_iter().chain(PLAN_KINDS) {
         let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(kind.label()))
@@ -264,6 +354,10 @@ pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
         .any(|p| p.label.as_deref() == Some(BOARD_LABEL))
     {
         rename_tab(h, ws)?;
+        // A workspace built before U9 gets its plan tab on the next `up`.
+        if ensure_plan_tab(h, ws, o)? {
+            done.extend(PLAN_KINDS.iter().map(|k| k.label()));
+        }
     }
     Ok(done)
 }
@@ -289,5 +383,5 @@ pub fn up_existing(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
     // bureau42 panel and the daemon keeps its place.
     let seed = split(h, &daemon.id, "right", KEEP_LEFT_COLUMN, None)?;
     build(h, ws, &seed, Some(&daemon.id), o)?;
-    Ok(KINDS.iter().map(|k| k.label()).collect())
+    Ok(KINDS.iter().chain(&PLAN_KINDS).map(|k| k.label()).collect())
 }
