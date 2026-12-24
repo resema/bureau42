@@ -1153,7 +1153,13 @@ impl SliceLane {
                 .step_failed(s, n, state::QUEUED, Step::Resolve, reason, detail)
                 .await;
         }
-        let commits = handoff::strip(&res.commits, &hpath);
+        // The merge commit's files are its diff against the default branch, so they hold the
+        // whole slice, its Test and Build handoffs too: strip every handoff of the slice.
+        let commits = [Step::Test, Step::Build]
+            .into_iter()
+            .fold(handoff::strip(&res.commits, &hpath), |c, step| {
+                handoff::strip(&c, &handoff_path(n, &s.slice_id, step))
+            });
         if let Err(m) = check_resolve(
             &policy,
             &s.paths,
