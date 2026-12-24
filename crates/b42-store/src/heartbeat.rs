@@ -31,13 +31,46 @@ impl Heartbeat {
     }
 }
 
-/// Record a pass now; returns its time as `HH:MM`.
+/// The host's time zone as an IANA name (`Europe/Zurich`), for showing times
+/// in the owner's local time; the database runs in UTC. `$TZ` first, then the
+/// target of the `/etc/localtime` link (`.../zoneinfo/<name>`); `UTC` when
+/// neither gives a name. A name Postgres does not know falls back to UTC in
+/// the query, so the heartbeat itself never fails on it.
+pub fn local_zone() -> String {
+    zone_from(
+        std::env::var("TZ").ok().as_deref(),
+        std::fs::read_link("/etc/localtime")
+            .ok()
+            .as_deref()
+            .and_then(|p| p.to_str()),
+    )
+}
+
+fn zone_from(tz: Option<&str>, localtime: Option<&str>) -> String {
+    let named = |z: &str| {
+        let z = z.trim_start_matches(':');
+        (!z.is_empty()
+            && z.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/_+-".contains(c)))
+        .then(|| z.to_owned())
+    };
+    tz.and_then(named)
+        .or_else(|| {
+            localtime
+                .and_then(|l| l.split_once("zoneinfo/"))
+                .and_then(|(_, z)| named(z))
+        })
+        .unwrap_or_else(|| "UTC".into())
+}
+
+/// Record a pass now; returns its time as `HH:MM` in the host's time zone.
 pub async fn beat(pool: &PgPool) -> Result<String> {
     Ok(sqlx::query_scalar(
         "insert into daemon_heartbeat (id, at) values (1, now()) \
          on conflict (id) do update set at = excluded.at \
-         returning to_char(at, 'HH24:MI')",
+         returning to_char(at at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), 'HH24:MI')",
     )
+    .bind(local_zone())
     .fetch_one(pool)
     .await?)
 }
@@ -45,10 +78,34 @@ pub async fn beat(pool: &PgPool) -> Result<String> {
 /// The last heartbeat; `None` when the daemon never ran.
 pub async fn read(pool: &PgPool) -> Result<Option<Heartbeat>> {
     let row: Option<(f64, String)> = sqlx::query_as(
-        "select extract(epoch from now() - at)::float8, to_char(at, 'HH24:MI') \
+        "select extract(epoch from now() - at)::float8, \
+                to_char(at at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), 'HH24:MI') \
          from daemon_heartbeat where id = 1",
     )
+    .bind(local_zone())
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|(age_secs, at)| Heartbeat { age_secs, at }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::zone_from;
+
+    #[test]
+    fn u3_the_zone_comes_from_tz_then_localtime_then_utc() {
+        assert_eq!(zone_from(Some("Europe/Zurich"), None), "Europe/Zurich");
+        assert_eq!(zone_from(Some(":Asia/Tokyo"), None), "Asia/Tokyo");
+        assert_eq!(
+            zone_from(None, Some("/var/db/timezone/zoneinfo/Europe/Zurich")),
+            "Europe/Zurich"
+        );
+        assert_eq!(
+            zone_from(Some(""), Some("/usr/share/zoneinfo/America/New_York")),
+            "America/New_York"
+        );
+        assert_eq!(zone_from(None, Some("/etc/whatever")), "UTC");
+        assert_eq!(zone_from(Some("x'; drop table y"), None), "UTC");
+        assert_eq!(zone_from(None, None), "UTC");
+    }
 }
