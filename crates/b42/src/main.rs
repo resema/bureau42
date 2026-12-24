@@ -141,6 +141,11 @@ struct FeatureArgs {
 
 #[derive(Subcommand)]
 enum FeatureCommand {
+    /// The G3 Demo bar for one feature, measured from Postgres (reads only)
+    Report {
+        /// The feature's issue number
+        issue: i32,
+    },
     /// List the recorded features
     List {
         #[arg(long)]
@@ -480,6 +485,14 @@ async fn resolve_repo(repo: Option<String>) -> anyhow::Result<String> {
 
 async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
     match (args.command, args.text) {
+        (Some(FeatureCommand::Report { issue }), _) => {
+            let pool = b42_store::connect_from_env().await?;
+            print!(
+                "{}",
+                b42::report::run(&pool, args.repo.as_deref(), issue).await?
+            );
+            Ok(0)
+        }
         (Some(FeatureCommand::List { json }), _) => {
             let pool = b42_store::connect_from_env().await?;
             let fs = b42_feature::store::list(&pool).await?;
