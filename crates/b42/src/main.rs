@@ -32,6 +32,12 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
+    /// The PRs pane: every open pull request bureau42 made, and the brief of the selected one (reads Postgres)
+    Prs {
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+    },
     /// The plan pane: features as epics, their slices as stories (reads Postgres)
     Plan {
         /// Show fake data, no database
@@ -242,6 +248,17 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pool = b42_store::connect_from_env().await?;
                 let pane = b42_board::tui::StepsPane(b42_board::db::load_steps(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_steps(&pool)))?;
+            }
+            Ok(0)
+        }
+        Command::Prs { demo } => {
+            if demo {
+                let pane = b42_board::prs::PrsApp::new(b42_board::demo::prs());
+                b42_board::tui::run(pane, || Ok(b42_board::demo::prs()))?;
+            } else {
+                let pool = b42_store::connect_from_env().await?;
+                let pane = b42_board::prs::PrsApp::new(b42_board::db::load_prs(&pool).await?);
+                b42_board::tui::run(pane, || block(b42_board::db::load_prs(&pool)))?;
             }
             Ok(0)
         }
