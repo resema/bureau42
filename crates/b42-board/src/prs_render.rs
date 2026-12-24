@@ -49,7 +49,7 @@ fn pr_line(r: &PrRow, selected: bool, width: usize) -> Line<'static> {
     };
     let (wait_w, ci_w) = if wide { (15, 7) } else { (5, 1) };
     Line::from(vec![
-        Span::styled(format!("{mark}"), Style::default().fg(BLUE)),
+        Span::styled(mark, Style::default().fg(BLUE)),
         Span::styled(format!("{number:<5} "), Style::default().fg(TEXT)),
         Span::styled(
             format!("{:<9} ", clip(&r.reference, 9)),

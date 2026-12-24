@@ -1,6 +1,7 @@
 //! The layout of the `board` tab (UI-board-in-herdr §2): the bureau42 panel
 //! and the inbox on the left, the chat in the middle, the steps panel and the
-//! daemon on the right. `b42 up` builds it once; every later `up` and every
+//! PRs pane on the right. The daemon is not on this tab: it has its own `daemon` pane at the
+//! top of the `runs` tab (SYS-33, `panes::ensure_daemon_pane`). `b42 up` builds it once; every later `up` and every
 //! daemon pass only starts again what a herdr restart left as a plain shell.
 //! Panes are found by label, never by position.
 //!
@@ -9,8 +10,8 @@
 
 use crate::Herdr;
 use crate::panes::{
-    DAEMON_LABEL, Tab, WORKSPACE, list_panes, list_tabs, parse_created_tab, shell_quote,
-    workspace_id,
+    LEGACY_DAEMON_LABEL, Pane, Tab, WORKSPACE, ensure_daemon_pane, list_panes, list_tabs,
+    parse_created_tab, shell_quote, workspace_id,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -22,6 +23,8 @@ pub const BOARD_LABEL: &str = "board";
 pub const INBOX_LABEL: &str = "inbox";
 pub const CHAT_LABEL: &str = "chat";
 pub const STEPS_LABEL: &str = "steps";
+/// The PRs pane (SYS-33): where the daemon pane was before.
+pub const PRS_LABEL: &str = "prs";
 /// The plan tab (U9) and its two panes. The chat's label differs from the
 /// board's `chat`: panes are found by label across the whole workspace.
 pub const PLAN_TAB: &str = "plan";
@@ -78,12 +81,13 @@ pub enum Kind {
     Inbox,
     Steps,
     Chat,
+    Prs,
     Plan,
     PlanChat,
 }
 
 /// The panes of the `board` tab.
-pub const KINDS: [Kind; 4] = [Kind::Board, Kind::Inbox, Kind::Steps, Kind::Chat];
+pub const KINDS: [Kind; 5] = [Kind::Board, Kind::Inbox, Kind::Steps, Kind::Chat, Kind::Prs];
 /// The panes of the `plan` tab.
 pub const PLAN_KINDS: [Kind; 2] = [Kind::Plan, Kind::PlanChat];
 
@@ -94,6 +98,7 @@ impl Kind {
             Kind::Inbox => INBOX_LABEL,
             Kind::Steps => STEPS_LABEL,
             Kind::Chat => CHAT_LABEL,
+            Kind::Prs => PRS_LABEL,
             Kind::Plan => PLAN_LABEL,
             Kind::PlanChat => PLAN_CHAT_LABEL,
         }
@@ -105,6 +110,7 @@ impl Kind {
             Kind::Board => Some("board"),
             Kind::Inbox => Some("inbox"),
             Kind::Steps => Some("steps"),
+            Kind::Prs => Some("prs"),
             Kind::Plan => Some("plan"),
             Kind::Chat | Kind::PlanChat => None,
         }
@@ -217,27 +223,27 @@ fn rename_tab(h: &Herdr, ws: &str) -> Result<bool> {
 }
 
 /// Build the layout in the tab of `seed`, a pane that is alone in its tab
-/// (it becomes the bureau42 panel), and start the programs. The daemon pane
-/// is `daemon` when given (it stays where it is); else a new pane at the
-/// bottom right, whose id is returned for the caller to start the daemon in.
+/// (it becomes the bureau42 panel), and start the programs.
 ///
 /// Splits, in this order: seed right (the left column keeps
 /// `KEEP_LEFT_COLUMN`; the new pane is the chat, in the checkout), chat right
-/// (the new pane is the steps panel), steps down (the daemon pane), seed down
+/// (the new pane is the steps panel), steps down (the PRs pane), seed down
 /// (the inbox).
-pub fn build(h: &Herdr, ws: &str, seed: &str, daemon: Option<&str>, o: &Opts) -> Result<String> {
+///
+/// Then the `daemon` pane on the `runs` tab is made, before the `plan` tab, so the tabs read
+/// `board`, `runs`, `plan`. Its id is returned (the caller starts the daemon in it), or `None`
+/// when it could not be made.
+pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>> {
     let chat = split(h, seed, "right", KEEP_LEFT_COLUMN, Some(&o.repo))?;
     let steps = split(h, &chat, "right", KEEP_MIDDLE_COLUMN, None)?;
-    let daemon = match daemon {
-        Some(d) => d.to_owned(),
-        None => split(h, &steps, "down", KEEP_STEPS_ROW, None)?,
-    };
+    let prs = split(h, &steps, "down", KEEP_STEPS_ROW, None)?;
     let inbox = split(h, seed, "down", KEEP_BOARD_ROW, None)?;
     for (pane, kind) in [
         (seed, Kind::Board),
         (inbox.as_str(), Kind::Inbox),
         (chat.as_str(), Kind::Chat),
         (steps.as_str(), Kind::Steps),
+        (prs.as_str(), Kind::Prs),
     ] {
         h.run(&["pane", "rename", pane, kind.label()])?;
         if let Some(cmd) = kind.command(o) {
@@ -245,6 +251,13 @@ pub fn build(h: &Herdr, ws: &str, seed: &str, daemon: Option<&str>, o: &Opts) ->
         }
     }
     rename_tab(h, ws)?;
+    let daemon = match ensure_daemon_pane(h, ws) {
+        Ok((pane, _)) => Some(pane),
+        Err(e) => {
+            eprintln!("b42: daemon pane: {e:#}");
+            None
+        }
+    };
     plan_tab_best_effort(h, ws, o);
     Ok(daemon)
 }
@@ -362,26 +375,84 @@ pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
     Ok(done)
 }
 
-/// What `b42 up` does for an existing workspace: build the layout when it has
-/// no `board` pane (around the existing daemon pane, which stays where it is
-/// and so ends up on the left), else [`ensure_in`].
+/// What `b42 up` must do about a daemon pane that still sits in the board layout (SYS-33). Pure:
+/// it only looks at the pane list. The daemon now runs in the `daemon` pane of the `runs` tab;
+/// a workspace made before has it in a pane labelled `b42d`, bottom right of the board tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Migration {
+    /// No such pane: nothing to move.
+    None,
+    /// The board has its panes. Close the old pane (which stops the daemon in it; `up` starts
+    /// it again on the `runs` tab), then split `below` down into the `prs` pane, where the old
+    /// pane was. With no pane to split, the old pane is only closed: a pane that is gone
+    /// stays gone.
+    Replace {
+        legacy: String,
+        below: Option<String>,
+    },
+    /// The `prs` pane exists already (an earlier `up` was cut short): only close the old pane.
+    Close { legacy: String },
+    /// The workspace has no board yet: build it around the old pane, then close that.
+    Build { legacy: String },
+}
+
+/// The panes that can sit above the PRs pane, in the order the migration tries them.
+const ABOVE_PRS: [&str; 3] = [STEPS_LABEL, CHAT_LABEL, BOARD_LABEL];
+
+/// Plan the move of the daemon out of the board tab from `panes`.
+pub fn plan_migration(panes: &[Pane]) -> Migration {
+    let by = |label: &str| {
+        panes
+            .iter()
+            .find(|p| p.label.as_deref() == Some(label))
+            .map(|p| p.id.clone())
+    };
+    let Some(legacy) = by(LEGACY_DAEMON_LABEL) else {
+        return Migration::None;
+    };
+    if by(BOARD_LABEL).is_none() {
+        return Migration::Build { legacy };
+    }
+    if by(PRS_LABEL).is_some() {
+        return Migration::Close { legacy };
+    }
+    Migration::Replace {
+        below: ABOVE_PRS.iter().find_map(|l| by(l)),
+        legacy,
+    }
+}
+
+/// What `b42 up` does for an existing workspace: move a daemon pane out of the board tab
+/// ([`plan_migration`]), build the layout when it has no `board` pane, else [`ensure_in`].
+/// The daemon itself is started by the caller, in the pane of the `runs` tab.
 pub fn up_existing(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
     let panes = list_panes(h, ws)?;
-    if panes
-        .iter()
-        .any(|p| p.label.as_deref() == Some(BOARD_LABEL))
-    {
-        return ensure_in(h, ws, o);
+    let mut done: Restarted = vec![];
+    match plan_migration(&panes) {
+        Migration::None => {}
+        Migration::Close { legacy } => {
+            h.run(&["pane", "close", &legacy])?;
+        }
+        Migration::Replace { legacy, below } => {
+            h.run(&["pane", "close", &legacy])?;
+            if let Some(below) = below {
+                let prs = split(h, &below, "down", KEEP_STEPS_ROW, None)?;
+                h.run(&["pane", "rename", &prs, Kind::Prs.label()])?;
+                if let Some(cmd) = Kind::Prs.command(o) {
+                    h.run(&["pane", "run", &prs, &cmd])?;
+                }
+                done.push(Kind::Prs.label());
+            }
+        }
+        Migration::Build { legacy } => {
+            // The old pane is the seed's neighbour: split it, the new pane is the bureau42
+            // panel. Closing the old pane after that gives its room to the board.
+            let seed = split(h, &legacy, "right", KEEP_LEFT_COLUMN, None)?;
+            build(h, ws, &seed, o)?;
+            h.run(&["pane", "close", &legacy])?;
+            return Ok(KINDS.iter().chain(&PLAN_KINDS).map(|k| k.label()).collect());
+        }
     }
-    let daemon = panes
-        .iter()
-        .find(|p| p.label.as_deref() == Some(DAEMON_LABEL));
-    let Some(daemon) = daemon else {
-        return Ok(vec![]);
-    };
-    // The daemon pane is the seed's neighbour: split it, the new pane is the
-    // bureau42 panel and the daemon keeps its place.
-    let seed = split(h, &daemon.id, "right", KEEP_LEFT_COLUMN, None)?;
-    build(h, ws, &seed, Some(&daemon.id), o)?;
-    Ok(KINDS.iter().chain(&PLAN_KINDS).map(|k| k.label()).collect())
+    done.extend(ensure_in(h, ws, o)?);
+    Ok(done)
 }

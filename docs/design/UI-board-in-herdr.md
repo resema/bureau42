@@ -25,7 +25,8 @@ own parts, styled on the owner's herdr.
 | board: inbox pane | Lower left. The selected item, a note line, `[a]` approve `[s]` send back `[d]` drop; also design decisions (Q6) | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
 | board: chat pane | A Claude session that reads bureau42's state and runs `b42` | a pane running `claude` in `~/dev/bureau42` |
 | board: steps panel | A separate, simple panel: both lanes, each step with its count and items; T1 and T2 marked | a pane running `b42 steps` |
-| board: daemon pane | The `b42d` log | as today (UI Q5 A) |
+| board: PRs pane | Every open pull request bureau42 made, one row each (number, feature or bug, step, what it waits for, CI), and below the list the selected one's brief: its newest handoff (SYS-32, SYS-33) | a pane running `b42 prs`; replaces the daemon pane (UI Q5 A is superseded) |
+| runs tab: daemon pane | The `b42d` log, a strip at the top of the tab | a pane labelled `daemon`; `b42 up` moves the daemon there (SYS-33) |
 | runs tab | One interactive chat window per run, titled on its border | SYS-29; Q1 |
 | plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
 | Toast | A new inbox item, when you are on another tab | `[ui.toast]` (UI Q1) |
@@ -42,7 +43,7 @@ every pass, so a restart loses them for one pass only.
 │ ●                  │ (needs/running/    │                     │ features …   │
 │ ─                  │  shipped)          │                     │ bugs …       │
 │ ●                  ├────────────────────┤                     ├──────────────┤
-│ ○                  │ inbox · demo#21    │                     │ daemon · b42d│
+│ ○                  │ inbox · demo#21    │                     │ prs · 4 open │
 └────────────────────┴────────────────────┴─────────────────────┴──────────────┘
 ```
 
@@ -123,10 +124,11 @@ any order.
 | U4 | `b42 board` rewritten as the three-view bureau42 panel | none |
 | U5 | `b42 steps`, the steps panel | none |
 | U6 | `b42 inbox` as a pane with the note line, beside the popup | none |
-| U7 | `b42 up` lays out the board tab: panel, inbox, chat, steps, daemon | U4 to U6 |
+| U7 | `b42 up` lays out the board tab: panel, inbox, chat, steps, daemon (since SYS-33 the PRs pane, `b42 prs`) | U4 to U6 |
 | U8 | Runs tab: interactive run panes (Q1 A), runner change | ADR for Q1 |
 | U9 | Plan tab | Q3, F5 |
 | U10 | Decision items in the inbox | Q6 |
+| U11 | The PRs pane replaces the daemon pane on the board tab; the daemon moves to a `daemon` pane on the runs tab (SYS-33) | U7, U8 |
 
 U1 phase 2 (real data in the old board pane) is dropped.
 
