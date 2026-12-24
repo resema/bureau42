@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// Ratchet: the share of mismatched cells (percent) the test allows. It was
 /// set just above the measured value, rounded up to a whole percent, and may
 /// only go down. Lower it whenever a change brings the measure down.
-const MAX_MISMATCH_PERCENT: f64 = 22.0;
+const MAX_MISMATCH_PERCENT: f64 = 21.0;
 
 /// Largest per-channel difference (0-255) between two cells that still counts
 /// as the same colour.

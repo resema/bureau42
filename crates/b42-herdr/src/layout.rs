@@ -18,12 +18,12 @@ pub const CHAT_LABEL: &str = "chat";
 pub const STEPS_LABEL: &str = "steps";
 
 /// Share of the pane that is split which the old pane keeps, per split.
-/// ASSUMPTION: herdr 0.9.5's `--ratio` is the share the original pane keeps
-/// (not the new pane's); if a real herdr shows it the other way round, flip
-/// these four to `1.0 - x`. Click dummy: columns 440px | 1fr | 260px, rows
-/// 1fr | 440px; here in shares of a wide screen.
-pub const KEEP_LEFT_COLUMN: f32 = 0.25;
-pub const KEEP_MIDDLE_COLUMN: f32 = 0.8;
+/// herdr 0.9.5's `--ratio` is the share the original pane keeps (seen live on
+/// 2026-12-24: 0.25 left the board 47 of 187 columns). The column shares are
+/// tuned with the look test (`crates/b42-board/tests/look`) toward the click
+/// dummy: left 0.32 and middle 0.71 give its columns (56 | 85 | 34 of 176).
+pub const KEEP_LEFT_COLUMN: f32 = 0.32;
+pub const KEEP_MIDDLE_COLUMN: f32 = 0.71;
 pub const KEEP_STEPS_ROW: f32 = 0.6;
 pub const KEEP_BOARD_ROW: f32 = 0.5;
 

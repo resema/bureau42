@@ -504,8 +504,8 @@ mod u7 {
         assert_eq!(
             tail(&f),
             vec![
-                "pane split w2:p1 --direction right --ratio 0.25 --cwd /src/bureau42 --no-focus",
-                "pane split w1:p9 --direction right --ratio 0.8 --no-focus",
+                "pane split w2:p1 --direction right --ratio 0.32 --cwd /src/bureau42 --no-focus",
+                "pane split w1:p9 --direction right --ratio 0.71 --no-focus",
                 "pane split w1:p10 --direction down --ratio 0.6 --no-focus",
                 "pane split w2:p1 --direction down --ratio 0.5 --no-focus",
                 "pane rename w2:p1 board",
