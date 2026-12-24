@@ -6,7 +6,7 @@ use b42_bug::ports::{CiStatus, FailReason, QueueEntryState, QueueState, Step, St
 use b42_feature::Outcome;
 use b42_feature::cut::{Slice, load_slices};
 use b42_feature::fakes::FakeDesign;
-use b42_feature::slice::{Ports, SliceLane, SliceRow, get, state};
+use b42_feature::slice::{Ports, SliceLane, SliceRow, check_satisfied, get, state};
 use b42_feature::store;
 use common::TestDb;
 use std::sync::{Arc, Mutex};
@@ -1087,4 +1087,93 @@ fn the_test_prompt_forbids_tests_that_pin_interim_behaviour() {
         p.contains("do not write a test that pins behaviour a later slice changes"),
         "{p}"
     );
+}
+
+const SATISFIED_JSON: &str =
+    r#"{"verdict":"satisfied","tests":["tests/test_export.py::test_writes_rows"]}"#;
+const EXISTING_TESTS: &str = "def test_writes_rows():\n    assert True\n";
+
+impl World {
+    /// A Test run that commits nothing and says the behaviour is already on main.
+    fn satisfied_script(&self, verdict: &str, files: &[(&str, &str)]) {
+        let mut all = vec![(".b42/test.json", verdict)];
+        all.extend_from_slice(files);
+        self.fake.with(|f| {
+            f.test
+                .push_back(StepScript::ok(vec![]).with_work_files(&all))
+        });
+    }
+}
+
+#[tokio::test]
+async fn slice_satisfied_a_verdict_naming_existing_tests_ends_the_slice_without_a_pr() {
+    let w = world().await;
+    w.satisfied_script(SATISFIED_JSON, &[(TEST_FILE, EXISTING_TESTS)]);
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::SATISFIED);
+    assert!(s.branch.is_none() && s.pr_number.is_none() && s.red_sha.is_none());
+    assert_eq!(
+        s.detail,
+        "already on main: covered by tests/test_export.py::test_writes_rows"
+    );
+    let (handoff,): (Option<String>,) =
+        sqlx::query_as("select handoff from slices where feature_id = $1 and slice_id = $2")
+            .bind(w.feature_id)
+            .bind(&s.slice_id)
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+    assert!(handoff.unwrap().contains("## State"));
+    assert_eq!(w.fake.with(|f| f.pushes.len()), 0, "no branch pushed");
+    // Terminal: the next tick does nothing.
+    assert_eq!(w.tick().await, Outcome::Stopped);
+    assert_eq!(w.slice().await.state, state::SATISFIED);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn slice_satisfied_a_verdict_naming_a_missing_test_is_rejected_with_the_reason() {
+    let w = world().await;
+    // The file is there, the function is not; then a second run names a missing file.
+    w.satisfied_script(
+        SATISFIED_JSON,
+        &[(TEST_FILE, "def test_other():\n    pass\n")],
+    );
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let s = w.slice().await;
+    assert_eq!((s.state.as_str(), s.retries), (state::READY, 1));
+    let input = s.input.unwrap();
+    assert!(
+        input.contains("do not exist in the clone") && input.contains("test_writes_rows"),
+        "{input}"
+    );
+    w.satisfied_script(SATISFIED_JSON, &[]);
+    w.tick().await;
+    let s = w.slice().await;
+    assert_eq!(s.state, state::EXCEPTION, "second rejection raises");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn slice_satisfied_check_rejects_other_verdicts_empty_lists_and_paths_outside_the_clone() {
+    let dir = std::env::temp_dir().join(format!("b42-satisfied-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(
+        dir.join("tests/test_a.py"),
+        "class T:\n    def test_x(self):\n        pass\n",
+    )
+    .unwrap();
+    let ok = r#"{"verdict":"satisfied","tests":["tests/test_a.py::T::test_x[p1]"]}"#;
+    assert!(check_satisfied(&dir, ok).is_ok());
+    for bad in [
+        r#"{"verdict":"red","tests":["tests/test_a.py::test_x"]}"#,
+        r#"{"verdict":"satisfied","tests":[]}"#,
+        r#"{"verdict":"satisfied","tests":["../x.py::test_x"]}"#,
+        r#"{"verdict":"satisfied","tests":["tests/test_a.py::test"]}"#,
+        "not json",
+    ] {
+        assert!(check_satisfied(&dir, bad).is_err(), "{bad}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -384,6 +384,8 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
                 (select count(*) from slices s where s.feature_id = f.id \
                     and s.state = 'shipped') as shipped, \
                 (select count(*) from slices s where s.feature_id = f.id \
+                    and s.state = 'satisfied') as satisfied, \
+                (select count(*) from slices s where s.feature_id = f.id \
                     and s.state in ('testing', 'building')) as active, \
                 extract(epoch from now() - coalesce((select min(s.started_at) from slices s \
                     where s.feature_id = f.id), f.updated_at))::float8 as elapsed, \
@@ -402,9 +404,13 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             elapsed_secs: secs(r.try_get("elapsed")?),
             cost_pu: r.try_get("cost")?,
             note: format!(
-                "{} of {} shipped, {} running",
+                "{} of {} shipped{}, {} running",
                 r.try_get::<i64, _>("shipped")?,
                 r.try_get::<i64, _>("total")?,
+                match r.try_get::<i64, _>("satisfied")? {
+                    0 => String::new(),
+                    n => format!(", {n} satisfied"),
+                },
                 r.try_get::<i64, _>("active")?
             ),
             typed_into: false,

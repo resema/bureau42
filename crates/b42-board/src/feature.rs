@@ -50,7 +50,7 @@ pub struct Handoff {
 impl SliceLine {
     pub fn color(&self) -> Color {
         match self.state.as_str() {
-            "shipped" => GREEN,
+            "shipped" | "satisfied" => GREEN,
             "testing" | "building" => YELLOW,
             "ready" | "green" | "queued" => BLUE,
             "exception" => RED,
@@ -72,6 +72,14 @@ impl FeatureView {
 
     pub fn shipped(&self) -> usize {
         self.slices.iter().filter(|s| s.state == "shipped").count()
+    }
+
+    /// Slices whose behaviour was already on the default branch (no pull request).
+    pub fn satisfied(&self) -> usize {
+        self.slices
+            .iter()
+            .filter(|s| s.state == "satisfied")
+            .count()
     }
 
     /// The slices grouped by depth in the DAG: level 0 has no `after`, a slice sits one level
@@ -121,7 +129,11 @@ impl FeatureView {
         if !ready.is_empty() {
             return ready;
         }
-        match self.slices.iter().find(|s| s.state != "shipped") {
+        match self
+            .slices
+            .iter()
+            .find(|s| !matches!(s.state.as_str(), "shipped" | "satisfied"))
+        {
             Some(s) => vec![s],
             None => self.slices.iter().collect(),
         }

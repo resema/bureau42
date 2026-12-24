@@ -2,16 +2,19 @@
 //!
 //! Per repository and daemon pass, for each feature in `planned` or `building`:
 //! - a `planned` feature with slices becomes `building`;
-//! - a `waiting` slice becomes `ready` when every `after` slice is `shipped`;
+//! - a `waiting` slice becomes `ready` when every `after` slice is `shipped` or `satisfied`
+//!   (ASSUMPTION, owner's decision 24 Dec: `satisfied` is a slice whose behaviour was already on
+//!   the default branch; it has no pull request);
 //! - slices in `testing` or `building` are ticked on (their runs and CI waits);
 //! - `ready` slices are started, oldest first, while fewer than the cap (`slice_cap` in
 //!   `bureau42.toml`, default 3, ASSUMPTION) are in `testing` or `building` in the repository,
 //!   and not while the plan window is held (SYS-38; nothing changes, the next pass asks again);
-//! - when every slice is `shipped` and CI on the default branch is green, the feature is
+//! - when every slice is `shipped` or `satisfied` and CI on the default branch is green, the feature is
 //!   `built` (SYS-41).
 //!
-//! A slice in `exception` or `dropped` is never `shipped`, so only its dependants wait
-//! (design section 2). A cycle or an unknown `after` id raises a feature exception: Cut checks
+//! A slice in `exception` or `dropped` is neither, so only its dependants wait (design
+//! section 2); a `dropped` slice also keeps the feature from `built` (ASSUMPTION: the Inbox
+//! item that would let the owner mark it built anyway is an open point, not built). A cycle or an unknown `after` id raises a feature exception: Cut checks
 //! it, this is the defensive second check.
 //!
 //! "Run this slice's steps" is the [`SliceStepper`] port (B2's `SliceLane`). The scheduler
@@ -33,6 +36,7 @@ use std::sync::Arc;
 
 pub const READY: &str = "ready";
 pub const SHIPPED: &str = "shipped";
+pub const SATISFIED: &str = "satisfied";
 pub const WAITING: &str = "waiting";
 
 /// A tick that keeps advancing stops after this many, until the next pass.
@@ -158,10 +162,10 @@ impl Scheduler {
                 .await;
         }
 
-        // waiting -> ready: every `after` slice is shipped.
+        // waiting -> ready: every `after` slice is shipped or satisfied.
         let shipped: HashSet<String> = slices
             .iter()
-            .filter(|s| s.state == SHIPPED)
+            .filter(|s| s.state == SHIPPED || s.state == SATISFIED)
             .map(|s| s.id.clone())
             .collect();
         for s in slices.iter_mut().filter(|s| s.state == WAITING) {
@@ -176,7 +180,10 @@ impl Scheduler {
             }
         }
 
-        if slices.iter().all(|s| s.state == SHIPPED) {
+        if slices
+            .iter()
+            .all(|s| s.state == SHIPPED || s.state == SATISFIED)
+        {
             return self.built(&mut f, repo).await;
         }
 
@@ -255,26 +262,42 @@ impl Scheduler {
         }
     }
 
-    /// Every slice is shipped: `built` once CI on the default branch is green (SYS-41).
+    /// Every slice is shipped or satisfied: `built` once CI on the default branch is green
+    /// (SYS-41).
     async fn built(&self, f: &mut Feature, repo: &RepoRef) -> Result<()> {
-        // ASSUMPTION: "main" is judged at the merge commit of the slice shipped last.
+        // ASSUMPTION: "main" is judged at the merge commit of the slice shipped last. When no
+        // slice shipped (all satisfied) there is no merge commit: ASSUMPTION, main is judged at
+        // its current head (the branch name stands for the commit when asking the forge).
         let pr: Option<i32> = sqlx::query_scalar(
             "select pr_number from slices where feature_id = $1 and pr_number is not null \
-             order by shipped_at desc nulls last, position desc limit 1",
+             and state = 'shipped' order by shipped_at desc nulls last, position desc limit 1",
         )
         .bind(f.id)
         .fetch_optional(&self.pool)
         .await?
         .flatten();
-        let Some(pr) = pr else {
-            eprintln!(
-                "b42d: feature {}: shipped slices have no pull request number",
-                f.id
-            );
-            return Ok(());
-        };
-        let Some(sha) = self.code.pr_merge_sha(repo, pr).await? else {
-            return Ok(());
+        let sha = match pr {
+            Some(pr) => match self.code.pr_merge_sha(repo, pr).await? {
+                Some(sha) => sha,
+                None => return Ok(()),
+            },
+            None => {
+                let any_shipped: bool = sqlx::query_scalar(
+                    "select exists(select 1 from slices where feature_id = $1 \
+                     and state = 'shipped')",
+                )
+                .bind(f.id)
+                .fetch_one(&self.pool)
+                .await?;
+                if any_shipped {
+                    eprintln!(
+                        "b42d: feature {}: shipped slices have no pull request number",
+                        f.id
+                    );
+                    return Ok(());
+                }
+                repo.default_branch.clone()
+            }
         };
         match self.code.main_ci_status(repo, &sha).await? {
             CiStatus::Success { .. } => {

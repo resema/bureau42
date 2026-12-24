@@ -318,3 +318,54 @@ async fn sys36_green_queued_and_exception_slices_are_ticked_every_pass() {
     assert_eq!(ticked, ["a", "b", "c"]);
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn satisfied_a_slice_after_a_satisfied_slice_starts_and_shipped_plus_satisfied_is_built() {
+    let w = world(&[("a", &[]), ("b", &["a"])], false).await;
+    w.pass().await;
+    sqlx::query("update slices set state = 'satisfied' where slice_id = 'a'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    w.pass().await;
+    assert_eq!(
+        st(&w.states().await, "b"),
+        "testing",
+        "after a satisfied slice"
+    );
+
+    w.set("b", "shipped").await;
+    w.fake.with(|s| s.main_ci = ci_green());
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn satisfied_all_slices_satisfied_is_built_when_main_head_is_green() {
+    let w = world(&[("a", &[]), ("b", &["a"])], false).await;
+    w.pass().await;
+    sqlx::query("update slices set state = 'satisfied'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    w.fake.with(|s| s.main_ci = CiStatus::Pending);
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "building", "main CI pending");
+    w.fake.with(|s| s.main_ci = ci_green());
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn satisfied_a_dropped_slice_still_blocks_built() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    w.pass().await;
+    w.set("a", "shipped").await;
+    w.set("b", "dropped").await;
+    w.fake.with(|s| s.main_ci = ci_green());
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "building");
+    w.db.drop().await;
+}
