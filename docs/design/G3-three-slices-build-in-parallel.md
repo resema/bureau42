@@ -1,0 +1,208 @@
+# G3 design: three slices build in parallel and merge without me
+
+Status: proposed, 2026-12-24. Waiting for the owner's answers in §1. The
+**bold** option in each question is the orchestrator's recommendation, not a
+decision. Goal G3 of the
+[proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), with the flow of
+Part 4.2, principles 4.1 (2, 4, 6) and the merge model of 4.3. It builds on
+[G2](G2-a-feature-walks-shape-to-cut.md) and its
+[results](G2-results.md).
+
+**The demo:** a seeded feature that G2 has cut into three slices is built
+with no owner touch. The daemon starts every slice whose parents are done, up
+to the cap, and each slice makes its own pull request. The queue merges them.
+A conflict between slices is handled by Rebase, then Resolve. When the last
+slice is merged and `main` is green, the feature is `built`. You only hear of
+it if something goes wrong.
+
+G3 ends at a built feature. Accept, the monitor and goals are G4.
+
+## What G2 leaves behind
+
+| What | Where | State today |
+| --- | --- | --- |
+| Slice plan | `docs/features/<n>/slices.toml`, one `[[slice]]` with `id`, `title`, `after`, `paths`, `spec` (`crates/b42-feature/src/cut.rs`, `playbooks/cut.md`) | Merged with the design PR; checked for cycles and unknown `after` |
+| `slices` table | `crates/b42-store/migrations/0011_feature_cut.sql`, key `(feature_id, slice_id)` | Only `waiting` is written; `state` has no check, G3 names the states |
+| Feature states | `crates/b42-feature/src/state.rs`: `idea` … `planned`, `exception`, `dropped` | `planned` is final; G3 adds `building` and `built` |
+| Build loop | `crates/b42-bug`: Reproduce (test only, CI red), Fix (code only, may not touch the test, CI green), queue | The closest model for a slice |
+| Merge queue | `crates/b42-queue`: serial per repo, CI on the updated branch, 30 min check timeout | Reused as is |
+| Rebase | ADR-0008, `crates/b42-feature/src/rebase.rs`: one merge of the default branch after a queue conflict | Documents of a design PR only |
+| Check | ADR-0011, `crates/b42-feature/src/check.rs` | Reviews the design PR; not slices |
+| ID blocks | `feature_ids` (0012): StR, SYS, ADR per feature | A slice writes no requirements, so unused |
+| Runs | `step_runs` (token budget, wall timeout, plan usage per run); interactive panes (ADR-0009, ADR-0010); one container per run (decision 4) | Reused; `step` check needs `test`, `build`, `resolve` |
+| Policy | `bureau42.toml`: test command, `never:` paths | Reused |
+
+## 1. What you decide
+
+Each question has options; the **bold** one is recommended.
+
+### Q1 — What is one slice build?
+
+| Option | Means |
+| --- | --- |
+| **A. Test, then Build (test-first, two steps)** | Test writes the slice's scenarios as tests only; CI must fail on exactly them. Build writes the code and may not touch those tests; CI must pass. "Verify" is CI, not an agent. As the bug lane (ADR-0002) |
+| B. One Build step | One agent writes tests and code. One run, cheaper; nothing stops it from weakening its own test |
+| C. Build, then an agent Verify | Build as B, then a second agent reviews. Costs a run and judges in prose what CI can show |
+
+Who writes the tests: in A, the Test step, from the slice's `spec` and the
+feature's acceptance scenarios (SYS-18), not the Build step.
+
+### Q2 — Branch and pull request shape
+
+| Option | Means |
+| --- | --- |
+| **A. One PR per slice, from `main`** | Branch `slice/<n>/<id>`, base `main`, merged by the queue. Principle 2 and the rule that no desk PR stacks on another |
+| B. A feature branch; slice PRs into it; one PR to `main` | One merge to review, but the feature branch drifts from `main` and needs its own Rebase |
+| C. One PR per feature | Slices become commits; no parallel PRs, no per-slice CI proof |
+
+### Q3 — How the DAG is scheduled
+
+| Option | Means |
+| --- | --- |
+| **A. A slice starts when every `after` slice is `shipped` (merged to `main`); at most 3 slices build at once per repo; a usage guard** | The child branches from a `main` that has its parents, so no stacked PRs. Cap 3 is `ASSUMPTION`, in `bureau42.toml`. No new run starts while the plan window is at 85 % or more (owner decision, not built yet); runs in flight finish. Plain daemon code, no LLM (RC4) |
+| B. A slice starts when its parent's PR is green | Faster, but the child builds on code that may not merge; a parent failure invalidates it |
+| C. No cap | Fastest; invites the usage-limit stops of RC4 |
+
+The guard source is `ASSUMPTION`: the sum of `step_runs` plan usage in the
+last 5 hours against a window size in `bureau42.toml`. No code reads usage
+limits today.
+
+### Q4 — The Resolve step
+
+| Option | Means |
+| --- | --- |
+| **A. Rebase once, Resolve once, then an exception** | A queue conflict gets Rebase (a merge of `main`, as G2). If CI is then red, or Rebase fails, a Resolve agent gets only the two diffs, both slice specs and the failing output; the result goes through CI again. A second failure is an Inbox exception (SYS-9), as G1 and G2 |
+| B. Resolve only | One agent for all conflicts; pays an agent for textual merges |
+| C. Exception at once | No agent; every conflict costs you a touch |
+
+### Q5 — When is a feature built, and is there a T3?
+
+| Option | Means |
+| --- | --- |
+| **A. `built` = every slice `shipped` and CI on `main` green; no touch** | The last slice's scenarios are the acceptance demo (`playbooks/cut.md`), so green `main` proves it. Deploy and the Accept step are G4 |
+| B. As A, plus a T3 for you | A third touch per feature; against "merge without me" and the two-touch bar |
+| C. As A, plus an agent acceptance check | A run to re-check what CI already ran |
+
+### Q6 — Build tab and feature workspace
+
+| Option | Means |
+| --- | --- |
+| **A. A herdr workspace per building feature** | Part 5 version B. Left: `b42 feature <n>` (steps, slices with state, DAG). Centre: the run panes of this feature, closed 10 minutes after each run ends. Right: the slice's spec. Opened when the feature turns `building`, closed 10 minutes after `built`. The Runs tab keeps the bug runs; the Board shows one line per feature |
+| B. One Build tab in the `bureau` workspace | All slices of all features in one grid. Less to build; no focus on one feature |
+| C. Only the Board | No panes; `enter` on a slice opens its run's follow pane |
+
+### Q7 — The demo bar
+
+| Option | Means |
+| --- | --- |
+| **A. Three slices, at least two at once, merged with zero touches; at most 45 minutes and 0.6 pu from `planned` to `built`** | `ASSUMPTION`, from [G2 results](G2-results.md): Check 0.088, Rebase 0.036, a bug's Reproduce and Fix about 0.07 together. Per slice about 0.07 (Test) plus 0.09 (Build); three slices 0.5; plus one Rebase or Resolve |
+| B. As A, with a looser budget | If the measured cost misses, propose the new bar openly |
+
+### Q8 — Slice plan for building G3
+
+Approve or change. B1 and B2 can run in parallel.
+
+| Slice | Contents | After |
+| --- | --- | --- |
+| B1 | Slice states, scheduler (DAG, cap, usage guard) and the `building`, `built` feature states | — |
+| B2 | Test and Build steps: playbooks, red and green proof, paths check, slice PR | — |
+| B3 | Slice queueing; Rebase for slice PRs; Resolve step | B1, B2 |
+| B4 | Feature workspace and `b42 feature` rail | B1 |
+| B5 | Demo seed of a three-slice feature; `b42 demo reset` clears slice branches | — |
+| B6 | End to end: the seeded feature reaches `built` with no touch | all |
+
+## 2. Choices I made — veto by comment
+
+| Choice | Why |
+| --- | --- |
+| Slice states: `waiting`, `ready`, `testing`, `building`, `queued`, `shipped`, plus `exception`, `dropped` | The Board already colours `shipped`, `building` and `ready` (UI design §6) |
+| The daemon rejects a slice diff that touches a file outside the slice's `paths`, or a `never:` path; one rerun with the reason, then an exception | Cut keeps sibling `paths` apart; the daemon checks it, not an agent (principle 4) |
+| Test and Build use Sonnet at medium effort, a token budget and a wall timeout each; Resolve the same | As G1 and G2 (ASSUMPTION: no high-effort run measured) |
+| A rerun needs new input (failure text); identical reruns are refused | Principle 7, SYS-9 |
+| A slice exception does not stop independent slices; its dependants wait | Keeps parallel work moving |
+| A slice PR merges through the queue on its CI proof, no owner approval, demo project only | As bugs (ADR-0002) and decision 3 |
+| Check does not run on slices in G3 | ASSUMPTION: CI is the proof; measure first |
+
+## 3. How it works
+
+```text
+ planned ──► scheduler ──► Test ──► red proof ──► Build ──► green proof ──► queue ──► shipped
+ (DAG in     (daemon:      (agent:   (CI fails    (agent:   (CI passes)    (rebase,   (children
+ Postgres)    after, cap,   tests     on exactly   code)                    CI,        become
+              usage)        only)     them)                                 merge)     ready)
+                                          │            │          │           │
+                                          └────────────┴── Rebase ─► Resolve ─► exception (Inbox)
+ all slices shipped + main green ──► feature built
+```
+
+| Part | Does | New in G3 |
+| --- | --- | --- |
+| `b42d` daemon | picks ready slices, runs steps, checks paths, queues PRs, sets `built` | scheduler, slice lane, usage guard |
+| agent container | one step per run, a context pack in, commits out | playbooks `test.md`, `build.md`, `resolve.md` |
+| `b42` | feature workspace, rail pane | `b42 feature <n>` |
+| target repo | `slice/<n>/<id>` branches and PRs | none beyond G2 |
+
+## 4. Data and state
+
+| Item | Change |
+| --- | --- |
+| `slices` | `state` gets a check for the states in §2; add `pr_number`, `branch`, `started_at`, `shipped_at` |
+| `features.state` | add `building` and `built`; `planned → building → built` |
+| `step_runs.step` | add `test`, `build`, `resolve`; a slice id column |
+| Postgres only | slice runs, queue entries and the guard's usage; nothing live goes into git (decision 2) |
+
+## 5. Requirements and ADRs this will add (proposed, not in `system.md` yet)
+
+Numbers start at SYS-35 and ADR-0014 because other work in flight will take
+SYS-32 to SYS-34 and ADR-0012 and ADR-0013.
+
+| ID | Says |
+| --- | --- |
+| SYS-35 | A slice is built by a Test step, then a Build step; Build may not change the tests (Q1) |
+| SYS-36 | A slice has one pull request from `main`, merged by the queue on its CI proof (Q2) |
+| SYS-37 | A slice starts when all its `after` slices are `shipped`, within the cap (Q3) |
+| SYS-38 | No run starts while plan usage is at 85 % or more (Q3) |
+| SYS-39 | A slice diff outside its `paths` or on a `never:` path is rejected (§2) |
+| SYS-40 | A slice PR with a conflict gets Rebase, then Resolve, then an exception (Q4) |
+| SYS-41 | A feature is `built` when all slices are `shipped` and `main` is green (Q5) |
+| SYS-42 | A building feature has a workspace with its steps, slices, DAG and runs (Q6) |
+| SYS-43 | A built feature costs no owner touch unless an exception is raised (Q7) |
+
+| ADR | Records |
+| --- | --- |
+| ADR-0014 | A slice build is Test then Build (Q1) |
+| ADR-0015 | Slice PRs and DAG scheduling: from `main`, cap, usage guard (Q2, Q3) |
+| ADR-0016 | Resolve step (Q4) |
+| ADR-0017 | G3 building blocks: Q5 to Q8 and §2 |
+
+## 6. Risks and what we measure
+
+- A flaky test fails a slice's green proof: count reruns and exceptions per
+  slice.
+- Sibling slices share a file despite Cut: count path rejections and Resolve
+  runs.
+- The usage guard is blind (no usage source exists): compare its estimate with
+  the plan's real window.
+- Cost per slice (Test, Build, Resolve) against the Q7 numbers; time from
+  `planned` to `built`.
+- Wall time is mostly CI and queue polling (G1 results): measure queue wait
+  per slice.
+
+## 7. Out of scope
+
+- G4: the Accept step, the monitor, goals as tags, the Plan tab, deploy.
+- G5: self-hosting.
+- Spikes inside Build; a Check step on slices; a T3 touch.
+- A merge policy beyond the demo project; owner approval stays for real repos.
+
+## 8. Disagreements to settle
+
+- `playbooks/cut.md` says slices "can be built one after the other"; G3's goal
+  is parallel. Cut's `paths` rule already supports parallel work; the wording
+  changes in B2.
+- Proposal 4.1 (6) defines slice done as merged, deployed and scenarios green
+  on the running product. The demo project has no deploy, so G3 stops at
+  merged and green `main`.
+- Proposal 5.3 opens a feature workspace at T1; the UI design (Q3) defers it
+  to G3. This document opens it at `building`.
+- `slices.state` and the Board colours both name G3 as the decider; §2 fixes it.
