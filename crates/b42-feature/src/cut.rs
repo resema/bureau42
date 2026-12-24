@@ -35,6 +35,48 @@ pub fn slices_toml(issue: i32) -> String {
     format!("docs/features/{issue}/slices.toml")
 }
 
+/// What T2 needs to show the owner: why it asks, the plan, the ADRs the feature adds.
+pub(crate) struct T2Facts {
+    pub why: Vec<String>,
+    pub slices: Vec<Slice>,
+    /// (path, text) of each ADR the feature adds.
+    pub adrs: Vec<(String, String)>,
+}
+
+/// The body of the T2 item: the whole plan, the reasons, what each answer does.
+pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
+    let mut out = format!(
+        "Feature #{n} \"{title}\" is cut into {} slices.\n\nWhy you are asked: {}.\n",
+        facts.slices.len(),
+        facts.why.join("; ")
+    );
+    for (path, text) in &facts.adrs {
+        out.push_str(&format!("\nADR added ({path}):\n\n{}\n", text.trim()));
+    }
+    out.push_str("\nThe slices:\n");
+    for s in &facts.slices {
+        let after = if s.after.is_empty() {
+            "none".to_owned()
+        } else {
+            s.after.join(", ")
+        };
+        out.push_str(&format!(
+            "\n{}: {}\n  After: {after}\n  Paths: {}\n  What it does: {}\n",
+            s.id,
+            s.title,
+            s.paths.join(", "),
+            s.spec.trim()
+        ));
+    }
+    out.push_str(&format!(
+        "\nWhat each answer does:\n\
+         - {APPROVE}: the plan goes into the merge queue and, once merged, its slices are loaded\n\
+         - {SEND_BACK}: Cut runs again with your note\n\
+         - {DROP}: the feature is dropped\n"
+    ));
+    out
+}
+
 /// One slice of the plan (ADR-0007).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Slice {
@@ -383,7 +425,7 @@ impl FeatureLane {
 
     /// Why T2 cannot auto-pass (SYS-23); empty when it can. The daemon
     /// checks it on the pull request's files and `slices.toml`, not an agent.
-    async fn t2_reasons(&self, f: &Feature, repo: &RepoRef) -> Result<(Vec<String>, usize)> {
+    async fn t2_reasons(&self, f: &Feature, repo: &RepoRef) -> Result<T2Facts> {
         let n = f.issue_number;
         let pr = f.pr_number.context("cut without a pull request")?;
         let adr_dir = Layout::default().adr_dir;
@@ -408,6 +450,16 @@ impl FeatureLane {
             .with_context(|| format!("{} is missing on the branch", slices_toml(n)))?;
         let slices = parse_plan(&text).map_err(|e| anyhow::anyhow!(e))?;
         let policy = self.policy(repo).await?;
+        let mut adr_texts = Vec::new();
+        for path in &adrs {
+            let text = self
+                .ports
+                .code
+                .read_file(repo, &branch(n), path)
+                .await?
+                .unwrap_or_default();
+            adr_texts.push((path.clone(), text));
+        }
         let mut why = Vec::new();
         if !adrs.is_empty() {
             why.push(format!("the pull request adds ADRs: {}", adrs.join(", ")));
@@ -417,16 +469,20 @@ impl FeatureLane {
                 "slice {id} may touch {glob}, which overlaps the never path {never}"
             ));
         }
-        Ok((why, slices.len()))
+        Ok(T2Facts {
+            why,
+            slices,
+            adrs: adr_texts,
+        })
     }
 
     // cut: auto-pass, or raise T2 once and wait for the answer (SYS-23).
     pub(crate) async fn t2(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let n = f.issue_number;
-        let pr = f.pr_number.context("cut without a pull request")?;
+        f.pr_number.context("cut without a pull request")?;
         let Some(item) = f.inbox_item_id else {
-            let (why, count) = self.t2_reasons(f, repo).await?;
-            if why.is_empty() {
+            let facts = self.t2_reasons(f, repo).await?;
+            if facts.why.is_empty() {
                 // Auto-pass: no ADR and no overlap with a `never:` path.
                 self.ports
                     .forge
@@ -436,16 +492,7 @@ impl FeatureLane {
                 f.transition(State::CutOk)?;
                 return Ok(Outcome::Advanced);
             }
-            let body = format!(
-                "Feature #{n} \"{}\" is cut into {count} slices. Read the design pull request: \
-                 {}\n\nWhy you are asked: {}.\n\nOptions:\n\
-                 - {APPROVE}: put the pull request into the merge queue\n\
-                 - {SEND_BACK}: run Cut again; needs a note\n\
-                 - {DROP}: close the pull request and the issue\n",
-                f.title,
-                Self::pr_url(repo, pr),
-                why.join("; ")
-            );
+            let body = t2_body(n, &f.title, &facts);
             let id = self
                 .ports
                 .inbox

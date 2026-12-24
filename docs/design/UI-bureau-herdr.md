@@ -234,8 +234,9 @@ per open question of a decision PR.
   raised (an item needs two options).
 - **Item.** Kind `decision`, subject `PR #<n>`, title `Q<n>: <question>`.
   Options are the letters, recommended first (`B`, `A`, `C`); the body has
-  each option's label and meaning, the recommended one marked, and a link to
-  the document on the PR branch. One item per repo, PR, document and
+  the question's own text from the document (before and after the table), then
+  each option's label and meaning, the recommended one marked. It has no link
+  (SYS-30). One item per repo, PR, document and
   question (`decision_items`, migration `0017`): a pass never raises it twice.
   The board's needs-you view shows `◆ PR #29 Q2: ...` with
   `design decision · <k> of <m> open` under it (k open of m questions of
@@ -253,3 +254,22 @@ per open question of a decision PR.
 - **Not handled.** An open item whose PR was merged, closed or lost its label
   stays open and its commit fails (`ASSUMPTION`: the owner drops it by
   answering; a self-close for that case is not built).
+
+## 8. Inbox items are self-contained
+
+Owner, 2026-12-24 (SYS-30): the owner decides from the item alone. The body
+of every inbox item holds what is proposed or happened, its context, each
+option and what it does; it never sends the owner to GitHub, a pull request,
+a commit, a file or a document.
+
+- **T1 (intent):** the whole intent the Shape step wrote (title, vision,
+  assumptions, acceptance demo) and the new StR and SYS entries with their
+  text.
+- **T2 (cut):** every slice (id, title, what it does, `after`, paths), the
+  text of the ADRs the feature adds, and why T2 needs the owner.
+- **Exceptions:** what happened, what was tried, the error text, and what
+  `retry` and `drop` do.
+- **Decisions (U10):** the question's context and every option in full.
+- **Length:** a body is stored up to 64 KB, then cut with a `… (cut)` line.
+  The inbox pane keeps the title in view and scrolls the body with PgUp and
+  PgDn; the kind line shows `lines a-b of n` when it does not fit.

@@ -31,6 +31,9 @@ pub struct Question {
     pub decided: Option<String>,
     /// In document order.
     pub options: Vec<DecisionOption>,
+    /// The text of the section outside its option table: what comes before the table and
+    /// any paragraph after it, up to the next heading. Blank-line runs collapsed.
+    pub context: String,
 }
 
 impl Question {
@@ -133,15 +136,26 @@ pub fn parse(doc: &str) -> Vec<Question> {
                     text,
                     decided,
                     options: Vec::new(),
+                    context: String::new(),
                 });
             }
-        } else if let Some(q) = current.as_mut()
-            && let Some(o) = parse_option(line)
-        {
-            q.options.push(o);
+        } else if let Some(q) = current.as_mut() {
+            if let Some(o) = parse_option(line) {
+                q.options.push(o);
+            } else if cells(line).is_none() {
+                // Text outside the table; a table's header and separator rows are cells.
+                let t = line.trim_end();
+                if !(t.is_empty() && (q.context.is_empty() || q.context.ends_with("\n\n"))) {
+                    q.context.push_str(t);
+                    q.context.push('\n');
+                }
+            }
         }
     }
     out.extend(current);
+    for q in &mut out {
+        q.context = q.context.trim().to_owned();
+    }
     out
 }
 
@@ -258,6 +272,15 @@ Consequences follow.\n\n\
         assert_eq!(qs[3].decided.as_deref(), Some("We 30"));
         assert_eq!(qs[3].text, "G2's demo date.");
         assert!(qs[2].options.is_empty(), "a question without a table");
+    }
+
+    #[test]
+    fn the_context_is_the_text_around_the_table() {
+        let qs = parse(DOC);
+        assert_eq!(qs[1].context, "Consequences follow.");
+        assert_eq!(qs[2].context, "No table here.");
+        let doc = "### Q1: x\n\nBefore.\n\n\n\nMore.\n\n| Option | Means |\n| --- | --- |\n| A. a | b |\n\nAfter.\n";
+        assert_eq!(parse(doc)[0].context, "Before.\n\nMore.\n\nAfter.");
     }
 
     #[test]

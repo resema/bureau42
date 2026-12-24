@@ -358,7 +358,7 @@ impl App {
             }
             Key::Up => self.selected = self.selected.saturating_sub(1),
             Key::Esc => return true,
-            Key::Char(_) | Key::Backspace => {}
+            Key::Char(_) | Key::Backspace | Key::PageUp | Key::PageDown => {}
             Key::Enter => {
                 if self.view == View::Needs
                     && let Some(cmd) = self.data.answer_command(self.selected)
@@ -386,6 +386,9 @@ pub enum Key {
     /// A letter key, for the inbox pane's answers and its note line.
     Char(char),
     Backspace,
+    /// Scrolls the inbox pane's detail.
+    PageUp,
+    PageDown,
 }
 
 #[cfg(test)]

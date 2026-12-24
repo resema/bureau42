@@ -144,19 +144,57 @@ impl Widget for Screen<'_> {
         );
         row += 1;
         let bottom = h - 4; // first row of the note/keys block
-        let mut text: Vec<(String, Style)> = wrap(&item.title, w)
-            .into_iter()
-            .map(|l| (l, fg(TEXT).add_modifier(Modifier::BOLD)))
-            .collect();
-        if !item.body.trim().is_empty() {
-            text.push((String::new(), Style::default()));
-            text.extend(wrap(&item.body, w).into_iter().map(|l| (l, fg(DIM))));
+        // The title stays; the body scrolls (PgUp/PgDn).
+        let title = wrap(&item.title, w);
+        let head = (title.len() + 1).min(bottom.saturating_sub(row) as usize);
+        let body: Vec<String> = if item.body.trim().is_empty() {
+            Vec::new()
+        } else {
+            wrap(&item.body, w)
+        };
+        let rows = (bottom.saturating_sub(row) as usize).saturating_sub(head);
+        let max_scroll = body.len().saturating_sub(rows);
+        p.body_rows.set(rows);
+        p.max_scroll.set(max_scroll);
+        let scroll = p.scroll.min(max_scroll);
+        if max_scroll > 0 {
+            // Where the view is in the body, next to the kind and age.
+            put(
+                buf,
+                area,
+                row - 1,
+                Line::from(vec![
+                    Span::styled(kind_label(&item.kind), fg(kind_color(&item.kind))),
+                    Span::styled(format!("  {}", age(item.age_secs)), fg(DIM)),
+                    Span::styled(
+                        format!(
+                            "  lines {}-{} of {}",
+                            scroll + 1,
+                            (scroll + rows).min(body.len()),
+                            body.len()
+                        ),
+                        fg(YELLOW),
+                    ),
+                ]),
+                None,
+            );
         }
-        for (l, style) in text {
+        for l in title.into_iter().take(head) {
+            put(
+                buf,
+                area,
+                row,
+                Line::styled(l, fg(TEXT).add_modifier(Modifier::BOLD)),
+                None,
+            );
+            row += 1;
+        }
+        row += 1;
+        for l in body.into_iter().skip(scroll).take(rows) {
             if row >= bottom {
                 break;
             }
-            put(buf, area, row, Line::styled(l, style), None);
+            put(buf, area, row, Line::styled(l, fg(DIM)), None);
             row += 1;
         }
         footer(p, area, buf, w, h);
@@ -207,6 +245,10 @@ fn footer(p: &InboxPane, area: Rect, buf: &mut Buffer, w: usize, h: u16) {
     let hint = match (&p.message, p.draft.is_some()) {
         (Some(m), _) => Line::styled(clip(m, w), fg(YELLOW)),
         (None, true) => Line::styled("enter confirm · esc cancel", fg(DIM)),
+        (None, false) if p.max_scroll.get() > 0 => Line::styled(
+            clip("j/k move · PgUp/PgDn scroll · n note · q quit", w),
+            fg(DIM),
+        ),
         (None, false) => Line::styled(clip("j/k move · n note · q quit", w), fg(DIM)),
     };
     put(buf, area, h - 1, hint, None);
@@ -261,6 +303,61 @@ mod tests {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }
         }
+    }
+
+    #[test]
+    fn no_demo_item_points_the_owner_elsewhere() {
+        for i in demo::inbox() {
+            b42_inbox::assert_self_contained(&i.body);
+        }
+    }
+
+    fn long_item() -> InboxItem {
+        let mut item = demo::inbox().remove(0);
+        item.body = (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        item
+    }
+
+    #[test]
+    fn a_long_body_scrolls_with_page_down_and_page_up() {
+        let mut other = demo::inbox().remove(1);
+        other.id = 99;
+        let mut p = pane(vec![long_item(), other]);
+        let first = frame_text(&p, 60, 20);
+        check_fits(&first, 60, 20);
+        assert!(
+            first.contains("line 1\n") && !first.contains("line 60"),
+            "{first}"
+        );
+        assert!(first.contains("lines 1-"), "{first}");
+        assert!(first.contains("PgUp/PgDn scroll"), "{first}");
+        p.key(Key::PageDown);
+        let second = frame_text(&p, 60, 20);
+        check_fits(&second, 60, 20);
+        assert!(
+            !second.contains("line 1\n") && second.contains("line 12"),
+            "{second}"
+        );
+        // The title stays while the body moves.
+        assert!(second.contains("Gift wrapping"), "{second}");
+        for _ in 0..20 {
+            p.key(Key::PageDown);
+        }
+        let last = frame_text(&p, 60, 20);
+        assert!(last.contains("line 60") && last.contains("of 60"), "{last}");
+        // One page up shows what lies before; the end is not overshot.
+        p.key(Key::PageUp);
+        let back = frame_text(&p, 60, 20);
+        assert!(
+            back.contains("line 4") && !back.contains("line 60"),
+            "{back}"
+        );
+        // Another item starts at the top.
+        p.key(Key::Down);
+        assert_eq!(p.scroll, 0);
     }
 
     #[test]

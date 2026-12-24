@@ -302,7 +302,11 @@ async fn sys23_no_adr_and_no_never_path_passes_t2_without_the_owner() {
 #[tokio::test]
 async fn sys23_an_added_adr_raises_one_cut_item() {
     let w = world().await;
-    w.fake.with(|s| s.pr_files.push(ADR.into()));
+    w.fake.with(|s| {
+        s.pr_files.push(ADR.into());
+        s.files
+            .insert(ADR.into(), "# ADR-0009\n\nWe write CSV by hand.\n".into());
+    });
     w.script(good());
     assert_eq!(w.drive().await, Outcome::Waiting);
     assert_eq!(w.state().await, State::Cut);
@@ -314,10 +318,23 @@ async fn sys23_an_added_adr_raises_one_cut_item() {
         let (kind, subject, _, body, options) = &d.items[0];
         assert_eq!((kind.as_str(), subject.as_str()), ("cut", "feature #3"));
         assert_eq!(options, &["approve", "send back", "drop"]);
-        assert!(
-            body.contains("ADR-0009") && body.contains("pull/101"),
-            "{body}"
-        );
+        // SYS-30: the whole plan, the ADR text and the reasons; no link.
+        for want in [
+            "ADR-0009",
+            "We write CSV by hand.",
+            "writer: CSV writer",
+            "cli: Export command",
+            "After: writer",
+            "src/cli.py, tests/test_export.py",
+            "What it does: Add the command.",
+            "Why you are asked: the pull request adds ADRs",
+            "approve: the plan goes into the merge queue",
+            "send back: Cut runs again with your note",
+            "drop: the feature is dropped",
+        ] {
+            assert!(body.contains(want), "missing {want:?} in:\n{body}");
+        }
+        b42_inbox::assert_self_contained(body);
     });
     w.db.drop().await;
 }

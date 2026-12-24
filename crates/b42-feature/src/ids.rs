@@ -87,6 +87,34 @@ fn heading_id(line: &str) -> Option<Id> {
     Id::parse(token.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()))
 }
 
+/// The sections `### <kind>-n ...` of `text` whose number lies in `block`: each the heading
+/// line and the lines up to the next heading, trimmed. A number met twice keeps its last
+/// section.
+pub fn sections_in(text: &str, kind: Kind, block: Block) -> Vec<String> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    let mut cur: Option<(u32, Vec<&str>)> = None;
+    let flush = |cur: &mut Option<(u32, Vec<&str>)>, out: &mut Vec<(u32, String)>| {
+        if let Some((n, lines)) = cur.take() {
+            out.retain(|(m, _)| *m != n);
+            out.push((n, lines.join("\n").trim().to_owned()));
+        }
+    };
+    for line in text.lines() {
+        if line.starts_with('#') {
+            flush(&mut cur, &mut out);
+            if let Some(id) = heading_id(line).filter(|id| id.kind == kind && block.contains(id.n))
+            {
+                cur = Some((id.n, vec![line]));
+            }
+        } else if let Some((_, lines)) = cur.as_mut() {
+            lines.push(line);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out.sort_by_key(|(n, _)| *n);
+    out.into_iter().map(|(_, s)| s).collect()
+}
+
 /// The StR and SYS headings the commits add outside their blocks, as
 /// `### SYS-31` style text.
 pub fn headings_outside(commits: &[CommitInfo], str_block: Block, sys_block: Block) -> Vec<String> {
@@ -260,6 +288,19 @@ mod tests {
 
     fn blk(first: u32, count: u32) -> Block {
         Block { first, count }
+    }
+
+    #[test]
+    fn sections_in_returns_the_entries_of_the_block_with_their_text() {
+        let text = "# System\n\n### SYS-5 Old\n\nold text\n\n### SYS-6 New\n\nTHE SYSTEM SHALL a.\n\n- more\n\n## Next\n\n### SYS-7 Newer\nb\n";
+        assert_eq!(
+            sections_in(text, Kind::Sys, blk(6, 2)),
+            [
+                "### SYS-6 New\n\nTHE SYSTEM SHALL a.\n\n- more",
+                "### SYS-7 Newer\nb"
+            ]
+        );
+        assert!(sections_in(text, Kind::Str, blk(6, 2)).is_empty());
     }
 
     #[test]

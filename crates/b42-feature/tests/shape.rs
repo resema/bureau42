@@ -191,7 +191,24 @@ async fn sys17_shape_takes_an_idea_to_shaped_and_raises_one_intent_item() {
     w.design.with(|d| {
         let (kind, subject, _, body, options) = &d.items[0];
         assert_eq!((kind.as_str(), subject.as_str()), ("intent", "feature #3"));
-        assert!(body.contains("https://github.com/resema/bureau42-demo/pull/101"));
+        // SYS-30: the whole intent, the new entries, what each answer does; no link.
+        for want in [
+            "# Export as CSV",
+            "## Assumptions",
+            "ASSUMPTION: comma separated",
+            "## Acceptance demo",
+            "Then a CSV with three rows downloads",
+            "New stakeholder requirements:",
+            "### StR-1 Export",
+            "New system requirements:",
+            "### SYS-6 Export",
+            "approve: Design runs next",
+            "send back: Shape runs again with your note",
+            "drop: the feature is dropped",
+        ] {
+            assert!(body.contains(want), "missing {want:?} in:\n{body}");
+        }
+        b42_inbox::assert_self_contained(body);
         assert_eq!(options, &["approve", "send back", "drop"]);
     });
     // More ticks while the owner has not answered raise nothing new.
@@ -235,6 +252,20 @@ async fn sys18_a_second_rejection_raises_an_exception() {
     assert_eq!(w.runs().len(), 2);
     let ex = w.design.of_kind("exception");
     assert_eq!(ex.len(), 1);
+    // SYS-30: what happened, what was tried, the error text, what each option does.
+    w.design.with(|d| {
+        let body = &d.items[0].3;
+        for want in [
+            "What happened: Shape rejected",
+            "What was tried: Shape ran after one automatic rerun",
+            "has no scenario in Given/When/Then form",
+            "retry: run Shape again",
+            "drop: the feature is dropped",
+        ] {
+            assert!(body.contains(want), "missing {want:?} in:\n{body}");
+        }
+        b42_inbox::assert_self_contained(body);
+    });
     w.fake
         .with(|s| assert!(s.pushes.is_empty() && s.prs.is_empty()));
     assert_eq!(w.design.of_kind("intent").len(), 0);
