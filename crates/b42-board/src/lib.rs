@@ -16,6 +16,8 @@ pub mod db;
 pub mod dbpane;
 pub mod dbpane_render;
 pub mod demo;
+pub mod feature;
+pub mod feature_render;
 pub mod inbox;
 pub mod inbox_render;
 pub mod model;
@@ -30,6 +32,7 @@ pub mod tui;
 
 pub use cost::CostView;
 pub use dbpane::DbView;
+pub use feature::FeatureView;
 pub use model::{BoardView, NeedsYou, Running, Shipped, View};
 pub use plan::PlanView;
 pub use prs::PrsView;

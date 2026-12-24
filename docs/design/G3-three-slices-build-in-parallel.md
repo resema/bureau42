@@ -316,3 +316,41 @@ Left to the others:
 `slice.rs`; `FeatureLoop::new` builds it from the feature lane's code host,
 runner and Inbox (`Ports::slice_ports`), so `b42d` runs it. The no-op stepper
 and its `TODO(B2)` are gone.
+
+### B4 is built (feature workspace and `b42 feature <n>`)
+
+SYS-42, Q6 option A. No migration: the panes read `slices`, `features` and
+`step_runs` (`feature_id`, `slice_id`) as they are.
+
+- `b42 feature <n>` is the rail pane (`crates/b42-board/src/feature.rs`,
+  `feature_render.rs`, loader `db::load_feature`): the feature lane's steps
+  with the current one marked, the slices with `after`, state and PR number, the
+  paths or the note of the selected slice, and the DAG as levels (a slice sits
+  below its deepest parent; a cycle or an unknown `after` still draws).
+  `b42 feature <n> --spec` is the spec pane: the spec of the slices being built
+  (else the ready ones, else the first open one, else all). `--demo` shows fake
+  data, `--repo` picks the repository when several have a feature `<n>`. A
+  text of only digits is no idea text any more. `ASSUMPTION`: `<n>` is the
+  issue number, as in `docs/features/<n>/`.
+- The workspace is `crates/b42-herdr/src/feature_ws.rs`, one pass per 5 s in
+  the daemon's pane loop. A feature that is `building` gets a workspace
+  `feature <repo>#<issue>` with the panes `rail`, `runs` and `spec`. Slice runs
+  open a pane in it (`run-<id>`, the same follower or attach command as on the
+  `runs` tab) and close 10 minutes after the run ended (`panes`' helpers do the
+  expiry). The `runs` tab keeps the bug runs: `panes::running_runs`,
+  `interactive_runs` and `recent_runs` skip runs that have a `slice_id`. The
+  workspace closes 10 minutes after `built`; one for a feature that is no
+  longer wanted is closed too. A herdr restart's plain shells get `b42 feature`
+  and the followers again; a pane the owner closed stays closed.
+- The Board's running view has one line per building feature (`building`,
+  "1 of 3 shipped, 2 running", the cost of its slice runs) and no line per slice
+  run.
+- `ASSUMPTION` (Q6 fixes the parts, not these): widths 30 % rail, 40 % runs,
+  30 % spec; the `runs` pane keeps 10 % of the centre until the first run,
+  as on the `runs` tab; runs stand side by side as there (owner, 2026-12-24:
+  the second splits the first to the right and the first keeps 67 %, the third
+  splits the widest to the right, later ones the largest downwards); the time of
+  `built` is the feature's `updated_at`, which nothing writes after `built`.
+- Not done: sidebar text for the feature workspace (owner, 2026-12-24: not for
+  now; its label is its only sidebar text), and `enter` on a slice to open its
+  run.

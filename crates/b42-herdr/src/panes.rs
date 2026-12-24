@@ -843,17 +843,19 @@ pub fn is_attach(argv: &[String], run: i64) -> bool {
 
 /// Runs whose step is running now.
 pub async fn running_runs(pool: &PgPool) -> Result<Vec<i64>> {
-    Ok(
-        sqlx::query_scalar("select id from step_runs where status = 'running' order by id")
-            .fetch_all(pool)
-            .await?,
+    Ok(sqlx::query_scalar(
+        "select id from step_runs where status = 'running' \
+             and slice_id is null order by id",
     )
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Running runs that are interactive (they have a Claude session id).
 pub async fn interactive_runs(pool: &PgPool) -> Result<Vec<i64>> {
     Ok(sqlx::query_scalar(
-        "select id from step_runs where status = 'running' and session_id is not null order by id",
+        "select id from step_runs where status = 'running' and session_id is not null \
+         and slice_id is null order by id",
     )
     .fetch_all(pool)
     .await?)
@@ -863,7 +865,7 @@ pub async fn interactive_runs(pool: &PgPool) -> Result<Vec<i64>> {
 pub async fn recent_runs(pool: &PgPool) -> Result<Vec<i64>> {
     Ok(sqlx::query_scalar(
         "select id from step_runs where status <> 'running' and ended_at is not null \
-         and ended_at > now() - make_interval(mins => $1) order by id",
+         and slice_id is null and ended_at > now() - make_interval(mins => $1) order by id",
     )
     .bind(RUN_PANE_KEEP_MIN as i32)
     .fetch_all(pool)

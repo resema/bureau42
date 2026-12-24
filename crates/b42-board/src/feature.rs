@@ -1,0 +1,269 @@
+//! The feature rail and spec panes of a feature workspace (G3 B4, SYS-42): `b42 feature <n>`
+//! shows the feature's steps, its slices with their state and the `after` DAG; `b42 feature <n>
+//! --spec` shows the spec of the slices that are being built. Both draw one [`FeatureView`].
+//!
+//! `ASSUMPTION`: `<n>` is the issue number of the feature, as in `docs/features/<n>/`.
+
+use crate::model::Key;
+use crate::render::{BLUE, DIM, GREEN, RED, YELLOW};
+use ratatui::style::Color;
+
+/// One feature with its slices, as of now.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FeatureView {
+    /// `demo#4`.
+    pub reference: String,
+    pub title: String,
+    /// The feature's state as stored.
+    pub state: String,
+    /// The step of the feature lane it sits at (`building`), see `steps::feature_step`.
+    pub step: Option<String>,
+    pub slices: Vec<SliceLine>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SliceLine {
+    pub id: String,
+    pub title: String,
+    pub after: Vec<String>,
+    pub paths: Vec<String>,
+    pub spec: String,
+    pub state: String,
+    pub pr: Option<i32>,
+    /// What the slice lane notes while it waits or after an exception.
+    pub detail: String,
+    /// `never:` paths that apply to the slice. ASSUMPTION: the policy is not read by the pane;
+    /// the loader leaves it empty and the pane omits the line.
+    pub never: Vec<String>,
+    /// The slice's step runs, oldest first.
+    pub handoffs: Vec<Handoff>,
+}
+
+/// One step run of a slice, as a line of the spec pane: `build running · run 51`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handoff {
+    pub step: String,
+    pub note: String,
+    pub run: i64,
+}
+
+impl SliceLine {
+    pub fn color(&self) -> Color {
+        match self.state.as_str() {
+            "shipped" => GREEN,
+            "testing" | "building" => YELLOW,
+            "ready" | "green" | "queued" => BLUE,
+            "exception" => RED,
+            _ => DIM,
+        }
+    }
+
+    /// A slice that is being built now.
+    pub fn is_active(&self) -> bool {
+        matches!(self.state.as_str(), "testing" | "building")
+    }
+}
+
+impl FeatureView {
+    /// Slices being built now.
+    pub fn active(&self) -> usize {
+        self.slices.iter().filter(|s| s.is_active()).count()
+    }
+
+    pub fn shipped(&self) -> usize {
+        self.slices.iter().filter(|s| s.state == "shipped").count()
+    }
+
+    /// The slices grouped by depth in the DAG: level 0 has no `after`, a slice sits one level
+    /// below its deepest parent. An unknown parent or a cycle stops at the number of slices, so
+    /// a broken plan still draws.
+    pub fn levels(&self) -> Vec<Vec<&SliceLine>> {
+        let n = self.slices.len();
+        let depth = |s: &SliceLine| -> usize {
+            let mut d = 0;
+            let mut front: Vec<&SliceLine> = vec![s];
+            while d < n {
+                let parents: Vec<&SliceLine> = front
+                    .iter()
+                    .flat_map(|x| x.after.iter())
+                    .filter_map(|a| self.slices.iter().find(|p| &p.id == a))
+                    .collect();
+                if parents.is_empty() {
+                    break;
+                }
+                d += 1;
+                front = parents;
+            }
+            d
+        };
+        let mut out: Vec<Vec<&SliceLine>> = Vec::new();
+        for s in &self.slices {
+            let d = depth(s);
+            while out.len() <= d {
+                out.push(Vec::new());
+            }
+            out[d].push(s);
+        }
+        out
+    }
+
+    /// The slices the spec pane shows: those being built; else the ones ready; else the first
+    /// that is not shipped; else, for a finished feature, all of them.
+    pub fn spec_slices(&self) -> Vec<&SliceLine> {
+        let pick = |f: &dyn Fn(&SliceLine) -> bool| -> Vec<&SliceLine> {
+            self.slices.iter().filter(|s| f(s)).collect()
+        };
+        let active = pick(&|s| s.is_active());
+        if !active.is_empty() {
+            return active;
+        }
+        let ready = pick(&|s| matches!(s.state.as_str(), "ready" | "green" | "queued"));
+        if !ready.is_empty() {
+            return ready;
+        }
+        match self.slices.iter().find(|s| s.state != "shipped") {
+            Some(s) => vec![s],
+            None => self.slices.iter().collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Steps, slices, DAG.
+    #[default]
+    Rail,
+    /// The spec of the slices being built.
+    Spec,
+}
+
+/// The pane: the data, the mode and the scroll.
+#[derive(Debug, Clone, Default)]
+pub struct FeatureApp {
+    pub view: FeatureView,
+    pub mode: Mode,
+    pub scroll: usize,
+    pub message: Option<String>,
+}
+
+impl FeatureApp {
+    pub fn new(view: FeatureView, mode: Mode) -> FeatureApp {
+        FeatureApp {
+            view,
+            mode,
+            ..Default::default()
+        }
+    }
+
+    pub fn set_data(&mut self, view: FeatureView) {
+        self.view = view;
+        self.message = None;
+    }
+
+    /// `true` to quit.
+    pub fn key(&mut self, key: Key) -> bool {
+        match key {
+            Key::Quit | Key::Esc => return true,
+            Key::Down => self.scroll += 1,
+            Key::Up => self.scroll = self.scroll.saturating_sub(1),
+            Key::PageDown => self.scroll += 10,
+            Key::PageUp => self.scroll = self.scroll.saturating_sub(10),
+            _ => {}
+        }
+        false
+    }
+}
+
+/// Break `text` into lines of at most `width` columns, at spaces; a blank line stays one.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for para in text.lines() {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            let mut word = word.to_owned();
+            while word.chars().count() > width {
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                out.push(word.chars().take(width).collect());
+                word = word.chars().skip(width).collect();
+            }
+            let need = line.chars().count() + usize::from(!line.is_empty()) + word.chars().count();
+            if need > width && !line.is_empty() {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(&word);
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// The feature of the look test's reference (`feature-tab.png`): fee-type and fee-totals are
+/// independent, fee-render needs both.
+pub fn demo() -> FeatureView {
+    let s = |id: &str, title: &str, after: &[&str], state: &str, pr: Option<i32>| SliceLine {
+        id: id.into(),
+        title: title.into(),
+        after: after.iter().map(|a| a.to_string()).collect(),
+        paths: vec![],
+        spec: String::new(),
+        state: state.into(),
+        pr,
+        detail: String::new(),
+        never: vec![],
+        handoffs: vec![],
+    };
+    let mut fee_type = s(
+        "fee-type",
+        "a gift wrapping fee type",
+        &[],
+        "building",
+        None,
+    );
+    fee_type.paths = vec![
+        "invoice/fees.py".into(),
+        "tests/test_gift_wrap_fee.py".into(),
+    ];
+    fee_type.never = vec!["invoice/vat.py".into()];
+    fee_type.spec = "- an invoice can carry one gift wrapping fee\n\
+                     - the fee has a net amount and the invoice VAT rate\n\
+                     - a second fee is refused with a clear error"
+        .into();
+    let h = |step: &str, note: &str, run| Handoff {
+        step: step.into(),
+        note: note.into(),
+        run,
+    };
+    fee_type.handoffs = vec![
+        h("test", "3 tests red on CI", 49),
+        h("build", "running", 51),
+    ];
+    FeatureView {
+        reference: "demo#28".into(),
+        title: "gift wrapping fee on an invoice".into(),
+        state: "building".into(),
+        step: Some("building".into()),
+        slices: vec![
+            fee_type,
+            s(
+                "fee-totals",
+                "totals with the fee",
+                &[],
+                "shipped",
+                Some(36),
+            ),
+            s(
+                "fee-render",
+                "print the fee line",
+                &["fee-type", "fee-totals"],
+                "waiting",
+                None,
+            ),
+        ],
+    }
+}

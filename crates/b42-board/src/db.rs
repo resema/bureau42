@@ -3,6 +3,7 @@
 
 use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
+use crate::feature::{FeatureView, Handoff, SliceLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Epic, PlanView, Story};
@@ -95,6 +96,101 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         });
     }
     Ok(PlanView { epics })
+}
+
+/// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
+/// several repositories hold one); its id.
+pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> anyhow::Result<i64> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "select f.id from features f join repos r on r.id = f.repo_id \
+         where f.issue_number = $1 and ($2::text is null or r.github = $2 or r.name = $2) \
+         order by f.id",
+    )
+    .bind(issue)
+    .bind(repo)
+    .fetch_all(pool)
+    .await?;
+    match ids.as_slice() {
+        [id] => Ok(*id),
+        [] => anyhow::bail!("no feature with issue number {issue}"),
+        _ => anyhow::bail!(
+            "{} repositories have a feature {issue}; pass --repo",
+            ids.len()
+        ),
+    }
+}
+
+/// One feature with its slices, as of now (G3 B4).
+pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView> {
+    let f = sqlx::query(
+        "select r.name || '#' || f.issue_number as reference, f.title, f.state, f.resume_state \
+         from features f join repos r on r.id = f.repo_id where f.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("feature {id} is gone"))?;
+    let state: String = f.try_get("state")?;
+    let resume: Option<String> = f.try_get("resume_state")?;
+    let step = b42_feature::state::State::parse(&state).ok().and_then(|s| {
+        steps::feature_step(
+            s,
+            resume
+                .as_deref()
+                .and_then(|r| b42_feature::state::State::parse(r).ok()),
+            false,
+        )
+    });
+    let rows = sqlx::query(
+        "select slice_id, title, after, paths, spec, state, pr_number, detail \
+         from slices where feature_id = $1 order by position",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let runs = sqlx::query(
+        "select slice_id, step, status, id from step_runs \
+         where feature_id = $1 and slice_id is not null order by id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    let slices = rows
+        .iter()
+        .map(|s| {
+            let slice: String = s.try_get("slice_id")?;
+            let mut handoffs = Vec::new();
+            for r in runs
+                .iter()
+                .filter(|r| r.get::<String, _>("slice_id") == slice)
+            {
+                handoffs.push(Handoff {
+                    step: r.try_get("step")?,
+                    note: r.try_get("status")?,
+                    run: r.try_get("id")?,
+                });
+            }
+            Ok(SliceLine {
+                id: slice,
+                title: s.try_get("title")?,
+                after: s.try_get("after")?,
+                paths: s.try_get("paths")?,
+                spec: s.try_get("spec")?,
+                state: s.try_get("state")?,
+                pr: s.try_get("pr_number")?,
+                detail: s.try_get("detail")?,
+                never: vec![],
+                handoffs,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(FeatureView {
+        reference: f.try_get("reference")?,
+        title: f.try_get("title")?,
+        state,
+        step: step.map(str::to_owned),
+        slices,
+    })
 }
 
 /// Both lanes, as of now.
@@ -260,7 +356,8 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
          left join repos rb on rb.id = b.repo_id \
          left join features f on f.id = s.feature_id \
          left join repos rf on rf.id = f.repo_id \
-         where s.status = 'running' order by s.started_at desc, s.id desc",
+         where s.status = 'running' and s.slice_id is null \
+         order by s.started_at desc, s.id desc",
     )
     .fetch_all(pool)
     .await?;
@@ -277,6 +374,41 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             note: r.try_get("note")?,
             typed_into: r.try_get("typed_into")?,
             blocked: r.try_get("blocked")?,
+        });
+    }
+    // G3 B4 (SYS-42): a building feature is one line here; its slice runs have their panes in
+    // the feature's own workspace and are not listed one by one.
+    let building = sqlx::query(
+        "select r.name || '#' || f.issue_number as reference, \
+                (select count(*) from slices s where s.feature_id = f.id) as total, \
+                (select count(*) from slices s where s.feature_id = f.id \
+                    and s.state = 'shipped') as shipped, \
+                (select count(*) from slices s where s.feature_id = f.id \
+                    and s.state in ('testing', 'building')) as active, \
+                extract(epoch from now() - coalesce((select min(s.started_at) from slices s \
+                    where s.feature_id = f.id), f.updated_at))::float8 as elapsed, \
+                (select sum(x.plan_usage)::float8 from step_runs x \
+                    where x.feature_id = f.id and x.slice_id is not null) as cost \
+         from features f join repos r on r.id = f.repo_id \
+         where f.state = 'building' order by f.issue_number",
+    )
+    .fetch_all(pool)
+    .await?;
+    for r in &building {
+        out.push(Running {
+            reference: r.try_get("reference")?,
+            step: "building".into(),
+            run_id: None,
+            elapsed_secs: secs(r.try_get("elapsed")?),
+            cost_pu: r.try_get("cost")?,
+            note: format!(
+                "{} of {} shipped, {} running",
+                r.try_get::<i64, _>("shipped")?,
+                r.try_get::<i64, _>("total")?,
+                r.try_get::<i64, _>("active")?
+            ),
+            typed_into: false,
+            blocked: false,
         });
     }
     let waits = sqlx::query(

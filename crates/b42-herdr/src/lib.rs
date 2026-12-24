@@ -3,6 +3,7 @@
 //! lets it see the owner's herdr (`~/.config/herdr`, its sockets, sessions or
 //! plugins).
 
+pub mod feature_ws;
 pub mod instance;
 pub mod layout;
 pub mod panes;

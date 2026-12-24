@@ -2,6 +2,7 @@
 
 use crate::cost::{CostApp, CostView};
 use crate::dbpane::{DbApp, DbView};
+use crate::feature::{FeatureApp, FeatureView};
 use crate::model::{App, BoardView, Key};
 use crate::plan::{PlanApp, PlanView};
 use crate::prs::{PrsApp, PrsView};
@@ -124,6 +125,25 @@ impl Pane for DbApp {
     }
     fn key(&mut self, key: Key) -> bool {
         DbApp::key(self, key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        if error.is_some() {
+            self.message = error;
+        }
+    }
+}
+
+/// The feature rail and spec panes: j/k move or scroll, `q` quits.
+impl Pane for FeatureApp {
+    type Data = FeatureView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::feature_render::Screen(self).render(area, buf);
+    }
+    fn set_data(&mut self, data: FeatureView) {
+        FeatureApp::set_data(self, data);
+    }
+    fn key(&mut self, key: Key) -> bool {
+        FeatureApp::key(self, key)
     }
     fn set_error(&mut self, error: Option<String>) {
         if error.is_some() {

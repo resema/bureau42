@@ -525,3 +525,83 @@ async fn sys33_the_prs_pane_lists_open_pull_requests_from_postgres_with_their_ha
     assert_eq!(v.rows[2].handoff_step.as_deref(), Some("fix"));
     db.drop().await;
 }
+
+#[tokio::test]
+async fn sys42_the_feature_pane_reads_steps_slices_and_the_dag_from_postgres() {
+    use b42_board::db::{load_feature, resolve_feature};
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, 4, 'Payment terms', 'building' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state, \
+                             pr_number) \
+         select id, v.sid, v.pos, v.t, v.aft::text[], '{x.rs}', 'the spec of ' || v.sid, \
+                v.st, v.pr \
+         from features, (values \
+           ('c', 2, 'printout', '{a,b}', 'waiting', null::int), \
+           ('a', 0, 'due date', '{}', 'shipped', 12), \
+           ('b', 1, 'discount', '{}', 'building', null::int)) v(sid, pos, t, aft, st, pr) \
+         where issue_number = 4",
+    )
+    .await
+    .unwrap();
+    let id = resolve_feature(&db.pool, 4, None).await.unwrap();
+    assert_eq!(
+        resolve_feature(&db.pool, 4, Some("o/demo")).await.unwrap(),
+        id
+    );
+    assert!(resolve_feature(&db.pool, 4, Some("o/other")).await.is_err());
+    assert!(resolve_feature(&db.pool, 99, None).await.is_err());
+    let v = load_feature(&db.pool, id).await.unwrap();
+    assert_eq!(
+        (v.reference.as_str(), v.state.as_str(), v.step.as_deref()),
+        ("demo#4", "building", Some("building"))
+    );
+    let ids: Vec<_> = v.slices.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c"], "slices.toml order");
+    assert_eq!(v.slices[0].pr, Some(12));
+    assert_eq!(v.slices[2].after, ["a", "b"]);
+    assert_eq!(v.spec_slices()[0].spec, "the spec of b");
+    assert!(v.slices[1].handoffs.is_empty());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys42_the_board_has_one_line_per_building_feature_and_none_per_slice_run() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, 4, 'Payment terms', 'building' from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state) \
+         select id, v.sid, v.pos, 't', '{}', '{x.rs}', 's', v.st from features, (values \
+           ('a', 0, 'shipped'), ('b', 1, 'testing'), ('c', 2, 'building')) v(sid, pos, st) \
+         where issue_number = 4",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into step_runs (feature_id, slice_id, step, input_hash, status) \
+         select id, 'b', 'test', 'h-b', 'running' from features where issue_number = 4",
+    )
+    .await
+    .unwrap();
+    let b = load_board(&db.pool).await.unwrap();
+    assert_eq!(b.running.len(), 1, "{:?}", b.running);
+    let r = &b.running[0];
+    assert_eq!(
+        (r.reference.as_str(), r.step.as_str(), r.run_id),
+        ("demo#4", "building", None)
+    );
+    assert_eq!(r.note, "1 of 3 shipped, 2 running");
+    db.drop().await;
+}

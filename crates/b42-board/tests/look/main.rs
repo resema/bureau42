@@ -28,6 +28,7 @@ const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("runs", 17.0),
     ("plan", 24.0),
     ("data", 39.0),
+    ("feature", 15.0),
 ];
 
 /// The worst cells shown side by side in `<tab>.worst.png`.
@@ -244,8 +245,11 @@ fn every_tab_looks_like_the_dummy() {
     );
     let painter = pixels::Painter::new();
 
+    // The feature workspace is a tab of another workspace: its own tab bar (`demo#28`), not in
+    // `tabs()` and not in the bureau tab bar.
+    let feature = b42_herdr::layout::feature_layout();
     let mut failures = vec![];
-    for layout in &layouts {
+    for layout in layouts.iter().chain(std::iter::once(&feature)) {
         if !refs.iter().any(|t| t == layout.tab) {
             println!(
                 "{}: no reference image (run scripts/look-refresh.py)",
@@ -253,7 +257,12 @@ fn every_tab_looks_like_the_dummy() {
             );
             continue;
         }
-        let total = compare(&painter, layout, &names);
+        let bar: &[&str] = if layout.tab == feature.tab {
+            &["demo#28"]
+        } else {
+            &names
+        };
+        let total = compare(&painter, layout, bar);
         match MAX_MISMATCH_PERCENT.iter().find(|(t, _)| *t == layout.tab) {
             Some((_, max)) if total <= *max => println!("  ratchet {max}%: ok"),
             Some((_, max)) => failures.push(format!(
@@ -267,7 +276,10 @@ fn every_tab_looks_like_the_dummy() {
             )),
         }
     }
-    for tab in refs.iter().filter(|t| !names.contains(&t.as_str())) {
+    for tab in refs
+        .iter()
+        .filter(|t| !names.contains(&t.as_str()) && *t != feature.tab)
+    {
         println!(
             "{tab}: missing tab 100.00% (in the dummy, not in the layout; not in the ratchet)"
         );

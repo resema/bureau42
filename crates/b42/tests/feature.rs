@@ -155,3 +155,41 @@ fn sys27_seed_feature_with_an_unknown_number_is_refused_without_calling_gh() {
         assert!(!gh.path().join("calls").exists(), "{n}");
     }
 }
+
+#[tokio::test]
+async fn sys42_b42_feature_with_a_number_is_a_pane_not_an_idea_and_an_unknown_one_is_refused() {
+    let schema = format!("t_feat_pane_{}", std::process::id());
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&base_url())
+        .await
+        .unwrap();
+    admin
+        .execute(format!("create schema {schema}").as_str())
+        .await
+        .unwrap();
+    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
+    b42_store::migrate(&pool).await.unwrap();
+    pool.close().await;
+    let gh = fake_gh();
+    let out = b42(&gh)
+        .args(["feature", "99"])
+        .env("B42_DATABASE_URL", &url)
+        .output()
+        .unwrap();
+    admin
+        .execute(format!("drop schema {schema} cascade").as_str())
+        .await
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no feature with issue number 99"),
+        "{out:?}"
+    );
+    assert!(!gh.path().join("calls").exists(), "99 is no idea text");
+}
