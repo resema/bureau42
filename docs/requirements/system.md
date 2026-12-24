@@ -240,7 +240,7 @@ CI state, and below the list the brief of the selected pull request, its
 newest handoff. THE SYSTEM SHALL run the daemon in a pane `daemon` on the
 `runs` tab, and WHEN `b42 up` finds the daemon in the board tab's old pane, it
 SHALL restart the daemon in the new pane and turn the old pane into `prs`.
-(Owner, 2026-12-24.)
+Where that pane sits on the `runs` tab is set by SYS-46. (Owner, 2026-12-24.)
 
 ### SYS-34 No duplicate features
 
@@ -330,4 +330,19 @@ container, with the plan window and the mark where new runs wait) and a
 read-only database pane (migration, size, daemon heartbeat, what to watch, row
 counts per table), and SHALL show a one-line cost overview on the `runs` tab
 that points to it. A pu SHALL cost $4 and the monthly budget SHALL be $200.
-(Owner, 2026-12-24.)
+
+### SYS-46 Runs tab strip
+
+THE SYSTEM SHALL keep the run panes of the `runs` tab on top, side by side as
+columns (a grid from the fourth run on), and along the bottom of the tab a
+fixed strip, 20 % of its height, split into columns: the pane `daemon` (the
+daemon's log), the pane `cost` (`b42 cost --line --watch`) and the pane `cli`,
+a login shell of the owner's `$SHELL` in the bureau42 checkout, from which the
+owner runs `b42` commands and can start another daemon. THE SYSTEM SHALL hold
+the place of the run panes with a pane `runs` that the first run pane splits
+off, so that the strip stays at the bottom while no run exists. WHEN `b42 up`
+finds a `runs` tab built with the daemon pane on top, it SHALL move the daemon
+pane to the strip, and where that is not possible restart the daemon in a new
+pane of the strip; WHEN it finds a strip without the `cost` pane, it SHALL add
+it. ASSUMPTION: the columns take 50 % (`daemon`), 25 % (`cost`) and 25 %
+(`cli`). (Owner, 2026-12-24.)

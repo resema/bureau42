@@ -112,6 +112,7 @@ case "$1 $2" in
     [ -f "{root}/after-create-tabs.json" ] && cp "{root}/after-create-tabs.json" "{root}/tabs.json"
     [ -f "{root}/after-create-panes.json" ] && cp "{root}/after-create-panes.json" "{root}/panes.json"
     echo '{{"result":{{"tab":{{"tab_id":"w2:t2"}}}}}}' ;;
+  "pane move") if [ -f "{root}/move-fails" ]; then echo "cannot move" >&2; exit 1; fi; echo '{{"result":{{}}}}' ;;
   "pane process-info") cat "{root}/proc-$4.json" 2>/dev/null || echo '{{"result":{{}}}}' ;;
   *) echo '{{"result":{{}}}}' ;;
 esac

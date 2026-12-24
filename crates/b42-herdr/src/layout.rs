@@ -1,7 +1,8 @@
 //! The layout of the `board` tab (UI-board-in-herdr §2): the bureau42 panel
 //! and the inbox on the left, the chat in the middle, the steps panel and the
-//! PRs pane on the right. The daemon is not on this tab: it has its own `daemon` pane at the
-//! top of the `runs` tab (SYS-33, `panes::ensure_daemon_pane`). `b42 up` builds it once; every later `up` and every
+//! PRs pane on the right. The daemon is not on this tab: it has its own `daemon` pane in the
+//! strip along the bottom of the `runs` tab, beside a `cli` shell (SYS-33, SYS-46,
+//! `panes::ensure_strip`). `b42 up` builds it once; every later `up` and every
 //! daemon pass only starts again what a herdr restart left as a plain shell.
 //! Panes are found by label, never by position.
 //!
@@ -12,8 +13,9 @@
 
 use crate::Herdr;
 use crate::panes::{
-    DAEMON_LABEL, KEEP_DAEMON_ROW, LEGACY_DAEMON_LABEL, Pane, RUNS_TAB, Tab, WORKSPACE,
-    ensure_daemon_pane, list_panes, list_tabs, parse_created_tab, shell_quote, workspace_id,
+    Column, KEEP_HINT_ROW, KEEP_RUNS_ROW, LEGACY_DAEMON_LABEL, Pane, RUNS_PANE_LABEL, RUNS_TAB,
+    STRIP, StripOpts, Tab, WORKSPACE, ensure_strip, list_panes, list_tabs, parse_created_tab,
+    restart_strip, shell_quote, strip_keep, user_shell, workspace_id,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -59,6 +61,17 @@ pub struct Opts {
     pub b42: PathBuf,
     /// bureau42's checkout: the chat's working directory.
     pub repo: PathBuf,
+}
+
+impl Opts {
+    /// What the strip of the `runs` tab needs: the owner's shell is read from `$SHELL`.
+    pub fn strip(&self) -> StripOpts {
+        StripOpts {
+            b42: self.b42.clone(),
+            repo: self.repo.clone(),
+            shell: user_shell(),
+        }
+    }
 }
 
 /// bureau42's checkout. ASSUMPTION: `$B42_REPO_DIR` when set; else the
@@ -124,8 +137,12 @@ impl Dir {
 pub enum Leaf {
     /// A pane that runs a [`Kind`].
     Kind(Kind),
-    /// The `daemon` pane of the `runs` tab (made by `panes::ensure_daemon_pane`).
-    Daemon,
+    /// The `runs` pane at the top of the `runs` tab (`panes::RUNS_PANE_LABEL`): a hint that
+    /// holds the place the run panes split off.
+    Hint,
+    /// A column of the strip along the bottom of the `runs` tab (`panes::STRIP`, made by
+    /// `panes::ensure_strip`), by its label: `daemon`, `cli`.
+    Strip(&'static str),
     /// The room the run panes share (`panes::ensure_run_panes`): they are made while runs
     /// exist, so the layout can only reserve the area.
     Runs,
@@ -136,17 +153,18 @@ impl Leaf {
     pub fn label(self) -> &'static str {
         match self {
             Leaf::Kind(k) => k.label(),
-            Leaf::Daemon => DAEMON_LABEL,
+            Leaf::Hint => RUNS_PANE_LABEL,
+            Leaf::Strip(label) => label,
             Leaf::Runs => "run panes",
         }
     }
 
     /// The `b42` subcommand whose `--demo` data fills the pane; `None` when its content is not
-    /// ours (a chat, the daemon, the run panes).
+    /// ours (a chat, the strip, the run panes).
     pub fn demo_sub(self) -> Option<&'static str> {
         match self {
             Leaf::Kind(k) => k.sub(),
-            Leaf::Daemon | Leaf::Runs => None,
+            Leaf::Hint | Leaf::Strip(_) | Leaf::Runs => None,
         }
     }
 }
@@ -232,16 +250,34 @@ pub fn board_layout() -> TabLayout {
     }
 }
 
-/// The `runs` tab: the `daemon` strip on top, the run panes below it. The strip's share is
-/// `KEEP_DAEMON_ROW` (the first run pane is split off the daemon pane that way).
+/// The strip's columns as a split tree, left to right: each keeps `panes::strip_keep` of the
+/// room of itself and the columns after it.
+fn strip_node(cols: &[Column]) -> Node {
+    let leaf = |c: &Column| Node::Leaf(Leaf::Strip(c.label));
+    let last = cols.len() - 1;
+    (0..last).rev().fold(leaf(&cols[last]), |rest, i| {
+        cut(Dir::Right, strip_keep(cols, i), leaf(&cols[i]), rest)
+    })
+}
+
+/// The `runs` tab (SYS-46): above, the `runs` pane (a hint, `KEEP_HINT_ROW` of the area) with
+/// the run panes below it; along the bottom a strip of 20 % (`KEEP_RUNS_ROW` is what the area
+/// above keeps), split into the columns of `panes::STRIP`: `daemon`, `cost-line`, `cli`. The run panes stand side
+/// by side in herdr (`panes::ensure_run_panes_for`); the layout reserves one area. The first run pane
+/// is split off the `runs` pane that way.
 pub fn runs_layout() -> TabLayout {
     TabLayout {
         tab: RUNS_TAB,
         root: cut(
             Dir::Down,
-            KEEP_DAEMON_ROW,
-            Node::Leaf(Leaf::Daemon),
-            Node::Leaf(Leaf::Runs),
+            KEEP_RUNS_ROW,
+            cut(
+                Dir::Down,
+                KEEP_HINT_ROW,
+                Node::Leaf(Leaf::Hint),
+                Node::Leaf(Leaf::Runs),
+            ),
+            strip_node(&STRIP),
         ),
     }
 }
@@ -517,16 +553,16 @@ fn start_leaves(h: &Herdr, root: &Node, seed: &str, o: &Opts) -> Result<()> {
 /// `KEEP_LEFT_COLUMN`; the new pane is the chat column, in the checkout), then each side is
 /// split by its own subtree.
 ///
-/// Then the `daemon` pane on the `runs` tab is made, before the `plan` tab, so the tabs read
-/// `board`, `runs`, `plan`. Its id is returned (the caller starts the daemon in it), or `None`
+/// Then the strip of the `runs` tab is made (`panes::ensure_strip`: the `runs` pane, `daemon`,
+/// `cli`), before the `plan` tab, so the tabs read `board`, `runs`, `plan`. The daemon pane's id is returned (the caller starts the daemon in it), or `None`
 /// when it could not be made.
 pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>> {
     start_leaves(h, &board_layout().root, seed, o)?;
     rename_tab(h, ws)?;
-    let daemon = match ensure_daemon_pane(h, ws) {
+    let daemon = match ensure_strip(h, ws, &o.strip()) {
         Ok((pane, _)) => Some(pane),
         Err(e) => {
-            eprintln!("b42: daemon pane: {e:#}");
+            eprintln!("b42: runs strip: {e:#}");
             None
         }
     };
@@ -679,6 +715,8 @@ pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
             done.push(kind.label());
         }
     }
+    // The strip of the `runs` tab: the hint and the shell, typed in again after a herdr restart.
+    done.extend(restart_strip(h, &panes, &o.strip())?);
     if panes
         .iter()
         .any(|p| p.label.as_deref() == Some(BOARD_LABEL))
@@ -826,5 +864,76 @@ mod tests {
             .map(|(_, a)| u32::from(a.w) * u32::from(a.h))
             .sum();
         assert_eq!(total, 176 * 49);
+    }
+
+    #[test]
+    fn the_runs_tab_has_the_runs_pane_and_run_area_above_the_strip_of_columns() {
+        let l = runs_layout();
+        assert_eq!(
+            l.root.leaves(),
+            [
+                Leaf::Hint,
+                Leaf::Runs,
+                Leaf::Strip("daemon"),
+                Leaf::Strip("cost-line"),
+                Leaf::Strip("cli")
+            ]
+        );
+        let area = Area {
+            x: 6,
+            y: 4,
+            w: 176,
+            h: 47,
+        };
+        let got = place(&l.root, area);
+        let rect = |leaf: Leaf| got.iter().find(|(l, _)| *l == leaf).unwrap().1;
+        // The strip is 20 % along the bottom (47 rows: 38 above, 9 below), full width.
+        let (daemon, cost) = (rect(Leaf::Strip("daemon")), rect(Leaf::Strip("cost-line")));
+        let cli = rect(Leaf::Strip("cli"));
+        assert_eq!(
+            (daemon.y, daemon.h, cost.y, cost.h, cli.y, cli.h),
+            (42, 9, 42, 9, 42, 9)
+        );
+        // daemon 50 %, cost 25 %, cli 25 %, side by side.
+        assert_eq!((daemon.x, daemon.w), (6, 88));
+        assert_eq!((cost.x, cost.w), (94, 44));
+        assert_eq!((cli.x, cli.w), (138, 44));
+        // Above it the `runs` pane keeps 10 % and the run panes take the rest.
+        let (hint, runs) = (rect(Leaf::Hint), rect(Leaf::Runs));
+        assert_eq!((hint.y, hint.h, runs.y, runs.h), (4, 4, 8, 34));
+        assert_eq!((hint.w, runs.w), (176, 176));
+        let total: u32 = got
+            .iter()
+            .map(|(_, a)| u32::from(a.w) * u32::from(a.h))
+            .sum();
+        assert_eq!(total, 176 * 47);
+    }
+
+    #[test]
+    fn a_third_column_is_one_more_entry_in_the_list() {
+        let col = |label, share| Column {
+            label,
+            share,
+            start: crate::panes::Start::Caller,
+        };
+        let cols = [col("a", 50), col("b", 30), col("c", 20)];
+        let node = strip_node(&cols);
+        assert_eq!(
+            node.leaves(),
+            [Leaf::Strip("a"), Leaf::Strip("b"), Leaf::Strip("c")]
+        );
+        let got = place(
+            &node,
+            Area {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 10,
+            },
+        );
+        assert_eq!(
+            got.iter().map(|(_, a)| a.w).collect::<Vec<_>>(),
+            [50, 30, 20]
+        );
     }
 }
