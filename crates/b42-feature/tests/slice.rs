@@ -789,6 +789,32 @@ async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again
     w.db.drop().await;
 }
 
+/// SYS-39, SYS-40: the merge commit's files are its diff against `main`, so they hold the
+/// slice's Test and Build handoffs too. Those are the slice's own output, not files outside its
+/// paths (live 2026-12-24: demo #30 slice label-helper was rejected for them).
+#[tokio::test]
+async fn sys40_resolve_does_not_count_the_slice_handoffs_as_files_outside_its_paths() {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("conflict with main");
+    w.resolve_script(&[
+        (CODE_FILE, &["def write(rows): ...", "def head(): ..."]),
+        (
+            "docs/features/3/handoffs/writer-test.md",
+            &["## What was done"],
+        ),
+        (
+            "docs/features/3/handoffs/writer-build.md",
+            &["## What was done"],
+        ),
+    ]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::SHIPPED, "{:?}", s.detail);
+    assert_eq!(s.resolves, 1);
+    w.db.drop().await;
+}
+
 /// SYS-40: red CI after the queue's own merge of `main` is not a conflict, and gets Resolve too.
 #[tokio::test]
 async fn sys40_red_ci_after_the_queue_merged_main_in_runs_resolve_with_the_failing_output() {
