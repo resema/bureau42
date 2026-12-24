@@ -148,6 +148,7 @@ name = "b42-agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-agent",
 ]
 
 [[package]]

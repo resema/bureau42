@@ -7,7 +7,8 @@
 //! runner takes `&dyn AgentCli`.
 //!
 //! S1 of the design (`docs/design/codex-cli-adapter.md`): only what the Claude adapter needs to
-//! go through the seam. Further events, the contract suite and the fake adapter come with S2.
+//! go through the seam. The contract suite and `FakeAgent` (S2) are behind the `testing`
+//! feature; further events come with S3.
 
 use anyhow::Result;
 use std::fmt;
@@ -223,3 +224,8 @@ pub trait AgentCli: Send + Sync {
     /// A transcript line as readable lines for `b42 step follow`.
     fn render_line(&self, line: &str) -> Vec<String>;
 }
+
+#[cfg(feature = "testing")]
+pub mod contract;
+#[cfg(feature = "testing")]
+pub mod fake;

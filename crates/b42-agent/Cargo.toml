@@ -6,3 +6,12 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+
+[features]
+# The contract suite and `FakeAgent`: test support, not in production builds. An adapter crate
+# turns it on for its dev-dependency on this crate.
+testing = []
+
+[dev-dependencies]
+# The crate's own tests need the contract suite and the fake.
+b42-agent = { path = ".", features = ["testing"] }
