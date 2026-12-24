@@ -4,8 +4,19 @@
 //! is framed here without an edit. Test support, not product code.
 
 use b42_board::{
-    cost::CostApp, cost_render, dbpane::DbApp, dbpane_render, demo, inbox::InboxPane, model::App,
-    plan::PlanApp, plan_render, prs::PrsApp, prs_render, render, steps_render, tui::Pane,
+    cost::CostApp,
+    cost_render,
+    dbpane::DbApp,
+    dbpane_render, demo,
+    feature::{FeatureApp, Mode},
+    feature_render,
+    inbox::InboxPane,
+    model::App,
+    plan::PlanApp,
+    plan_render,
+    prs::PrsApp,
+    prs_render, render, steps_render,
+    tui::Pane,
 };
 use b42_herdr::layout::{Area, Leaf, TabLayout, place};
 use ratatui::{
@@ -102,7 +113,15 @@ fn frame(buf: &mut Buffer, r: Rect, title: &str, focus: bool) {
     let t = Style::default()
         .fg(if focus { BORDER_FOCUS } else { render::DIM })
         .bg(BG);
-    put(buf, r.x + 2, r.y, &format!(" {title} "), t);
+    // A title longer than its pane is cut at the frame, as the dummy cuts it.
+    let room = usize::from(r.width).saturating_sub(5);
+    put(
+        buf,
+        r.x + 2,
+        r.y,
+        &format!(" {} ", render::clip(title, room)),
+        t,
+    );
 }
 
 /// Inside the border, as in the grid-true dummy (no padding column).
@@ -138,7 +157,8 @@ fn tab_bar(buf: &mut Buffer, tabs: &[&str], active: usize) {
         .get(tabs.len().saturating_sub(1))
         .copied()
         .unwrap_or(44);
-    put(buf, last + 10, 0, "+", dim);
+    let last_len = format!("{} {}", tabs.len(), tabs.last().copied().unwrap_or("")).len() as u16;
+    put(buf, last + last_len + 4, 0, "+", dim);
     // ASSUMPTION: a fixed status text; the real one comes from tokens/heartbeat.
     let mut x = 135;
     for (s, c) in [
@@ -187,6 +207,10 @@ fn title(label: &str) -> &str {
         "run panes" => "run-35 · shape demo#23",
         "plan" => "ideas → epics",
         "plan-chat" => "chat · plan",
+        "rail" => "rail · b42 feature 28",
+        "spec" => "spec · fee-type",
+        "run-51" => "run-51 · build fee-type",
+        "run-50" => "run-50 · build fee-totals · done, ended ok",
         other => other,
     }
 }
@@ -196,6 +220,7 @@ fn focus(layout: &TabLayout) -> &'static str {
     match layout.tab {
         "board" => "inbox",
         "runs" => "run panes",
+        "feature" => "run-51",
         _ => layout.root.first_leaf().label(),
     }
 }
@@ -212,6 +237,15 @@ fn draw_demo(sub: &str, area: Rect, buf: &mut Buffer) -> bool {
         "plan" => plan_render::Screen(&PlanApp::new(demo::plan())).render(area, buf),
         "cost" => cost_render::Screen(&CostApp::new(demo::cost())).render(area, buf),
         "db" => dbpane_render::Screen(&DbApp::new(demo::db())).render(area, buf),
+        "feature" | "feature-spec" => {
+            let mode = if sub == "feature" {
+                Mode::Rail
+            } else {
+                Mode::Spec
+            };
+            let app = FeatureApp::new(b42_board::feature::demo(), mode);
+            feature_render::Screen(&app).render(area, buf);
+        }
         _ => return false,
     }
     true

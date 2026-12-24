@@ -1,8 +1,10 @@
-//! Draws the feature rail and spec panes (G3 B4). Layout follows the other panes: a header line,
-//! the body, and a key line at the bottom.
+//! Draws the feature rail and spec panes (G3 B4). The layout is the owner's drawing, the
+//! `feature-tab.png` of the look test: sections with a dim heading, the steps with the current
+//! one lit, the slices with their level, the order they build in; on the spec pane the
+//! acceptance lines and the handoffs. The panes have no frame of their own: herdr draws it.
 
 use crate::feature::{FeatureApp, FeatureView, Mode, SliceLine, wrap};
-use crate::render::{BLUE, DIM, GREEN, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
+use crate::render::{BLUE, DIM, SELECTED, TEXT, buffer_text, clip, put};
 use crate::steps::FEATURE_STEPS;
 use ratatui::{
     buffer::Buffer,
@@ -18,194 +20,195 @@ fn dim() -> Style {
     Style::default().fg(DIM)
 }
 
-fn header(v: &FeatureView, what: &str, w: usize) -> Line<'static> {
-    let head = format!(" {what} {} · {}", v.reference, v.state);
-    let room = w.saturating_sub(head.chars().count() + 3);
-    Line::from(vec![
-        Span::styled(head, Style::default().fg(BLUE).add_modifier(Modifier::BOLD)),
-        Span::styled(format!(" · {}", clip(&v.title, room)), dim()),
-    ])
+fn text() -> Style {
+    Style::default().fg(TEXT)
 }
 
-/// The feature steps, `done` before the current one, wrapped to `width`.
-fn step_lines(v: &FeatureView, width: usize) -> Vec<Line<'static>> {
+fn bold() -> Style {
+    text().add_modifier(Modifier::BOLD)
+}
+
+/// A line and the background across the whole row, if any.
+type Row = (Line<'static>, bool);
+
+fn plain(l: Line<'static>) -> Row {
+    (l, false)
+}
+
+fn blank() -> Row {
+    plain(Line::raw(""))
+}
+
+fn heading(s: &str) -> Row {
+    plain(Line::styled(s.to_owned(), dim()))
+}
+
+fn steps(v: &FeatureView) -> Vec<Row> {
     let at = v
         .step
         .as_deref()
         .and_then(|s| FEATURE_STEPS.iter().position(|x| *x == s));
-    let mut lines: Vec<Vec<Span<'static>>> = vec![vec![]];
-    let mut used = 1;
-    for (i, step) in FEATURE_STEPS.iter().enumerate() {
-        let (text, style) = match at {
-            Some(a) if i == a => (format!("[{step}]"), Style::default().fg(YELLOW)),
-            Some(a) if i < a => (format!("✓{step}"), Style::default().fg(GREEN)),
-            _ => (step.to_string(), dim()),
-        };
-        let n = text.chars().count() + 1;
-        if used + n > width && used > 1 {
-            lines.push(vec![]);
-            used = 1;
-        }
-        lines.last_mut().unwrap().push(Span::styled(text, style));
-        lines.last_mut().unwrap().push(Span::raw(" "));
-        used += n;
-    }
-    lines
-        .into_iter()
-        .map(|mut spans| {
-            spans.insert(0, Span::raw(" "));
-            Line::from(spans)
+    // The drawing leaves out `idea`'s siblings nothing: every step of the lane, in order.
+    FEATURE_STEPS
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let label = if matches!(*step, "T1" | "T2") {
+                format!("◆ {step}")
+            } else {
+                (*step).to_owned()
+            };
+            let (style, mark, mark_style) = match at {
+                Some(a) if i == a => (Style::default().fg(BLUE), "●", Style::default().fg(BLUE)),
+                Some(a) if i < a => (text(), "✓", text()),
+                _ => (dim(), "", dim()),
+            };
+            let line = Line::from(vec![
+                Span::styled(format!(" {label:<10} "), style),
+                Span::styled(mark, mark_style),
+            ]);
+            (line, at == Some(i))
         })
         .collect()
 }
 
-fn slice_line(s: &SliceLine, w: usize) -> Line<'static> {
-    let needs = if s.after.is_empty() {
-        "–".to_owned()
-    } else {
-        s.after.join(",")
-    };
-    let pr = s.pr.map(|p| format!(" #{p}")).unwrap_or_default();
-    let tail = format!("  {needs:<5} {:<9}{pr:<5}", s.state);
-    let head = format!("  {:<3} ", s.id);
-    let room = w.saturating_sub(head.chars().count() + tail.chars().count());
-    Line::from(vec![
-        Span::styled(head, dim()),
-        Span::styled(
-            format!("{:<room$}", clip(&s.title, room)),
-            Style::default().fg(TEXT),
-        ),
-        Span::styled(tail, Style::default().fg(s.color())),
-    ])
+fn state_color(s: &SliceLine) -> ratatui::style::Color {
+    s.color()
 }
 
-fn rail(app: &FeatureApp, area: Rect, buf: &mut Buffer) {
-    let v = &app.view;
-    let w = area.width as usize;
-    put(buf, area, 0, header(v, "feature", w), None);
-    let mut row = 2u16;
-    for l in step_lines(v, w) {
-        put(buf, area, row, l, None);
-        row += 1;
-    }
-    row += 1;
-    put(
-        buf,
-        area,
-        row,
-        Line::styled(
-            format!(" slices · {} of {} shipped", v.shipped(), v.slices.len()),
-            dim(),
-        ),
-        None,
-    );
-    row += 1;
-    if v.slices.is_empty() {
-        put(buf, area, row, Line::styled(" no slices yet", dim()), None);
-        row += 1;
-    }
-    for (i, s) in v.slices.iter().enumerate() {
-        let bg = (i == app.selected).then_some(SELECTED);
-        put(buf, area, row, slice_line(s, w), bg);
-        row += 1;
-    }
-    if let Some(s) = v.slices.get(app.selected) {
-        let note = if s.detail.is_empty() {
-            format!(" {}: {}", s.id, s.paths.join(", "))
-        } else {
-            format!(" {}: {}", s.id, s.detail)
-        };
-        row += 1;
-        put(
-            buf,
-            area,
-            row,
-            Line::styled(clip(&note, w.saturating_sub(1)), dim()),
-            None,
-        );
-        row += 1;
-    }
-    row += 1;
-    put(buf, area, row, Line::styled(" dag", dim()), None);
-    row += 1;
+fn slices(v: &FeatureView, width: usize) -> Vec<Row> {
+    let repo = v.reference.split('#').next().unwrap_or("");
     let levels = v.levels();
-    for (i, level) in levels.iter().enumerate() {
-        let ids: Vec<&str> = level.iter().map(|s| s.id.as_str()).collect();
-        let arrow = if i + 1 < levels.len() { "  ↓" } else { "" };
-        put(
-            buf,
-            area,
-            row,
-            Line::from(vec![
-                Span::styled(format!("  {}", ids.join("  ")), Style::default().fg(TEXT)),
-                Span::styled(arrow, dim()),
-            ]),
-            None,
-        );
-        row += 1;
+    let mut rows = vec![plain(Line::styled(
+        "    slice       state     PR · after",
+        dim(),
+    ))];
+    for (n, level) in levels.iter().enumerate() {
+        for s in level {
+            let tail = match (s.pr, s.after.is_empty()) {
+                (Some(pr), _) => format!("{repo}#{pr}"),
+                (None, false) => format!("after {}", s.after.join(", ")),
+                (None, true) => "–".to_owned(),
+            };
+            rows.push(plain(Line::from(vec![
+                Span::styled(format!(" {}  ", n + 1), dim()),
+                Span::styled(format!("{:<12}", clip(&s.id, 11)), text()),
+                Span::styled(
+                    format!("{:<10}", s.state),
+                    Style::default().fg(state_color(s)),
+                ),
+                Span::styled(clip(&tail, width.saturating_sub(28)), dim()),
+            ])));
+        }
     }
-    if area.height >= 2 {
-        let line = match &app.message {
-            Some(m) => Line::styled(format!(" {}", clip(m, w.saturating_sub(1))), dim()),
-            None => Line::raw(""),
-        };
-        put(buf, area, area.height - 2, line, None);
-        put(
-            buf,
-            area,
-            area.height - 1,
-            Line::styled(" j/k move · q quit", dim()),
-            None,
-        );
-    }
+    rows
 }
 
-fn spec(app: &FeatureApp, area: Rect, buf: &mut Buffer) {
-    let v = &app.view;
-    let w = area.width as usize;
-    put(buf, area, 0, header(v, "spec", w), None);
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    for s in v.spec_slices() {
-        lines.push(Line::from(vec![
-            Span::styled(format!(" {} ", s.id), Style::default().fg(s.color())),
-            Span::styled(
-                clip(&s.title, w.saturating_sub(6)),
-                Style::default().fg(TEXT),
+fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
+    let mut rows = vec![
+        plain(Line::from(vec![
+            Span::styled(v.reference.clone(), bold()),
+            Span::styled(format!(" {}", v.title), text()),
+        ])),
+        plain(Line::styled(
+            format!(
+                "{} · {} of {} shipped · {} running",
+                v.state,
+                v.shipped(),
+                v.slices.len(),
+                v.active()
             ),
-        ]));
-        lines.push(Line::styled(
-            format!(" paths: {}", clip(&s.paths.join(", "), w.saturating_sub(9))),
-            dim(),
-        ));
-        for l in wrap(&s.spec, w.saturating_sub(2)) {
-            lines.push(Line::styled(format!(" {l}"), Style::default().fg(TEXT)));
+            Style::default().fg(BLUE),
+        )),
+        blank(),
+        heading("steps"),
+    ];
+    rows.extend(steps(v));
+    rows.push(blank());
+    rows.push(heading("slices"));
+    if v.slices.is_empty() {
+        rows.push(plain(Line::styled(" no slices yet", dim())));
+    } else {
+        rows.extend(slices(v, width));
+        rows.push(blank());
+        rows.push(heading("order"));
+        for (n, level) in v.levels().iter().enumerate() {
+            let ids: Vec<&str> = level.iter().map(|s| s.id.as_str()).collect();
+            rows.push(plain(Line::styled(
+                format!("{} {}", n + 1, ids.join(" · ")),
+                text(),
+            )));
         }
-        lines.push(Line::raw(""));
     }
-    if lines.is_empty() {
-        lines.push(Line::styled(" no slices yet", dim()));
+    rows
+}
+
+fn spec_rows(v: &FeatureView, width: usize) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (i, s) in v.spec_slices().into_iter().enumerate() {
+        if i > 0 {
+            rows.push(blank());
+        }
+        rows.push(plain(Line::from(vec![
+            Span::styled(s.id.clone(), bold()),
+            Span::styled(format!(" {}", s.title), text()),
+        ])));
+        for (label, list) in [("paths", &s.paths), ("never", &s.never)] {
+            if !list.is_empty() {
+                rows.push(plain(Line::from(vec![
+                    Span::styled(format!("{label} "), dim()),
+                    Span::styled(clip(&list.join(" · "), width.saturating_sub(6)), text()),
+                ])));
+            }
+        }
+        if !s.spec.trim().is_empty() {
+            rows.push(blank());
+            rows.push(heading("acceptance"));
+            for l in wrap(&s.spec, width) {
+                rows.push(plain(Line::styled(l, text())));
+            }
+        }
+        if !s.handoffs.is_empty() {
+            rows.push(blank());
+            rows.push(heading("handoffs"));
+            for h in &s.handoffs {
+                rows.push(plain(Line::styled(
+                    format!("{} {} · run {}", h.step, h.note, h.run),
+                    text(),
+                )));
+            }
+        }
     }
-    let body = (area.height as usize).saturating_sub(3);
-    let scroll = app.scroll.min(lines.len().saturating_sub(body.max(1)));
-    for (i, l) in lines.into_iter().skip(scroll).take(body).enumerate() {
-        put(buf, area, 2 + i as u16, l, None);
+    if rows.is_empty() {
+        rows.push(plain(Line::styled("no slices yet", dim())));
     }
-    if area.height >= 2 {
-        put(
-            buf,
-            area,
-            area.height - 1,
-            Line::styled(" j/k scroll · q quit", dim()),
-            None,
-        );
-    }
+    rows
 }
 
 impl Widget for Screen<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        match self.0.mode {
-            Mode::Rail => rail(self.0, area, buf),
-            Mode::Spec => spec(self.0, area, buf),
+        let app = self.0;
+        let w = area.width as usize;
+        let rows = match app.mode {
+            Mode::Rail => rail_rows(&app.view, w),
+            Mode::Spec => spec_rows(&app.view, w),
+        };
+        // The last row holds a message after a failed refresh.
+        let body = (area.height as usize).saturating_sub(usize::from(app.message.is_some()));
+        let scroll = app.scroll.min(rows.len().saturating_sub(body.max(1)));
+        for (i, (line, lit)) in rows.into_iter().skip(scroll).take(body).enumerate() {
+            put(buf, area, i as u16, line, lit.then_some(SELECTED));
+        }
+        if let Some(m) = &app.message
+            && area.height >= 1
+        {
+            put(
+                buf,
+                area,
+                area.height - 1,
+                Line::styled(clip(m, w), dim()),
+                None,
+            );
         }
     }
 }
@@ -225,32 +228,36 @@ mod tests {
     use crate::model::Key;
 
     #[test]
-    fn sys42_the_rail_shows_steps_slices_with_state_and_the_dag() {
+    fn sys42_the_rail_shows_steps_slices_with_state_and_the_order() {
         let app = FeatureApp::new(demo(), Mode::Rail);
-        let text = frame_text(&app, 60, 24);
-        for want in [
-            "feature demo#4 · building",
-            "Payment terms on an invoice",
-            "✓planned",
-            "[building]",
-            "slices · 1 of 3 shipped",
-            "a   Due date",
-            "shipped   #12",
-            "b   Early payment amount",
-            "c   Printout line",
-            "a,b",
-            "waiting",
-            "dag",
-            "a  b",
-            "↓",
-            "j/k move",
-        ] {
-            assert!(text.contains(want), "missing {want:?} in\n{text}");
+        let text = frame_text(&app, 52, 26);
+        let want = "\
+demo#28 gift wrapping fee on an invoice
+building · 1 of 3 shipped · 1 running
+
+steps
+ idea       ✓
+ shape      ✓
+ ◆ T1       ✓
+ design     ✓
+ cut        ✓
+ ◆ T2       ✓
+ planned    ✓
+ building   ●
+ built
+
+slices
+    slice       state     PR · after
+ 1  fee-type    building  –
+ 1  fee-totals  shipped   demo#36
+ 2  fee-render  waiting   after fee-type, fee-tot…
+
+order
+1 fee-type · fee-totals
+2 fee-render";
+        for (got, want) in text.lines().zip(want.lines()) {
+            assert_eq!(got.trim_end(), want, "in\n{text}");
         }
-        assert!(
-            text.contains("a: src/a.rs"),
-            "selected slice's paths\n{text}"
-        );
     }
 
     #[test]
@@ -261,30 +268,42 @@ mod tests {
             .iter()
             .map(|l| l.iter().map(|s| s.id.as_str()).collect())
             .collect();
-        assert_eq!(lv, vec![vec!["a", "b"], vec!["c"]]);
+        assert_eq!(lv, vec![vec!["fee-type", "fee-totals"], vec!["fee-render"]]);
         let mut cyc = demo();
-        cyc.slices[0].after = vec!["c".into()];
+        cyc.slices[0].after = vec!["fee-render".into()];
         assert_eq!(cyc.levels().iter().map(Vec::len).sum::<usize>(), 3);
     }
 
     #[test]
     fn sys42_the_spec_pane_shows_the_slices_being_built() {
         let app = FeatureApp::new(demo(), Mode::Spec);
-        let text = frame_text(&app, 50, 14);
-        assert!(text.contains("spec demo#4"), "{text}");
-        assert!(text.contains("b Early payment amount"), "{text}");
-        assert!(text.contains("Slice b: Early payment amount"), "{text}");
-        assert!(!text.contains("Slice a:"), "a is shipped:\n{text}");
-        assert!(!text.contains("Slice c:"), "c waits:\n{text}");
+        let text = frame_text(&app, 60, 16);
+        let want = "\
+fee-type a gift wrapping fee type
+paths invoice/fees.py · tests/test_gift_wrap_fee.py
+never invoice/vat.py
+
+acceptance
+- an invoice can carry one gift wrapping fee
+- the fee has a net amount and the invoice VAT rate
+- a second fee is refused with a clear error
+
+handoffs
+test 3 tests red on CI · run 49
+build running · run 51";
+        for (got, want) in text.lines().zip(want.lines()) {
+            assert_eq!(got.trim_end(), want, "in\n{text}");
+        }
+        assert!(!text.contains("fee-render"), "waiting slices are not shown");
     }
 
     #[test]
     fn spec_slices_fall_back_to_ready_then_first_open_then_all() {
         let mut v = demo();
-        v.slices[1].state = "ready".into();
-        assert_eq!(v.spec_slices()[0].id, "b");
-        v.slices[1].state = "waiting".into();
-        assert_eq!(v.spec_slices()[0].id, "b");
+        v.slices[0].state = "ready".into();
+        assert_eq!(v.spec_slices()[0].id, "fee-type");
+        v.slices[0].state = "waiting".into();
+        assert_eq!(v.spec_slices()[0].id, "fee-type");
         for s in &mut v.slices {
             s.state = "shipped".into();
         }
@@ -292,25 +311,20 @@ mod tests {
     }
 
     #[test]
-    fn keys_move_the_selection_and_scroll_the_spec_and_q_quits() {
-        let mut app = FeatureApp::new(demo(), Mode::Rail);
-        for _ in 0..9 {
-            app.key(Key::Down);
-        }
-        assert_eq!(app.selected, 2);
-        app.key(Key::Up);
-        assert_eq!(app.selected, 1);
-        let mut spec = FeatureApp::new(demo(), Mode::Spec);
-        spec.key(Key::Down);
-        spec.key(Key::PageDown);
-        assert_eq!(spec.scroll, 11);
-        assert!(spec.key(Key::Quit));
+    fn keys_scroll_and_q_quits() {
+        let mut app = FeatureApp::new(demo(), Mode::Spec);
+        app.key(Key::Down);
+        app.key(Key::PageDown);
+        assert_eq!(app.scroll, 11);
+        app.key(Key::PageUp);
+        assert_eq!(app.scroll, 1);
+        assert!(app.key(Key::Quit));
     }
 
     #[test]
     fn an_empty_feature_draws_and_wrap_breaks_long_words() {
         let app = FeatureApp::new(FeatureView::default(), Mode::Rail);
-        assert!(frame_text(&app, 40, 12).contains("no slices yet"));
+        assert!(frame_text(&app, 40, 24).contains("no slices yet"));
         let app = FeatureApp::new(FeatureView::default(), Mode::Spec);
         assert!(frame_text(&app, 40, 12).contains("no slices yet"));
         assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);

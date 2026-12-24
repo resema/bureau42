@@ -2,8 +2,8 @@
 
 `crates/b42-board/tests/look/` compares the click dummy of each tab
 (`docs/design/prototypes/board/<tab>-tab.png`: `board`, `runs`, `plan`,
-`data`) with the real tab, cell by cell. The real tab is composed in a
-ratatui buffer: tab bar, rail, pane frames, and our own panes drawn by their
+`data`, `feature`) with the real tab, cell by cell. The real tab is composed
+in a ratatui buffer: tab bar, rail, pane frames, and our own panes drawn by their
 real render functions with `--demo` data.
 
 ## Panes come from the layout
@@ -191,6 +191,29 @@ bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cli 13.7 (was 27.7
 beside a cost-line column). The runs diff shows the strip aligned with the
 dummy's; what is left is text that the frames-only panes do not draw, and the
 dummy's three run columns against the layout's one `run panes` area.
+
+## The feature workspace (G3 B4, SYS-42)
+
+`feature-tab.png` is the workspace of a building feature (design Q6), not a
+tab of `bureau`. Its layout is `b42_herdr::layout::feature_layout()` (not in `tabs()`):
+`rail` (30 %) | two run panes side by side | `spec` (30 %), the shares of
+`feature_ws`. The look test draws it with its own tab bar (`1 demo#28`), the
+`rail` and `spec` panes by their real render functions with `b42 feature
+<n> --demo` data (`feature::demo()`, aligned with the drawing: demo#28, slices
+fee-type, fee-totals, fee-render), and the run panes as frames.
+
+Measured against the export of 2026-12-24 (c), with the other four tabs
+re-measured: board 18.38 %, runs 16.27 %, plan 22.73 %, data 38.69 % (all as
+before; their references are unchanged). feature 14.37 %: tab bar 0.6, rail
+4.4, rail pane 4.6, run-51 22.9, run-50 14.5, spec 17.9. Ratchet 15 (set
+openly: the first measure).
+
+Two things the drawing and the code do not agree on, left as they are:
+
+- The drawing has the two run panes 50 | 50; the code splits the second run off
+  the first with the first keeping 67 % (as on the `runs` tab, so that a third
+  makes even thirds). Drawn 50 | 50 the tab measures 12.25 %.
+- The drawing says "2 running", the demo data has one slice building (1).
 
 ## Refresh the reference
 

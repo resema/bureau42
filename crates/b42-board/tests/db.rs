@@ -567,6 +567,7 @@ async fn sys42_the_feature_pane_reads_steps_slices_and_the_dag_from_postgres() {
     assert_eq!(v.slices[0].pr, Some(12));
     assert_eq!(v.slices[2].after, ["a", "b"]);
     assert_eq!(v.spec_slices()[0].spec, "the spec of b");
+    assert!(v.slices[1].handoffs.is_empty());
     db.drop().await;
 }
 

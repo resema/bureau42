@@ -32,6 +32,19 @@ pub struct SliceLine {
     pub pr: Option<i32>,
     /// What the slice lane notes while it waits or after an exception.
     pub detail: String,
+    /// `never:` paths that apply to the slice. ASSUMPTION: the policy is not read by the pane;
+    /// the loader leaves it empty and the pane omits the line.
+    pub never: Vec<String>,
+    /// The slice's step runs, oldest first.
+    pub handoffs: Vec<Handoff>,
+}
+
+/// One step run of a slice, as a line of the spec pane: `build running · run 51`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Handoff {
+    pub step: String,
+    pub note: String,
+    pub run: i64,
 }
 
 impl SliceLine {
@@ -52,6 +65,11 @@ impl SliceLine {
 }
 
 impl FeatureView {
+    /// Slices being built now.
+    pub fn active(&self) -> usize {
+        self.slices.iter().filter(|s| s.is_active()).count()
+    }
+
     pub fn shipped(&self) -> usize {
         self.slices.iter().filter(|s| s.state == "shipped").count()
     }
@@ -119,12 +137,11 @@ pub enum Mode {
     Spec,
 }
 
-/// The pane: the data, the mode, the selected slice and the scroll of the spec.
+/// The pane: the data, the mode and the scroll.
 #[derive(Debug, Clone, Default)]
 pub struct FeatureApp {
     pub view: FeatureView,
     pub mode: Mode,
-    pub selected: usize,
     pub scroll: usize,
     pub message: Option<String>,
 }
@@ -141,21 +158,16 @@ impl FeatureApp {
     pub fn set_data(&mut self, view: FeatureView) {
         self.view = view;
         self.message = None;
-        self.selected = self.selected.min(self.view.slices.len().saturating_sub(1));
     }
 
     /// `true` to quit.
     pub fn key(&mut self, key: Key) -> bool {
-        match (key, self.mode) {
-            (Key::Quit | Key::Esc, _) => return true,
-            (Key::Down, Mode::Rail) => {
-                self.selected = (self.selected + 1).min(self.view.slices.len().saturating_sub(1));
-            }
-            (Key::Up, Mode::Rail) => self.selected = self.selected.saturating_sub(1),
-            (Key::Down, Mode::Spec) => self.scroll += 1,
-            (Key::Up, Mode::Spec) => self.scroll = self.scroll.saturating_sub(1),
-            (Key::PageDown, Mode::Spec) => self.scroll += 10,
-            (Key::PageUp, Mode::Spec) => self.scroll = self.scroll.saturating_sub(10),
+        match key {
+            Key::Quit | Key::Esc => return true,
+            Key::Down => self.scroll += 1,
+            Key::Up => self.scroll = self.scroll.saturating_sub(1),
+            Key::PageDown => self.scroll += 10,
+            Key::PageUp => self.scroll = self.scroll.saturating_sub(10),
             _ => {}
         }
         false
@@ -191,27 +203,67 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// A three-slice feature for tests and `--demo`: a and b are independent, c needs both.
+/// The feature of the look test's reference (`feature-tab.png`): fee-type and fee-totals are
+/// independent, fee-render needs both.
 pub fn demo() -> FeatureView {
     let s = |id: &str, title: &str, after: &[&str], state: &str, pr: Option<i32>| SliceLine {
         id: id.into(),
         title: title.into(),
         after: after.iter().map(|a| a.to_string()).collect(),
-        paths: vec![format!("src/{id}.rs")],
-        spec: format!("Slice {id}: {title}. It must be done when its tests pass."),
+        paths: vec![],
+        spec: String::new(),
         state: state.into(),
         pr,
         detail: String::new(),
+        never: vec![],
+        handoffs: vec![],
     };
+    let mut fee_type = s(
+        "fee-type",
+        "a gift wrapping fee type",
+        &[],
+        "building",
+        None,
+    );
+    fee_type.paths = vec![
+        "invoice/fees.py".into(),
+        "tests/test_gift_wrap_fee.py".into(),
+    ];
+    fee_type.never = vec!["invoice/vat.py".into()];
+    fee_type.spec = "- an invoice can carry one gift wrapping fee\n\
+                     - the fee has a net amount and the invoice VAT rate\n\
+                     - a second fee is refused with a clear error"
+        .into();
+    let h = |step: &str, note: &str, run| Handoff {
+        step: step.into(),
+        note: note.into(),
+        run,
+    };
+    fee_type.handoffs = vec![
+        h("test", "3 tests red on CI", 49),
+        h("build", "running", 51),
+    ];
     FeatureView {
-        reference: "demo#4".into(),
-        title: "Payment terms on an invoice".into(),
+        reference: "demo#28".into(),
+        title: "gift wrapping fee on an invoice".into(),
         state: "building".into(),
         step: Some("building".into()),
         slices: vec![
-            s("a", "Due date", &[], "shipped", Some(12)),
-            s("b", "Early payment amount", &[], "building", None),
-            s("c", "Printout line", &["a", "b"], "waiting", None),
+            fee_type,
+            s(
+                "fee-totals",
+                "totals with the fee",
+                &[],
+                "shipped",
+                Some(36),
+            ),
+            s(
+                "fee-render",
+                "print the fee line",
+                &["fee-type", "fee-totals"],
+                "waiting",
+                None,
+            ),
         ],
     }
 }

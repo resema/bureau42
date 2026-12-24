@@ -3,7 +3,7 @@
 
 use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
-use crate::feature::{FeatureView, SliceLine};
+use crate::feature::{FeatureView, Handoff, SliceLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Epic, PlanView, Story};
@@ -148,11 +148,30 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     .bind(id)
     .fetch_all(pool)
     .await?;
+    let runs = sqlx::query(
+        "select slice_id, step, status, id from step_runs \
+         where feature_id = $1 and slice_id is not null order by id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
     let slices = rows
         .iter()
         .map(|s| {
+            let slice: String = s.try_get("slice_id")?;
+            let mut handoffs = Vec::new();
+            for r in runs
+                .iter()
+                .filter(|r| r.get::<String, _>("slice_id") == slice)
+            {
+                handoffs.push(Handoff {
+                    step: r.try_get("step")?,
+                    note: r.try_get("status")?,
+                    run: r.try_get("id")?,
+                });
+            }
             Ok(SliceLine {
-                id: s.try_get("slice_id")?,
+                id: slice,
                 title: s.try_get("title")?,
                 after: s.try_get("after")?,
                 paths: s.try_get("paths")?,
@@ -160,6 +179,8 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
                 state: s.try_get("state")?,
                 pr: s.try_get("pr_number")?,
                 detail: s.try_get("detail")?,
+                never: vec![],
+                handoffs,
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;

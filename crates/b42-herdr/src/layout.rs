@@ -146,6 +146,13 @@ pub enum Leaf {
     /// The room the run panes share (`panes::ensure_run_panes`): they are made while runs
     /// exist, so the layout can only reserve the area.
     Runs,
+    /// The `rail` pane of a feature workspace (`feature_ws`): `b42 feature <n>`.
+    FeatureRail,
+    /// The `spec` pane of a feature workspace: `b42 feature <n> --spec`.
+    FeatureSpec,
+    /// A pane that exists only in a demo layout (a run pane of the feature workspace, by its
+    /// label): a frame, no content of ours.
+    Demo(&'static str),
 }
 
 impl Leaf {
@@ -156,6 +163,9 @@ impl Leaf {
             Leaf::Hint => RUNS_PANE_LABEL,
             Leaf::Strip(label) => label,
             Leaf::Runs => "run panes",
+            Leaf::FeatureRail => crate::feature_ws::RAIL_LABEL,
+            Leaf::FeatureSpec => crate::feature_ws::SPEC_LABEL,
+            Leaf::Demo(label) => label,
         }
     }
 
@@ -164,7 +174,9 @@ impl Leaf {
     pub fn demo_sub(self) -> Option<&'static str> {
         match self {
             Leaf::Kind(k) => k.sub(),
-            Leaf::Hint | Leaf::Strip(_) | Leaf::Runs => None,
+            Leaf::FeatureRail => Some("feature"),
+            Leaf::FeatureSpec => Some("feature-spec"),
+            Leaf::Hint | Leaf::Strip(_) | Leaf::Runs | Leaf::Demo(_) => None,
         }
     }
 }
@@ -304,6 +316,32 @@ pub fn data_layout() -> TabLayout {
             KEEP_COST_COLUMN,
             pane(Kind::Cost),
             pane(Kind::Db),
+        ),
+    }
+}
+
+/// The tab of a feature workspace (G3 B4, SYS-42), as `feature_ws::open_workspace` builds it
+/// with two runs open: `rail` | the runs side by side (the first keeps `KEEP_FIRST_RUN_COLUMN`)
+/// | `spec`. Not in [`tabs`]: it is a tab of another workspace. The look test draws it.
+pub fn feature_layout() -> TabLayout {
+    use crate::feature_ws::{KEEP_RAIL, KEEP_RUNS};
+    TabLayout {
+        tab: "feature",
+        root: cut(
+            Dir::Right,
+            KEEP_RAIL,
+            Node::Leaf(Leaf::FeatureRail),
+            cut(
+                Dir::Right,
+                KEEP_RUNS,
+                cut(
+                    Dir::Right,
+                    crate::panes::KEEP_FIRST_RUN_COLUMN,
+                    Node::Leaf(Leaf::Demo("run-51")),
+                    Node::Leaf(Leaf::Demo("run-50")),
+                ),
+                Node::Leaf(Leaf::FeatureSpec),
+            ),
         ),
     }
 }
