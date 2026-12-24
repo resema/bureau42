@@ -372,6 +372,19 @@ mod tests {
     }
 
     #[test]
+    fn j_k_pick_and_shift_j_k_scroll_the_brief() {
+        // The terminal maps j/k to Down/Up and J/K to PageDown/PageUp.
+        let mut app = PrsApp::new(demo::prs());
+        app.key(Key::PageDown);
+        app.key(Key::PageDown);
+        assert_eq!((app.selected, app.scroll), (0, 2 * PAGE));
+        app.key(Key::PageUp);
+        assert_eq!((app.selected, app.scroll), (0, PAGE));
+        app.key(Key::Down);
+        assert_eq!((app.selected, app.scroll), (1, 0));
+    }
+
+    #[test]
     fn sys33_a_reload_keeps_the_selection_on_the_same_pull_request() {
         let mut app = PrsApp::new(demo::prs());
         app.key(Key::Down);

@@ -19,7 +19,7 @@ own parts, styled on the owner's herdr.
 | --- | --- | --- |
 | Sidebar, spaces | `bureau`: "2 need you", daemon state; `demo`: what runs | `workspace report-metadata` tokens in `[ui.sidebar.spaces] rows` |
 | Sidebar, agents | One row per run (`run-35` working, shape demo#23); an `inbox` row | named run panes, `pane report-metadata`; `agent_panel_sort = "priority"` |
-| Sidebar, collapsed | Status dots only, by default | `sidebar_collapsed_mode = "compact"`, `prefix+b` |
+| Sidebar, collapsed | Status dots only, by default | `sidebar_collapsed_mode = "compact"`, `prefix+b` (prefix is `ctrl+space` here) |
 | Tab bar | Tabs `1 board`, `2 runs`, `3 plan`, `4 data`; on the right: daemon, need-you count, shipped, cost | `tab_bar_right` command entry: `b42 status --line` |
 | board: bureau42 panel | Three views: needs you, running, shipped | a pane running `b42 board` |
 | board: inbox pane | Lower left. The selected item, a note line, `[a]` approve `[s]` send back `[d]` drop; also design decisions (Q6) | a pane running `b42 inbox`; `prefix+i` still opens it as a popup |
@@ -154,7 +154,7 @@ sidebar, so A.
 
 | Option | Means |
 | --- | --- |
-| **A. Collapsed rail by default (decided)** | Status dots only; `prefix+b` opens spaces and agents |
+| **A. Collapsed rail by default (decided)** | Status dots only; `prefix+b` (prefix is `ctrl+space`) opens spaces and agents |
 | B. Spaces open, agents hidden | Not offered by herdr 0.9.5 as far as its config shows (`ASSUMPTION`) |
 
 ### Q5: G2's demo date. Decided: We 30

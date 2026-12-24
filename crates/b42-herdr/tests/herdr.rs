@@ -61,6 +61,8 @@ fn the_config_is_written_once_and_never_overwritten() {
     assert!(instance::write_config_if_missing(&h).unwrap());
     let text = std::fs::read_to_string(h.config_file()).unwrap();
     assert!(text.contains("[ui.toast]\ndelivery = \"herdr\""));
+    assert!(text.contains("[keys]\nprefix = \"ctrl+space\"\n"), "{text}");
+    assert!(!text.contains("ctrl+b"), "{text}");
     assert!(text.contains("key = \"prefix+i\""));
     assert!(text.contains("type = \"plugin_action\""));
     assert!(text.contains("command = \"bureau42.open-inbox\""));
@@ -301,6 +303,7 @@ fn u2_a_new_config_has_the_look_and_keeps_the_old_settings() {
     assert_look(&t);
     assert_eq!(t["ui"]["toast"]["delivery"].as_str(), Some("herdr"));
     assert_eq!(t["terminal"]["default_shell"].as_str(), Some("/bin/sh"));
+    assert_eq!(t["keys"]["prefix"].as_str(), Some("ctrl+space"));
     let keys = t["keys"]["command"].as_array().unwrap();
     assert_eq!(keys.len(), 1, "one mechanism for prefix+i");
     assert_eq!(keys[0]["key"].as_str(), Some("prefix+i"));
@@ -333,6 +336,80 @@ fn u2_a_config_that_defines_ui_itself_is_left_alone() {
         std::fs::read_to_string(h.config_file()).unwrap(),
         "[ui]\nagent_panel_sort = \"name\"\n"
     );
+}
+
+fn prefix_migration(name: &str, old: &str) -> (bool, String, Herdr) {
+    let h = Herdr::at(&tmp(name)).unwrap();
+    std::fs::create_dir_all(h.config_file().parent().unwrap()).unwrap();
+    std::fs::write(h.config_file(), old).unwrap();
+    let changed = instance::migrate_prefix(&h).unwrap();
+    let text = std::fs::read_to_string(h.config_file()).unwrap();
+    parsed(&text);
+    (changed, text, h)
+}
+
+#[test]
+fn a_config_without_a_prefix_gets_ctrl_space_before_the_commands() {
+    let old = "# mine\n[ui.toast]\ndelivery = \"herdr\"\n\n[[keys.command]]\nkey = \"prefix+i\"\ntype = \"plugin_action\"\ncommand = \"bureau42.open-inbox\"\n";
+    let (changed, text, h) = prefix_migration("prefix-none", old);
+    assert!(changed);
+    let t = parsed(&text);
+    assert_eq!(t["keys"]["prefix"].as_str(), Some("ctrl+space"));
+    assert_eq!(t["keys"]["command"].as_array().unwrap().len(), 1);
+    assert!(text.find("[keys]").unwrap() < text.find("[[keys.command]]").unwrap());
+    assert!(text.contains("# mine"));
+    // Idempotent.
+    assert!(!instance::migrate_prefix(&h).unwrap());
+    assert_eq!(std::fs::read_to_string(h.config_file()).unwrap(), text);
+}
+
+#[test]
+fn a_config_without_any_keys_table_gets_one() {
+    let (changed, text, _) = prefix_migration("prefix-nokeys", "[ui.toast]\ndelivery = \"herdr\"");
+    assert!(changed);
+    assert_eq!(parsed(&text)["keys"]["prefix"].as_str(), Some("ctrl+space"));
+}
+
+#[test]
+fn an_existing_keys_table_gets_the_prefix_added() {
+    let (changed, text, _) = prefix_migration("prefix-keys", "[keys]\nhelp = \"prefix+?\"\n");
+    assert!(changed);
+    let t = parsed(&text);
+    assert_eq!(t["keys"]["prefix"].as_str(), Some("ctrl+space"));
+    assert_eq!(t["keys"]["help"].as_str(), Some("prefix+?"));
+}
+
+#[test]
+fn the_old_ctrl_b_prefix_is_replaced() {
+    let (changed, text, h) = prefix_migration(
+        "prefix-b",
+        "[keys]\nprefix = \"ctrl+b\"\nhelp = \"prefix+?\"\n",
+    );
+    assert!(changed);
+    let t = parsed(&text);
+    assert_eq!(t["keys"]["prefix"].as_str(), Some("ctrl+space"));
+    assert_eq!(t["keys"]["help"].as_str(), Some("prefix+?"));
+    assert!(!instance::migrate_prefix(&h).unwrap());
+}
+
+#[test]
+fn a_prefix_the_owner_chose_is_kept() {
+    for old in [
+        "[keys]\nprefix = \"f12\"\n",
+        "[keys]\nprefix = [\"ctrl+b\", \"f12\"]\n",
+    ] {
+        let (changed, text, _) = prefix_migration("prefix-own", old);
+        assert!(!changed);
+        assert_eq!(text, old);
+    }
+}
+
+#[test]
+fn ctrl_space_already_there_is_unchanged() {
+    let old = "[keys]\nprefix = \"ctrl+space\"\n";
+    let (changed, text, _) = prefix_migration("prefix-same", old);
+    assert!(!changed);
+    assert_eq!(text, old);
 }
 
 /// Run the plugin's `open-inbox.sh` against a fake herdr that prints `panes`

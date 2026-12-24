@@ -173,8 +173,9 @@ fn map_key(code: KeyCode, editing: bool, letters: &str) -> Option<Key> {
         KeyCode::Up | KeyCode::Char('k') => Key::Up,
         KeyCode::Down | KeyCode::Char('j') => Key::Down,
         KeyCode::Enter => Key::Enter,
-        KeyCode::PageUp => Key::PageUp,
-        KeyCode::PageDown => Key::PageDown,
+        // J/K (shift) scroll the detail or brief; j/k above select. PgUp/PgDn still work.
+        KeyCode::PageUp | KeyCode::Char('K') => Key::PageUp,
+        KeyCode::PageDown | KeyCode::Char('J') => Key::PageDown,
         _ => return None,
     })
 }
@@ -230,6 +231,25 @@ mod tests {
     use crate::{demo, plan_render, prs_render, render, steps_render};
 
     const SIZES: [(u16, u16); 2] = [(60, 30), (40, 30)];
+
+    #[test]
+    fn shift_j_and_k_scroll_while_lowercase_j_and_k_select() {
+        use super::map_key;
+        use crate::model::Key;
+        use ratatui::crossterm::event::KeyCode::{Char, PageDown, PageUp};
+        // The inbox pane's letters; J/K are not among them.
+        let inbox = "asdryon";
+        for letters in ["", " ", inbox] {
+            assert_eq!(map_key(Char('j'), false, letters), Some(Key::Down));
+            assert_eq!(map_key(Char('k'), false, letters), Some(Key::Up));
+            assert_eq!(map_key(Char('J'), false, letters), Some(Key::PageDown));
+            assert_eq!(map_key(Char('K'), false, letters), Some(Key::PageUp));
+            assert_eq!(map_key(PageDown, false, letters), Some(Key::PageDown));
+            assert_eq!(map_key(PageUp, false, letters), Some(Key::PageUp));
+        }
+        // Typing a note: J and K are text.
+        assert_eq!(map_key(Char('J'), true, inbox), Some(Key::Char('J')));
+    }
 
     fn check_fits(text: &str, w: u16, h: u16) {
         assert_eq!(text.lines().count(), h as usize, "{text}");

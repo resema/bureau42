@@ -144,7 +144,7 @@ impl Widget for Screen<'_> {
         );
         row += 1;
         let bottom = h - 4; // first row of the note/keys block
-        // The title stays; the body scrolls (PgUp/PgDn).
+        // The title stays; the body scrolls (J/K, PgUp/PgDn).
         let title = wrap(&item.title, w);
         let head = (title.len() + 1).min(bottom.saturating_sub(row) as usize);
         let body: Vec<String> = if item.body.trim().is_empty() {
@@ -245,10 +245,9 @@ fn footer(p: &InboxPane, area: Rect, buf: &mut Buffer, w: usize, h: u16) {
     let hint = match (&p.message, p.draft.is_some()) {
         (Some(m), _) => Line::styled(clip(m, w), fg(YELLOW)),
         (None, true) => Line::styled("enter confirm · esc cancel", fg(DIM)),
-        (None, false) if p.max_scroll.get() > 0 => Line::styled(
-            clip("j/k move · PgUp/PgDn scroll · n note · q quit", w),
-            fg(DIM),
-        ),
+        (None, false) if p.max_scroll.get() > 0 => {
+            Line::styled(clip("j/k pick · J/K scroll · n note · q quit", w), fg(DIM))
+        }
         (None, false) => Line::styled(clip("j/k move · n note · q quit", w), fg(DIM)),
     };
     put(buf, area, h - 1, hint, None);
@@ -333,7 +332,7 @@ mod tests {
             "{first}"
         );
         assert!(first.contains("lines 1-"), "{first}");
-        assert!(first.contains("PgUp/PgDn scroll"), "{first}");
+        assert!(first.contains("J/K scroll"), "{first}");
         p.key(Key::PageDown);
         let second = frame_text(&p, 60, 20);
         check_fits(&second, 60, 20);
