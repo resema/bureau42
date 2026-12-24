@@ -51,7 +51,7 @@ feature's acceptance scenarios (SYS-18), not the Build step.
 
 | Option | Means |
 | --- | --- |
-| **A. One PR per slice, from `main`** | Branch `slice/<n>/<id>`, base `main`, merged by the queue. Principle 2 and the rule that no desk PR stacks on another |
+| **A. One PR per slice, from `main`** | Branch `slice/<n>/<id>`, base `main`, merged by the queue. Principle 2; PRs never stack on one another |
 | B. A feature branch; slice PRs into it; one PR to `main` | One merge to review, but the feature branch drifts from `main` and needs its own Rebase |
 | C. One PR per feature | Slices become commits; no parallel PRs, no per-slice CI proof |
 
@@ -59,13 +59,14 @@ feature's acceptance scenarios (SYS-18), not the Build step.
 
 | Option | Means |
 | --- | --- |
-| **A. A slice starts when every `after` slice is `shipped` (merged to `main`); at most 3 slices build at once per repo; a usage guard** | The child branches from a `main` that has its parents, so no stacked PRs. Cap 3 is `ASSUMPTION`, in `bureau42.toml`. No new run starts while the plan window is at 85 % or more (owner decision, not built yet); runs in flight finish. Plain daemon code, no LLM (RC4) |
+| **A. A slice starts when every `after` slice is `shipped` (merged to `main`); at most 3 slices build at once per repo; a usage guard** | The child branches from a `main` that has its parents, so no stacked PRs. Cap 3 is `ASSUMPTION`, in `bureau42.toml`. No new run starts while the plan window is at 85 % or more (owner decision; built with the cost pane, before G3 needs it); runs in flight finish. Plain daemon code, no LLM (RC4) |
 | B. A slice starts when its parent's PR is green | Faster, but the child builds on code that may not merge; a parent failure invalidates it |
 | C. No cap | Fastest; invites the usage-limit stops of RC4 |
 
-The guard source is `ASSUMPTION`: the sum of `step_runs` plan usage in the
-last 5 hours against a window size in `bureau42.toml`. No code reads usage
-limits today.
+The guard is built once, with the cost pane (owner decision 2026-12-24),
+and G3 reuses it. Its source is `ASSUMPTION`: the sum of `step_runs` plan
+usage in the last 5 hours against a window size in `bureau42.toml`. No code
+reads usage limits today.
 
 ### Q4 — The Resolve step
 
@@ -95,7 +96,7 @@ limits today.
 
 | Option | Means |
 | --- | --- |
-| **A. Three slices, at least two at once, merged with zero touches; at most 45 minutes and 0.6 pu from `planned` to `built`** | `ASSUMPTION`, from [G2 results](G2-results.md): Check 0.088, Rebase 0.036, a bug's Reproduce and Fix about 0.07 together. Per slice about 0.07 (Test) plus 0.09 (Build); three slices 0.5; plus one Rebase or Resolve |
+| **A. Three slices, at least two at once, merged with zero touches; at most 45 minutes and 0.6 pu from `planned` to `built`** | `ASSUMPTION`, from [G2 results](G2-results.md) (Rebase 0.036, a bug's Reproduce and Fix about 0.07 together) and the first measured Check (0.088, 2026-12-24). Per slice about 0.07 (Test) plus 0.09 (Build); three slices 0.5; plus one Rebase or Resolve |
 | B. As A, with a looser budget | If the measured cost misses, propose the new bar openly |
 
 ### Q8 — Slice plan for building G3
@@ -183,6 +184,10 @@ SYS-32 to SYS-34 and ADR-0012 and ADR-0013.
   runs.
 - The usage guard is blind (no usage source exists): compare its estimate with
   the plan's real window.
+- Interactive runs stop at Claude permission prompts (ADR-0009, ADR-0010;
+  run 33 stopped once). Each prompt is a touch and breaks the zero-touch
+  bar. Test and Build need their tool permissions settled before the demo:
+  count prompts per slice; the demo bar counts each as a touch.
 - Cost per slice (Test, Build, Resolve) against the Q7 numbers; time from
   `planned` to `built`.
 - Wall time is mostly CI and queue polling (G1 results): measure queue wait
