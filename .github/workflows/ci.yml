@@ -1,9 +1,29 @@
 name: ci
 
+# CI runs on pull requests (the rebased head is what gets merged, so a run on main after the
+# merge would test the same tree again). `main` is only built by the cache warm-up below.
 on:
   pull_request:
+  workflow_dispatch:
+  # Cache warm-up: PR caches can only read what main saved, so main builds once a day and when
+  # the dependencies change (Cargo.lock, the toolchain).
+  schedule:
+    - cron: "17 3 * * *"
   push:
     branches: [main]
+    paths: [Cargo.lock, rust-toolchain.toml, .github/workflows/ci.yml]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No incremental data (CI builds from a cold tree) and no debuginfo: linking the 50 integration
+  # test binaries dominates `cargo test`.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   rust:
@@ -23,22 +43,51 @@ jobs:
     env:
       B42_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres
     steps:
+      # A PR that only touches docs skips every Rust step but still reports a green `rust` job.
+      # playbooks/ and demo/ stay in: the binaries embed them with include_str!.
+      - name: Does the change need Rust?
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          rust=true
+          if [ -n "$PR" ]; then
+            files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[].filename')
+            if ! echo "$files" | grep -vE '^(playbooks|demo)/' | grep -vE '(\.md$|^docs/)' | grep -q .; then
+              if ! echo "$files" | grep -qE '^(playbooks|demo)/'; then rust=false; fi
+            fi
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "rust needed: $rust"
       - uses: actions/checkout@v4
+        if: steps.changes.outputs.rust == 'true'
       - uses: dtolnay/rust-toolchain@1.100.1
+        if: steps.changes.outputs.rust == 'true'
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.rust == 'true'
+        with:
+          cache-on-failure: true
+          # Only main (the warm-up) saves; a PR only restores what main saved.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --check
+        if: steps.changes.outputs.rust == 'true'
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+        if: steps.changes.outputs.rust == 'true'
+      # The warm-up (schedule, push to main) only compiles the tests; PRs and a manual run run them.
+      - run: cargo test ${{ (github.event_name == 'schedule' || github.event_name == 'push') && '--no-run' || '' }}
+        if: steps.changes.outputs.rust == 'true'
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.changes.outputs.rust == 'true' && github.event_name != 'schedule' && github.event_name != 'push'
         with:
           name: look
           path: target/look/*.png
 
   markdown:
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
       - uses: DavidAnson/markdownlint-cli2-action@v25
