@@ -17,7 +17,7 @@ use b42_bug::ports::{
     CodeHost, CommitInfo, FailReason, IssueForge, Queue, RepoRef, Step, StepRequest, StepRunner,
     StepStatus,
 };
-use b42_pack::{DEFAULT_LIMIT, Inputs, Layout, build_pack};
+use b42_pack::{DEFAULT_LIMIT, Inputs, Kind, Layout, build_pack};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -173,6 +173,51 @@ pub fn check_shape(
     check_demo(&text)
 }
 
+/// What the Shape step wrote, for the T1 item: the whole feature.md and the StR and SYS
+/// entries of the feature's blocks. The files are read from the clone; where they cannot
+/// be read, the lines the commits added stand in.
+fn intent_text(
+    dir: &std::path::Path,
+    commits: &[CommitInfo],
+    issue: i32,
+    file: Option<String>,
+    (str_block, sys_block): (Block, Block),
+) -> String {
+    let added = |path: &str| {
+        commits
+            .iter()
+            .filter_map(|c| c.added.get(path))
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let layout = Layout::default();
+    let doc = file.unwrap_or_else(|| added(&feature_md(issue)));
+    let mut out = format!("The intent the Shape step wrote:\n\n{}\n", doc.trim());
+    for (title, path, kind, block) in [
+        (
+            "New stakeholder requirements",
+            &layout.str_file,
+            Kind::Str,
+            str_block,
+        ),
+        (
+            "New system requirements",
+            &layout.sys_file,
+            Kind::Sys,
+            sys_block,
+        ),
+    ] {
+        let text = std::fs::read_to_string(dir.join(path)).unwrap_or_else(|_| added(path));
+        let sections = ids::sections_in(&text, kind, block);
+        if !sections.is_empty() {
+            out.push_str(&format!("\n{title}:\n\n{}\n", sections.join("\n\n")));
+        }
+    }
+    out
+}
+
 /// Prompt of the Shape step: the `prompt` section, plus `retry` on a rerun.
 fn prompt(
     f: &Feature,
@@ -270,10 +315,18 @@ impl FeatureLane {
         text: String,
     ) -> Result<Outcome> {
         let n = f.issue_number;
+        let rerun = if f.retries > 0 {
+            " after one automatic rerun"
+        } else {
+            ""
+        };
         let body = format!(
-            "Feature #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n\
-             - {RETRY}: run {step} again with the text above as new input\n\
-             - {DROP}: close the pull request and the issue\n",
+            "Feature #{n} \"{}\" stopped.\n\n\
+             What happened: {title}.\n\n\
+             What was tried: {step} ran{rerun}. The error text:\n\n{text}\n\n\
+             What each option does:\n\
+             - {RETRY}: run {step} again with the error text above (and your note) as new input\n\
+             - {DROP}: the feature is dropped\n",
             f.title
         );
         let id = self
@@ -380,6 +433,7 @@ impl FeatureLane {
             };
         }
         let file = std::fs::read_to_string(res.repo_dir.join(feature_md(n))).ok();
+        let intent = intent_text(&res.repo_dir, &res.commits, n, file.clone(), blocks);
         if let Err(m) = check_shape(n, &res.commits, file, blocks.0, blocks.1) {
             return self.retry_or_raise(f, "Shape", "Shape rejected", m).await;
         }
@@ -409,27 +463,43 @@ impl FeatureLane {
         }
         f.input = None;
         f.retries = 0;
+        // What T1 shows the owner; `detail` is free while the feature is shaped.
+        f.detail = intent;
         f.transition(State::Shaped)?;
         Ok(Outcome::Advanced)
     }
 
-    pub(crate) fn pr_url(repo: &RepoRef, pr: i32) -> String {
-        format!("https://github.com/{}/pull/{pr}", repo.github)
+    /// The intent text kept by the Shape run; read again from the branch when the
+    /// feature carries none.
+    async fn intent_for(&self, f: &mut Feature, repo: &RepoRef) -> Result<String> {
+        if !f.detail.trim().is_empty() {
+            return Ok(format!("{}\n", f.detail));
+        }
+        let text = self
+            .ports
+            .code
+            .read_file(repo, &branch(f.issue_number), &feature_md(f.issue_number))
+            .await?
+            .unwrap_or_default();
+        Ok(format!(
+            "The intent the Shape step wrote:\n\n{}\n",
+            text.trim()
+        ))
     }
 
     // shaped: raise T1 once, then wait for the answer (SYS-19, SYS-20).
     async fn intent(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let n = f.issue_number;
-        let pr = f.pr_number.context("shaped without a pull request")?;
+        f.pr_number.context("shaped without a pull request")?;
         let Some(item) = f.inbox_item_id else {
+            let intent = self.intent_for(f, repo).await?;
             let body = format!(
-                "Feature #{n} \"{}\" is shaped. Read the design pull request: {}\n\n\
-                 Options:\n\
-                 - {APPROVE}: go on to Design\n\
-                 - {SEND_BACK}: run Shape again; needs a note\n\
-                 - {DROP}: close the pull request and the issue\n",
-                f.title,
-                Self::pr_url(repo, pr)
+                "Feature #{n} \"{}\" is shaped. {}\n\
+                 What each answer does:\n\
+                 - {APPROVE}: Design runs next\n\
+                 - {SEND_BACK}: Shape runs again with your note\n\
+                 - {DROP}: the feature is dropped\n",
+                f.title, intent,
             );
             let id = self
                 .ports

@@ -148,6 +148,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "b42-inbox",
  "b42-store",
  "globset",
  "quick-xml",
@@ -164,6 +165,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "b42-bug",
+ "b42-inbox",
  "b42-pack",
  "b42-store",
  "globset",

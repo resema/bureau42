@@ -46,6 +46,25 @@ const RETRY: &str = "retry";
 const DROP: &str = "drop";
 const DROPPED: &str = "dropped";
 
+/// What a fix changed: the commit subjects and the files, for the note that closes the issue.
+fn fix_summary(commits: &[CommitInfo]) -> String {
+    let subjects: Vec<&str> = commits
+        .iter()
+        .map(|c| c.message.lines().next().unwrap_or("").trim())
+        .collect();
+    let mut files: Vec<&str> = commits
+        .iter()
+        .flat_map(|c| c.files.iter().map(String::as_str))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    format!(
+        "The fix: {}. Files changed: {}.",
+        subjects.join("; "),
+        files.join(", ")
+    )
+}
+
 /// The text a failed CI run feeds back: the log tail, else the test messages.
 fn failure_text(failed: &[FailedTest], log: &str) -> String {
     if !log.trim().is_empty() {
@@ -162,13 +181,22 @@ impl Lane {
     ) -> Result<Outcome> {
         let n = bug.issue_number;
         let retry_line = if retry {
-            format!("- {RETRY}: run the step again with the text above as new input\n")
+            format!("- {RETRY}: run the step again with the error text above as new input\n")
         } else {
             String::new()
         };
+        let rerun = if bug.retries > 0 {
+            " after one automatic rerun"
+        } else {
+            ""
+        };
         let body = format!(
-            "Bug #{n} \"{}\" stopped.\n\n{text}\n\nOptions:\n{retry_line}- {DROP}: leave the bug stopped\n",
-            bug.title
+            "Bug #{n} \"{}\" stopped.\n\n\
+             What happened: {title}.\n\n\
+             What was tried: the work of the `{}` state ran{rerun}. The error text:\n\n{text}\n\n\
+             What each option does:\n{retry_line}- {DROP}: leave the bug stopped, nothing more runs\n",
+            bug.title,
+            resume.as_str()
         );
         let options: &[&str] = if retry { &[RETRY, DROP] } else { &[DROP] };
         let id = self
@@ -394,6 +422,8 @@ impl Lane {
             .push_branch(repo, &res.repo_dir, &branch, false)
             .await?;
         bug.green_sha = Some(sha);
+        // What the fix changed, for the note that closes the issue.
+        bug.detail = fix_summary(&res.commits);
         bug.input = None;
         bug.set_state(State::Fixing);
         Ok(Outcome::Advanced)
@@ -467,9 +497,10 @@ impl Lane {
                 }
                 CiStatus::Success { .. } => {
                     let comment = format!(
-                        "Fixed in https://github.com/{}/commit/{merge} (pull request #{}).",
-                        repo.github,
-                        bug.pr_number.unwrap_or_default()
+                        "Fixed (merged as {}, pull request #{}). {}",
+                        merge.chars().take(7).collect::<String>(),
+                        bug.pr_number.unwrap_or_default(),
+                        bug.detail
                     );
                     self.ports
                         .forge

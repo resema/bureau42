@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 
 const DOC: &str = "# Design\n\n### Q1: Are runs interactive? Decided: A\n\n\
 | Option | Means |\n| --- | --- |\n| **A. Interactive (decided)** | Yes |\n| B. Read-only | No |\n\n\
-### Q2: May the board chat act?\n\n\
+### Q2: May the board chat act?\n\nThe chat pane may do things for you.\n\n\
 | Option | Means |\n| --- | --- |\n\
 | A. Explain only | It reads state |\n\
 | **B. Act on your yes** | It acts after you say yes |\n\
-| C. Act freely | It answers itself |\n\n\
+| C. Act freely | It answers itself |\n\nIt stays your call.\n\n\
 ### Q3: When does the plan tab come?\n\n\
 | Option | Means |\n| --- | --- |\n| **A. G4** | Later |\n| B. G2 | Sooner |\n";
 
@@ -115,19 +115,22 @@ async fn u10_an_open_question_becomes_one_decision_item_without_duplicates() {
     // Recommended first, then document order.
     assert_eq!(options, &["B", "A", "C"]);
     assert_eq!(*answer, None);
+    // SYS-30: the question's own text, then every option with its meaning.
     let lines: Vec<_> = body.lines().collect();
+    assert_eq!(lines[0], "The chat pane may do things for you.");
+    assert!(body.contains("It stays your call.\n"), "{body}");
+    let at = lines.iter().position(|l| *l == "Options:").unwrap();
     assert_eq!(
-        lines[0],
+        lines[at + 1],
         "B  Act on your yes: It acts after you say yes (recommended)"
     );
-    assert_eq!(lines[1], "A  Explain only: It reads state");
-    assert_eq!(lines[2], "C  Act freely: It answers itself");
+    assert_eq!(lines[at + 2], "A  Explain only: It reads state");
+    assert_eq!(lines[at + 3], "C  Act freely: It answers itself");
     assert!(
-        body.contains(&format!(
-            "https://github.com/o/r/blob/ui-board-herdr/{PATH}"
-        )),
+        body.contains("The change merges only on your say."),
         "{body}"
     );
+    b42_inbox::assert_self_contained(body);
     assert_eq!(got[1].3, "Q3: When does the plan tab come?");
     assert_eq!(got[1].5, ["A", "B"]);
     // `k of m open`: two of three questions are open.

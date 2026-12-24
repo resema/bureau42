@@ -14,5 +14,6 @@ sqlx.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+b42-inbox.workspace = true
 b42-store.workspace = true
 tokio.workspace = true

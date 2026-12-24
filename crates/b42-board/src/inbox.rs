@@ -7,6 +7,7 @@ use crate::tui::Pane;
 use b42_inbox::AnswerError;
 use b42_inbox::store::SEND_BACK;
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+use std::cell::Cell;
 
 /// One open inbox item, as the pane shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +52,11 @@ pub struct InboxPane {
     pub draft: Option<String>,
     /// Shown in the footer until the next key.
     pub message: Option<String>,
+    /// First line of the selected item's body in view; PgUp/PgDn move it.
+    pub scroll: usize,
+    /// Set by the last draw: the rows the body has, and how far it can scroll.
+    pub body_rows: Cell<usize>,
+    pub max_scroll: Cell<usize>,
     answer: Answerer,
 }
 
@@ -63,6 +69,9 @@ impl InboxPane {
             note: String::new(),
             draft: None,
             message: None,
+            scroll: 0,
+            body_rows: Cell::new(0),
+            max_scroll: Cell::new(0),
             answer,
         };
         pane.apply(items);
@@ -86,6 +95,7 @@ impl InboxPane {
         if id != self.selected_id {
             self.note.clear();
             self.draft = None;
+            self.scroll = 0;
         }
         self.selected_id = id;
     }
@@ -96,6 +106,7 @@ impl InboxPane {
             self.selected = index;
             self.selected_id = self.current().map(|i| i.id);
             self.note.clear();
+            self.scroll = 0;
         }
     }
 
@@ -181,6 +192,14 @@ impl Pane for InboxPane {
             Key::Quit | Key::Esc => return true,
             Key::Down => self.move_to(self.selected + 1),
             Key::Up => self.move_to(self.selected.saturating_sub(1)),
+            Key::PageDown => {
+                let page = self.body_rows.get().saturating_sub(1).max(1);
+                self.scroll = (self.scroll + page).min(self.max_scroll.get());
+            }
+            Key::PageUp => {
+                let page = self.body_rows.get().saturating_sub(1).max(1);
+                self.scroll = self.scroll.saturating_sub(page);
+            }
             Key::Char('n') => {
                 if self.current().is_some() {
                     self.draft = Some(self.note.clone());
