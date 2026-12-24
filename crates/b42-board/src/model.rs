@@ -24,6 +24,8 @@ pub struct NeedsYou {
     pub title: String,
     pub options: Vec<String>,
     pub age_secs: u64,
+    /// Shown under the title instead of the age (a decision: `2 of 3 open`).
+    pub detail: Option<String>,
 }
 
 /// A step run that works, or a wait on something outside (CI, the queue).
@@ -161,6 +163,7 @@ pub fn kind_label(kind: &str) -> String {
     match kind {
         "intent" => "T1 intent".into(),
         "cut" => "T2 cut".into(),
+        "decision" => "design decision".into(),
         other => other.into(),
     }
 }
@@ -215,7 +218,7 @@ impl BoardView {
                     reference: n.reference.clone(),
                     title: n.title.clone(),
                     kind: Some(kind_label(&n.kind)),
-                    sub: age(n.age_secs),
+                    sub: n.detail.clone().unwrap_or_else(|| age(n.age_secs)),
                     inbox_id: Some(n.id),
                 })
                 .collect(),
@@ -392,13 +395,17 @@ mod tests {
     #[test]
     fn needs_rows_carry_kind_tone_and_age() {
         let rows = demo::board().rows(View::Needs);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].reference, "demo#21");
         assert_eq!(rows[0].kind.as_deref(), Some("T1 intent"));
         assert_eq!(rows[0].tone, Tone::Touch);
         assert_eq!(rows[0].sub, "4m");
         assert_eq!(rows[1].tone, Tone::Alert);
         assert_eq!(rows[1].inbox_id, Some(16));
+        // U10: a decision shows `k of m open` where the others show the age.
+        assert_eq!(rows[2].kind.as_deref(), Some("design decision"));
+        assert_eq!(rows[2].sub, "2 of 3 open");
+        assert_eq!(rows[2].reference, "PR #29");
         assert_eq!(kind_label("cut"), "T2 cut");
         assert_eq!(kind_tone("cut"), Tone::Touch);
         assert_eq!(kind_tone("question"), Tone::Info);
@@ -424,7 +431,7 @@ mod tests {
     fn shipped_title_has_count_and_cost() {
         let b = demo::board();
         assert_eq!(b.title(View::Shipped), "shipped today · 3 · 0.22 pu");
-        assert_eq!(b.title(View::Needs), "needs you · 2");
+        assert_eq!(b.title(View::Needs), "needs you · 3");
         assert_eq!(b.rows(View::Shipped)[0].sub, "3.5 min · PR #11 · 5dc864b");
     }
 

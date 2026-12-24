@@ -282,7 +282,7 @@ mod tests {
         p.key(Key::Down);
         p.key(Key::Down);
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("[1] B (recommended) [2] A [3] C"), "{text}");
+        assert!(text.contains("[1] B [2] A [3] C"), "{text}");
     }
 
     #[test]

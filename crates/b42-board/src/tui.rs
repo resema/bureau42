@@ -178,15 +178,15 @@ mod tests {
     }
 
     #[test]
-    fn demo_panel_needs_view_shows_both_items_and_the_footer() {
+    fn demo_panel_needs_view_shows_its_items_and_the_footer() {
         for (w, h) in SIZES {
             let text = render::frame_text(&App::new(demo::board()), w, h);
             check_fits(&text, w, h);
             for want in [
-                "needs you 2",
+                "needs you 3",
                 "running 4",
                 "shipped 3",
-                "needs you · 2",
+                "needs you · 3",
                 "◆ demo#21",
                 "gift wrapping",
                 "T1 intent",
@@ -194,6 +194,9 @@ mod tests {
                 "demo#16",
                 "CI red after retry",
                 "exception",
+                "◆ PR #29",
+                "Q2: may the board chat act?",
+                "design decision · 2 of 3 open",
                 "enter answer · tab view · prefix+i",
                 "daemon ● last pass ok 18:29:40",
             ] {
@@ -269,6 +272,7 @@ mod tests {
                 title: "q".into(),
                 options: vec!["yes".into()],
                 age_secs: 0,
+                detail: None,
             })
             .collect();
         let mut app = App::new(data);

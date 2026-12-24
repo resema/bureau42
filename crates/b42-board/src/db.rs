@@ -152,8 +152,11 @@ async fn needs_you(pool: &PgPool) -> anyhow::Result<Vec<NeedsYou>> {
         "select i.id, i.kind, i.title, i.options, \
                 coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, \
                          i.subject) as reference, \
-                extract(epoch from now() - i.created_at)::float8 as age \
+                extract(epoch from now() - i.created_at)::float8 as age, \
+                case when di.inbox_item_id is not null \
+                     then di.open_count || ' of ' || di.total_count || ' open' end as detail \
          from inbox_items i \
+         left join decision_items di on di.inbox_item_id = i.id \
          left join bugs b on b.inbox_item_id = i.id \
          left join repos rb on rb.id = b.repo_id \
          left join features f on f.inbox_item_id = i.id \
@@ -173,6 +176,7 @@ async fn needs_you(pool: &PgPool) -> anyhow::Result<Vec<NeedsYou>> {
                 title: r.try_get("title")?,
                 options: r.try_get("options")?,
                 age_secs: secs(r.try_get("age")?),
+                detail: r.try_get("detail")?,
             })
         })
         .collect()

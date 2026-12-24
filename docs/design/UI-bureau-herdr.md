@@ -209,3 +209,39 @@ with time estimates is not built.
 - **Slice states.** F5 writes only `waiting`; the pane colours `shipped` green,
   `building` yellow, `ready` blue and anything else dim (`ASSUMPTION`: G3 names
   the states).
+
+## 7. U10: decision items
+
+Implements the owner's answer to UI design Q6 B (2026-12-24): one inbox item
+per open question of a decision PR.
+
+- **Source.** Open PRs labelled `decision` (`ASSUMPTION`: the label) on a
+  registered repository, bureau42's own included. The daemon's decision pass
+  (every 30 s, `b42_wire::decisions`) reads the PR's changed `docs/**/*.md`
+  files on the PR branch.
+- **Question.** A heading `### Q<n>: <question>` that does not end with
+  `Decided: <X>`. Its options are the rows of the table under it
+  (`| Option | Means |`, first cell `A. label`); the bold row is the
+  recommended one and is listed first. A question without a table is not
+  raised (an item needs two options).
+- **Item.** Kind `decision`, subject `PR #<n>`, title `Q<n>: <question>`.
+  Options are the letters, recommended first (`B`, `A`, `C`); the body has
+  each option's label and meaning, the recommended one marked, and a link to
+  the document on the PR branch. One item per repo, PR, document and
+  question (`decision_items`, migration `0017`): a pass never raises it twice.
+  The board's needs-you view shows `◆ PR #29 Q2: ...` with
+  `design decision · <k> of <m> open` under it (k open of m questions of
+  the PR, refreshed every pass).
+- **Answer.** In the pane press `1`..`9` (the position) or use
+  `b42 inbox answer <id> <letter> [--note ...]` (the letter is not case
+  sensitive). The next pass commits it to the PR branch with the contents API
+  (`gh api -X PUT`), message `Q<n> <X> decided by the owner`: the heading gets
+  `Decided: <X>` appended, the chosen row gets `(decided)` inside its bold,
+  and the note goes in a line under the table, `Owner's note (<date>): ...`.
+  The PR is never merged. A commit that fails (PR closed, file gone) is
+  logged and tried again on the next pass.
+- **Decided elsewhere.** When the heading has `Decided:` by someone else, the
+  open item closes itself with that answer and the note `decided on GitHub`.
+- **Not handled.** An open item whose PR was merged, closed or lost its label
+  stays open and its commit fails (`ASSUMPTION`: the owner drops it by
+  answering; a self-close for that case is not built).
