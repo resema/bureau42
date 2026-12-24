@@ -127,3 +127,78 @@ async fn real_usage_a_reading_with_only_seven_day_leaves_the_five_hour_estimated
     assert_eq!(w.seven_day.unwrap().pct, 70.0);
     db.drop().await;
 }
+
+#[tokio::test]
+async fn real_usage_a_reading_expires_after_30_minutes_without_a_new_one() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    db.exec(BUG).await.unwrap();
+    run(&db, "a", Some(0.5), 1.0).await; // estimate: 20 %
+    let minutes = b42_store::usage::READING_TTL_MINUTES as i64;
+    assert_eq!(minutes, 30);
+    let r = |age_min: i64| {
+        reading(
+            now_plus(-age_min * 60),
+            Some((90.0, now_plus(3600))),
+            Some((50.0, now_plus(86_400))),
+        )
+    };
+    record_reading(&db.pool, None, &r(minutes - 1))
+        .await
+        .unwrap();
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!((w.source, w.claude_pct), (Source::Claude, Some(90.0)));
+    assert!(w.seven_day.is_some());
+
+    db.exec("delete from plan_usage_readings").await.unwrap();
+    record_reading(&db.pool, None, &r(minutes + 1))
+        .await
+        .unwrap();
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!(
+        (w.source, w.claude_pct, w.held()),
+        (Source::Estimate, None, false)
+    );
+    assert_eq!(w.seven_day, None);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn real_usage_readings_older_than_7_days_are_pruned_and_newer_ones_kept() {
+    let db = TestDb::migrated().await;
+    let days = b42_store::usage::READING_KEEP_DAYS as i64;
+    assert_eq!(days, 7);
+    let at = |d: i64, extra: i64| now_plus(-d * 86_400 + extra);
+    let r = |at| reading(at, Some((10.0, now_plus(3600))), None);
+    // Inserted directly: record_reading would prune the old ones itself.
+    for t in [at(days, -60), at(days + 3, 0), at(days, 60), at(1, 0)] {
+        sqlx::query(
+            "insert into plan_usage_readings (at, five_hour_pct, five_hour_resets_at) \
+             values (to_timestamp($1::float8), 10, now() + interval '1 hour')",
+        )
+        .bind(t as f64)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let n = b42_store::usage::prune_readings(&db.pool).await.unwrap();
+    assert_eq!(n, 2);
+    let (left,): (i64,) = sqlx::query_as("select count(*) from plan_usage_readings")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 2);
+
+    // Recording prunes too.
+    sqlx::query("update plan_usage_readings set at = now() - interval '8 days' where at < now() - interval '2 days'")
+        .execute(&db.pool).await.unwrap();
+    record_reading(&db.pool, None, &r(now_plus(0)))
+        .await
+        .unwrap();
+    let (left,): (i64,) = sqlx::query_as("select count(*) from plan_usage_readings")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 2); // the 1-day-old one and the new one
+    db.drop().await;
+}

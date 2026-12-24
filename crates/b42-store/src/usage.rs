@@ -21,6 +21,13 @@ use sqlx::PgPool;
 /// The plan's usage window, in hours.
 pub const WINDOW_HOURS: i32 = 5;
 
+/// A reading counts for this long after it was taken (owner decision, 2026-12-24); with no newer
+/// reading the guard and the cost pane fall back to the estimate.
+pub const READING_TTL_MINUTES: i32 = 30;
+
+/// Readings older than this are deleted when a new one is recorded (owner decision, 2026-12-24).
+pub const READING_KEEP_DAYS: i32 = 7;
+
 /// Share of the window at which new runs wait (owner decision, 2026-12-24).
 pub const GUARD_SHARE: f64 = 0.85;
 
@@ -193,10 +200,23 @@ pub async fn record_reading(pool: &PgPool, run_id: Option<i64>, r: &Reading) -> 
     .execute(pool)
     .await
     .context("cannot record the plan usage reading")?;
+    prune_readings(pool).await?;
     Ok(())
 }
 
-/// The newest reading of a window that has not reset yet.
+/// Delete the readings older than [`READING_KEEP_DAYS`]; returns how many went. Runs after each
+/// recorded reading.
+pub async fn prune_readings(pool: &PgPool) -> Result<u64> {
+    let done = sqlx::query(&format!(
+        "delete from plan_usage_readings where at < now() - interval '{READING_KEEP_DAYS} days'"
+    ))
+    .execute(pool)
+    .await
+    .context("cannot prune the plan usage readings")?;
+    Ok(done.rows_affected())
+}
+
+/// The newest reading of a window that has not reset yet and is at most [`READING_TTL_MINUTES`] old.
 async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Option<Limit>> {
     let row: Option<(f64, String)> = sqlx::query_as(&format!(
         "select {window}_pct, to_char({window}_resets_at \
@@ -204,6 +224,7 @@ async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Optio
                 '{format}') \
          from plan_usage_readings \
          where {window}_pct is not null and {window}_resets_at > now() \
+           and at > now() - interval '{READING_TTL_MINUTES} minutes' \
          order by at desc, id desc limit 1"
     ))
     .bind(crate::heartbeat::local_zone())
@@ -214,7 +235,7 @@ async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Optio
 }
 
 /// Read the plan window with an estimate window of `window_pu`: the real share when a valid
-/// reading of the 5 h window exists, else the estimate.
+/// reading of the 5 h window exists (not reset, not older than [`READING_TTL_MINUTES`]), else the estimate.
 pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
     let mut w = estimate_window(pool, window_pu).await?;
     w.seven_day = newest_valid(pool, "seven_day", "Dy HH24:MI").await?;

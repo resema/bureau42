@@ -423,5 +423,21 @@ async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_fall_back_whe
     let line = load_cost_line(&db.pool).await.unwrap();
     assert!(line.contains("plan window 20 % (estimate)"), "{line}");
     assert_eq!(load_cost(&db.pool).await.unwrap().window.seven_day, None);
+
+    // A reading that is 31 minutes old is not shown as (claude), even before its window resets.
+    db.exec(
+        "update plan_usage_readings set at = now() - interval '31 minutes', \
+             five_hour_resets_at = now() + interval '2 hours', \
+             seven_day_resets_at = now() + interval '3 days'",
+    )
+    .await
+    .unwrap();
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(line.contains("plan window 20 % (estimate)"), "{line}");
+    db.exec("update plan_usage_readings set at = now() - interval '29 minutes'")
+        .await
+        .unwrap();
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(line.contains("plan window 42 % (claude)"), "{line}");
     db.drop().await;
 }
