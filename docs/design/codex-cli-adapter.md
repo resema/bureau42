@@ -30,7 +30,7 @@ Each question has options; the **bold** one is recommended.
 | --- | --- |
 | **A. API key first (`CODEX_API_KEY` in the environment of one run), plan login later** | Documented for automation ([auth](https://learn.chatgpt.com/docs/auth), [non-interactive](https://learn.chatgpt.com/docs/non-interactive-mode)); the key travels like our Claude token (Keychain item, env of the child, never on a command line, redacted). Costs API money per token, and no plan percentage exists to guard |
 | B. ChatGPT plan login | Uses the subscription; credentials are `~/.codex/auth.json` (or the OS credential store), a file with tokens that must be mounted into every container. `ASSUMPTION`: parallel runs sharing one refreshed token file race; not tested |
-| C. Both, chosen in config | The adapter supports `auth = "api_key" | "chatgpt"`; costs the work of B |
+| C. Both, chosen in config | The adapter supports `auth` set to `api_key` or `chatgpt`; costs the work of B |
 
 ### Q3 — What is "best result"?
 
@@ -117,8 +117,8 @@ machine (`codex-cli 0.180.0`), `[d]` from the public docs, `A` is `ASSUMPTION`.
 | Event stream | `--json` prints JSONL: `thread.started` (`thread_id`), `turn.started`, `item.started` / `item.completed` (`item` with `id`, `type` such as `command_execution`, `agent_message`, `reasoning`, `file_change`, `mcp_tool_call`, `web_search`, plan updates), `turn.completed` (`usage`: `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`), `turn.failed`, `error` | [d] [non-interactive](https://learn.chatgpt.com/docs/non-interactive-mode); `--json` [v] |
 | Final message | `-o, --output-last-message <FILE>`; `--output-schema <FILE>` for a JSON-shaped answer | [v] |
 | Model, effort | `-m, --model`, `--effort <LEVEL>`, `--reasoning-summary`, `--verbosity`, `--service-tier`, profiles `-p` | [v] |
-| Sandbox | `-s read-only | workspace-write | danger-full-access` (exec default: read-only); `--dangerously-bypass-approvals-and-sandbox` "intended solely for … externally sandboxed" environments; `--approve-for-me` (automatic review) | [v] help, [d] |
-| Approvals / permission hook | `--approvals-reviewer user | auto-review` exists for "on-request or granular approvals in local exec". No counterpart of Claude's `PermissionRequest` hook script found; hooks exist (`--dangerously-bypass-hook-trust`) but their events and answer protocol are not verified | [v] help; hook shape `A` |
+| Sandbox | `-s` with `read-only`, `workspace-write` or `danger-full-access` (exec default: read-only); `--dangerously-bypass-approvals-and-sandbox` "intended solely for … externally sandboxed" environments; `--approve-for-me` (automatic review) | [v] help, [d] |
+| Approvals / permission hook | `--approvals-reviewer` with `user` or `auto-review` exists for "on-request or granular approvals in local exec". No counterpart of Claude's `PermissionRequest` hook script found; hooks exist (`--dangerously-bypass-hook-trust`) but their events and answer protocol are not verified | [v] help; hook shape `A` |
 | Working root, extra dirs | `-C, --cd`, `--add-dir`, `--skip-git-repo-check` | [v] |
 | Config isolation | `--ignore-user-config` (auth still from `CODEX_HOME`), `--ignore-rules`, `--strict-config`, `CODEX_HOME` | [v] help, [d] |
 | Session files | `--ephemeral` disables them. Default location `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | location `A` (not seen: nothing in `~/.codex` yet, and the owner's config was not touched) |
@@ -126,7 +126,7 @@ machine (`codex-cli 0.180.0`), `[d]` from the public docs, `A` is `ASSUMPTION`.
 | Session id chosen by caller | No flag like Claude's `--session-id` found; the id arrives in `thread.started` | [v] help (no such flag), [d] |
 | Token usage | `turn.completed.usage` (above). No cache-write split, no price. Whether `usage` is per turn or cumulative: `A` per turn | [d] |
 | Plan rate limits | Claude gives them to a status-line command. For Codex: `A` the interactive UI and the rollout file carry a `token_count` event with primary and secondary windows (`used_percent`, `resets_at`); not verified, and not known for `exec --json` | `A` |
-| Auth | ChatGPT sign-in (subscription) or API key (usage-based API prices). Stored in `~/.codex/auth.json` or the OS credential store (`cli_auth_credentials_store`: `file`, `keyring`, `auto`, `ephemeral`). Headless: `codex login --device-auth`, `printenv OPENAI_API_KEY | codex login --with-api-key`, `CODEX_API_KEY` for one `exec`, `--with-access-token` (Enterprise) | [v] `codex login --help`, [d] [auth](https://learn.chatgpt.com/docs/auth) |
+| Auth | ChatGPT sign-in (subscription) or API key (usage-based API prices). Stored in `~/.codex/auth.json` or the OS credential store (`cli_auth_credentials_store`: `file`, `keyring`, `auto`, `ephemeral`). Headless: `codex login --device-auth`, piping the key into `codex login --with-api-key`, `CODEX_API_KEY` for one `exec`, `--with-access-token` (Enterprise) | [v] `codex login --help`, [d] [auth](https://learn.chatgpt.com/docs/auth) |
 | `AGENTS.md` | Codex reads `AGENTS.md` from the repo; Claude reads `CLAUDE.md` (this repo's `CLAUDE.md` is `@AGENTS.md`, so both see one file). Layering and size limits: `A` | `A` |
 | Container | Node CLI (`npm i -g @openai/codex`, package name `A`); no GUI needed for `exec`; needs network to OpenAI. Linux sandbox inside Docker may not work (`A`), so Q6 A turns it off | `A` |
 
