@@ -368,8 +368,8 @@ second queue.
   `exception` slices every pass (B1 ticked `testing` and `building` only, so
   an owner's `retry` or `drop` on a slice exception was never read).
 - SYS-40: the queue's own update of the branch with `main` is the Rebase of a
-  slice PR. `ASSUMPTION`: a mechanical merge needs no agent, and G2's Rebase
-  step (`playbooks/rebase.md`, documents only, keeps both sides) does not fit
+  slice PR. Owner's decision (24 Dec): a mechanical merge needs no agent, and
+  G2's Rebase step (`playbooks/rebase.md`, documents only, keeps both sides) does not fit
   code, so there is no `Step::Rebase` for slices. When the queue ends the entry
   `failed` or `cancelled` (the text is "conflict with main", or the failing
   checks after its merge), `Step::Resolve` runs once
@@ -391,6 +391,8 @@ second queue.
   `queue_entry_id` (kept after shipping: the link from a slice to its queue
   entry, for queue wait), `resolves` and `merge_sha`; `resume_state` may be
   `queued`. No new slice state.
-- Not done: a dropped slice leaves its pull request open; Resolve does not
-  rebuild the PR description (SYS-32) with its handoff; the Resolve handoff is
-  kept on the row (`handoff`, `handoff_step`) and in the branch only.
+- Dropping a slice in the Inbox closes its pull request and deletes its branch
+  (`DesignHost::delete_branch`, as `b42 demo reset` does), owner's decision
+  (24 Dec). After a Resolve the PR description is rebuilt with the Resolve
+  handoff, as after Test and Build (SYS-32). The Resolve handoff is
+  `docs/features/<n>/handoffs/<slice>-resolve.md`.

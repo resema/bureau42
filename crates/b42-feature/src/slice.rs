@@ -26,14 +26,15 @@
 //! green, before it is queued.
 //!
 //! `queued` (B3): the queue's own update of the branch with the default branch is this lane's
-//! Rebase (ASSUMPTION: a mechanical merge needs no agent; G2's Rebase step is for documents).
+//! Rebase (owner's decision, 24 Dec: a mechanical merge needs no agent; G2's Rebase step is for
+//! documents).
 //! When the queue fails the entry (a conflict, or CI red after that merge) the Resolve step runs
 //! once with the queue's text, and the pull request is queued again; the queue's checks are the
 //! second look at the result. A second failure, or a failed Resolve, is an Inbox exception with
 //! `retry` and `drop`. A merged entry makes the slice `shipped`, with `shipped_at`, `merge_sha`
 //! and `pr_number` for the scheduler's `built` check.
 
-use crate::ports::FeatureInbox;
+use crate::ports::{DesignHost, FeatureInbox};
 use crate::rebase::is_marker;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::store as feature_store;
@@ -517,6 +518,8 @@ pub struct Ports {
     pub runner: Arc<dyn StepRunner>,
     pub queue: Arc<dyn Queue>,
     pub inbox: Arc<dyn FeatureInbox>,
+    /// Closes the pull request and deletes the branch of a dropped slice.
+    pub host: Arc<dyn DesignHost>,
 }
 
 pub struct SliceLane {
@@ -564,12 +567,12 @@ impl SliceLane {
                 self.build(&mut s, &repo, n, feature_id).await?
             }
             state::BUILDING => self.check_green(&mut s, &repo, n, &f.title).await?,
-            state::EXCEPTION => self.exception(&mut s, n).await?,
+            state::EXCEPTION => self.exception(&mut s, &repo, n).await?,
             state::GREEN => {
                 s.resolves = 0;
                 self.enqueue(&mut s, &repo).await?
             }
-            state::QUEUED => self.queued(&mut s, &repo, n, feature_id).await?,
+            state::QUEUED => self.queued(&mut s, &repo, n, feature_id, &f.title).await?,
             state::SHIPPED | state::DROPPED => Outcome::Stopped,
             // The scheduler turns `waiting` into `ready` (B1).
             state::WAITING => Outcome::Waiting,
@@ -947,6 +950,55 @@ impl SliceLane {
         }
     }
 
+    /// SYS-32: the pull request description: the proofs, the run line, the commits and the handoffs
+    /// of this slice's steps (not the feature's earlier ones, which are already on the default
+    /// branch). `step` is the step that just pushed; `resolved` the sha of a Resolve merge.
+    async fn brief(
+        &self,
+        s: &SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_title: &str,
+        step: Step,
+        resolved: Option<&str>,
+    ) -> Result<String> {
+        let br = s.branch.clone().context("pull request without branch")?;
+        let mut top = format!(
+            "Slice `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
+             Red proof: {} (CI fails only on the added tests: {}) {}\n\
+             Green proof: {} (CI passes) {}\n",
+            s.slice_id,
+            s.title,
+            s.red_sha.as_deref().unwrap_or("?"),
+            s.test_ids.join(", "),
+            s.red_ci_url.as_deref().unwrap_or(""),
+            s.green_sha.as_deref().unwrap_or("?"),
+            s.green_ci_url.as_deref().unwrap_or(""),
+        );
+        if let Some(sha) = resolved {
+            top.push_str(&format!(
+                "Resolve: the merge queue could not merge this pull request; merged the default \
+                 branch in as {sha}.\n"
+            ));
+        }
+        let mut handoffs = Vec::new();
+        for step in [Step::Test, Step::Build, Step::Resolve] {
+            let p = handoff_path(n, &s.slice_id, step);
+            if let Some(t) = self.ports.code.read_file(repo, &br, &p).await? {
+                handoffs.push((p, t));
+            }
+        }
+        let run = handoff::last_run(&self.pool, Work::Feature, s.feature_id, step).await;
+        let line = handoff::run_line(step, run);
+        Ok(match self.ports.code.branch_commits(repo, &br).await {
+            Ok(commits) => handoff::pr_body(&top, &line, &commits, &handoffs),
+            Err(e) => {
+                eprintln!("b42: brief of slice {}: {e:#}", s.slice_id);
+                top
+            }
+        })
+    }
+
     /// SYS-36: one pull request per slice, from `slice/<n>/<id>` into the default branch.
     async fn open_pr(
         &self,
@@ -959,36 +1011,9 @@ impl SliceLane {
             return Ok(());
         }
         let br = s.branch.clone().context("green without branch")?;
-        let top = format!(
-            "Slice `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
-             Red proof: {} (CI fails only on the added tests: {}) {}\n\
-             Green proof: {} (CI passes) {}\n",
-            s.slice_id,
-            s.title,
-            s.red_sha.as_deref().unwrap_or("?"),
-            s.test_ids.join(", "),
-            s.red_ci_url.as_deref().unwrap_or(""),
-            s.green_sha.as_deref().unwrap_or("?"),
-            s.green_ci_url.as_deref().unwrap_or(""),
-        );
-        // SYS-32: the brief: the run line, the commits, the handoffs of this slice's two steps
-        // (not the feature's earlier ones, which are already on the default branch).
-        let mut handoffs = Vec::new();
-        for step in [Step::Test, Step::Build] {
-            let p = handoff_path(n, &s.slice_id, step);
-            if let Some(t) = self.ports.code.read_file(repo, &br, &p).await? {
-                handoffs.push((p, t));
-            }
-        }
-        let run = handoff::last_run(&self.pool, Work::Feature, s.feature_id, Step::Build).await;
-        let line = handoff::run_line(Step::Build, run);
-        let body = match self.ports.code.branch_commits(repo, &br).await {
-            Ok(commits) => handoff::pr_body(&top, &line, &commits, &handoffs),
-            Err(e) => {
-                eprintln!("b42: brief of slice {}: {e:#}", s.slice_id);
-                top.clone()
-            }
-        };
+        let body = self
+            .brief(s, repo, n, feature_title, Step::Build, None)
+            .await?;
         let pr = self
             .ports
             .code
@@ -1006,7 +1031,7 @@ impl SliceLane {
     }
 
     // green: put the pull request into the merge queue (SYS-36). The queue's own update of the
-    // branch with the default branch is this lane's Rebase (ADR-0014, ASSUMPTION).
+    // branch with the default branch is this lane's Rebase (ADR-0014).
     async fn enqueue(&self, s: &mut SliceRow, repo: &RepoRef) -> Result<Outcome> {
         let pr = s.pr_number.context("green without a pull request")?;
         let br = s.branch.clone().context("green without branch")?;
@@ -1026,12 +1051,13 @@ impl SliceLane {
         repo: &RepoRef,
         n: i32,
         feature_id: i64,
+        feature_title: &str,
     ) -> Result<Outcome> {
         let Some(id) = s.queue_entry_id else {
             // No entry: Resolve has input to act on (the queue's failure, or the owner's retry),
             // else the pull request is queued again.
             return if s.input.is_some() {
-                self.resolve(s, repo, n, feature_id).await
+                self.resolve(s, repo, n, feature_id, feature_title).await
             } else {
                 self.enqueue(s, repo).await
             };
@@ -1084,6 +1110,7 @@ impl SliceLane {
         repo: &RepoRef,
         n: i32,
         feature_id: i64,
+        feature_title: &str,
     ) -> Result<Outcome> {
         let policy = self.policy(repo).await?;
         let br = s.branch.clone().context("queued without branch")?;
@@ -1153,15 +1180,40 @@ impl SliceLane {
             .code
             .push_branch(repo, &res.repo_dir, &br, false)
             .await?;
-        s.green_sha = Some(sha);
         s.resolves += 1;
+        // SYS-32: the description gets the Resolve handoff; best effort, as for the other lanes.
+        match self
+            .brief(s, repo, n, feature_title, Step::Resolve, Some(&sha))
+            .await
+        {
+            Ok(body) => {
+                if let Err(e) = self.ports.code.edit_pr_body(repo, pr, &body).await {
+                    eprintln!("b42: brief of slice {}: {e:#}", s.slice_id);
+                }
+            }
+            Err(e) => eprintln!("b42: brief of slice {}: {e:#}", s.slice_id),
+        }
         s.retries = 0;
         s.input = None;
         Ok(Outcome::Advanced)
     }
 
+    /// A dropped slice closes its pull request and deletes its branch, as `b42 demo reset` does.
+    async fn close_dropped(&self, s: &SliceRow, repo: &RepoRef) -> Result<()> {
+        if let Some(pr) = s.pr_number {
+            self.ports
+                .host
+                .close_pr(repo, pr, "Dropped by the owner.")
+                .await?;
+        }
+        if let Some(br) = &s.branch {
+            self.ports.host.delete_branch(repo, br).await?;
+        }
+        Ok(())
+    }
+
     // exception: wait for the owner's answer.
-    async fn exception(&self, s: &mut SliceRow, n: i32) -> Result<Outcome> {
+    async fn exception(&self, s: &mut SliceRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let item = s.inbox_item_id.context("exception without inbox item")?;
         let Some(a) = self.ports.inbox.answer(item).await? else {
             return Ok(Outcome::Waiting);
@@ -1188,6 +1240,7 @@ impl SliceLane {
                 Ok(Outcome::Advanced)
             }
             DROP => {
+                self.close_dropped(s, repo).await?;
                 s.resume_state = None;
                 s.inbox_item_id = None;
                 s.state = state::DROPPED.into();

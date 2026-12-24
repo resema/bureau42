@@ -81,6 +81,7 @@ async fn world() -> World {
             runner: fake.clone(),
             queue: fake.clone(),
             inbox: design.clone(),
+            host: design.clone(),
         },
     );
     World {
@@ -591,6 +592,7 @@ async fn sys35_pending_ci_waits_and_times_out_into_an_exception() {
             runner: db_world.fake.clone(),
             queue: db_world.fake.clone(),
             inbox: db_world.design.clone(),
+            host: db_world.design.clone(),
         },
     )
     .with_clock(Arc::new(move || *clock.lock().unwrap()));
@@ -634,6 +636,7 @@ async fn wiring_a_ready_slice_advances_to_testing_through_the_stepper() {
             runner: w.fake.clone(),
             queue: w.fake.clone(),
             inbox: w.design.clone(),
+            host: w.design.clone(),
         },
     ));
     assert!(stepper.enabled());
@@ -661,6 +664,7 @@ async fn wiring_a_failing_slice_goes_to_exception_with_its_own_inbox_item() {
             runner: w.fake.clone(),
             queue: w.fake.clone(),
             inbox: w.design.clone(),
+            host: w.design.clone(),
         },
     ));
     for _ in 0..20 {
@@ -750,6 +754,20 @@ async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again
     // The agent gets the queue's text, this slice's spec and the files of the pull request.
     assert!(r.prompt.contains("conflict with main") && r.prompt.contains("Write rows as CSV."));
     assert!(!r.prompt.contains("This is a rerun"));
+    // SYS-32: the description is rebuilt with the Resolve handoff.
+    w.fake.with(|f| {
+        let (pr, body) = f
+            .pr_edits
+            .last()
+            .expect("the brief is edited after Resolve");
+        assert_eq!(*pr, 101);
+        assert!(
+            body.contains("## Handoff `docs/features/3/handoffs/writer-resolve.md`"),
+            "{body}"
+        );
+        assert!(body.contains("## Handoff `docs/features/3/handoffs/writer-test.md`"));
+        assert!(body.contains("Step resolve"));
+    });
     let names: Vec<&str> = r.context_pack.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
         names,
@@ -844,6 +862,15 @@ async fn sys40_drop_answers_leave_the_slice_dropped() {
     assert_eq!(w.drive().await, Outcome::Stopped);
     assert_eq!(w.slice().await.state, state::DROPPED);
     assert_eq!(w.fake.with(|f| f.enqueued.len()), 2);
+    // The owner's drop closes the pull request and deletes the branch.
+    assert_eq!(
+        w.design.with(|d| d.closed_prs.clone()),
+        [(101, "Dropped by the owner.".to_string())]
+    );
+    assert_eq!(
+        w.design.with(|d| d.deleted_branches.clone()),
+        ["slice/3/writer".to_string()]
+    );
     w.db.drop().await;
 }
 
