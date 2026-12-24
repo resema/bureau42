@@ -976,3 +976,35 @@ async fn sys32_a_fix_without_a_handoff_is_rejected_and_the_pr_carries_both_hando
     assert!(text.contains("## Next") && step.as_deref() == Some("fix"));
     w.db.drop().await;
 }
+
+// ---- SYS-38
+
+#[tokio::test]
+async fn sys38_a_held_plan_window_leaves_the_bug_unchanged_for_the_next_pass() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    let before = w.bug(id).await;
+    w.fake
+        .with(|f| f.hold_runs = Some("waiting: plan window at 88 %".into()));
+
+    for _ in 0..3 {
+        let err = w.lane.tick(id).await.unwrap_err();
+        assert!(err.downcast_ref::<PlanWindowHeld>().is_some(), "{err:#}");
+    }
+
+    let after = w.bug(id).await;
+    assert_eq!(after.state, before.state);
+    assert_eq!(after.retries, before.retries);
+    assert_eq!(after.detail, before.detail);
+    w.fake.with(|f| {
+        assert!(f.inbox.is_empty(), "no Inbox item");
+        assert!(f.runs.is_empty());
+    });
+
+    // The window frees: the same bug goes on from where it was.
+    w.fake.with(|f| f.hold_runs = None);
+    w.script_repro(repro());
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Advanced);
+    assert_eq!(w.bug(id).await.state, "reproducing");
+    w.db.drop().await;
+}

@@ -1,6 +1,6 @@
 mod common;
 use b42_runner::fake::{FakeRuntime, FakeToken};
-use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step};
+use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step, run_step_with_window};
 use common::{fixture_lines, git, remote, test_db};
 use std::sync::Arc;
 use std::time::Duration;
@@ -351,4 +351,81 @@ async fn token_never_appears_in_errors_or_the_transcript() {
     let t = std::fs::read_to_string(&o.transcript_path).unwrap();
     assert!(!t.contains(TOKEN) && t.contains("<redacted>"));
     assert!(!format!("{o:?}").contains(TOKEN));
+}
+
+async fn seed_usage(db: &common::TestDb, pu: f64) {
+    sqlx::query(
+        "insert into step_runs (bug_id, step, input_hash, status, plan_usage) \
+         values ($1, 'reproduce', 'seeded', 'succeeded', $2::float8)",
+    )
+    .bind(db.bug_id)
+    .bind(pu)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+}
+
+async fn run_count(db: &common::TestDb) -> i64 {
+    sqlx::query_scalar("select count(*) from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sys38_a_window_at_85_percent_starts_nothing() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    // 2.2 of 2.5 pu is 88 %.
+    seed_usage(&db, 2.2).await;
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "fix it");
+    let err = run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+        2.5,
+    )
+    .await
+    .unwrap_err();
+    let guard = err.downcast_ref::<RunnerError>();
+    assert!(
+        matches!(guard, Some(RunnerError::UsageGuard { used_pu, window_pu, .. })
+            if (*used_pu - 2.2).abs() < 1e-9 && *window_pu == 2.5),
+        "{err:#}"
+    );
+    assert!(
+        err.to_string().starts_with("waiting: plan window at 88 %"),
+        "{err}"
+    );
+    assert_eq!(rt.starts(), 0, "no container may start");
+    assert_eq!(run_count(&db).await, 1, "no step_runs row is added");
+    assert!(
+        std::fs::read_dir(runs.path()).unwrap().next().is_none(),
+        "no staging dir is left"
+    );
+}
+
+#[tokio::test]
+async fn sys38_a_window_under_85_percent_starts_the_run() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    // 2.1 of 2.5 pu is 84 %.
+    seed_usage(&db, 2.1).await;
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "fix it");
+    let o = run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &request(&url, runs.path(), spec),
+        2.5,
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.status, "succeeded");
+    assert_eq!(rt.starts(), 1);
 }

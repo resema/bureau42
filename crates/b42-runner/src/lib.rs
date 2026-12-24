@@ -14,7 +14,7 @@ pub mod usage;
 pub mod workspace;
 
 pub use error::RunnerError;
-pub use runner::{Commit, RunRequest, StepOutcome, run_step};
+pub use runner::{Commit, RunRequest, StepOutcome, run_step, run_step_with_window};
 pub use runtime::{
     ContainerExit, ContainerRuntime, ContainerSpec, DockerCli, KeychainToken, RunMode,
     RunningContainer, Secret, TokenSource,

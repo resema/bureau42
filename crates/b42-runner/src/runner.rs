@@ -11,6 +11,7 @@ use crate::spec::StepSpec;
 use crate::usage::{Usage, UsageTracker};
 use crate::workspace;
 use anyhow::{Context, Result};
+use b42_store::usage::{plan_window, window_pu_from_env};
 use sqlx::PgPool;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -104,6 +105,28 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     tokens: &T,
     req: &RunRequest,
 ) -> Result<StepOutcome> {
+    run_step_with_window(pool, runtime, tokens, req, window_pu_from_env()?).await
+}
+
+/// `run_step` with the plan window size given (SYS-38). Before anything is cloned, recorded or
+/// started, a window at 85 % or more refuses the run with [`RunnerError::UsageGuard`]; runs
+/// already in flight are not touched.
+pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
+    pool: &PgPool,
+    runtime: &R,
+    tokens: &T,
+    req: &RunRequest,
+    window_pu: f64,
+) -> Result<StepOutcome> {
+    let window = plan_window(pool, window_pu).await?;
+    if window.held() {
+        return Err(RunnerError::UsageGuard {
+            used_pu: window.used_pu,
+            window_pu: window.window_pu,
+            frees_at: window.frees_at,
+        }
+        .into());
+    }
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
     // input. It goes into the prompt, so the input hash differs from the earlier run's.
     let amended;

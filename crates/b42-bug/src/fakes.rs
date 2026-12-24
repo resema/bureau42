@@ -148,6 +148,8 @@ pub struct FakeState {
     /// What `pr_files` reports for every pull request.
     pub pr_files: Vec<String>,
     pub runs: Vec<StepRequest>,
+    /// When set, every run is refused as the plan window is held (SYS-38), with this message.
+    pub hold_runs: Option<String>,
     /// CI results handed to the next pushes, in order; a push without one is
     /// pending.
     pub ci_for_pushes: VecDeque<CiStatus>,
@@ -197,6 +199,7 @@ impl Default for Fake {
                 merge_head: "main0".into(),
                 pr_files: vec![],
                 runs: vec![],
+                hold_runs: None,
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
                 main_ci: ci_green(),
@@ -338,6 +341,9 @@ impl CodeHost for Fake {
 impl StepRunner for Fake {
     async fn run(&self, req: &StepRequest) -> Result<StepResult> {
         self.with(|s| {
+            if let Some(m) = &s.hold_runs {
+                return Err(PlanWindowHeld(m.clone()).into());
+            }
             s.runs.push(req.clone());
             let script =
                 match req.step {

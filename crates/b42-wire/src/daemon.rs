@@ -127,6 +127,11 @@ async fn lane_locked(pool: &PgPool, lane: &Lane, repo: i64) -> Result<()> {
             match lane.tick(id).await {
                 Ok(Outcome::Advanced) => {}
                 Ok(_) => break,
+                Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
+                    // SYS-38: the state is unchanged; the next pass asks again.
+                    eprintln!("b42d: bug {id}: run waits for the plan window: {e:#}");
+                    break;
+                }
                 Err(e) => {
                     eprintln!("b42d: bug {id}: {e:#}");
                     break;

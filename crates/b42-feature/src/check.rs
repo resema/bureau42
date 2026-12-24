@@ -822,6 +822,10 @@ impl FeatureLane {
                 .await;
             let res = match res {
                 Ok(r) => r,
+                // SYS-38: not a failed Check; the feature stays as it is for the next pass.
+                Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
+                    return Err(e);
+                }
                 Err(e) => {
                     reason = Some(format!("the Check run could not be run: {e:#}"));
                     continue;

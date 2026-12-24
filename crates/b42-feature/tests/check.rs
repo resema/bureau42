@@ -606,3 +606,32 @@ async fn sys31_the_upcoming_work_names_other_features_their_ids_files_and_slices
     assert!(!up.contains("Feature #3"));
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys38_a_held_plan_window_is_not_a_failed_check_and_the_feature_waits_unchanged() {
+    let w = world("shaped").await;
+    let before = w.feature().await;
+    w.fake
+        .with(|s| s.hold_runs = Some("waiting: plan window at 88 %".into()));
+
+    let err = w.lane.tick(w.id).await.unwrap_err();
+    assert!(
+        err.downcast_ref::<b42_bug::ports::PlanWindowHeld>()
+            .is_some(),
+        "{err:#}"
+    );
+
+    let after = w.feature().await;
+    assert_eq!(after.state, before.state);
+    assert_eq!(after.detail, before.detail);
+    assert!(w.rows("t1").await.is_empty(), "no saved Check, no reason");
+    w.design
+        .with(|d| assert!(d.items.is_empty(), "no Inbox item"));
+
+    // The window frees: the next pass runs Check as if nothing happened.
+    w.fake.with(|s| s.hold_runs = None);
+    w.checks(&revise(&[]));
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    assert_eq!(w.runs_of(Step::Check).len(), 1);
+    w.db.drop().await;
+}
