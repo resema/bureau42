@@ -367,6 +367,8 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
         start_daemon_pane(s, &pane, daemon)?;
         r.daemon_started = true;
     }
+    // A `runs` tab made now stands after a `plan` tab that was there: put the tabs in order.
+    layout::order_tabs(s, ws);
     Ok(())
 }
 

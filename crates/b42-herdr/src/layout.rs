@@ -262,7 +262,7 @@ fn strip_node(cols: &[Column]) -> Node {
 
 /// The `runs` tab (SYS-46): above, the `runs` pane (a hint, `KEEP_HINT_ROW` of the area) with
 /// the run panes below it; along the bottom a strip of 20 % (`KEEP_RUNS_ROW` is what the area
-/// above keeps), split into the columns of `panes::STRIP`: `daemon`, `cost-line`, `cli`. The run panes stand side
+/// above keeps), split into the columns of `panes::STRIP`: `daemon`, `cli`. The run panes stand side
 /// by side in herdr (`panes::ensure_run_panes_for`); the layout reserves one area. The first run pane
 /// is split off the `runs` pane that way.
 pub fn runs_layout() -> TabLayout {
@@ -568,6 +568,7 @@ pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>
     };
     plan_tab_best_effort(h, ws, o);
     data_tab_best_effort(h, ws, o);
+    order_tabs(h, ws);
     Ok(daemon)
 }
 
@@ -616,6 +617,50 @@ pub fn ensure_plan_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
         .context("the plan tab has no pane")?;
     start_leaves(h, &plan_layout().root, &first.id, o)?;
     Ok(true)
+}
+
+/// The order of the tabs (UI spec section 1): `board`, `runs`, `plan`, `data`; tabs the owner
+/// added stay after them. `tabs` is the workspace's tabs, `(id, label)`, in their order now.
+/// Returns the moves `(tab id, insert index)` to make, in order.
+pub fn tab_moves(tabs: &[(String, String)]) -> Vec<(String, usize)> {
+    let mut cur: Vec<&str> = tabs.iter().map(|t| t.0.as_str()).collect();
+    let mut moves = vec![];
+    let want = [TAB_LABEL, RUNS_TAB, PLAN_TAB, DATA_TAB];
+    let ids = want
+        .iter()
+        .filter_map(|l| tabs.iter().find(|t| t.1 == *l))
+        .map(|t| t.0.as_str());
+    for (i, id) in ids.enumerate() {
+        if cur[i] != id {
+            cur.retain(|c| *c != id);
+            cur.insert(i, id);
+            moves.push((id.to_owned(), i));
+        }
+    }
+    moves
+}
+
+/// Put the tabs of `ws` in the order of [`tab_moves`]. herdr's CLI cannot move a tab; the API
+/// socket can (`tab.move`). Tab numbers stay as herdr gave them. Best effort: a failure is
+/// printed, never raised.
+pub fn order_tabs(h: &Herdr, ws: &str) {
+    let go = || -> Result<()> {
+        let tabs: Vec<(String, String)> = list_tabs(h)?
+            .into_iter()
+            .filter(|t| t.workspace_id.as_deref() == Some(ws))
+            .filter_map(|t| Some((t.id, t.label?)))
+            .collect();
+        for (id, at) in tab_moves(&tabs) {
+            h.call(
+                "tab.move",
+                serde_json::json!({"tab_id": id, "insert_index": at}),
+            )?;
+        }
+        Ok(())
+    };
+    if let Err(e) = go() {
+        eprintln!("b42: tab order: {e:#}");
+    }
 }
 
 /// The plan tab must not take the board layout down with it.
@@ -875,7 +920,6 @@ mod tests {
                 Leaf::Hint,
                 Leaf::Runs,
                 Leaf::Strip("daemon"),
-                Leaf::Strip("cost-line"),
                 Leaf::Strip("cli")
             ]
         );
@@ -888,16 +932,11 @@ mod tests {
         let got = place(&l.root, area);
         let rect = |leaf: Leaf| got.iter().find(|(l, _)| *l == leaf).unwrap().1;
         // The strip is 20 % along the bottom (47 rows: 38 above, 9 below), full width.
-        let (daemon, cost) = (rect(Leaf::Strip("daemon")), rect(Leaf::Strip("cost-line")));
-        let cli = rect(Leaf::Strip("cli"));
-        assert_eq!(
-            (daemon.y, daemon.h, cost.y, cost.h, cli.y, cli.h),
-            (42, 9, 42, 9, 42, 9)
-        );
-        // daemon 50 %, cost 25 %, cli 25 %, side by side.
+        let (daemon, cli) = (rect(Leaf::Strip("daemon")), rect(Leaf::Strip("cli")));
+        assert_eq!((daemon.y, daemon.h, cli.y, cli.h), (42, 9, 42, 9));
+        // daemon 50 %, cli 50 %, side by side.
         assert_eq!((daemon.x, daemon.w), (6, 88));
-        assert_eq!((cost.x, cost.w), (94, 44));
-        assert_eq!((cli.x, cli.w), (138, 44));
+        assert_eq!((cli.x, cli.w), (94, 88));
         // Above it the `runs` pane keeps 10 % and the run panes take the rest.
         let (hint, runs) = (rect(Leaf::Hint), rect(Leaf::Runs));
         assert_eq!((hint.y, hint.h, runs.y, runs.h), (4, 4, 8, 34));
@@ -935,5 +974,29 @@ mod tests {
             got.iter().map(|(_, a)| a.w).collect::<Vec<_>>(),
             [50, 30, 20]
         );
+    }
+}
+
+#[cfg(test)]
+mod tab_order_tests {
+    use super::tab_moves;
+
+    fn tabs(l: &[&str]) -> Vec<(String, String)> {
+        l.iter()
+            .map(|s| (format!("t-{s}"), (*s).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn runs_made_after_plan_moves_up_to_second_place() {
+        let m = tab_moves(&tabs(&["board", "plan", "runs", "data"]));
+        assert_eq!(m, vec![("t-runs".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn the_spec_order_needs_no_move_and_owner_tabs_stay_behind() {
+        assert!(tab_moves(&tabs(&["board", "runs", "plan", "data", "mine"])).is_empty());
+        let m = tab_moves(&tabs(&["mine", "data", "plan", "runs", "board"]));
+        assert_eq!(m.len(), 4);
     }
 }

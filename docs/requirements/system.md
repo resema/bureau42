@@ -336,13 +336,12 @@ that points to it. A pu SHALL cost $4 and the monthly budget SHALL be $200.
 THE SYSTEM SHALL keep the run panes of the `runs` tab on top, side by side as
 columns (a grid from the fourth run on), and along the bottom of the tab a
 fixed strip, 20 % of its height, split into columns: the pane `daemon` (the
-daemon's log), the pane `cost` (`b42 cost --line --watch`) and the pane `cli`,
-a login shell of the owner's `$SHELL` in the bureau42 checkout, from which the
-owner runs `b42` commands and can start another daemon. THE SYSTEM SHALL hold
-the place of the run panes with a pane `runs` that the first run pane splits
-off, so that the strip stays at the bottom while no run exists. WHEN `b42 up`
-finds a `runs` tab built with the daemon pane on top, it SHALL move the daemon
-pane to the strip, and where that is not possible restart the daemon in a new
-pane of the strip; WHEN it finds a strip without the `cost` pane, it SHALL add
-it. ASSUMPTION: the columns take 50 % (`daemon`), 25 % (`cost`) and 25 %
-(`cli`). (Owner, 2026-12-24.)
+daemon's log) and the pane `cli`, a login shell of the owner's `$SHELL` in the
+bureau42 checkout, from which the owner runs `b42` commands and can start
+another daemon. THE SYSTEM SHALL hold the place of the run panes with a pane
+`runs` that the first run pane splits off, so that the strip stays at the
+bottom while no run exists. WHEN `b42 up` finds a `runs` tab built with the
+daemon pane on top, it SHALL move the daemon pane to the strip, and where that
+is not possible restart the daemon in a new pane of the strip; WHEN it finds a
+pane `cost-line` in the strip, it SHALL close it. ASSUMPTION: the
+columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)

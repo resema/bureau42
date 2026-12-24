@@ -145,6 +145,27 @@ impl Herdr {
         Ok(stdout)
     }
 
+    /// One request on the instance's API socket (`{"id","method","params"}`, one JSON line each
+    /// way), for what the `herdr` CLI does not offer (`tab.move`). Returns the `result`.
+    pub fn call(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
+        use std::io::{BufRead, BufReader, Write};
+        let budget = Some(std::time::Duration::from_secs(5));
+        let mut sock = std::os::unix::net::UnixStream::connect(self.socket())
+            .with_context(|| format!("cannot reach {}", self.socket().display()))?;
+        sock.set_read_timeout(budget)?;
+        sock.set_write_timeout(budget)?;
+        let req = serde_json::json!({"id": "b42", "method": method, "params": params});
+        writeln!(sock, "{req}")?;
+        let mut line = String::new();
+        BufReader::new(sock).read_line(&mut line)?;
+        let v: serde_json::Value =
+            serde_json::from_str(&line).with_context(|| format!("{method}: reply is not JSON"))?;
+        if let Some(e) = v.get("error") {
+            bail!("{method}: {e}");
+        }
+        Ok(v["result"].clone())
+    }
+
     /// Like [`Herdr::run`], but gives up after `budget`: the child is killed
     /// and the call is an error.
     pub fn run_within(&self, args: &[&str], budget: std::time::Duration) -> Result<String> {

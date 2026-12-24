@@ -18,10 +18,10 @@ or a tab to the layout and the look test frames it with no test edit.
   pane has no renderer in `draw_demo` (`tests/look/compose.rs`) the test prints
   a `note` and frames it only; add the one match arm there.
 - Panes whose content is not ours (the chats, the `runs`, `daemon`,
-  `cost-line` and `cli` panes, the run panes) are frames only.
+  and `cli` panes, the run panes) are frames only.
 - The `runs` tab (SYS-46) has the `runs` pane (a hint) on top, one
   `run panes` area below it, and a strip of 20 % along the bottom with the
-  `daemon`, `cost-line` and `cli` columns (50 / 25 / 25 %, `panes::STRIP`).
+  `daemon` and `cli` columns (50 / 50 %, `panes::STRIP`).
   The run panes are made while runs exist, and they stand side by side (up to
   three columns, then a grid), so the layout reserves one `run panes` area for
   them. A column added to `STRIP` joins the look test with no edit here. The
@@ -136,8 +136,8 @@ Regions of the aligned dummy (percent of cells that mismatch):
 
 | Tab | Regions |
 | --- | --- |
-| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 18.8, prs 62.7 |
-| runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cost-line 26.4, cli 27.7 |
+| board | tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6, steps 0.6, prs 62.7 (export of 2026-12-24 b) |
+| runs | tab bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cli 13.7 (export of 2026-12-24 b, no cost line) |
 | plan | tab bar 5.6, rail 4.4, plan 33.6, plan-chat 8.3 |
 | data | tab bar 0.6, rail 4.4, cost 46.9, db 27.8 |
 
@@ -170,6 +170,27 @@ and plan did not move. Ratchets of this change: board 20 to 22 and plan 23 to
 24 (measured within 0.3 of the bound, +1 for a different CPU on CI), runs 18
 and data 39 unchanged. Whichever change lands after this one re-measures and
 sets its ratchet in a table like the one above.
+
+Re-export of 2026-12-24 (b), after the owner removed the cost line from the
+runs strip (`daemon` 50 %, `cli` 50 %) and redrew the `steps` pane (building
+and built rows, legend, demo#19). Only the board and runs references changed;
+plan and data are the same pixels. Measured, with the code of this change
+(the strip with no `cost-line` pane, 50 / 50, and the steps label
+column of #79):
+
+| Tab | Before (max) | Now | Ratchet |
+| --- | --- | --- | --- |
+| board | 20.97 % (22) | 18.38 % | 19 (lowered from 21, the value on main) |
+| runs | 17.55 % (18) | 16.27 % | 17 (lowered from 18) |
+| plan | 22.73 % (24) | 22.73 % | 24 unchanged (0.27 above) |
+| data | 38.69 % (39) | 38.69 % | 39 unchanged |
+
+Regions now. board: tab bar 0.6, rail 4.4, board 16.2, inbox 45.8, chat 8.6,
+steps 0.6 (was 23.4; 18.8 on main before this export), prs 62.7. runs: tab
+bar 0.6, rail 4.4, runs 3.5, run panes 17.8, daemon 24.2, cli 13.7 (was 27.7
+beside a cost-line column). The runs diff shows the strip aligned with the
+dummy's; what is left is text that the frames-only panes do not draw, and the
+dummy's three run columns against the layout's one `run panes` area.
 
 ## Refresh the reference
 
