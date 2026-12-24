@@ -297,7 +297,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     }
     std::fs::write(
         home_dir.join(".claude.json"),
-        r#"{"hasCompletedOnboarding":true,"projects":{"/work":{"hasTrustDialogAccepted":true}}}"#,
+        crate::runtime::claude_config_json(),
     )?;
 
     let token = tokens.token()?;

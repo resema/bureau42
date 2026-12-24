@@ -814,7 +814,8 @@ impl FeatureLane {
                     ),
                     context_pack: pack.clone(),
                     base_branch: branch(n),
-                    merge_branch: None,
+                    // The default branch as `origin/<default>`, for the diff the playbook asks for.
+                    merge_branch: Some(repo.default_branch.clone()),
                     // Check makes no commit (ADR-0011): it has no handoff file (SYS-32).
                     handoff: None,
                 })

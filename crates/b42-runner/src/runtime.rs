@@ -250,6 +250,20 @@ pub fn claude_interactive_command(
     c
 }
 
+/// The container's `~/.claude.json`: onboarding done and the working dir and the pack trusted,
+/// so an interactive step meets no "do you trust this directory" dialog (`--add-dir /context`
+/// asks one otherwise; SYS-44).
+pub fn claude_config_json() -> String {
+    serde_json::json!({
+        "hasCompletedOnboarding": true,
+        "projects": {
+            "/work": {"hasTrustDialogAccepted": true},
+            "/context": {"hasTrustDialogAccepted": true},
+        },
+    })
+    .to_string()
+}
+
 /// The name of the container of run `run_id`.
 pub fn container_name(run_id: i64) -> String {
     format!("b42-run-{run_id}")
