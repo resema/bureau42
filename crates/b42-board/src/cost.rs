@@ -37,6 +37,11 @@ pub fn fmt_pu(pu: f64) -> String {
     format!("{pu:.3}")
 }
 
+/// `0.95`: pu with two decimals, for the totals.
+pub fn fmt_pu2(pu: f64) -> String {
+    format!("{pu:.2}")
+}
+
 /// `$0.29`.
 pub fn fmt_usd(pu: f64) -> String {
     format!("${:.2}", usd(pu))
@@ -47,10 +52,10 @@ pub fn fmt_pct(pu: f64) -> String {
     format!("{:.2} %", budget_pct(usd(pu)))
 }
 
-/// `1.4k`, `1.2M`, or the number itself below a thousand.
+/// `1.4k`, `0.5k`, `1.2M`, or the number itself below five hundred.
 pub fn fmt_tokens(n: i64) -> String {
     match n {
-        n if n < 1_000 => n.to_string(),
+        n if n < 500 => n.to_string(),
         n if n < 1_000_000 => format!("{:.1}k", n as f64 / 1_000.0),
         n => format!("{:.1}M", n as f64 / 1_000_000.0),
     }
@@ -148,6 +153,28 @@ pub struct KindInput {
     pub pu: f64,
 }
 
+/// CI minutes of today and the free minutes a month. `ASSUMPTION`: nothing records them yet, so
+/// the loader sends `None`; the `--demo` data has a sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CiToday {
+    pub minutes: i64,
+    pub free_per_month: i64,
+    pub sample: bool,
+}
+
+/// A row of the kinds table that is not a step kind (CI, the merge queue, sessions), when its
+/// figures are known. Without one the pane shows the row as "not recorded yet".
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtraKind {
+    pub kind: String,
+    pub what: String,
+    pub count: i64,
+    /// What it used, as text: `27 min`, `1.2M tok`.
+    pub usage: String,
+    pub pu: f64,
+    pub sample: bool,
+}
+
 /// What the loader reads.
 #[derive(Debug, Clone)]
 pub struct CostInput {
@@ -164,6 +191,8 @@ pub struct CostInput {
     pub running_pu: f64,
     pub window: PlanWindow,
     pub kinds: Vec<KindInput>,
+    pub ci: Option<CiToday>,
+    pub extra_kinds: Vec<ExtraKind>,
     /// Newest first.
     pub runs: Vec<RunInput>,
 }
@@ -205,6 +234,8 @@ pub struct CostView {
     pub running_pu: f64,
     pub window: PlanWindow,
     pub kinds: Vec<KindRow>,
+    pub ci: Option<CiToday>,
+    pub extra_kinds: Vec<ExtraKind>,
     pub runs: Vec<RunRow>,
 }
 
@@ -220,6 +251,8 @@ impl Default for CostView {
             planned_features: 0,
             running_pu: 0.0,
             window: PlanWindow::estimate(0.0, b42_store::usage::DEFAULT_WINDOW_PU, None),
+            ci: None,
+            extra_kinds: vec![],
             kinds: vec![],
             runs: vec![],
         })
@@ -260,6 +293,20 @@ pub fn build(i: CostInput) -> CostView {
         }
     }
     kinds.sort_by_key(|r| kind_rank(&r.kind));
+    // The bug lane is one row: its two steps count together.
+    if let (Some(f), Some(r)) = (
+        kinds.iter().position(|r| r.kind == "fix"),
+        kinds.iter().position(|r| r.kind == "reproduce"),
+    ) {
+        let repro = kinds.remove(r);
+        let f = if r < f { f - 1 } else { f };
+        let lane = &mut kinds[f];
+        lane.kind = "fix · reproduce".into();
+        lane.what = "bug lane".into();
+        lane.count += repro.count;
+        lane.tokens += repro.tokens;
+        lane.pu += repro.pu;
+    }
     let runs = i
         .runs
         .into_iter()
@@ -295,6 +342,8 @@ pub fn build(i: CostInput) -> CostView {
         running_pu: i.running_pu,
         window: i.window,
         kinds,
+        ci: i.ci,
+        extra_kinds: i.extra_kinds,
         runs,
     }
 }
@@ -427,7 +476,8 @@ mod tests {
         );
         assert_eq!(tokens([None, Some(5), None, None]), Some(5));
         assert_eq!(tokens([None; 4]), None);
-        assert_eq!(fmt_tokens(950), "950");
+        assert_eq!(fmt_tokens(450), "450");
+        assert_eq!(fmt_tokens(500), "0.5k");
         assert_eq!(fmt_tokens(1400), "1.4k");
         assert_eq!(fmt_tokens(1_200_000), "1.2M");
         assert_eq!(fmt_wall(143.0), "2:23");
@@ -446,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn cost_every_schema_kind_has_a_row_and_an_unknown_kind_comes_last() {
+    fn cost_every_schema_kind_has_a_row_the_bug_lane_shares_one_and_an_unknown_kind_comes_last() {
         let mut i = demo::cost_input();
         i.kinds = vec![
             KindInput {
@@ -472,8 +522,7 @@ mod tests {
                 "cut",
                 "check",
                 "rebase",
-                "reproduce",
-                "fix",
+                "fix · reproduce",
                 "zeta"
             ]
         );

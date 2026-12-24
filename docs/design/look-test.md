@@ -192,6 +192,55 @@ beside a cost-line column). The runs diff shows the strip aligned with the
 dummy's; what is left is text that the frames-only panes do not draw, and the
 dummy's three run columns against the layout's one `run panes` area.
 
+## The data tab aligned with the drawing
+
+The owner asked for the `data` tab (cost pane left, db pane right) to follow
+the drawing in `data-tab.png`. The layout already matched; what changed is
+where the text stands and what the sample data says:
+
+- The cost and db panes start at column 0 of their frame (no leading space)
+  and lose their own title row: the frame title is `cost · b42 cost` and
+  `db · postgres`, as in the drawing.
+- The totals are five columns of 23 cells with three wrapped lines under each
+  value (the `CI today` column shows only when the data has CI minutes), the
+  plan window bar is 40 cells wide, the kinds table has a `tokens / min`
+  column and one `fix · reproduce` row, and the containers table has the
+  drawing's column positions (a long result such as `agent error` wraps).
+- The db pane's first lines read `b42 @ host:port · migration N · size`, the
+  watch count ends one cell before the edge, and the tables' columns start
+  where the drawing's do.
+- The `--demo` data takes the drawing's sample values (15 runs, 4 features,
+  today by kind, the CI, merge queue and sessions rows marked `(sample)`, the
+  eight containers of the drawing). The harness leaves both panes of the data
+  tab unfocused, as the drawing does.
+
+Measured with the code of this change; the other tabs did not move:
+
+| Tab | Before (max) | Now | Ratchet |
+| --- | --- | --- | --- |
+| board | 18.38 % (19) | 18.39 % | 19 unchanged |
+| runs | 16.27 % (17) | 16.27 % | 17 unchanged |
+| plan | 22.73 % (24) | 22.73 % | 24 unchanged |
+| data | 38.69 % (39) | 11.20 % | 12 (lowered from 39) |
+| feature | 13.19 % (14) | 13.19 % | 14 unchanged |
+
+Regions of data now: tab bar 0.6, rail 4.4, cost 7.3 (was 46.9), db 19.5 (was
+27.8). What is left, and kept on purpose because the code cannot back the
+drawing's words:
+
+- db pane: the drawing has a seventh watch line, `runs over 80 % of their
+  budget`, and the pane has none (no step run stores a budget, see
+  `dbpane.rs`), so everything under the watch list is one row higher than in
+  the drawing. The labels `runs running`, `queue entries failed today` and
+  `reserved ID blocks` (12) say what the queries measure, not the drawing's
+  `runs marked running without a container`, `queue entries failed` and
+  `reserved ID blocks left` (ok). `pass every 5 s` is the daemon's real
+  period (the drawing says 30 s).
+- cost pane: the third line of the run detail lacks the drawing's `container
+  b42-run-35` (the container name is not stored per run); the bottom hint
+  line stays; the plan window note says how the share is known (estimate
+  or Claude Code's rate limits) instead of the drawing's one sentence.
+
 ## The feature workspace (G3 B4, SYS-42)
 
 `feature-tab.png` is the workspace of a building feature (design Q6), not a

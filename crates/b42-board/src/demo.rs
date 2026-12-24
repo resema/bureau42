@@ -1,7 +1,7 @@
 //! Fixed fake data for `b42 board --demo` and `b42 steps --demo`, the same
 //! as the click dummy (docs/design/prototypes/board).
 
-use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
+use crate::cost::{self, CiToday, CostInput, CostView, ExtraKind, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
@@ -295,29 +295,26 @@ pub fn cost_input() -> CostInput {
         Option<&'static str>,
         &'static str,
     );
-    let t30 = ("demo#30", "percent discount line");
-    let t28 = ("demo#28", "gift wrapping fee");
-    let specs: [Spec; 9] = [
-        (
-            36, "12:44", "check", t30, None, None, None, "running", None, "",
-        ),
+    let t30 = |what: &'static str| ("#30", what);
+    let t28 = |what: &'static str| ("#28", what);
+    let specs: [Spec; 8] = [
         (
             35,
             "12:41",
             "cut",
-            t30,
+            t30("percent discount line: cut"),
             Some(1_400),
             Some(0.073),
             Some(143.0),
             "succeeded",
             None,
-            "## State\nCut wrote docs/features/30/slices.toml: 2 slices.\n\n## Next\nT2: approve the cut.\n",
+            "Cut wrote docs/features/30/slices.toml: 2 slices.",
         ),
         (
             34,
             "12:30",
             "design",
-            t30,
+            t30("percent discount line: arc42, ADRs"),
             Some(1_700),
             Some(0.082),
             Some(661.0),
@@ -329,7 +326,7 @@ pub fn cost_input() -> CostInput {
             33,
             "12:26",
             "shape",
-            t30,
+            t30("percent discount line: shape"),
             Some(2_600),
             Some(0.192),
             Some(166.0),
@@ -341,7 +338,7 @@ pub fn cost_input() -> CostInput {
             32,
             "12:21",
             "cut",
-            t28,
+            t28("gift wrapping fee: cut"),
             Some(500),
             Some(0.057),
             Some(16.0),
@@ -353,7 +350,7 @@ pub fn cost_input() -> CostInput {
             31,
             "12:20",
             "design",
-            t28,
+            t28("gift wrapping fee: arc42, ADRs"),
             Some(600),
             Some(0.071),
             Some(25.0),
@@ -365,7 +362,7 @@ pub fn cost_input() -> CostInput {
             30,
             "12:19",
             "shape",
-            t28,
+            t28("gift wrapping fee: shape"),
             Some(600),
             Some(0.062),
             Some(18.0),
@@ -377,7 +374,7 @@ pub fn cost_input() -> CostInput {
             28,
             "12:11",
             "shape",
-            t28,
+            t28("gift wrapping fee: shape"),
             None,
             None,
             None,
@@ -389,7 +386,7 @@ pub fn cost_input() -> CostInput {
             27,
             "12:09",
             "shape",
-            t28,
+            t28("gift wrapping fee: shape"),
             Some(0),
             Some(0.0),
             Some(101.0),
@@ -415,7 +412,7 @@ pub fn cost_input() -> CostInput {
                 wall_s: wall,
                 status: status.into(),
                 exit_reason: reason.map(Into::into),
-                model: tokens.map(|_| "claude-sonnet-5-5".into()),
+                model: tokens.map(|_| "Sonnet · medium".into()),
                 has_transcript: tokens.is_some(),
                 handoff: handoff.into(),
             },
@@ -424,18 +421,55 @@ pub fn cost_input() -> CostInput {
     CostInput {
         today_pu: 0.95,
         month_pu: 10.3,
-        all_pu: 4.2,
-        all_runs: 46,
-        all_features: 9,
+        all_pu: 0.84,
+        all_runs: 15,
+        all_features: 4,
         planned_pu: 0.84,
         planned_features: 4,
         running_pu: 0.07,
         window: PlanWindow::estimate(0.95, 2.5, Some("16:00".into())),
+        ci: Some(CiToday {
+            minutes: 27,
+            free_per_month: 2000,
+            sample: true,
+        }),
+        extra_kinds: [
+            (
+                "CI",
+                "GitHub Actions minutes, all PRs (sample)",
+                9,
+                "27 min",
+                0.0,
+            ),
+            (
+                "merge queue",
+                "daemon code; its CI reruns are in CI",
+                2,
+                "0 tok",
+                0.0,
+            ),
+            (
+                "sessions",
+                "board chat and orchestrator (sample)",
+                2,
+                "1.2M tok",
+                0.41,
+            ),
+        ]
+        .into_iter()
+        .map(|(kind, what, count, usage, pu)| ExtraKind {
+            kind: kind.into(),
+            what: what.into(),
+            count,
+            usage: usage.into(),
+            pu,
+            sample: true,
+        })
+        .collect(),
         kinds: [
-            ("shape", 4, 3_200, 0.45),
-            ("design", 2, 2_300, 0.25),
-            ("cut", 2, 2_000, 0.20),
-            ("check", 1, 900, 0.05),
+            ("shape", 4, 3_200, 0.254),
+            ("design", 2, 2_300, 0.153),
+            ("cut", 2, 2_000, 0.130),
         ]
         .into_iter()
         .map(|(step, count, tokens, pu)| KindInput {
@@ -463,10 +497,11 @@ pub fn db() -> DbView {
     };
     dbpane::build(DbInput {
         name: "b42".into(),
-        migration: Some((20, "handoff".into())),
+        host: "localhost:5442".into(),
+        migration: Some((19, String::new())),
         size_bytes: 761 * 1024 * 1024,
         heartbeat_age: Some(2.0),
-        running: vec![(36, 190.0)],
+        running: vec![],
         stuck: vec![],
         old_items: vec![],
         failed: vec![(31, "conflict with main".into())],
@@ -474,13 +509,13 @@ pub fn db() -> DbView {
         id_blocks: vec![("StR".into(), 4), ("SYS".into(), 4), ("ADR".into(), 4)],
         tables: vec![
             table("features", 4, "planned 4"),
-            table("bugs", 0, ""),
-            table("step_runs", 15, "succeeded 12 · failed 3"),
-            table("inbox_items", 11, "open 0 · answered 11"),
+            table("bugs", 0, "none since reset"),
+            table("step_runs", 15, "ok 12 · failed 3"),
+            table("inbox_items", 11, "open 0 · intent 8"),
             table("queue_entries", 5, "merged 4 · failed 1"),
             table("slices", 10, "planned 10"),
-            table("feature_ids", 12, "ADR 4 · StR 4 · SYS 4"),
-            table("decision_items", 0, ""),
+            table("feature_ids", 12, "reserved blocks"),
+            table("decision_items", 0, "bureau42 not registered"),
             table("repos", 1, "demo"),
         ],
     })

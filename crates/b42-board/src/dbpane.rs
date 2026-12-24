@@ -6,7 +6,7 @@
 //! | Line | Source | Warns when |
 //! | --- | --- | --- |
 //! | runs running | `step_runs.status = 'running'` | the oldest is over 1 h old |
-//! | features unchanged over 1 h | `features.updated_at`, state not `planned` or `dropped`, no open inbox item | any |
+//! | features stuck over 1 h (not final) | `features.updated_at`, state not `planned` or `dropped`, no open inbox item | any |
 //! | inbox items open over 24 h | `inbox_items.created_at`, no answer | any |
 //! | queue entries failed today | `queue_entries.state = 'failed'` | any |
 //! | reruns today | a step run of the same owner and step started more than once | any |
@@ -60,6 +60,8 @@ pub struct TableRow {
 #[derive(Debug, Clone, Default)]
 pub struct DbInput {
     pub name: String,
+    /// `host:port` of the connection; empty when unknown.
+    pub host: String,
     /// Latest applied migration: version and description.
     pub migration: Option<(i64, String)>,
     pub size_bytes: i64,
@@ -83,6 +85,7 @@ pub struct DbInput {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DbView {
     pub name: String,
+    pub host: String,
     pub migration: Option<(i64, String)>,
     pub size_bytes: i64,
     pub heartbeat_age: Option<f64>,
@@ -145,7 +148,7 @@ pub fn build(i: DbInput) -> DbView {
     });
 
     watch.push(Watch {
-        label: "features unchanged over 1 h".into(),
+        label: "features stuck over 1 h (not final)".into(),
         count: i.stuck.len() as i64,
         level: level(!i.stuck.is_empty()),
         why: "A feature that does not move is stuck, or waits for you without an item. One with \
@@ -241,6 +244,7 @@ pub fn build(i: DbInput) -> DbView {
 
     DbView {
         name: i.name,
+        host: i.host,
         migration: i.migration,
         size_bytes: i.size_bytes,
         heartbeat_age: i.heartbeat_age,
