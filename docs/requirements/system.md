@@ -58,7 +58,8 @@ can do.
 ### SYS-9 Rerun only with new input
 
 THE SYSTEM SHALL refuse to rerun a step with the same input as a failed run;
-new input is failure output, an owner answer or a changed `main`.
+new input is failure output, an owner answer, text the owner typed into the
+run or a changed `main`.
 
 ### SYS-10 Inbox
 

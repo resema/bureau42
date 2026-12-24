@@ -166,3 +166,97 @@ fn u8_usage_and_render_accept_session_jsonl_and_stream_json() {
     t.feed_line(s);
     assert_eq!(t.usage().output, 2);
 }
+
+/// Two runs of the same Fix step on one db; the second has an empty script (nothing typed).
+async fn two_runs(
+    first: &[&str],
+) -> (
+    Result<b42_runner::StepOutcome, anyhow::Error>,
+    FakeRuntime,
+    b42_runner::StepOutcome,
+    common::TestDb,
+) {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mk = |rt: &FakeRuntime| {
+        let _ = rt;
+        let mut spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+        spec.mode = RunMode::Interactive;
+        spec.idle_grace = Duration::from_millis(400);
+        RunRequest {
+            spec,
+            repo_url: url.clone(),
+            base_branch: "main".into(),
+            merge_branch: None,
+            image: "b42-agent:test".into(),
+            runs_dir: runs.path().into(),
+        }
+    };
+    let rt1 = FakeRuntime {
+        session: script(first),
+        ..Default::default()
+    };
+    let tok = FakeToken("sk-ant-oat01-FAKE".into());
+    let o1 = run_step(&db.pool, &rt1, &tok, &mk(&rt1)).await.unwrap();
+    let rt2 = FakeRuntime {
+        session: script(&[USER_PROMPT, DONE_1]),
+        ..Default::default()
+    };
+    let second = run_step(&db.pool, &rt2, &tok, &mk(&rt2)).await;
+    let _ = runs.keep();
+    (second, rt2, o1, db)
+}
+
+#[tokio::test]
+async fn sys9_a_typed_into_run_adds_its_text_to_the_next_runs_input() {
+    let (second, rt2, o1, db) = two_runs(&[USER_PROMPT, DONE_1, TYPED, DONE_2]).await;
+    let o2 = second.expect("the rerun is not refused");
+    assert_ne!(o1.run_id, o2.run_id);
+    let hashes: Vec<String> = sqlx::query_scalar("select input_hash from step_runs order by id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(hashes.len(), 2);
+    assert_ne!(hashes[0], hashes[1], "different input hash");
+    let cmd = rt2.specs.lock().unwrap()[0].command.join(" ");
+    assert!(
+        cmd.contains(&format!("What the owner typed into run {}:", o1.run_id))
+            && cmd.contains("also add a test"),
+        "{cmd}"
+    );
+}
+
+#[tokio::test]
+async fn sys9_the_typed_text_is_stored_on_the_run_and_survives_a_restart() {
+    let (_second, _rt, o1, db) = two_runs(&[USER_PROMPT, DONE_1, TYPED, DONE_2]).await;
+    // A fresh connection pool stands in for a restarted daemon: only the db is shared.
+    let url = std::env::var("B42_TEST_DATABASE_URL").unwrap();
+    let schema: String = sqlx::query_scalar("select current_schema()")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let fresh = sqlx::postgres::PgPoolOptions::new()
+        .connect(&format!("{url}?options=-csearch_path%3D{schema}"))
+        .await
+        .unwrap();
+    let t: Option<String> = sqlx::query_scalar("select typed_text from step_runs where id = $1")
+        .bind(o1.run_id)
+        .fetch_one(&fresh)
+        .await
+        .unwrap();
+    assert_eq!(t.as_deref(), Some("also add a test"));
+}
+
+#[tokio::test]
+async fn sys9_a_run_with_nothing_typed_is_still_refused_with_the_same_input() {
+    let (second, _rt, o1, _db) = two_runs(&[USER_PROMPT, DONE_1]).await;
+    let e = second.expect_err("same input is refused");
+    assert!(
+        matches!(
+            e.downcast_ref::<b42_runner::RunnerError>(),
+            Some(b42_runner::RunnerError::SameInput { existing, .. }) if *existing == o1.run_id
+        ),
+        "{e:#}"
+    );
+}

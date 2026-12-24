@@ -73,6 +73,8 @@ pub struct SessionState {
     pub turn_ended: bool,
     /// The owner typed (a plain-text `user` entry after the first prompt).
     pub typed: bool,
+    /// The plain text of each typed entry, in order (SYS-9 A: input of the next run).
+    pub typed_text: Vec<String>,
     users_seen: u32,
 }
 
@@ -96,6 +98,9 @@ impl SessionState {
                 // The first user entry is the prompt the runner passed.
                 if self.users_seen == 1 || !is_plain_text(&v["message"]["content"]) {
                     return false;
+                }
+                if let Some(t) = user_text(&v) {
+                    self.typed_text.push(t);
                 }
                 !std::mem::replace(&mut self.typed, true)
             }
