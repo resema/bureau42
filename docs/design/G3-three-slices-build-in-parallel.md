@@ -212,7 +212,9 @@ so the ADRs are ADR-0012 to ADR-0015.
   to G3. This document opens it at `building`.
 - `slices.state` and the Board colours both name G3 as the decider; §2 fixes it.
 
-## 9. Slice B2 is built
+## 9. Build notes
+
+### B2 is built (Test and Build steps)
 
 B2 (Test and Build steps) is in `crates/b42-feature/src/slice.rs`. It is the bug
 lane's loop for one `slices` row and reuses the bug lane's checks
@@ -256,3 +258,31 @@ Left to the others:
 - B3: queueing a `green` slice (`pr_number`, `branch` are on the row), Rebase
   and Resolve, `queued` and `shipped`, the `resolve` step. Marked `TODO(B3)` in
   `slice.rs`.
+
+### B1 is built (slice states, scheduler, `building` and `built`)
+
+- Migration `0022_slice_states.sql`: `slices.state` check with `waiting`,
+  `ready`, `testing`, `building`, `green`, `queued`, `shipped`, `exception`,
+  `dropped` (`green` is B2's: PR open, CI green, waiting for the queue);
+  `slices.started_at`, `shipped_at` (and `pr_number`, `branch` with `if not
+  exists`); `features.state` gets `building` and `built`, the resume check gets
+  `planned` and `building`.
+- `crates/b42-feature/src/sched.rs`: the scheduler, run per repository after the
+  feature lane in `crates/b42-wire/src/features.rs`. `planned` with slices
+  becomes `building`; `waiting` becomes `ready` when every `after` slice is
+  `shipped`; `ready` slices start while fewer than `slice_cap` slices
+  (`bureau42.toml`, default 3, `ASSUMPTION`) are `testing` or `building` in the
+  repository (`green` and `queued` do not count, `ASSUMPTION`); no start while
+  the plan window is held; all slices `shipped` and CI green on `main` at the
+  merge commit of the last shipped slice's PR (`ASSUMPTION`) makes the feature
+  `built`; a red `main` there, a cycle or an unknown `after` raises a feature
+  exception.
+- How B2 plugs in: implement `sched::SliceStepper` as a thin adapter over
+  `SliceLane::tick(feature_id, slice_id)` and pass it to
+  `FeatureLoop::with_stepper` in `b42d` (marked `TODO(B2)` in
+  `FeatureLoop::new`, which uses a no-op stepper that starts nothing). The
+  scheduler ticks `ready` slices (cap permitting) and every `testing` or
+  `building` slice until the tick stops advancing; a `PlanWindowHeld` error is
+  not a failure.
+- B3 must write `pr_number` and `shipped_at` when a slice ships (the `built`
+  check reads them) and tick `green` and `queued` slices.

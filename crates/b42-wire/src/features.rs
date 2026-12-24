@@ -4,6 +4,7 @@
 
 use crate::daemon::with_lane_lock;
 use anyhow::Result;
+use b42_feature::sched::{NoopStepper, Scheduler, SliceStepper};
 use b42_feature::{FeatureLane, Outcome};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -17,6 +18,7 @@ const MAX_TICKS_PER_FEATURE: usize = 8;
 pub struct FeatureLoop {
     pool: PgPool,
     lane: Arc<FeatureLane>,
+    sched: Arc<Scheduler>,
     in_flight: Arc<Mutex<HashSet<i64>>>,
 }
 
@@ -32,10 +34,33 @@ impl Drop for Flight {
 }
 
 impl FeatureLoop {
+    /// The slice stepper is a no-op until B2 is wired in.
     pub fn new(pool: PgPool, lane: FeatureLane) -> FeatureLoop {
+        // TODO(B2): pass an adapter over `b42_feature::slice::SliceLane` instead of the no-op.
+        FeatureLoop::with_stepper(pool, lane, Arc::new(NoopStepper))
+    }
+
+    pub fn with_stepper(
+        pool: PgPool,
+        lane: FeatureLane,
+        stepper: Arc<dyn SliceStepper>,
+    ) -> FeatureLoop {
+        let window_pu = b42_store::usage::window_pu_from_env().unwrap_or_else(|e| {
+            eprintln!("b42d: {e:#}; using the default plan window");
+            b42_store::usage::DEFAULT_WINDOW_PU
+        });
+        let ports = lane.ports();
+        let sched = Scheduler::new(
+            pool.clone(),
+            ports.code.clone(),
+            ports.inbox.clone(),
+            stepper,
+            window_pu,
+        );
         FeatureLoop {
             pool,
             lane: Arc::new(lane),
+            sched: Arc::new(sched),
             in_flight: Arc::default(),
         }
     }
@@ -55,16 +80,30 @@ impl FeatureLoop {
                 set: self.in_flight.clone(),
                 repo,
             };
-            let (pool, lane) = (self.pool.clone(), self.lane.clone());
+            let (pool, lane, sched) = (self.pool.clone(), self.lane.clone(), self.sched.clone());
             started.push(tokio::spawn(async move {
                 let _flight = flight;
-                if let Err(e) = run_lane(&pool, &lane, repo).await {
+                if let Err(e) = run_lane_and_schedule(&pool, &lane, &sched, repo).await {
                     eprintln!("b42d: features of repo {repo}: {e:#}");
                 }
             }));
         }
         Ok(started)
     }
+}
+
+/// The lane, then the slice scheduler (G3 B1), under the repository's feature lane lock.
+pub async fn run_lane_and_schedule(
+    pool: &PgPool,
+    lane: &FeatureLane,
+    sched: &Scheduler,
+    repo: i64,
+) -> Result<()> {
+    with_lane_lock(pool, "feature", repo, async {
+        lane_locked(pool, lane, repo).await?;
+        sched.run_repo(repo).await
+    })
+    .await
 }
 
 /// Tick every feature of `repo` that has work or waits for an answer.
@@ -74,8 +113,8 @@ pub async fn run_lane(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()
 }
 
 async fn lane_locked(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()> {
-    // Every state that has work or waits for an answer; `planned` and `dropped`
-    // are final.
+    // Every state that has work or waits for an answer; `planned` and `building` belong to
+    // the scheduler, `built` and `dropped` are final.
     let ids: Vec<i64> = sqlx::query_scalar(
         "select id from features where repo_id = $1 \
          and state in ('idea', 'shaped', 'intent-ok', 'designed', 'cut', 'cut-ok', 'exception') order by id",

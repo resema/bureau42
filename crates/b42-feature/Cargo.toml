@@ -9,6 +9,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 b42-bug.workspace = true
 b42-pack.workspace = true
+b42-store.workspace = true
 globset.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,5 +18,4 @@ toml.workspace = true
 
 [dev-dependencies]
 b42-inbox.workspace = true
-b42-store.workspace = true
 tokio.workspace = true

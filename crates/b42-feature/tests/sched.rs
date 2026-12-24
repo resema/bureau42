@@ -1,0 +1,307 @@
+//! The slice scheduler (G3 B1): DAG order, the cap, the usage guard, exceptions, `built`.
+//! A fake stepper plays B2's slice lane: a tick moves a `ready` slice to `testing`.
+
+mod common;
+
+use anyhow::Result;
+use async_trait::async_trait;
+use b42_bug::fakes::{Fake, ci_green};
+use b42_bug::ports::{CiStatus, PlanWindowHeld};
+use b42_feature::Outcome;
+use b42_feature::fakes::FakeDesign;
+use b42_feature::sched::{Scheduler, SliceStepper};
+use b42_feature::store;
+use common::TestDb;
+use sqlx::PgPool;
+use std::sync::{Arc, Mutex};
+
+struct FakeStepper {
+    pool: PgPool,
+    ticks: Mutex<Vec<String>>,
+    /// Plays the runner's guard: every tick fails with `PlanWindowHeld`.
+    refuse: bool,
+}
+
+#[async_trait]
+impl SliceStepper for FakeStepper {
+    async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
+        self.ticks.lock().unwrap().push(slice_id.to_owned());
+        if self.refuse {
+            return Err(PlanWindowHeld("window held".into()).into());
+        }
+        let r = sqlx::query(
+            "update slices set state = 'testing' where feature_id = $1 and slice_id = $2 \
+             and state = 'ready'",
+        )
+        .bind(feature_id)
+        .bind(slice_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(if r.rows_affected() == 1 {
+            Outcome::Advanced
+        } else {
+            Outcome::Waiting
+        })
+    }
+}
+
+struct World {
+    db: TestDb,
+    fake: Arc<Fake>,
+    design: Arc<FakeDesign>,
+    stepper: Arc<FakeStepper>,
+    sched: Scheduler,
+    repo: i64,
+    feature: i64,
+}
+
+/// A `planned` feature with `slices` (id, after) in order.
+async fn world(slices: &[(&str, &[&str])], refuse: bool) -> World {
+    let db = TestDb::migrated().await;
+    let fake = Arc::new(Fake::default());
+    let design = Arc::new(FakeDesign::default());
+    let (repo,): (i64,) = sqlx::query_as(
+        "insert into repos (name, github) values ('demo', 'resema/bureau42-demo') returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    store::insert_new(&db.pool, repo, 3, "Export", "body")
+        .await
+        .unwrap();
+    let feature = store::list(&db.pool).await.unwrap()[0].id;
+    sqlx::query("update features set state = 'planned' where id = $1")
+        .bind(feature)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    for (i, (id, after)) in slices.iter().enumerate() {
+        let after: Vec<String> = after.iter().map(|a| (*a).to_owned()).collect();
+        sqlx::query(
+            "insert into slices (feature_id, slice_id, position, title, after, paths, spec) \
+             values ($1, $2, $3, $2, $4, '{src/**}', 'spec')",
+        )
+        .bind(feature)
+        .bind(*id)
+        .bind(i as i32)
+        .bind(after)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let stepper = Arc::new(FakeStepper {
+        pool: db.pool.clone(),
+        ticks: Mutex::default(),
+        refuse,
+    });
+    let sched = Scheduler::new(
+        db.pool.clone(),
+        fake.clone(),
+        design.clone(),
+        stepper.clone(),
+        2.0,
+    );
+    World {
+        db,
+        fake,
+        design,
+        stepper,
+        sched,
+        repo,
+        feature,
+    }
+}
+
+impl World {
+    async fn states(&self) -> Vec<(String, String)> {
+        sqlx::query_as("select slice_id, state from slices order by position")
+            .fetch_all(&self.db.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn set(&self, slice: &str, state: &str) {
+        sqlx::query(
+            "update slices set state = $2, pr_number = 7, shipped_at = now() \
+             where slice_id = $1",
+        )
+        .bind(slice)
+        .bind(state)
+        .execute(&self.db.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn feature_state(&self) -> String {
+        store::get(&self.db.pool, self.feature)
+            .await
+            .unwrap()
+            .unwrap()
+            .state
+    }
+
+    async fn pass(&self) {
+        self.sched.run_repo(self.repo).await.unwrap();
+    }
+}
+
+fn st(v: &[(String, String)], id: &str) -> String {
+    v.iter().find(|(i, _)| i == id).unwrap().1.clone()
+}
+
+#[tokio::test]
+async fn sys37_dag_a_and_b_start_together_and_c_waits_for_both() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &["a", "b"])], false).await;
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "building");
+    let s = w.states().await;
+    assert_eq!(
+        (
+            st(&s, "a").as_str(),
+            st(&s, "b").as_str(),
+            st(&s, "c").as_str()
+        ),
+        ("testing", "testing", "waiting")
+    );
+    // One parent shipped is not enough.
+    w.set("a", "shipped").await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "c"), "waiting");
+    w.set("b", "shipped").await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "c"), "testing");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_cap_of_three_with_four_ready_slices() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false).await;
+    w.pass().await;
+    let s = w.states().await;
+    assert_eq!(s.iter().filter(|(_, x)| x == "testing").count(), 3);
+    assert_eq!(st(&s, "d"), "ready");
+    // A slice that is `green` no longer counts: d starts.
+    w.set("a", "green").await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "d"), "testing");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_cap_comes_from_bureau42_toml() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[])], false).await;
+    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    w.pass().await;
+    let s = w.states().await;
+    assert_eq!(s.iter().filter(|(_, x)| x == "testing").count(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_held_window_starts_nothing_and_is_no_failure() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    sqlx::query(
+        "insert into step_runs (feature_id, step, input_hash, status, plan_usage) \
+         values ($1, 'shape', 'h', 'succeeded', 1.9)",
+    )
+    .bind(w.feature)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    w.pass().await;
+    let s = w.states().await;
+    // Ready is set (no run), nothing is started.
+    assert_eq!(
+        (st(&s, "a").as_str(), st(&s, "b").as_str()),
+        ("ready", "ready")
+    );
+    assert!(w.stepper.ticks.lock().unwrap().is_empty());
+    assert_eq!(w.feature_state().await, "building");
+    assert!(w.design.with(|d| d.items.is_empty()));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_a_refusal_by_the_runner_guard_changes_nothing() {
+    let w = world(&[("a", &[])], true).await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "ready");
+    assert_eq!(w.stepper.ticks.lock().unwrap().len(), 1);
+    assert!(w.design.with(|d| d.items.is_empty()));
+    assert_eq!(w.feature_state().await, "building");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_an_exception_blocks_only_its_dependants() {
+    let w = world(
+        &[("a", &[]), ("b", &[]), ("c", &["a"]), ("d", &["b"])],
+        false,
+    )
+    .await;
+    w.pass().await;
+    w.set("a", "exception").await;
+    w.set("b", "shipped").await;
+    w.pass().await;
+    let s = w.states().await;
+    assert_eq!(st(&s, "c"), "waiting");
+    assert_eq!(st(&s, "d"), "testing");
+    assert_eq!(w.feature_state().await, "building");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys41_built_only_when_all_shipped_and_main_is_green() {
+    let w = world(&[("a", &[]), ("b", &["a"])], false).await;
+    w.pass().await;
+    w.set("a", "shipped").await;
+    w.pass().await;
+    w.set("b", "queued").await;
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "building");
+
+    w.set("b", "shipped").await;
+    w.fake.with(|s| s.main_ci = CiStatus::Pending);
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "building", "main CI pending");
+
+    w.fake.with(|s| s.main_ci = ci_green());
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys41_red_main_raises_an_exception() {
+    let w = world(&[("a", &[])], false).await;
+    w.pass().await;
+    w.set("a", "shipped").await;
+    w.fake.with(|s| {
+        s.main_ci = CiStatus::Failure {
+            url: "u".into(),
+            failed: vec![],
+            log: String::new(),
+        }
+    });
+    w.pass().await;
+    assert_eq!(w.feature_state().await, "exception");
+    assert_eq!(w.design.with(|d| d.items.len()), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_a_cycle_or_unknown_after_raises_an_exception() {
+    for plan in [
+        vec![("a", vec!["b"]), ("b", vec!["a"])],
+        vec![("a", vec!["nope"])],
+    ] {
+        let slices: Vec<(&str, Vec<&str>)> = plan;
+        let refs: Vec<(&str, &[&str])> = slices.iter().map(|(i, a)| (*i, a.as_slice())).collect();
+        let w = world(&refs, false).await;
+        w.pass().await;
+        assert_eq!(w.feature_state().await, "exception");
+        assert_eq!(w.design.with(|d| d.items.len()), 1);
+        assert!(w.stepper.ticks.lock().unwrap().is_empty());
+        w.db.drop().await;
+    }
+}

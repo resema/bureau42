@@ -29,7 +29,7 @@ pub const SHAPE: &str = include_str!("../../../playbooks/shape.md");
 pub const APPROVE: &str = "approve";
 pub const SEND_BACK: &str = "send back";
 pub const DROP: &str = "drop";
-pub(crate) const RETRY: &str = "retry";
+pub const RETRY: &str = "retry";
 
 /// The ports of the feature lane.
 #[derive(Clone)]
@@ -56,6 +56,12 @@ pub enum Outcome {
 pub struct FeatureLane {
     pub(crate) pool: PgPool,
     pub(crate) ports: Ports,
+}
+
+impl FeatureLane {
+    pub fn ports(&self) -> &Ports {
+        &self.ports
+    }
 }
 
 pub(crate) fn branch(issue: i32) -> String {

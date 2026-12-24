@@ -13,11 +13,9 @@ b42-gh.workspace = true
 b42-inbox.workspace = true
 b42-queue.workspace = true
 b42-runner.workspace = true
+b42-store.workspace = true
 base64.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]
-b42-store.workspace = true
