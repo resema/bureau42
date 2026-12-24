@@ -134,6 +134,11 @@ fn u8_interactive_docker_args_are_detached_tty_and_kept() {
     assert!(!line.contains("SECRETVALUE"));
     assert!(line.contains("b42-agent:dev claude do it --session-id sid-1 --model m"));
     assert!(!line.contains("--output-format"));
+    assert!(!line.contains("--dangerously-skip-permissions"));
+    assert!(line.contains("--permission-mode acceptEdits"));
+    assert!(line.contains("--allowedTools Read Edit Write"));
+    assert!(line.contains("Bash(git:*) Bash(uv:*)"));
+    assert!(line.contains("--disallowedTools Agent WebFetch WebSearch"));
 }
 
 #[test]

@@ -254,15 +254,6 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         r#"{"hasCompletedOnboarding":true,"projects":{"/work":{"hasTrustDialogAccepted":true}}}"#,
     )?;
 
-    if session_id.is_some() {
-        // ASSUMPTION: this key skips the first-use confirmation of --dangerously-skip-permissions
-        // in an interactive session. Check it in the first real interactive run.
-        std::fs::write(
-            home_dir.join(".claude/settings.json"),
-            r#"{"skipDangerousModePermissionPrompt":true}"#,
-        )?;
-    }
-
     let token = tokens.token()?;
     *token_out = Some(token.clone());
     let container = ContainerSpec {
