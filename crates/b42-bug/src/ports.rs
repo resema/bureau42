@@ -74,6 +74,10 @@ pub enum Step {
     Cut,
     Rebase,
     Check,
+    /// A slice's Test step (ADR-0012): tests only, CI must fail on exactly them.
+    Test,
+    /// A slice's Build step (ADR-0012): code only, the Test step's tests stay as they are.
+    Build,
 }
 
 impl Step {
@@ -86,6 +90,8 @@ impl Step {
             Step::Cut => "cut",
             Step::Rebase => "rebase",
             Step::Check => "check",
+            Step::Test => "test",
+            Step::Build => "build",
         }
     }
 }
@@ -97,6 +103,9 @@ pub struct StepRequest {
     /// The bug's id; for `Step::Shape`, `Step::Design`, `Step::Cut`, `Step::Rebase` and `Step::Check` the
     /// feature's id.
     pub bug_id: i64,
+    /// For `Step::Test` and `Step::Build` the slice id within the feature (`bug_id` is then the
+    /// feature's id); `None` for every other step.
+    pub slice_id: Option<String>,
     pub prompt: String,
     /// Files (relative path, content) handed to the agent as its context.
     pub context_pack: Vec<(String, String)>,

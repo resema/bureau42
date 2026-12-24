@@ -211,3 +211,48 @@ so the ADRs are ADR-0012 to ADR-0015.
 - Proposal 5.3 opens a feature workspace at T1; the UI design (Q3) defers it
   to G3. This document opens it at `building`.
 - `slices.state` and the Board colours both name G3 as the decider; §2 fixes it.
+
+## 9. Slice B2 is built
+
+B2 (Test and Build steps) is in `crates/b42-feature/src/slice.rs`. It is the bug
+lane's loop for one `slices` row and reuses the bug lane's checks
+(`check_reproduce`, `check_red_ci`, `check_fix`) and ports. The one entry point
+for B1's scheduler is `SliceLane::tick(feature_id, slice_id)`, tested with the
+bug lane's fakes.
+
+What B2 does, by requirement:
+
+- SYS-35: `ready` runs Test (base: default branch; one commit; tests only, under
+  the test paths); `testing` waits for CI, which must fail on exactly the added
+  tests; `building` runs Build (base: `slice/<n>/<id>`; may touch no test file
+  and none the Test step touched) and waits for green CI.
+- SYS-39: every file of a Test or Build commit must be inside the slice's
+  `paths` and on no `never:` path. One rerun with the reason as new input, then
+  an Inbox exception with `retry` and `drop`. Unlike the bug lane, a `never:`
+  path also gets one rerun (design §2).
+- SYS-36: once Build is green the lane opens one pull request from
+  `slice/<n>/<id>` into the default branch and leaves the slice `green`.
+- SYS-9: every rerun carries new input (the reason, the CI text, the owner's
+  note); the runner refuses an identical one, which is an exception at once.
+- SYS-32: handoffs are `docs/features/<n>/handoffs/<slice>-test.md` and
+  `<slice>-build.md`. ASSUMPTION: the owner named the feature folder only; the
+  slice id in the name keeps two slices apart. The pull request description
+  holds this slice's two handoffs, not the feature's earlier ones.
+
+Added for it: migration `0021_slice_build.sql` (steps `test`, `build` and a
+`slice_id` on `step_runs`; the lane's columns on `slices`),
+`Step::Test`/`Step::Build` in the runner and the wire, `StepRequest.slice_id`,
+and `playbooks/test.md` and `playbooks/build.md`. Both steps use the runner's
+defaults (Sonnet, medium effort, 5 000 000 tokens, 20 minutes): ASSUMPTION, as
+in §2. `playbooks/cut.md` no longer says "one after the other" (§8).
+
+Left to the others:
+
+- B1: the `slices.state` check (it must allow `green`, an ASSUMPTION of B2
+  between `building` and `queued`), setting `waiting` to `ready`, the cap, the
+  usage guard, the `building` and `built` feature states, `started_at` and
+  `shipped_at`. A `green` slice returns `Stopped` from `tick`; B1 decides
+  whether it still counts against the cap.
+- B3: queueing a `green` slice (`pr_number`, `branch` are on the row), Rebase
+  and Resolve, `queued` and `shipped`, the `resolve` step. Marked `TODO(B3)` in
+  `slice.rs`.

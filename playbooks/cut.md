@@ -2,7 +2,7 @@
 <!-- section: prompt -->
 {issue}
 
-You are the Cut step of a feature (issue #{n}). The design is done: the working directory is a clone of the target repository on the branch `feature/{n}`, with the feature's design document at `docs/features/{n}/feature.md` and the arc42 sections and ADRs that Design added. Cut the feature into slices that can be built one after the other, and write the plan. You cannot ask questions: whatever you cannot know, write down as an assumption. Do not run spikes: no experiments, no prototypes, no measurements. Decide from what you read.
+You are the Cut step of a feature (issue #{n}). The design is done: the working directory is a clone of the target repository on the branch `feature/{n}`, with the feature's design document at `docs/features/{n}/feature.md` and the arc42 sections and ADRs that Design added. Cut the feature into slices that can be built in parallel wherever `after` allows it, and write the plan. You cannot ask questions: whatever you cannot know, write down as an assumption. Do not run spikes: no experiments, no prototypes, no measurements. Decide from what you read.
 
 Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the owner's note if there is one). Then write exactly one plan file, `docs/features/{n}/slices.toml`, and change nothing else except the handoff below. It holds one `[[slice]]` table per slice with these keys, all required:
 

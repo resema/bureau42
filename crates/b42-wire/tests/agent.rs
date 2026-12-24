@@ -37,6 +37,7 @@ async fn world(name: &str) -> World {
         },
         step: Step::Reproduce,
         bug_id,
+        slice_id: None,
         prompt: "write a test".into(),
         context_pack: vec![("issue.md".into(), "Bug #7".into())],
         base_branch: "main".into(),

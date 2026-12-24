@@ -419,6 +419,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Shape,
                 bug_id: f.id,
+                slice_id: None,
                 prompt: prompt(f, &issue_block, previous.as_deref(), blocks, &hpath),
                 context_pack: pack.files(),
                 base_branch: base,
