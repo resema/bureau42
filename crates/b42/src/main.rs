@@ -86,7 +86,7 @@ enum Command {
         #[command(subcommand)]
         command: BugCommand,
     },
-    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them
+    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `b42 feature <n>` shows one (steps, slices, DAG)
     #[command(args_conflicts_with_subcommands = true)]
     Feature(FeatureArgs),
     /// Reset or seed the demo repository on GitHub (needs `gh` logged in)
@@ -134,9 +134,16 @@ struct FeatureArgs {
     command: Option<FeatureCommand>,
     /// The idea, in a sentence or more; the first line becomes the issue title
     text: Option<String>,
-    /// The repository `owner/name`; default: the only registered repository
+    /// The repository `owner/name`; default: the only registered repository (with `<n>`: the
+    /// repository, if several have a feature <n>)
     #[arg(long)]
     repo: Option<String>,
+    /// With `<n>`: show the spec of the slices being built, not the rail
+    #[arg(long)]
+    spec: bool,
+    /// With `<n>`: show fake data, no database
+    #[arg(long)]
+    demo: bool,
 }
 
 #[derive(Subcommand)]
@@ -487,6 +494,25 @@ async fn resolve_repo(repo: Option<String>) -> anyhow::Result<String> {
     Ok(repos.remove(0))
 }
 
+/// `b42 feature <n>`: the rail pane, or with `--spec` the spec pane, of a feature workspace.
+async fn feature_pane(n: i32, repo: Option<&str>, spec: bool, demo: bool) -> anyhow::Result<i32> {
+    use b42_board::feature::{FeatureApp, Mode};
+    let mode = if spec { Mode::Spec } else { Mode::Rail };
+    if demo {
+        let pane = FeatureApp::new(b42_board::feature::demo(), mode);
+        b42_board::tui::run(pane, || Ok(b42_board::feature::demo()))?;
+        return Ok(0);
+    }
+    let pool = b42_store::connect_from_env().await?;
+    let id = match b42_board::db::resolve_feature(&pool, n, repo).await {
+        Ok(id) => id,
+        Err(e) => return b42::refuse(format!("{e:#}")),
+    };
+    let pane = FeatureApp::new(b42_board::db::load_feature(&pool, id).await?, mode);
+    b42_board::tui::run(pane, || block(b42_board::db::load_feature(&pool, id)))?;
+    Ok(0)
+}
+
 async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
     match (args.command, args.text) {
         (Some(FeatureCommand::Report { issue }), _) => {
@@ -511,6 +537,11 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
                 }
             }
             Ok(0)
+        }
+        // `b42 feature 4`: the rail of feature 4 (G3 B4). A text of only digits is no idea.
+        (None, Some(text)) if text.trim().parse::<i32>().is_ok() => {
+            let n: i32 = text.trim().parse()?;
+            feature_pane(n, args.repo.as_deref(), args.spec, args.demo).await
         }
         (None, Some(text)) => {
             let repo = resolve_repo(args.repo).await?;

@@ -33,6 +33,7 @@ async fn pane_loop(pool: sqlx::PgPool) {
         b42: b42.clone(),
         repo: b42_herdr::layout::repo_dir(),
     };
+    let mut last_ws = String::new();
     let mut last = String::new();
     let mut last_layout = String::new();
     loop {
@@ -58,6 +59,17 @@ async fn pane_loop(pool: sqlx::PgPool) {
                 }
             }
             Err(_) => {}
+        }
+        // G3 B4 (SYS-42): the workspace of every building feature, with its slice runs.
+        match b42_herdr::feature_ws::sync(&herdr, &pool, &b42).await {
+            Ok(_) => last_ws.clear(),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if msg != last_ws {
+                    eprintln!("b42d: feature workspaces: {msg}");
+                    last_ws = msg;
+                }
+            }
         }
         tokio::time::sleep(PANES_EVERY).await;
     }
