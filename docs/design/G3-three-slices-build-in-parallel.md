@@ -309,3 +309,10 @@ Left to the others:
   `slice/<n>/<id>` branches, closes every open PR (slice PRs included) and
   deletes the `slices` rows with their feature. B5 adds tests that pin this;
   the code did not need to change.
+
+### Wiring (B2 into B1)
+
+`impl SliceStepper for SliceLane` (a thin adapter over `tick`) is in
+`slice.rs`; `FeatureLoop::new` builds it from the feature lane's code host,
+runner and Inbox (`Ports::slice_ports`), so `b42d` runs it. The no-op stepper
+and its `TODO(B2)` are gone.

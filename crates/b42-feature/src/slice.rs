@@ -348,6 +348,14 @@ pub fn build_prompt(
     (p, pack)
 }
 
+/// B1's scheduler drives the lane through this: a thin adapter over [`SliceLane::tick`].
+#[async_trait::async_trait]
+impl crate::sched::SliceStepper for SliceLane {
+    async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
+        SliceLane::tick(self, feature_id, slice_id).await
+    }
+}
+
 /// The ports of the slice lane: the bug lane's code host and runner, and the feature lane's
 /// Inbox. B3 adds the merge queue.
 #[derive(Clone)]

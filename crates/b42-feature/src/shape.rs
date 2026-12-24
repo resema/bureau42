@@ -58,6 +58,17 @@ pub struct FeatureLane {
     pub(crate) ports: Ports,
 }
 
+impl Ports {
+    /// The part of these ports the slice lane uses (B2): code host, runner and Inbox.
+    pub fn slice_ports(&self) -> crate::slice::Ports {
+        crate::slice::Ports {
+            code: self.code.clone(),
+            runner: self.runner.clone(),
+            inbox: self.inbox.clone(),
+        }
+    }
+}
+
 impl FeatureLane {
     pub fn ports(&self) -> &Ports {
         &self.ports

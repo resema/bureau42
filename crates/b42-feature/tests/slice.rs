@@ -544,3 +544,54 @@ async fn sys35_pending_ci_waits_and_times_out_into_an_exception() {
     assert!(s.detail.contains("timed out waiting for CI"));
     db_world.db.drop().await;
 }
+
+/// B1's scheduler holds the lane as a `SliceStepper`: the adapter must behave as `tick`.
+#[tokio::test]
+async fn wiring_a_ready_slice_advances_to_testing_through_the_stepper() {
+    use b42_feature::sched::SliceStepper;
+    let w = world().await;
+    w.good_test();
+    w.ci(vec![red_ok()]);
+    let stepper: Arc<dyn SliceStepper> = Arc::new(SliceLane::new(
+        w.db.pool.clone(),
+        Ports {
+            code: w.fake.clone(),
+            runner: w.fake.clone(),
+            inbox: w.design.clone(),
+        },
+    ));
+    assert!(stepper.enabled());
+    assert_eq!(
+        stepper.tick(w.feature_id, "writer").await.unwrap(),
+        Outcome::Advanced
+    );
+    assert_eq!(w.slice().await.state, state::TESTING);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn wiring_a_failing_slice_goes_to_exception_with_its_own_inbox_item() {
+    use b42_feature::sched::SliceStepper;
+    let w = world().await;
+    w.good_test();
+    let never = [("src/export/secret/key.py", &["x = 1"][..])];
+    w.build_script(&never);
+    w.build_script(&never);
+    w.ci(vec![red_ok()]);
+    let stepper: Arc<dyn SliceStepper> = Arc::new(SliceLane::new(
+        w.db.pool.clone(),
+        Ports {
+            code: w.fake.clone(),
+            runner: w.fake.clone(),
+            inbox: w.design.clone(),
+        },
+    ));
+    for _ in 0..20 {
+        if stepper.tick(w.feature_id, "writer").await.unwrap() != Outcome::Advanced {
+            break;
+        }
+    }
+    assert_eq!(w.slice().await.state, state::EXCEPTION);
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+    w.db.drop().await;
+}
