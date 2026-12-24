@@ -191,6 +191,8 @@ async fn sys31_a_checked_proposal_raises_t1_with_checked_on_its_first_line() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].base_branch, "feature/3");
     assert!(runs[0].prompt.contains(".b42/check.json"));
+    // The default branch is fetched as `origin/main`, for `git diff origin/main...HEAD` (SYS-44).
+    assert_eq!(runs[0].merge_branch.as_deref(), Some("main"));
     let names: Vec<&str> = runs[0]
         .context_pack
         .iter()

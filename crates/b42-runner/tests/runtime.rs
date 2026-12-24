@@ -71,3 +71,24 @@ fn sys9_input_hash_is_stable_and_changes_with_each_input() {
     all.dedup();
     assert_eq!(all.len(), variants.len());
 }
+
+#[test]
+fn sys44_the_container_config_trusts_work_and_context() {
+    let v: serde_json::Value =
+        serde_json::from_str(&b42_runner::runtime::claude_config_json()).unwrap();
+    assert_eq!(v["hasCompletedOnboarding"], true);
+    for dir in ["/work", "/context"] {
+        assert_eq!(v["projects"][dir]["hasTrustDialogAccepted"], true, "{dir}");
+    }
+}
+
+#[test]
+fn sys44_every_footer_tells_the_agent_to_use_only_allowed_tools() {
+    for step in [Step::Shape, Step::Check] {
+        let p = StepSpec::new(step, 1, "do it").full_prompt();
+        assert!(p.contains("Read and Glob tools, never a shell loop"), "{p}");
+        assert!(p.contains("never python, sed or a heredoc"), "{p}");
+        assert!(p.contains("one simple command per Bash call"), "{p}");
+        assert!(p.contains("no `;`, `&&`, pipes or loops"), "{p}");
+    }
+}

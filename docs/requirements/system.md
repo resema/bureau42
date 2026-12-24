@@ -314,3 +314,10 @@ feature is `built`. (Owner, 2026-12-24, ADR-0015.)
 
 THE SYSTEM SHALL bring a feature from `planned` to `built` without an owner
 touch unless an exception is raised. (Owner, 2026-12-24, ADR-0015.)
+
+### SYS-44 Runs without prompts
+
+WHEN an interactive step starts, THE SYSTEM SHALL start it with its directories
+trusted and tell it to use only allowed tools, so that a step raises no
+permission prompt in normal work; a prompt that still happens is raised as an
+inbox item (ADR-0010) and counted. (Owner, 2026-12-24.)
