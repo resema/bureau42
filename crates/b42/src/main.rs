@@ -159,6 +159,7 @@ fn up(attach: bool) -> anyhow::Result<i32> {
         &herdr,
         &b42_herdr::instance::UpOpts {
             b42d,
+            b42: exe,
             bin_dir,
             database_url,
             home: b42_herdr::home_dir(),

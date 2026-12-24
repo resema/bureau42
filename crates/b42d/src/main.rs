@@ -28,7 +28,12 @@ async fn pane_loop(pool: sqlx::PgPool) {
         return std::future::pending().await;
     };
     let b42 = b42_path();
+    let layout = b42_herdr::layout::Opts {
+        b42: b42.clone(),
+        repo: b42_herdr::layout::repo_dir(),
+    };
     let mut last = String::new();
+    let mut last_layout = String::new();
     loop {
         match b42_herdr::panes::sync(&herdr, &pool, &b42).await {
             Ok(_) => last.clear(),
@@ -39,6 +44,19 @@ async fn pane_loop(pool: sqlx::PgPool) {
                     last = msg;
                 }
             }
+        }
+        // U7: the board panes a herdr restart left as plain shells.
+        let (h, l) = (herdr.clone(), layout.clone());
+        match tokio::task::spawn_blocking(move || b42_herdr::layout::ensure(&h, &l)).await {
+            Ok(Ok(_)) => last_layout.clear(),
+            Ok(Err(e)) => {
+                let msg = format!("{e:#}");
+                if msg != last_layout {
+                    eprintln!("b42d: board layout: {msg}");
+                    last_layout = msg;
+                }
+            }
+            Err(_) => {}
         }
         tokio::time::sleep(PANES_EVERY).await;
     }

@@ -1,7 +1,7 @@
 //! `b42 up` and `b42 down`: set up, start and stop bureau42's own herdr.
 
 use crate::panes::{DAEMON_LABEL, WORKSPACE, shell_quote, workspace_id};
-use crate::{Herdr, panes};
+use crate::{Herdr, layout, panes};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::ffi::OsString;
@@ -116,6 +116,8 @@ pub fn write_plugin(h: &Herdr) -> Result<PathBuf> {
 pub struct UpOpts {
     /// What the `bureau` workspace's first pane runs.
     pub b42d: PathBuf,
+    /// The `b42` that the board panes run.
+    pub b42: PathBuf,
     /// Put on `PATH` of the server and its panes, so the plugin finds `b42`.
     pub bin_dir: Option<PathBuf>,
     /// For the plugin pane and the panes: `B42_DATABASE_URL`.
@@ -130,6 +132,8 @@ pub struct UpReport {
     pub server_started: bool,
     pub workspace_created: bool,
     pub daemon_started: bool,
+    /// Labels of the board panes built or started again.
+    pub layout: Vec<&'static str>,
 }
 
 /// The handle used to start the server: the panes inherit its environment.
@@ -222,10 +226,22 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
                 "--no-focus",
             ])?;
             let v: Value = serde_json::from_str(&out).context("workspace create is not JSON")?;
-            let pane = v["result"]["root_pane"]["pane_id"]
+            let root = v["result"]["root_pane"]["pane_id"]
                 .as_str()
                 .context("workspace create returned no pane")?;
-            start_daemon_pane(&s, pane, &daemon)?;
+            // The layout puts the daemon at the bottom right; when it cannot
+            // be built the daemon runs in the first pane, as before.
+            let pane = match layout_fresh(&s, root, o) {
+                Ok((pane, labels)) => {
+                    r.layout = labels;
+                    pane
+                }
+                Err(e) => {
+                    eprintln!("b42: board layout: {e:#}");
+                    root.to_owned()
+                }
+            };
+            start_daemon_pane(&s, &pane, &daemon)?;
             r.workspace_created = true;
             r.daemon_started = true;
         }
@@ -249,9 +265,28 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
                     r.daemon_started = true;
                 }
             }
+            match layout::up_existing(&s, &ws, &layout_opts(o)) {
+                Ok(labels) => r.layout = labels,
+                Err(e) => eprintln!("b42: board layout: {e:#}"),
+            }
         }
     }
     Ok(r)
+}
+
+fn layout_opts(o: &UpOpts) -> layout::Opts {
+    layout::Opts {
+        b42: o.b42.clone(),
+        repo: layout::repo_dir(),
+    }
+}
+
+/// The layout of a new workspace around its first pane: returns the daemon's
+/// pane and the labels built.
+fn layout_fresh(s: &Herdr, root: &str, o: &UpOpts) -> Result<(String, Vec<&'static str>)> {
+    let ws = workspace_id(s, WORKSPACE)?.context("the new workspace is not in the list")?;
+    let daemon = layout::build(s, &ws, root, None, &layout_opts(o))?;
+    Ok((daemon, layout::KINDS.iter().map(|k| k.label()).collect()))
 }
 
 fn start_daemon_pane(s: &Herdr, pane: &str, daemon: &str) -> Result<()> {

@@ -36,7 +36,8 @@ echo "XDG=$XDG_CONFIG_HOME SOCK=${{HERDR_SOCKET_PATH-unset}} PANE=${{HERDR_PANE_
 case "$1 $2" in
   "workspace list") cat "{ws}" ;;
   "pane list") cat "{panes}" ;;
-  "pane split") echo '{{"result":{{"pane":{{"pane_id":"w1:p9"}}}}}}' ;;
+  "pane split") n=$(cat "{root}/n" 2>/dev/null || echo 9); echo $((n+1)) > "{root}/n"; echo "{{\"result\":{{\"pane\":{{\"pane_id\":\"w1:p$n\"}}}}}}" ;;
+  "tab list") cat "{root}/tabs.json" 2>/dev/null || echo '{{"result":{{"tabs":[{{"label":"1","number":1,"pane_count":2,"tab_id":"w2:t1","workspace_id":"w2"}}]}}}}' ;;
   "pane process-info") cat "{root}/proc-$4.json" 2>/dev/null || echo '{{"result":{{}}}}' ;;
   *) echo '{{"result":{{}}}}' ;;
 esac
