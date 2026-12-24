@@ -416,7 +416,8 @@ requirement text has no ID yet (`ASSUMPTION`, see SYS-35, SYS-37, SYS-41 in
   whole-word match of the name, parametrization suffix and class path ignored).
   A rejection goes through the usual rerun once, then exception.
 - New terminal slice state `satisfied`, detail
-  `already on main: covered by <tests>`; no branch, no pull request; the handoff is kept (`set_handoff`).
+  `already on main: covered by <tests>`; no branch, no pull request; the
+  handoff is kept (`set_handoff`).
   Migration `0025_slice_satisfied.sql` adds it to the state check. `shipped_at`
   is stamped too, so the slice's span ends.
 - Scheduler: `satisfied` counts as `shipped` for `after` and for `built`. CI is
