@@ -57,7 +57,7 @@ impl AgentRunner<DockerCli, Keychain> {
     }
 }
 
-fn spec_step(s: p::Step) -> b42_runner::Step {
+pub(crate) fn spec_step(s: p::Step) -> b42_runner::Step {
     match s {
         p::Step::Reproduce => b42_runner::Step::Reproduce,
         p::Step::Fix => b42_runner::Step::Fix,
@@ -178,6 +178,16 @@ pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p:
 impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
     /// Run one step with this runtime (the trait impl below fixes Docker).
     pub async fn execute(&self, req: &p::StepRequest) -> Result<p::StepResult> {
+        self.execute_with(req, None, None).await
+    }
+
+    /// `execute` with the model and effort the config chose for the step (`None`: the runner's defaults).
+    pub async fn execute_with(
+        &self,
+        req: &p::StepRequest,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<p::StepResult> {
         // Shape, Design, Cut, Rebase, Check, Test and Build are a feature's steps: `bug_id` of the request is the
         // feature id.
         let mut spec = if matches!(
@@ -194,6 +204,12 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         } else {
             StepSpec::new(spec_step(req.step), req.bug_id, req.prompt.clone())
         };
+        if let Some(m) = model {
+            spec.model = m.to_owned();
+        }
+        if let Some(e) = effort {
+            spec.effort = e.to_owned();
+        }
         spec.budget_tokens = self.budget_tokens;
         spec.slice_id = req.slice_id.clone();
         if req.step == p::Step::Check {

@@ -1,0 +1,56 @@
+//! `codex exec --json` stdout (JSONL) as [`AgentEvent`]s.
+//!
+//! Event types and fields from the public docs, <https://learn.chatgpt.com/docs/non-interactive-mode>
+//! (checked 2026-12-24): `thread.started` (`thread_id`), `turn.started`, `item.started` /
+//! `item.completed` (`item` with `id`, `type`), `turn.completed` (`usage`: `input_tokens`,
+//! `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`), `turn.failed`, `error`.
+//!
+//! ASSUMPTION: `turn.completed.usage` is per turn, not cumulative over the thread, so each
+//! counts once and is a delta.
+//! ASSUMPTION: `input_tokens` includes `cached_input_tokens` (OpenAI's convention), so the
+//! uncached input is the difference; `reasoning_output_tokens` is part of `output_tokens`.
+//! ASSUMPTION: no plan share: the run is on an API key, so `plan_usage` is 0.
+//!
+//! Anything else is ignored (design §8: unknown events are `Other`, and there is no such
+//! variant until a consumer needs one).
+
+use b42_agent::{AgentEvent, EventDecoder, Usage};
+use serde_json::Value;
+
+/// `turn.completed` has no id, so a usage counts when a turn is open: `turn.started` opens it,
+/// the first `turn.completed` after it counts and closes it. A repeated line adds nothing.
+/// ASSUMPTION: every turn of a real run starts with `turn.started` (as in the docs' example).
+#[derive(Default)]
+pub struct CodexDecoder {
+    turn_open: bool,
+}
+
+fn num(v: &Value, key: &str) -> u64 {
+    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+impl EventDecoder for CodexDecoder {
+    fn feed(&mut self, line: &str) -> Vec<AgentEvent> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return vec![];
+        };
+        match v.get("type").and_then(Value::as_str) {
+            Some("turn.started") => self.turn_open = true,
+            Some("turn.completed") if self.turn_open => self.turn_open = false,
+            _ => return vec![],
+        }
+        let Some(u) = v.get("usage").filter(|u| u.is_object()) else {
+            return vec![];
+        };
+        let cached = num(u, "cached_input_tokens");
+        vec![AgentEvent::Usage(Usage {
+            turns: 1,
+            input: num(u, "input_tokens").saturating_sub(cached),
+            output: num(u, "output_tokens"),
+            cache_read: cached,
+            cache_write: 0,
+            cache_write_1h: 0,
+            plan_usage: 0.0,
+        })]
+    }
+}
