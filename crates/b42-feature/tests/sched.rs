@@ -305,3 +305,16 @@ async fn sys37_a_cycle_or_unknown_after_raises_an_exception() {
         w.db.drop().await;
     }
 }
+
+#[tokio::test]
+async fn sys36_green_queued_and_exception_slices_are_ticked_every_pass() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[])], true).await;
+    w.set("a", "green").await;
+    w.set("b", "queued").await;
+    w.set("c", "exception").await;
+    w.pass().await;
+    let mut ticked = w.stepper.ticks.lock().unwrap().clone();
+    ticked.sort();
+    assert_eq!(ticked, ["a", "b", "c"]);
+    w.db.drop().await;
+}

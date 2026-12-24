@@ -14,6 +14,9 @@ between the steps is the playbook: a step type is a playbook.
 - `test.md` writes the tests of one slice (SYS-35); it changes nothing else.
 - `build.md` writes the code of one slice so that those tests pass, without
   changing them.
+- `resolve.md` merges the default branch into a slice branch that the merge
+  queue could not merge (a conflict, or CI red after the merge) and fixes it
+  once (SYS-40).
 - `check.md` reviews a feature's design pull request against the ADRs, the
   requirements, the code and the upcoming work before T1 and T2, and writes
   its findings to `.b42/check.json` without a commit.

@@ -1,13 +1,13 @@
-//! The slice lane of G3 (slice B2): the Test and Build steps of one slice, the red and green
-//! proofs, the paths check and the slice's pull request (SYS-35, SYS-36, SYS-39; ADR-0012,
-//! ADR-0013).
+//! The slice lane of G3 (slices B2 and B3): the Test and Build steps of one slice, the red
+//! and green proofs, the paths check, the slice's pull request, its queueing and the Resolve step
+//! (SYS-35, SYS-36, SYS-39, SYS-40; ADR-0012, ADR-0013, ADR-0014).
 //!
 //! It is the bug lane's loop (`b42_bug::lane`) for a row of `slices`, and it reuses the bug
 //! lane's checks instead of writing them again: [`b42_bug::policy::check_reproduce`] and
 //! [`check_red_ci`] are the red proof, [`check_fix`] is the green proof's file rule, the
 //! bug lane's ports are the ports. What differs: the branch is `slice/<n>/<id>`, every changed
 //! file must lie inside the slice's `paths` (SYS-39), a `never:` path is rerun once like any
-//! other violation (design §2), and the pull request is left at "CI green" for B3 to queue.
+//! other violation (design §2), and the green pull request goes into the bug lane's merge queue.
 //!
 //! One entry point, [`SliceLane::tick`]: B1's scheduler sets a slice `ready` and ticks it until
 //! it comes to rest. A tick does at most one unit of work and never blocks on CI: a wait is a
@@ -19,13 +19,22 @@
 //! ready ──Test──► testing ──red CI ok──► building ──Build──► (green_sha set)
 //!   ▲                                       ▲                     │ green CI ok, PR opened
 //!   └── retry ── exception ── retry ────────┘                     ▼
-//!                                                               green   (B3: queued, shipped)
+//!                                                               green ──queue──► queued ──merged──► shipped
 //! ```
 //!
-//! `green` is not in design §2's list: ASSUMPTION, it is where B2 stops (the pull request is
-//! open and CI is green) and B3 starts (queueing). B1's check on `slices.state` must allow it.
+//! `green` is not in design §2's list: ASSUMPTION, it is where the pull request is open and CI is
+//! green, before it is queued.
+//!
+//! `queued` (B3): the queue's own update of the branch with the default branch is this lane's
+//! Rebase (ASSUMPTION: a mechanical merge needs no agent; G2's Rebase step is for documents).
+//! When the queue fails the entry (a conflict, or CI red after that merge) the Resolve step runs
+//! once with the queue's text, and the pull request is queued again; the queue's checks are the
+//! second look at the result. A second failure, or a failed Resolve, is an Inbox exception with
+//! `retry` and `drop`. A merged entry makes the slice `shipped`, with `shipped_at`, `merge_sha`
+//! and `pr_number` for the scheduler's `built` check.
 
 use crate::ports::FeatureInbox;
+use crate::rebase::is_marker;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::store as feature_store;
 use anyhow::{Context, Result};
@@ -33,8 +42,8 @@ use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::{self, FixVerdict, Policy};
 use b42_bug::ports::{
-    CiStatus, CodeHost, CommitInfo, FailReason, FailedTest, RepoRef, Step, StepRequest, StepRunner,
-    StepStatus,
+    CiStatus, CodeHost, CommitInfo, FailReason, FailedTest, Queue, QueueState, RepoRef, Step,
+    StepRequest, StepRunner, StepStatus,
 };
 use b42_bug::prompts::tail;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -45,6 +54,7 @@ use std::time::Instant;
 
 pub const TEST: &str = include_str!("../../../playbooks/test.md");
 pub const BUILD: &str = include_str!("../../../playbooks/build.md");
+pub const RESOLVE: &str = include_str!("../../../playbooks/resolve.md");
 
 /// The slice states of this lane (see the module doc).
 pub mod state {
@@ -52,7 +62,7 @@ pub mod state {
     pub const READY: &str = "ready";
     pub const TESTING: &str = "testing";
     pub const BUILDING: &str = "building";
-    /// ASSUMPTION: pull request open and CI green, waiting for B3's queueing.
+    /// ASSUMPTION: pull request open and CI green, waiting to be queued.
     pub const GREEN: &str = "green";
     pub const QUEUED: &str = "queued";
     pub const SHIPPED: &str = "shipped";
@@ -102,11 +112,15 @@ pub struct SliceRow {
     pub test_ids: Vec<String>,
     pub failing_tests: Vec<String>,
     pub detail: String,
+    pub queue_entry_id: Option<i64>,
+    pub resolves: i32,
+    pub merge_sha: Option<String>,
 }
 
 const SELECT: &str = "select feature_id, slice_id, title, after, paths, spec, state, branch, \
     pr_number, red_sha, green_sha, red_ci_url, green_ci_url, inbox_item_id, retries, input, \
-    resume_state, test_files, test_ids, failing_tests, detail from slices";
+    resume_state, test_files, test_ids, failing_tests, detail, queue_entry_id, resolves, merge_sha \
+    from slices";
 
 pub async fn get(pool: &PgPool, feature_id: i64, slice_id: &str) -> Result<Option<SliceRow>> {
     Ok(
@@ -132,7 +146,9 @@ async fn save(pool: &PgPool, s: &SliceRow) -> Result<()> {
     sqlx::query(
         "update slices set state=$3, branch=$4, pr_number=$5, red_sha=$6, green_sha=$7, \
          red_ci_url=$8, green_ci_url=$9, inbox_item_id=$10, retries=$11, input=$12, \
-         resume_state=$13, test_files=$14, test_ids=$15, failing_tests=$16, detail=$17 \
+         resume_state=$13, test_files=$14, test_ids=$15, failing_tests=$16, detail=$17, \
+         queue_entry_id=$18, resolves=$19, merge_sha=$20, \
+         shipped_at = case when $3 = 'shipped' then coalesce(shipped_at, now()) else shipped_at end \
          where feature_id=$1 and slice_id=$2",
     )
     .bind(s.feature_id)
@@ -152,6 +168,9 @@ async fn save(pool: &PgPool, s: &SliceRow) -> Result<()> {
     .bind(&s.test_ids)
     .bind(&s.failing_tests)
     .bind(&s.detail)
+    .bind(s.queue_entry_id)
+    .bind(s.resolves)
+    .bind(&s.merge_sha)
     .execute(pool)
     .await
     .context("cannot save slice")?;
@@ -348,6 +367,140 @@ pub fn build_prompt(
     (p, pack)
 }
 
+/// Prompt and pack of the Resolve step (`playbooks/resolve.md`, ADR-0014): this slice's spec, the
+/// specs of the slices already on the default branch, the queue's failure text and the files the
+/// pull request changes. The two diffs the agent reads itself, in its clone. `failure` is the
+/// queue's text, the reason the last result was rejected or the owner's note.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_prompt(
+    n: i32,
+    s: &SliceRow,
+    shipped: &[SliceRow],
+    pr_files: &[String],
+    policy: &Policy,
+    repo: &RepoRef,
+    failure: &str,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = slice_block(n, s);
+    let others = if shipped.is_empty() {
+        "(none)".to_owned()
+    } else {
+        shipped
+            .iter()
+            .map(|o| slice_block(n, o))
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n")
+    };
+    let listing = format!(
+        "The pull request changes these files (against {}):\n\n{}\n",
+        repo.default_branch,
+        pr_files
+            .iter()
+            .map(|p| format!("- {p}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let out = tail(failure);
+    let slice_paths = s.paths.join(", ");
+    let max = MAX_LOG_LINES.to_string();
+    let n = n.to_string();
+    let vars = [
+        ("slice", block.as_str()),
+        ("other_slices", others.as_str()),
+        ("test", policy.test_command.as_str()),
+        ("slice_paths", slice_paths.as_str()),
+        ("max_lines", max.as_str()),
+        ("failure", out.as_str()),
+        ("id", s.slice_id.as_str()),
+        ("n", n.as_str()),
+        ("default_branch", repo.default_branch.as_str()),
+        ("handoff", handoff),
+    ];
+    let mut p = playbook::render(
+        playbook::section(RESOLVE, "prompt").expect("resolve playbook"),
+        &vars,
+    )
+    .expect("resolve playbook renders");
+    // Only a rerun (a rejected result or an owner's note) has the second section.
+    if s.retries > 0 || failure.contains("Owner's note:") {
+        p.push_str(
+            &playbook::render(
+                playbook::section(RESOLVE, "retry").expect("resolve playbook"),
+                &vars,
+            )
+            .expect("resolve playbook renders"),
+        );
+    }
+    let pack = vec![
+        ("00-slice.md".to_string(), block),
+        ("10-shipped-slices.md".to_string(), others),
+        ("20-failure.txt".to_string(), out),
+        ("30-pr-files.md".to_string(), listing),
+    ];
+    (p, pack)
+}
+
+/// Check what Resolve committed (SYS-40): exactly one commit, a merge commit on top of `base_sha`
+/// whose second parent is `merge_head` (the default branch's head the runner fetched); no
+/// conflict marker; and, as `files` of a merge commit are against its second parent, every file
+/// the pull request now changes lies inside the slice's `paths` and on no `never:` path (SYS-39).
+/// `Err` is the reason fed back as new input. The handoff is not in `commits` (strip it first).
+pub fn check_resolve(
+    policy: &Policy,
+    paths: &[String],
+    base_sha: &str,
+    merge_head: Option<&str>,
+    commits: &[CommitInfo],
+) -> Result<(), String> {
+    let Some(merge_head) = merge_head else {
+        return Err("The runner did not make the default branch available.".into());
+    };
+    let [c] = commits else {
+        return Err(match commits.len() {
+            0 => "Resolve left no commit. Merge `origin/<default branch>` and commit the merge."
+                .to_owned(),
+            n => format!(
+                "Resolve left {n} commits. Leave exactly one: the merge commit, with \
+                 origin/<default branch> as its second parent, holding any fix."
+            ),
+        });
+    };
+    if c.parents.len() != 2 {
+        return Err(format!(
+            "The commit is not a merge commit (it has {} parent(s)). Use `git merge`, not a \
+             rebase or a cherry-pick.",
+            c.parents.len()
+        ));
+    }
+    if c.parents[1] != merge_head {
+        return Err(format!(
+            "The second parent of the merge is {}, not the default branch's head {merge_head}. \
+             Merge origin/<default branch> into the slice branch, not the other way round.",
+            c.parents[1]
+        ));
+    }
+    if c.parents[0] != base_sha {
+        return Err(format!(
+            "The first parent of the merge is {}, not the slice branch's head {base_sha}.",
+            c.parents[0]
+        ));
+    }
+    let marked: Vec<&str> = c
+        .added
+        .iter()
+        .filter(|(_, lines)| lines.iter().any(|l| is_marker(l)))
+        .map(|(f, _)| f.as_str())
+        .collect();
+    if !marked.is_empty() {
+        return Err(format!(
+            "Conflict markers (<<<<<<<, ======= or >>>>>>>) are left in: {}. Resolve them.",
+            marked.join(", ")
+        ));
+    }
+    check_slice_paths(policy, paths, commits)
+}
+
 /// B1's scheduler drives the lane through this: a thin adapter over [`SliceLane::tick`].
 #[async_trait::async_trait]
 impl crate::sched::SliceStepper for SliceLane {
@@ -356,12 +509,13 @@ impl crate::sched::SliceStepper for SliceLane {
     }
 }
 
-/// The ports of the slice lane: the bug lane's code host and runner, and the feature lane's
-/// Inbox. B3 adds the merge queue.
+/// The ports of the slice lane: the bug lane's code host, runner and merge queue, and the
+/// feature lane's Inbox.
 #[derive(Clone)]
 pub struct Ports {
     pub code: Arc<dyn CodeHost>,
     pub runner: Arc<dyn StepRunner>,
+    pub queue: Arc<dyn Queue>,
     pub inbox: Arc<dyn FeatureInbox>,
 }
 
@@ -393,8 +547,7 @@ impl SliceLane {
 
     /// Do the next unit of work for slice `slice_id` of feature `feature_id`: the one call B1's
     /// scheduler makes. `Advanced`: tick again. `Waiting`: CI or the owner's answer is not in
-    /// yet. `Stopped`: nothing more happens in this lane (`green`: B3 queues it; `shipped`,
-    /// `dropped`).
+    /// yet. `Stopped`: nothing more happens in this lane (`shipped`, `dropped`).
     pub async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
         let mut s = get(&self.pool, feature_id, slice_id)
             .await?
@@ -412,10 +565,14 @@ impl SliceLane {
             }
             state::BUILDING => self.check_green(&mut s, &repo, n, &f.title).await?,
             state::EXCEPTION => self.exception(&mut s, n).await?,
-            // TODO(B3): `green` is queued here (slice queueing, Rebase, Resolve).
-            state::GREEN | state::SHIPPED | state::DROPPED => Outcome::Stopped,
-            // TODO(B1): the scheduler turns `waiting` into `ready`; `queued` is B3's.
-            state::WAITING | state::QUEUED => Outcome::Waiting,
+            state::GREEN => {
+                s.resolves = 0;
+                self.enqueue(&mut s, &repo).await?
+            }
+            state::QUEUED => self.queued(&mut s, &repo, n, feature_id).await?,
+            state::SHIPPED | state::DROPPED => Outcome::Stopped,
+            // The scheduler turns `waiting` into `ready` (B1).
+            state::WAITING => Outcome::Waiting,
             other => anyhow::bail!("unknown slice state {other:?}"),
         };
         save(&self.pool, &s).await?;
@@ -778,8 +935,7 @@ impl SliceLane {
             CiStatus::Success { url } => {
                 s.green_ci_url = Some(url);
                 self.open_pr(s, repo, n, feature_title).await?;
-                // TODO(B3): enqueue the pull request here (slice queueing); until then the
-                // slice rests in `green` with its PR open and CI green.
+                // The next tick queues it (`enqueue`).
                 s.state = state::GREEN.into();
                 Ok(Outcome::Advanced)
             }
@@ -849,6 +1005,161 @@ impl SliceLane {
         Ok(())
     }
 
+    // green: put the pull request into the merge queue (SYS-36). The queue's own update of the
+    // branch with the default branch is this lane's Rebase (ADR-0014, ASSUMPTION).
+    async fn enqueue(&self, s: &mut SliceRow, repo: &RepoRef) -> Result<Outcome> {
+        let pr = s.pr_number.context("green without a pull request")?;
+        let br = s.branch.clone().context("green without branch")?;
+        s.queue_entry_id = Some(self.ports.queue.enqueue(repo, pr, &br).await?);
+        s.retries = 0;
+        s.input = None;
+        s.state = state::QUEUED.into();
+        // Persist at once: a crash after this must not queue a second entry.
+        save(&self.pool, s).await?;
+        Ok(Outcome::Advanced)
+    }
+
+    // queued: wait for the queue; shipped when merged; Resolve once when it failed (SYS-40).
+    async fn queued(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_id: i64,
+    ) -> Result<Outcome> {
+        let Some(id) = s.queue_entry_id else {
+            // No entry: Resolve has input to act on (the queue's failure, or the owner's retry),
+            // else the pull request is queued again.
+            return if s.input.is_some() {
+                self.resolve(s, repo, n, feature_id).await
+            } else {
+                self.enqueue(s, repo).await
+            };
+        };
+        let e = self.ports.queue.entry(id).await?;
+        match e.state {
+            QueueState::Queued | QueueState::Updating | QueueState::Checking => {
+                Ok(Outcome::Waiting)
+            }
+            QueueState::Merged => {
+                let pr = s.pr_number.context("queued without a pull request")?;
+                let Some(sha) = self.ports.code.pr_merge_sha(repo, pr).await? else {
+                    return Ok(Outcome::Waiting);
+                };
+                // `save` stamps `shipped_at`; the scheduler's `built` check reads it and
+                // `pr_number` (SYS-41).
+                // `queue_entry_id` stays: it links the slice to its last queue entry (queue wait).
+                s.merge_sha = Some(sha);
+                s.state = state::SHIPPED.into();
+                Ok(Outcome::Stopped)
+            }
+            QueueState::Failed | QueueState::Cancelled => {
+                let text = format!("The merge queue ended {:?}: {}", e.state, e.detail);
+                s.queue_entry_id = None;
+                if s.resolves < 1 {
+                    // A conflict, or CI red after the queue merged the default branch in:
+                    // Resolve runs once, with the queue's text as its input.
+                    s.input = Some(text);
+                    s.retries = 0;
+                    Ok(Outcome::Advanced)
+                } else {
+                    self.raise(
+                        s,
+                        n,
+                        state::QUEUED,
+                        "Merge queue failed after Resolve",
+                        text,
+                    )
+                    .await
+                }
+            }
+        }
+    }
+
+    // queued, no entry, with input: run Resolve, check the merge, push; the next tick queues the
+    // pull request again, and the queue's CI is the result's second look (ADR-0014).
+    async fn resolve(
+        &self,
+        s: &mut SliceRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_id: i64,
+    ) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let br = s.branch.clone().context("queued without branch")?;
+        let pr = s.pr_number.context("queued without a pull request")?;
+        let hpath = handoff_path(n, &s.slice_id, Step::Resolve);
+        let others: Vec<SliceRow> = list(&self.pool, feature_id)
+            .await?
+            .into_iter()
+            .filter(|o| o.slice_id != s.slice_id && o.state == state::SHIPPED)
+            .collect();
+        let mut files = self.ports.code.pr_files(repo, pr).await?;
+        files.sort();
+        let (prompt, pack) = resolve_prompt(
+            n,
+            s,
+            &others,
+            &files,
+            &policy,
+            repo,
+            s.input.as_deref().unwrap_or(""),
+            &hpath,
+        );
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Resolve,
+                bug_id: feature_id,
+                slice_id: Some(s.slice_id.clone()),
+                prompt,
+                context_pack: pack,
+                base_branch: br.clone(),
+                merge_branch: Some(repo.default_branch.clone()),
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(s, n, state::QUEUED, Step::Resolve, reason, detail)
+                .await;
+        }
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_resolve(
+            &policy,
+            &s.paths,
+            &res.base_sha,
+            res.merge_head.as_deref(),
+            &commits,
+        ) {
+            return self
+                .retry_or_raise(s, n, state::QUEUED, "Resolve rejected", m)
+                .await;
+        }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::QUEUED, "Resolve rejected", m)
+                    .await;
+            }
+        };
+        set_handoff(&self.pool, s, Step::Resolve, &brief).await?;
+        // A merge on top of the branch: only add, never force.
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &br, false)
+            .await?;
+        s.green_sha = Some(sha);
+        s.resolves += 1;
+        s.retries = 0;
+        s.input = None;
+        Ok(Outcome::Advanced)
+    }
+
     // exception: wait for the owner's answer.
     async fn exception(&self, s: &mut SliceRow, n: i32) -> Result<Outcome> {
         let item = s.inbox_item_id.context("exception without inbox item")?;
@@ -867,6 +1178,11 @@ impl SliceLane {
                 s.inbox_item_id = None;
                 if resume == state::BUILDING {
                     s.green_sha = None;
+                }
+                if resume == state::QUEUED {
+                    // A fresh round: Resolve runs once more with the text and note as input.
+                    s.resolves = 0;
+                    s.queue_entry_id = None;
                 }
                 s.state = resume;
                 Ok(Outcome::Advanced)
@@ -966,6 +1282,9 @@ mod tests {
             test_ids: vec![],
             failing_tests: vec!["tests/test_export.py::test_a".into()],
             detail: String::new(),
+            queue_entry_id: None,
+            resolves: 0,
+            merge_sha: None,
         };
         let (p, pack) = test_prompt(3, &s, &policy(), Some("# F"), Some("no"), "h.md");
         assert!(p.contains("`Test 3/a: A`") && p.contains("Your previous attempt was rejected"));

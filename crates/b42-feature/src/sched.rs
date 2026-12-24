@@ -15,8 +15,8 @@
 //! it, this is the defensive second check.
 //!
 //! "Run this slice's steps" is the [`SliceStepper`] port (B2's `SliceLane`). The scheduler
-//! never writes a state past `ready`; the stepper moves a slice on, and B3 moves `green` to
-//! `queued` and `shipped`.
+//! never writes a state past `ready`; the stepper moves a slice on (B3: `green` to `queued`
+//! and `shipped`), and the scheduler ticks `green`, `queued` and `exception` slices too.
 
 use crate::ports::FeatureInbox;
 use crate::shape::{DROP, Outcome, RETRY};
@@ -182,10 +182,12 @@ impl Scheduler {
 
         // In flight: their runs and waits go on whatever the window says; a step that needs a
         // new run is refused by the runner's guard (PlanWindowHeld) and tried again next pass.
-        for s in slices
-            .iter()
-            .filter(|s| matches!(s.state.as_str(), "testing" | "building"))
-        {
+        for s in slices.iter().filter(|s| {
+            matches!(
+                s.state.as_str(),
+                "testing" | "building" | "green" | "queued" | "exception"
+            )
+        }) {
             self.drive(id, &s.id).await;
         }
 

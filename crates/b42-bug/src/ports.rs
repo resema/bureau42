@@ -78,6 +78,8 @@ pub enum Step {
     Test,
     /// A slice's Build step (ADR-0012): code only, the Test step's tests stay as they are.
     Build,
+    /// A slice's Resolve step (ADR-0014): merges the default branch into the slice branch.
+    Resolve,
 }
 
 impl Step {
@@ -92,6 +94,7 @@ impl Step {
             Step::Check => "check",
             Step::Test => "test",
             Step::Build => "build",
+            Step::Resolve => "resolve",
         }
     }
 }
@@ -103,7 +106,7 @@ pub struct StepRequest {
     /// The bug's id; for `Step::Shape`, `Step::Design`, `Step::Cut`, `Step::Rebase` and `Step::Check` the
     /// feature's id.
     pub bug_id: i64,
-    /// For `Step::Test` and `Step::Build` the slice id within the feature (`bug_id` is then the
+    /// For `Step::Test`, `Step::Build` and `Step::Resolve` the slice id within the feature (`bug_id` is then the
     /// feature's id); `None` for every other step.
     pub slice_id: Option<String>,
     pub prompt: String,

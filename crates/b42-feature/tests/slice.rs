@@ -1,7 +1,8 @@
 mod common;
 
+use b42_bug::fakes::merge_commit;
 use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
-use b42_bug::ports::{CiStatus, FailReason, Step, StepRequest};
+use b42_bug::ports::{CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest};
 use b42_feature::Outcome;
 use b42_feature::cut::{Slice, load_slices};
 use b42_feature::fakes::FakeDesign;
@@ -78,6 +79,7 @@ async fn world() -> World {
         Ports {
             code: fake.clone(),
             runner: fake.clone(),
+            queue: fake.clone(),
             inbox: design.clone(),
         },
     );
@@ -140,8 +142,77 @@ impl World {
         });
     }
 
+    async fn shipped_at(&self) -> bool {
+        sqlx::query_scalar("select shipped_at is not null from slices where feature_id = $1 and slice_id = 'writer'")
+            .bind(self.feature_id)
+            .fetch_one(&self.db.pool)
+            .await
+            .unwrap()
+    }
+
+    fn test_script_for(&self, id: &str, files: &[(&str, &[&str])]) {
+        self.fake.with(|f| {
+            f.test
+                .push_back(StepScript::ok(vec![commit(&format!("Test 3/{id}"), files)]))
+        });
+    }
+
+    fn build_script_for(&self, id: &str, files: &[(&str, &[&str])]) {
+        self.fake.with(|f| {
+            f.build.push_back(StepScript::ok(vec![commit(
+                &format!("Build 3/{id}"),
+                files,
+            )]))
+        });
+    }
+
     fn good_test(&self) {
         self.test_script(&[(TEST_FILE, &["def test_writes_rows():", "    assert False"])]);
+    }
+
+    /// The next queue entry stays in line, so the slice rests `queued`.
+    fn hold_queue(&self) {
+        self.fake.with(|f| {
+            f.queue_outcomes.push_back(QueueEntryState {
+                state: QueueState::Queued,
+                detail: String::new(),
+            })
+        });
+    }
+
+    /// The next queue entry ends `failed` with `detail`.
+    fn queue_fails(&self, detail: &str) {
+        self.fake.with(|f| {
+            f.queue_outcomes.push_back(QueueEntryState {
+                state: QueueState::Failed,
+                detail: detail.into(),
+            })
+        });
+    }
+
+    /// A Resolve run that merges `main` and leaves `files` different from it.
+    fn resolve_script(&self, files: &[(&str, &[&str])]) {
+        self.fake.with(|f| {
+            f.resolve.push_back(StepScript::ok(vec![merge_commit(
+                "Merge main into slice/3/writer",
+                files,
+                "main0",
+            )]))
+        });
+    }
+
+    /// Run the slice through Test and Build to the open pull request, not yet queued.
+    async fn until_green(&self) {
+        self.good_test();
+        self.good_build();
+        self.ci(vec![red_ok(), ci_green()]);
+        for _ in 0..20 {
+            if self.slice().await.state == state::GREEN {
+                return;
+            }
+            self.tick().await;
+        }
+        panic!("slice does not turn green");
     }
 
     fn good_build(&self) {
@@ -159,10 +230,12 @@ async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
     w.good_test();
     w.good_build();
     w.ci(vec![red_ok(), ci_green()]);
-    assert_eq!(w.drive().await, Outcome::Stopped);
+    // The queue holds the entry, so the slice rests `queued`.
+    w.hold_queue();
+    assert_eq!(w.drive().await, Outcome::Waiting);
 
     let s = w.slice().await;
-    assert_eq!(s.state, state::GREEN);
+    assert_eq!(s.state, state::QUEUED);
     assert_eq!(s.branch.as_deref(), Some("slice/3/writer"));
     assert_eq!(s.pr_number, Some(101));
     assert_eq!(s.test_ids, [format!("{TEST_FILE}::test_writes_rows")]);
@@ -222,11 +295,12 @@ async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
             body.contains("## Handoff `docs/features/3/handoffs/writer-build.md`"),
             "{body}"
         );
-        // TODO(B3): queueing; B2 leaves the PR out of the queue.
-        assert!(f.enqueued.is_empty());
+        // B3: the one pull request is queued once, from the slice branch.
+        assert_eq!(f.enqueued, [(101, "slice/3/writer".to_string())]);
     });
-    // A green slice is left alone until B3 queues it.
-    assert_eq!(w.tick().await, Outcome::Stopped);
+    // A queued slice waits; the pull request is not queued again.
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 1);
     assert_eq!(w.fake.with(|f| f.prs.len()), 1);
     w.db.drop().await;
 }
@@ -354,7 +428,7 @@ async fn sys35_a_build_commit_changing_a_test_file_is_rejected_then_rerun() {
     assert_eq!(w.drive().await, Outcome::Stopped);
     let runs = w.runs();
     assert!(runs[2].prompt.contains("must not change test files"));
-    assert_eq!(w.slice().await.state, state::GREEN);
+    assert_eq!(w.slice().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
@@ -384,7 +458,7 @@ async fn sys35_a_second_build_that_changes_a_test_raises_an_exception_and_retry_
     let runs = w.runs();
     assert!(runs[3].prompt.contains("use csv.writer"));
     assert!(runs[3].prompt.contains("must not change test files"));
-    assert_eq!(w.slice().await.state, state::GREEN);
+    assert_eq!(w.slice().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
@@ -501,7 +575,7 @@ async fn sys35_ci_red_after_build_reruns_build_with_the_ci_output() {
     assert!(runs[2].prompt.contains("assert 1 == 2"));
     // The rerun builds on the slice branch, which already holds the first Build.
     assert_eq!(runs[2].base_branch, "slice/3/writer");
-    assert_eq!(w.slice().await.state, state::GREEN);
+    assert_eq!(w.slice().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
@@ -515,6 +589,7 @@ async fn sys35_pending_ci_waits_and_times_out_into_an_exception() {
         Ports {
             code: db_world.fake.clone(),
             runner: db_world.fake.clone(),
+            queue: db_world.fake.clone(),
             inbox: db_world.design.clone(),
         },
     )
@@ -557,6 +632,7 @@ async fn wiring_a_ready_slice_advances_to_testing_through_the_stepper() {
         Ports {
             code: w.fake.clone(),
             runner: w.fake.clone(),
+            queue: w.fake.clone(),
             inbox: w.design.clone(),
         },
     ));
@@ -583,6 +659,7 @@ async fn wiring_a_failing_slice_goes_to_exception_with_its_own_inbox_item() {
         Ports {
             code: w.fake.clone(),
             runner: w.fake.clone(),
+            queue: w.fake.clone(),
             inbox: w.design.clone(),
         },
     ));
@@ -593,5 +670,329 @@ async fn wiring_a_failing_slice_goes_to_exception_with_its_own_inbox_item() {
     }
     assert_eq!(w.slice().await.state, state::EXCEPTION);
     assert_eq!(w.design.of_kind("exception").len(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys36_a_green_slice_is_queued_and_ships_when_the_queue_merges() {
+    let w = world().await;
+    w.until_green().await;
+    let s = w.slice().await;
+    assert_eq!((s.state.as_str(), s.pr_number), (state::GREEN, Some(101)));
+    assert!(w.fake.with(|f| f.enqueued.is_empty()));
+
+    // green -> queued: one entry for the one pull request, from the slice branch.
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::QUEUED);
+    assert!(s.queue_entry_id.is_some());
+    assert_eq!(
+        w.fake.with(|f| f.enqueued.clone()),
+        [(101, "slice/3/writer".to_string())]
+    );
+
+    // queued -> shipped: the merge commit, the pull request number and `shipped_at` are what the
+    // scheduler's `built` check reads (SYS-41).
+    assert_eq!(w.tick().await, Outcome::Stopped);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::SHIPPED);
+    assert_eq!(
+        (s.merge_sha.as_deref(), s.pr_number),
+        (Some("mergesha"), Some(101))
+    );
+    assert!(w.shipped_at().await);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 1);
+    assert_eq!(w.tick().await, Outcome::Stopped);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys36_a_queued_slice_waits_while_the_queue_checks() {
+    let w = world().await;
+    w.until_green().await;
+    w.fake.with(|f| {
+        f.queue_outcomes.push_back(QueueEntryState {
+            state: QueueState::Checking,
+            detail: String::new(),
+        })
+    });
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    assert_eq!(w.slice().await.state, state::QUEUED);
+    assert!(!w.shipped_at().await);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again() {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("conflict with main");
+    w.resolve_script(&[(CODE_FILE, &["def write(rows): ...", "def head(): ..."])]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+
+    let s = w.slice().await;
+    assert_eq!(s.state, state::SHIPPED);
+    assert_eq!(s.resolves, 1);
+    // Queued, failed, Resolve, queued again, merged.
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 2);
+    let runs = w.runs();
+    let r = runs.last().unwrap();
+    assert_eq!(r.step, Step::Resolve);
+    assert_eq!(r.slice_id.as_deref(), Some("writer"));
+    assert_eq!(r.base_branch, "slice/3/writer");
+    assert_eq!(r.merge_branch.as_deref(), Some("main"));
+    assert_eq!(
+        r.handoff.as_deref(),
+        Some("docs/features/3/handoffs/writer-resolve.md")
+    );
+    assert!(r.prompt.contains("`Resolve") || r.prompt.contains("Resolve step of slice `writer`"));
+    // The agent gets the queue's text, this slice's spec and the files of the pull request.
+    assert!(r.prompt.contains("conflict with main") && r.prompt.contains("Write rows as CSV."));
+    assert!(!r.prompt.contains("This is a rerun"));
+    let names: Vec<&str> = r.context_pack.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "00-slice.md",
+            "10-shipped-slices.md",
+            "20-failure.txt",
+            "30-pr-files.md"
+        ]
+    );
+    // Pushed on top of the branch, never forced.
+    w.fake.with(|f| {
+        assert_eq!(f.pushes.last().map(|p| p.2), Some(false));
+        assert_eq!(
+            f.pushes.last().map(|p| p.0.as_str()),
+            Some("slice/3/writer")
+        );
+    });
+    w.db.drop().await;
+}
+
+/// SYS-40: red CI after the queue's own merge of `main` is not a conflict, and gets Resolve too.
+#[tokio::test]
+async fn sys40_red_ci_after_the_queue_merged_main_in_runs_resolve_with_the_failing_output() {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("checks failed: test");
+    w.resolve_script(&[(CODE_FILE, &["fixed = 1"])]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    let runs = w.runs();
+    let r = runs.last().unwrap();
+    assert_eq!(r.step, Step::Resolve);
+    assert!(r.prompt.contains("checks failed: test"));
+    assert_eq!(w.slice().await.state, state::SHIPPED);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys40_a_second_queue_failure_raises_an_exception_and_retry_runs_resolve_again() {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("conflict with main");
+    w.queue_fails("checks failed: test");
+    w.resolve_script(&[(CODE_FILE, &["a = 1"])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::EXCEPTION);
+    assert_eq!(s.resume_state.as_deref(), Some(state::QUEUED));
+    assert!(s.detail.contains("checks failed: test"));
+    let items = w.design.of_kind("exception");
+    assert_eq!(items.len(), 1);
+    // Only one Resolve ran; nothing runs while the owner has not answered.
+    assert_eq!(
+        w.runs().iter().filter(|r| r.step == Step::Resolve).count(),
+        1
+    );
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    assert_eq!(
+        w.runs().iter().filter(|r| r.step == Step::Resolve).count(),
+        1
+    );
+    w.design.with(|d| {
+        let item = &d.items[0];
+        assert!(item.2.contains("Merge queue failed after Resolve"));
+        assert_eq!(item.4, ["retry", "drop"]);
+    });
+
+    // Retry with a note: a fresh round, Resolve runs again with the text and the note.
+    w.design
+        .answer(items[0], "retry", Some("keep the header row"));
+    w.resolve_script(&[(CODE_FILE, &["b = 2"])]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    let runs = w.runs();
+    let r = runs.last().unwrap();
+    assert_eq!(r.step, Step::Resolve);
+    assert!(r.prompt.contains("keep the header row") && r.prompt.contains("checks failed: test"));
+    assert!(r.prompt.contains("This is a rerun"));
+    assert_eq!(w.slice().await.state, state::SHIPPED);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys40_drop_answers_leave_the_slice_dropped() {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("conflict with main");
+    w.queue_fails("conflict with main");
+    w.resolve_script(&[(CODE_FILE, &["a = 1"])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let items = w.design.of_kind("exception");
+    w.design.answer(items[0], "drop", None);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.slice().await.state, state::DROPPED);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 2);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys40_sys39_a_resolve_that_leaves_markers_or_touches_other_files_is_rerun_then_an_exception()
+ {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("conflict with main");
+    w.resolve_script(&[(
+        CODE_FILE,
+        &["<<<<<<< HEAD", "x", "=======", "y", ">>>>>>> main"],
+    )]);
+    w.resolve_script(&[(CODE_FILE, &["ok = 1"]), ("src/other.py", &["x = 1"])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::EXCEPTION);
+    assert_eq!(s.resume_state.as_deref(), Some(state::QUEUED));
+    assert!(s.detail.contains("src/other.py"), "{}", s.detail);
+    // The rerun carried the first rejection as new input.
+    let runs = w.runs();
+    let resolves: Vec<&StepRequest> = runs.iter().filter(|r| r.step == Step::Resolve).collect();
+    assert_eq!(resolves.len(), 2);
+    assert!(resolves[1].prompt.contains("Conflict markers"));
+    assert!(resolves[1].prompt.contains("This is a rerun"));
+    // The rejected merges were not pushed, and the pull request was not queued again.
+    assert_eq!(w.fake.with(|f| f.pushes.len()), 2);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys40_a_failed_resolve_run_is_rerun_once_then_an_exception() {
+    let w = world().await;
+    w.until_green().await;
+    w.queue_fails("conflict with main");
+    w.fake.with(|f| {
+        f.resolve
+            .push_back(StepScript::failed(FailReason::AgentError, "crashed"));
+        f.resolve
+            .push_back(StepScript::failed(FailReason::AgentError, "crashed again"));
+    });
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::EXCEPTION);
+    assert!(s.detail.contains("crashed again"));
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+    w.db.drop().await;
+}
+
+/// The two-slice case of the demo: the second slice's pull request conflicts once the first has
+/// shipped; Resolve fixes it and the second ships as well.
+#[tokio::test]
+async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve_fixes_it() {
+    let w = world().await;
+    // A second slice, `second`, starting at once like the first.
+    let more = vec![Slice {
+        id: "second".into(),
+        title: "CSV header".into(),
+        after: vec![],
+        paths: vec!["src/export/**".into(), "tests/test_header.py".into()],
+        spec: "Write a header row.".into(),
+    }];
+    load_slices(&w.db.pool, w.feature_id, &more).await.unwrap();
+    sqlx::query("update slices set state = 'ready' where feature_id = $1 and slice_id = 'second'")
+        .bind(w.feature_id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+
+    // `writer` goes first and ships.
+    w.until_green().await;
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.slice().await.state, state::SHIPPED);
+
+    // `second` is built after it; its pull request conflicts with what `writer` merged.
+    w.test_script_for(
+        "second",
+        &[(
+            "tests/test_header.py",
+            &["def test_header():", "    assert False"],
+        )],
+    );
+    w.build_script_for(
+        "second",
+        &[("src/export/header.py", &["def header(): ..."])],
+    );
+    w.ci(vec![
+        ci_red(vec![failed_test("tests.test_header", "test_header")]),
+        ci_green(),
+    ]);
+    w.queue_fails("conflict with main");
+    w.fake.with(|f| {
+        f.resolve.push_back(StepScript::ok(vec![merge_commit(
+            "Merge main into slice/3/second",
+            &[(
+                "src/export/header.py",
+                &["def header(): ...", "# merged with csv.py"],
+            )],
+            "main0",
+        )]))
+    });
+    for _ in 0..30 {
+        if w.lane.tick(w.feature_id, "second").await.unwrap() != Outcome::Advanced {
+            break;
+        }
+    }
+    let second = get(&w.db.pool, w.feature_id, "second")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.state, state::SHIPPED);
+    assert_eq!((second.resolves, second.pr_number), (1, Some(102)));
+    assert!(second.merge_sha.is_some());
+
+    let runs = w.runs();
+    let steps: Vec<(Step, &str)> = runs
+        .iter()
+        .map(|r| (r.step, r.slice_id.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            (Step::Test, "writer"),
+            (Step::Build, "writer"),
+            (Step::Test, "second"),
+            (Step::Build, "second"),
+            (Step::Resolve, "second")
+        ]
+    );
+    // Resolve sees the spec of the slice that shipped as well as its own.
+    let r = runs.last().unwrap();
+    assert!(r.prompt.contains("Write a header row."));
+    assert!(r.prompt.contains("Write rows as CSV."));
+    let shipped_pack = &r
+        .context_pack
+        .iter()
+        .find(|(n, _)| n == "10-shipped-slices.md")
+        .unwrap()
+        .1;
+    assert!(shipped_pack.contains("Write rows as CSV.") && !shipped_pack.contains("header row"));
+    // Both pull requests went through the queue; the second twice.
+    assert_eq!(
+        w.fake.with(|f| f.enqueued.clone()),
+        [
+            (101, "slice/3/writer".to_string()),
+            (102, "slice/3/second".to_string()),
+            (102, "slice/3/second".to_string())
+        ]
+    );
     w.db.drop().await;
 }
