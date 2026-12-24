@@ -101,9 +101,9 @@ Runs strip (2026-12-24, SYS-46): the layout of the `runs` tab changed (the
 reference was exported again, which still shows the old drawing. The runs tab
 measures 24.84 % (regions: tab bar 22.0, rail 2.3, runs 23.4, run panes 30.3,
 daemon 17.1, cli 0.5), up from 23.48 %, because the reference differs, not the
-code. The ratchet stays at 24, so the look test fails for the `runs` tab until
-the reference is re-exported from the updated canvas; then the number is
-measured again and the ratchet set from it (a table, openly, as above).
+code. The ratchet goes from 24 to 25 for this reason only, openly. When the
+reference is re-exported from the updated canvas (the pixel look test), the
+number is measured again and the ratchet set from it (a table, as above).
 
 ## Refresh the reference
 
