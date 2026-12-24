@@ -11,6 +11,7 @@ struct Cli {}
 const BUG_EVERY: Duration = Duration::from_secs(30);
 const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
+const DECISION_EVERY: Duration = Duration::from_secs(30);
 
 /// `b42` next to this binary, else the one on `PATH`.
 fn b42_path() -> PathBuf {
@@ -160,6 +161,20 @@ async fn run() -> anyhow::Result<()> {
                     eprintln!("b42d: feature intake: {e:#}");
                 }
                 tokio::time::sleep(FEATURE_EVERY).await;
+            }
+        } => {}
+        // U10: the open questions of decision PRs as inbox items.
+        _ = async {
+            let sync = b42_wire::decisions::DecisionSync::new(
+                pool.clone(),
+                b42_wire::gh::Gh::default(),
+                Arc::new(b42_inbox::HerdrNotifier::from_env()),
+            );
+            loop {
+                for e in sync.pass().await {
+                    eprintln!("b42d: decisions: {e}");
+                }
+                tokio::time::sleep(DECISION_EVERY).await;
             }
         } => {}
         _ = pane_loop(pool.clone()) => {}

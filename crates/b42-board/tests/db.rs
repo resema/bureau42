@@ -380,3 +380,31 @@ async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dro
     assert!(plan.epics[1].stories.is_empty());
     db.drop().await;
 }
+
+#[tokio::test]
+async fn u10_a_decision_item_shows_k_of_m_open_under_it() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options, repo_id) \
+         select 'decision', 'PR #29', 'Q2: may the board chat act?', '{B,A,C}', id from repos",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into decision_items \
+         (inbox_item_id, repo_id, pr_number, path, q_id, open_count, total_count) \
+         select i.id, i.repo_id, 29, 'docs/d.md', 'Q2', 2, 3 from inbox_items i",
+    )
+    .await
+    .unwrap();
+    let v = load_board(&db.pool).await.unwrap();
+    let rows = v.rows(b42_board::View::Needs);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].reference, "PR #29");
+    assert_eq!(rows[0].kind.as_deref(), Some("design decision"));
+    assert_eq!(rows[0].sub, "2 of 3 open");
+    let inbox = b42_board::db::load_inbox(&db.pool).await.unwrap();
+    assert_eq!(inbox[0].options, ["B", "A", "C"]);
+    db.drop().await;
+}

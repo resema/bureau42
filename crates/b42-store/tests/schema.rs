@@ -29,6 +29,7 @@ async fn sys12_migrations_create_all_tables() {
         [
             "bugs",
             "daemon_heartbeat",
+            "decision_items",
             "feature_ids",
             "features",
             "inbox_items",

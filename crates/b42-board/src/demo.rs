@@ -42,6 +42,7 @@ pub fn board() -> BoardView {
                 title: "gift wrapping".into(),
                 options: vec!["approve".into(), "send back".into(), "drop".into()],
                 age_secs: 240,
+                detail: None,
             },
             NeedsYou {
                 id: 16,
@@ -50,6 +51,16 @@ pub fn board() -> BoardView {
                 title: "CI red after retry".into(),
                 options: vec!["retry".into(), "drop".into()],
                 age_secs: 720,
+                detail: None,
+            },
+            NeedsYou {
+                id: 29,
+                reference: "PR #29".into(),
+                kind: "decision".into(),
+                title: "Q2: may the board chat act?".into(),
+                options: vec!["B".into(), "A".into(), "C".into()],
+                age_secs: 120,
+                detail: Some("2 of 3 open".into()),
             },
         ],
         running: vec![
@@ -112,14 +123,14 @@ pub fn inbox() -> Vec<InboxItem> {
             &["retry", "drop"],
             720,
         ),
-        // ASSUMPTION: kind `decision` comes with U10 (Q6 B); the demo shows it already.
+        // U10 (Q6 B): a decision item, as the click dummy shows it.
         item(
             29,
             "PR #29",
             "decision",
-            "Q2 of 3 in PR #29: may the board chat act?",
-            "A  explain only: reads state, never changes anything\nB  act on your yes: answers an item or retries only after you say yes (recommended)\nC  act freely: answers inbox items itself\n\nYour answer and note are committed to the PR as the decision.",
-            &["B (recommended)", "A", "C"],
+            "Q2: may the board chat act?",
+            "B  Act on your yes: it may answer an inbox item or start a retry only after you say yes in the chat (recommended)\nA  Explain only: it reads state and transcripts; it never runs a b42 command that changes anything\nC  Act freely: it answers inbox items itself\n\nDocument: https://github.com/resema/bureau42/blob/ui-board-herdr/docs/design/UI-board-in-herdr.md\n\nYour answer and note are committed to the document. The PR still merges only on your say.",
+            &["B", "A", "C"],
             120,
         ),
     ]

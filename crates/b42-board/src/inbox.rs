@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(option_key("send back", 1), 's');
         assert_eq!(option_key("retry", 0), 'r');
         assert_eq!(option_key("no", 1), 'o');
-        assert_eq!(option_key("B (recommended)", 0), '1');
+        assert_eq!(option_key("B", 0), '1');
     }
 
     #[test]

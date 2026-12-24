@@ -3,7 +3,7 @@
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 
-pub const KINDS: [&str; 4] = ["intent", "cut", "question", "exception"];
+pub const KINDS: [&str; 5] = ["intent", "cut", "question", "exception", "decision"];
 
 /// Open items first by kind (intent, cut, exception, question), then id.
 const ORDER: &str = "order by case kind when 'intent' then 0 when 'cut' then 1 \
@@ -141,15 +141,24 @@ pub async fn answer(
     if won == 1 {
         return Ok(());
     }
-    let row = sqlx::query("select options, answer from inbox_items where id = $1")
+    let row = sqlx::query("select kind, options, answer from inbox_items where id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
     let Some(row) = row else {
         return Err(AnswerError::UnknownId);
     };
+    let kind: String = row.try_get("kind")?;
     let options: Vec<String> = row.try_get("options")?;
     let answer: Option<String> = row.try_get("answer")?;
+    // U10: the options of a decision are letters; `b` answers like `B`.
+    if kind == "decision"
+        && answer.is_none()
+        && let Some(exact) = options.iter().find(|o| o.eq_ignore_ascii_case(option))
+        && exact != option
+    {
+        return Box::pin(self::answer(pool, id, exact, note)).await;
+    }
     if !options.iter().any(|o| o == option) {
         Err(AnswerError::InvalidOption)
     } else if answer.is_some() {
