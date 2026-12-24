@@ -5,9 +5,16 @@
 //! views are plain data: [`demo`] fills them with fake data, [`db`] reads
 //! Postgres, and the renderers do not know the difference. `b42 plan` draws
 //! a [`PlanView`] (U9: epics and their stories); `b42 prs` draws a [`PrsView`] (SYS-33: the
-//! open pull requests and the brief of the selected one).
+//! open pull requests and the brief of the selected one). `b42 cost` draws a [`CostView`]
+//! (SYS-45: what the step runs cost, the plan window, one row per container); `b42 db` draws a
+//! [`DbView`] (SYS-45: the database, what to watch, the tables). `b42 cost --line` prints the
+//! one line for the runs tab.
 
+pub mod cost;
+pub mod cost_render;
 pub mod db;
+pub mod dbpane;
+pub mod dbpane_render;
 pub mod demo;
 pub mod inbox;
 pub mod inbox_render;
@@ -21,6 +28,8 @@ pub mod steps;
 pub mod steps_render;
 pub mod tui;
 
+pub use cost::CostView;
+pub use dbpane::DbView;
 pub use model::{BoardView, NeedsYou, Running, Shipped, View};
 pub use plan::PlanView;
 pub use prs::PrsView;

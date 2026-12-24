@@ -321,3 +321,13 @@ WHEN an interactive step starts, THE SYSTEM SHALL start it with its directories
 trusted and tell it to use only allowed tools, so that a step raises no
 permission prompt in normal work; a prompt that still happens is raised as an
 inbox item (ADR-0010) and counted. (Owner, 2026-12-24.)
+
+### SYS-45 Cost and DB panes
+
+THE SYSTEM SHALL show, on a `data` tab of herdr, a cost pane (what the step
+runs cost in pu and in dollars: today, this month, per step kind and per
+container, with the plan window and the mark where new runs wait) and a
+read-only database pane (migration, size, daemon heartbeat, what to watch, row
+counts per table), and SHALL show a one-line cost overview on the `runs` tab
+that points to it. A pu SHALL cost $4 and the monthly budget SHALL be $200.
+(Owner, 2026-12-24.)

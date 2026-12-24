@@ -152,3 +152,30 @@ async fn sys1_b42_bug_list_and_show() {
     assert!(s.contains("demo#7") && s.contains("Zero discount"), "{s}");
     assert_eq!(missing.status.code(), Some(1));
 }
+
+#[test]
+fn sys45_b42_cost_line_demo_prints_the_runs_tab_line() {
+    let out = Command::new(env!("CARGO_BIN_EXE_b42"))
+        .args(["cost", "--line", "--demo"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "cost  today 0.95 pu · $3.80   plan window 38 % · runs wait at 85 %   running now 0.07 pu   4 data ›"
+    );
+}
+
+#[test]
+fn sys45_b42_cost_line_never_fails_when_the_database_is_down() {
+    let out = Command::new(env!("CARGO_BIN_EXE_b42"))
+        .args(["cost", "--line"])
+        .env("B42_DATABASE_URL", "postgres://x:x@127.0.0.1:1/none")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("cost  unavailable"),
+        "{out:?}"
+    );
+}

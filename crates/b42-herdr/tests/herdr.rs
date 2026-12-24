@@ -483,7 +483,7 @@ mod u7 {
         .unwrap();
     }
 
-    const ALL: [(&str, &str); 7] = [
+    const ALL: [(&str, &str); 9] = [
         ("board", "w2:p1"),
         ("inbox", "w2:p5"),
         ("chat", "w2:p2"),
@@ -491,6 +491,8 @@ mod u7 {
         ("prs", "w2:p4"),
         ("plan", "w2:p6"),
         ("plan-chat", "w2:p7"),
+        ("cost", "w2:p8"),
+        ("db", "w2:p9"),
     ];
 
     /// What `pane list` shows once the `plan` tab exists: its own pane.
@@ -546,6 +548,16 @@ mod u7 {
                 "pane run w2:p20 '/bin/b42' plan",
                 "pane rename w1:p13 plan-chat",
                 "pane run w1:p13 claude",
+                // The data tab (SYS-45) comes after the plan tab.
+                "pane list --workspace w2",
+                "tab list",
+                "tab create --workspace w2 --label data --no-focus",
+                "pane list --workspace w2",
+                "pane split w2:p20 --direction right --ratio 0.65 --no-focus",
+                "pane rename w2:p20 cost",
+                "pane run w2:p20 '/bin/b42' cost",
+                "pane rename w1:p14 db",
+                "pane run w1:p14 '/bin/b42' db",
             ]
         );
 
@@ -564,6 +576,8 @@ mod u7 {
         proc(&f, &root, "w2:p4", "/bin/b42 prs");
         proc(&f, &root, "w2:p6", "/bin/b42 plan");
         proc(&f, &root, "w2:p7", "claude");
+        proc(&f, &root, "w2:p8", "/bin/b42 cost");
+        proc(&f, &root, "w2:p9", "/bin/b42 db");
         let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
         assert!(again.is_empty());
         let t = tail(&f);
@@ -581,10 +595,21 @@ mod u7 {
         proc(&f, &root, "w2:p4", "/bin/sh");
         proc(&f, &root, "w2:p6", "/bin/sh");
         proc(&f, &root, "w2:p7", "/bin/sh");
+        proc(&f, &root, "w2:p8", "/bin/sh");
+        proc(&f, &root, "w2:p9", "/bin/sh");
         let done = layout::ensure_in(&f.herdr, "w2", &opts()).unwrap();
         assert_eq!(
             done,
-            vec!["board", "steps", "chat", "prs", "plan", "plan-chat"]
+            vec![
+                "board",
+                "steps",
+                "chat",
+                "prs",
+                "plan",
+                "plan-chat",
+                "cost",
+                "db"
+            ]
         );
         let runs: Vec<String> = tail(&f)
             .into_iter()
@@ -599,6 +624,8 @@ mod u7 {
                 "pane run w2:p4 '/bin/b42' prs",
                 "pane run w2:p6 '/bin/b42' plan",
                 "pane run w2:p7 claude",
+                "pane run w2:p8 '/bin/b42' cost",
+                "pane run w2:p9 '/bin/b42' db",
             ]
         );
 
@@ -621,7 +648,7 @@ mod u7 {
             proc(&f, &root, pane, c);
         }
         let done = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
-        assert_eq!(done, vec!["plan", "plan-chat"]);
+        assert_eq!(done, vec!["plan", "plan-chat", "cost", "db"]);
         let t = tail(&f);
         assert!(
             t.contains(&"tab create --workspace w2 --label plan --no-focus".to_owned()),
@@ -632,6 +659,60 @@ mod u7 {
                 && t.contains(&"pane rename w1:p9 plan-chat".to_owned()),
             "the two panes are labelled: {t:?}"
         );
+        // a workspace from before SYS-45: `up` adds the data tab, once, after the plan tab
+        let root = tmp("s45-old");
+        let before: Vec<_> = ALL[..7].to_vec();
+        let f = fake(&root, WORKSPACES, &panes_json(&before), true);
+        std::fs::write(
+            root.join("tabs.json"),
+            r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t3","workspace_id":"w2"}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("after-create-panes.json"),
+            PANES_WITH_NEW_PLAN_PANE,
+        )
+        .unwrap();
+        for (pane, c) in [
+            ("w2:p1", "/bin/b42 board"),
+            ("w2:p5", "/bin/b42 inbox"),
+            ("w2:p2", "claude"),
+            ("w2:p3", "/bin/b42 steps"),
+            ("w2:p4", "/bin/b42 prs"),
+            ("w2:p6", "/bin/b42 plan"),
+            ("w2:p7", "claude"),
+        ] {
+            proc(&f, &root, pane, c);
+        }
+        let done = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
+        assert_eq!(done, vec!["cost", "db"]);
+        let t = tail(&f);
+        assert!(
+            t.contains(&"tab create --workspace w2 --label data --no-focus".to_owned()),
+            "{t:?}"
+        );
+        assert!(
+            t.contains(&"pane split w2:p20 --direction right --ratio 0.65 --no-focus".to_owned()),
+            "the DB pane takes the right 35 %: {t:?}"
+        );
+        assert!(
+            t.contains(&"pane run w2:p20 '/bin/b42' cost".to_owned())
+                && t.contains(&"pane run w1:p9 '/bin/b42' db".to_owned()),
+            "{t:?}"
+        );
+        // a data tab or pane the owner closed stays closed
+        let root = tmp("s45-closed");
+        let f = fake(&root, WORKSPACES, &panes_json(&before), true);
+        std::fs::write(
+            root.join("tabs.json"),
+            r#"{"result":{"tabs":[{"label":"data","number":4,"tab_id":"w2:t4","workspace_id":"w2"}]}}"#,
+        )
+        .unwrap();
+        assert!(!layout::ensure_data_tab(&f.herdr, "w2", &opts()).unwrap());
+        assert!(!tail(&f).iter().any(|c| c.starts_with("tab create")));
+        let f = fake(&tmp("s45-panes"), WORKSPACES, &panes_json(&ALL), true);
+        assert!(!layout::ensure_data_tab(&f.herdr, "w2", &opts()).unwrap());
+
         // a tab named plan that exists is left alone, even without panes
         let root = tmp("u9-closed");
         let f = fake(&root, WORKSPACES, &panes_json(&old), true);
@@ -649,6 +730,9 @@ mod u7 {
         let plan = ["/bin/b42".to_owned(), "plan".to_owned()];
         assert!(Kind::Plan.is_running(&plan) && !Kind::Steps.is_running(&plan));
         assert!(Kind::PlanChat.is_running(&["claude".to_owned()]));
+        let cost = ["/bin/b42".to_owned(), "cost".to_owned()];
+        assert!(Kind::Cost.is_running(&cost) && !Kind::Db.is_running(&cost));
+        assert!(Kind::Db.is_running(&["b42".to_owned(), "db".to_owned()]));
         assert!(!Kind::Chat.is_running(&["/bin/sh".to_owned()]));
         assert!(Kind::Chat.is_running(&["node".to_owned(), "/u/bin/claude".to_owned()]));
     }

@@ -1,11 +1,14 @@
 //! Reads the two views from Postgres (SYS-28). Read-only: nothing here
 //! writes. The state-to-step mapping lives in [`crate::steps`].
 
+use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
+use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Epic, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
+use b42_store::usage;
 use sqlx::{PgPool, Row};
 
 /// The panel's data, as of now.
@@ -386,4 +389,293 @@ async fn daemon(pool: &PgPool) -> anyhow::Result<DaemonStatus> {
             detail: "stale".into(),
         },
     })
+}
+
+/// Postgres name of the host's time zone, for `$1`; UTC when Postgres does not know it.
+const ZONE: &str = "coalesce((select name from pg_timezone_names where name = $1), 'UTC')";
+
+/// Start of today in the host's time zone.
+fn today_start() -> String {
+    format!("(date_trunc('day', now() at time zone {ZONE}) at time zone {ZONE})")
+}
+
+fn month_start() -> String {
+    format!("(date_trunc('month', now() at time zone {ZONE}) at time zone {ZONE})")
+}
+
+/// Today's pu and the pu of runs in flight.
+async fn today_and_running(pool: &PgPool) -> anyhow::Result<(f64, f64)> {
+    Ok(sqlx::query_as(&format!(
+        "select coalesce(sum(plan_usage) filter (where started_at >= {today}), 0)::float8, \
+                coalesce(sum(plan_usage) filter (where status = 'running'), 0)::float8 \
+         from step_runs",
+        today = today_start()
+    ))
+    .bind(b42_store::heartbeat::local_zone())
+    .fetch_one(pool)
+    .await?)
+}
+
+/// The one line of the runs tab (`b42 cost --line`).
+pub async fn load_cost_line(pool: &PgPool) -> anyhow::Result<String> {
+    let (today, running) = today_and_running(pool).await?;
+    let window = usage::plan_window(pool, usage::window_pu_from_env()?).await?;
+    Ok(cost::line(today, running, &window))
+}
+
+/// The cost pane's data, as of now. Read only.
+pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
+    let zone = b42_store::heartbeat::local_zone();
+    let (today_pu, running_pu) = today_and_running(pool).await?;
+    let (month_pu, all_pu, all_runs): (f64, f64, i64) = sqlx::query_as(&format!(
+        "select coalesce(sum(plan_usage) filter (where started_at >= {month}), 0)::float8, \
+                coalesce(sum(plan_usage), 0)::float8, count(*) \
+         from step_runs",
+        month = month_start()
+    ))
+    .bind(&zone)
+    .fetch_one(pool)
+    .await?;
+    let all_features: i64 = sqlx::query_scalar("select count(*) from features")
+        .fetch_one(pool)
+        .await?;
+    let (planned_pu, planned_features): (f64, i64) = sqlx::query_as(
+        "select coalesce((select sum(s.plan_usage) from step_runs s \
+                          join features f on f.id = s.feature_id where f.state = 'planned'), 0)::float8, \
+                (select count(*) from features where state = 'planned')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let window = usage::plan_window(pool, usage::window_pu_from_env()?).await?;
+
+    let kinds = sqlx::query(&format!(
+        "select step, count(*) as n, \
+                coalesce(sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0) \
+                             + coalesce(cache_read, 0) + coalesce(cache_write, 0)), 0)::bigint as tokens, \
+                coalesce(sum(plan_usage), 0)::float8 as pu \
+         from step_runs where started_at >= {today} group by step",
+        today = today_start()
+    ))
+    .bind(&zone)
+    .fetch_all(pool)
+    .await?;
+    let kinds = kinds
+        .iter()
+        .map(|r| {
+            Ok::<_, sqlx::Error>(KindInput {
+                step: r.try_get("step")?,
+                count: r.try_get("n")?,
+                tokens: r.try_get("tokens")?,
+                pu: r.try_get("pu")?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // The handoff of the owner counts only for the newest run of the step that wrote it.
+    let runs = sqlx::query(&format!(
+        "select s.id, to_char(s.started_at at time zone {ZONE}, 'HH24:MI') as started, s.step, \
+                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number) \
+                    as reference, \
+                coalesce(f.title, b.title, '') as title, \
+                s.tokens_in, s.tokens_out, s.cache_read, s.cache_write, \
+                s.plan_usage::float8 as plan_usage, s.wall_s::float8 as wall_s, \
+                s.status, s.exit_reason, s.model, s.transcript_path is not null as has_transcript, \
+                case when s.id = (select max(x.id) from step_runs x where x.step = s.step \
+                                  and x.feature_id is not distinct from s.feature_id \
+                                  and x.bug_id is not distinct from s.bug_id) \
+                     then coalesce(case when f.handoff_step = s.step then f.handoff end, \
+                                   case when b.handoff_step = s.step then b.handoff end, '') \
+                     else '' end as handoff \
+         from step_runs s \
+         left join bugs b on b.id = s.bug_id \
+         left join repos rb on rb.id = b.repo_id \
+         left join features f on f.id = s.feature_id \
+         left join repos rf on rf.id = f.repo_id \
+         order by s.started_at desc, s.id desc limit {RUN_ROWS}"
+    ))
+    .bind(&zone)
+    .fetch_all(pool)
+    .await?;
+    let runs = runs
+        .iter()
+        .map(|r| {
+            Ok::<_, sqlx::Error>(RunInput {
+                id: r.try_get("id")?,
+                started: r.try_get("started")?,
+                step: r.try_get("step")?,
+                reference: r.try_get("reference")?,
+                title: r.try_get("title")?,
+                tokens_in: r.try_get("tokens_in")?,
+                tokens_out: r.try_get("tokens_out")?,
+                cache_read: r.try_get("cache_read")?,
+                cache_write: r.try_get("cache_write")?,
+                plan_usage: r.try_get("plan_usage")?,
+                wall_s: r.try_get("wall_s")?,
+                status: r.try_get("status")?,
+                exit_reason: r.try_get("exit_reason")?,
+                model: r.try_get("model")?,
+                has_transcript: r.try_get("has_transcript")?,
+                handoff: r.try_get("handoff")?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(cost::build(CostInput {
+        today_pu,
+        month_pu,
+        all_pu,
+        all_runs,
+        all_features,
+        planned_pu,
+        planned_features,
+        running_pu,
+        window,
+        kinds,
+        runs,
+    }))
+}
+
+/// Step runs the containers list loads.
+const RUN_ROWS: i64 = 50;
+
+/// The DB pane's data, as of now. Read only.
+pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
+    let zone = b42_store::heartbeat::local_zone();
+    let (name, size_bytes): (String, i64) =
+        sqlx::query_as("select current_database()::text, pg_database_size(current_database())")
+            .fetch_one(pool)
+            .await?;
+    let migration: Option<(i64, String)> = sqlx::query_as(
+        "select version, description from _sqlx_migrations where success \
+         order by version desc limit 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let heartbeat_age = b42_store::heartbeat::read(pool).await?.map(|h| h.age_secs);
+
+    let running: Vec<(i64, f64)> = sqlx::query_as(
+        "select id, extract(epoch from now() - started_at)::float8 from step_runs \
+         where status = 'running' order by started_at, id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let stuck: Vec<(String, String, f64)> = sqlx::query_as(
+        "select r.name || '#' || f.issue_number, f.state, \
+                extract(epoch from now() - f.updated_at)::float8 \
+         from features f join repos r on r.id = f.repo_id \
+         where f.state <> all ($1) and f.updated_at < now() - interval '1 hour' \
+         order by f.updated_at",
+    )
+    .bind(
+        dbpane::FINAL_FEATURE_STATES
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(pool)
+    .await?;
+    let old_items: Vec<(i64, String, String, f64)> = sqlx::query_as(
+        "select id, kind, subject, extract(epoch from now() - created_at)::float8 \
+         from inbox_items where answer is null and created_at < now() - interval '24 hours' \
+         order by created_at",
+    )
+    .fetch_all(pool)
+    .await?;
+    let failed: Vec<(i32, String)> = sqlx::query_as(&format!(
+        "select pr_number, detail from queue_entries \
+         where state = 'failed' and updated_at >= {today} order by updated_at desc",
+        today = today_start()
+    ))
+    .bind(&zone)
+    .fetch_all(pool)
+    .await?;
+    let reruns: Vec<(String, String, i64)> = sqlx::query_as(&format!(
+        "select coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, '?'), \
+                g.step, g.n \
+         from (select bug_id, feature_id, step, count(*) as n from step_runs \
+               where started_at >= {today} group by bug_id, feature_id, step \
+               having count(*) > 1) g \
+         left join bugs b on b.id = g.bug_id left join repos rb on rb.id = b.repo_id \
+         left join features f on f.id = g.feature_id left join repos rf on rf.id = f.repo_id \
+         order by g.n desc, 1, g.step",
+        today = today_start()
+    ))
+    .bind(&zone)
+    .fetch_all(pool)
+    .await?;
+    let id_blocks: Vec<(String, i64)> =
+        sqlx::query_as("select kind, count(*) from feature_ids group by kind order by kind")
+            .fetch_all(pool)
+            .await?;
+
+    let names: Vec<String> = sqlx::query_scalar(
+        "select tablename::text from pg_tables \
+         where schemaname = current_schema() and tablename <> '_sqlx_migrations' \
+         order by tablename",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut tables = Vec::new();
+    for name in names {
+        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        let rows: i64 = sqlx::query_scalar(&format!("select count(*) from {quoted}"))
+            .fetch_one(pool)
+            .await?;
+        let detail = table_detail(pool, &name, &quoted).await?;
+        tables.push(TableRow { name, rows, detail });
+    }
+    Ok(dbpane::build(DbInput {
+        name,
+        migration,
+        size_bytes,
+        heartbeat_age,
+        running,
+        stuck,
+        old_items,
+        failed,
+        reruns,
+        id_blocks,
+        tables,
+    }))
+}
+
+/// The short detail of a table: its rows grouped by the column that says most, `planned 4 ·
+/// exception 1`. A table without such a column has none.
+async fn table_detail(pool: &PgPool, name: &str, quoted: &str) -> anyhow::Result<String> {
+    let group = match name {
+        "features" | "bugs" | "queue_entries" | "slices" => "state",
+        "step_runs" => "status",
+        "feature_ids" => "kind",
+        "feature_checks" => "verdict",
+        "repos" => {
+            let names: Vec<String> =
+                sqlx::query_scalar("select name from repos order by name limit 4")
+                    .fetch_all(pool)
+                    .await?;
+            return Ok(names.join(", "));
+        }
+        "inbox_items" => {
+            let (open, answered): (i64, i64) = sqlx::query_as(
+                "select count(*) filter (where answer is null), \
+                        count(*) filter (where answer is not null) from inbox_items",
+            )
+            .fetch_one(pool)
+            .await?;
+            return Ok(if open + answered == 0 {
+                String::new()
+            } else {
+                format!("open {open} · answered {answered}")
+            });
+        }
+        _ => return Ok(String::new()),
+    };
+    let groups: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "select {group}::text, count(*) from {quoted} group by 1 order by 2 desc, 1 limit 6"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(groups
+        .iter()
+        .map(|(g, n)| format!("{g} {n}"))
+        .collect::<Vec<_>>()
+        .join(" · "))
 }

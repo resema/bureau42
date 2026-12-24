@@ -1,5 +1,7 @@
 //! The interactive panes: redraw and reload every 2 s (SYS-28), `q` quits.
 
+use crate::cost::{CostApp, CostView};
+use crate::dbpane::{DbApp, DbView};
 use crate::model::{App, BoardView, Key};
 use crate::plan::{PlanApp, PlanView};
 use crate::prs::{PrsApp, PrsView};
@@ -84,6 +86,44 @@ impl Pane for PrsApp {
     }
     fn key(&mut self, key: Key) -> bool {
         PrsApp::key(self, key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        if error.is_some() {
+            self.message = error;
+        }
+    }
+}
+
+/// The cost pane: j/k select a run, page keys scroll its handoff, `q` quits.
+impl Pane for CostApp {
+    type Data = CostView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::cost_render::Screen(self).render(area, buf);
+    }
+    fn set_data(&mut self, data: CostView) {
+        CostApp::set_data(self, data);
+    }
+    fn key(&mut self, key: Key) -> bool {
+        CostApp::key(self, key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        if error.is_some() {
+            self.message = error;
+        }
+    }
+}
+
+/// The DB pane: j/k select a line of "to watch", `q` quits.
+impl Pane for DbApp {
+    type Data = DbView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::dbpane_render::Screen(self).render(area, buf);
+    }
+    fn set_data(&mut self, data: DbView) {
+        DbApp::set_data(self, data);
+    }
+    fn key(&mut self, key: Key) -> bool {
+        DbApp::key(self, key)
     }
     fn set_error(&mut self, error: Option<String>) {
         if error.is_some() {
@@ -438,6 +478,16 @@ mod tests {
             std::fs::write(
                 format!("{dir}/prs.txt"),
                 prs_render::frame_text(&crate::prs::PrsApp::new(demo::prs()), 80, 30),
+            )
+            .unwrap();
+            std::fs::write(
+                format!("{dir}/cost.txt"),
+                crate::cost_render::frame_text(&crate::cost::CostApp::new(demo::cost()), 120, 44),
+            )
+            .unwrap();
+            std::fs::write(
+                format!("{dir}/db.txt"),
+                crate::dbpane_render::frame_text(&crate::dbpane::DbApp::new(demo::db()), 60, 40),
             )
             .unwrap();
             std::fs::write(

@@ -83,7 +83,7 @@ fn board_rows() -> Vec<(&'static str, Option<&'static str>, &'static str)> {
         .collect()
 }
 
-const TABS_BOARD_PLAN: &str = r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t3","workspace_id":"w2"}]}}"#;
+const TABS_BOARD_PLAN: &str = r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t3","workspace_id":"w2"},{"label":"data","number":4,"tab_id":"w2:t4","workspace_id":"w2"}]}}"#;
 
 // ---- the plan: pure
 
@@ -207,7 +207,9 @@ fn sys33_up_on_a_workspace_without_a_board_builds_it_around_the_old_pane_then_cl
             "chat",
             "prs",
             "plan",
-            "plan-chat"
+            "plan-chat",
+            "cost",
+            "db"
         ]
     );
     let t = tail(&f);
