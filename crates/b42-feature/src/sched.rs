@@ -1,32 +1,32 @@
-//! The slice scheduler of G3 (SYS-37, SYS-38, SYS-41). Plain daemon code, no LLM (RC4).
+//! The story scheduler of G3 (SYS-37, SYS-38, SYS-41). Plain daemon code, no LLM (RC4).
 //!
 //! Per repository and daemon pass, for each feature in `planned` or `building`:
-//! - a `planned` feature with slices becomes `building`;
-//! - a `waiting` slice becomes `ready` when every `after` slice is `shipped` or `satisfied`
-//!   (ASSUMPTION, owner's decision 24 Dec: `satisfied` is a slice whose behaviour was already on
+//! - a `planned` feature with stories becomes `building`;
+//! - a `waiting` story becomes `ready` when every `after` story is `shipped` or `satisfied`
+//!   (ASSUMPTION, owner's decision 24 Dec: `satisfied` is a story whose behaviour was already on
 //!   the default branch; it has no pull request);
-//! - an `exception` slice is ticked once first, which takes the owner's answer;
-//! - slices in `testing`, `building`, `green` or `queued` are ticked on (their runs and CI
+//! - an `exception` story is ticked once first, which takes the owner's answer;
+//! - stories in `testing`, `building`, `green` or `queued` are ticked on (their runs and CI
 //!   waits), all of a feature's at once;
-//! - `ready` slices are started alongside them, oldest first, under the cap (`slice_cap` in
+//! - `ready` stories are started alongside them, oldest first, under the cap (`story_cap` in
 //!   `bureau42.toml`, default 3, ASSUMPTION);
 //! - before each step that starts a run (Test, Build, Resolve) the cap and the plan window are
-//!   read again (SYS-38). A slot is a slice that is `testing` or `building` in the repository,
-//!   or one with a run going on (so Resolve on a `queued` slice takes one); no more runs than
+//!   read again (SYS-38). A slot is a story that is `testing` or `building` in the repository,
+//!   or one with a run going on (so Resolve on a `queued` story takes one); no more runs than
 //!   the cap go on at once. With no slot or a held window nothing changes and the next pass
 //!   asks again. ASSUMPTION: a run in flight adds no usage to the window until it reports it,
 //!   so runs started together can pass 85 % by their own usage;
-//! - when every slice is `shipped` or `satisfied` and CI on the default branch is green, the feature is
-//!   `built` (SYS-41).
+//! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
+//!   feature is `built` (SYS-41).
 //!
-//! A slice in `exception` or `dropped` is neither, so only its dependants wait (design
-//! section 2); a `dropped` slice also keeps the feature from `built` (ASSUMPTION: the Inbox
+//! A story in `exception` or `dropped` is neither, so only its dependants wait (design
+//! section 2); a `dropped` story also keeps the feature from `built` (ASSUMPTION: the Inbox
 //! item that would let the owner mark it built anyway is an open point, not built). A cycle or an unknown `after` id raises a feature exception: Cut checks
 //! it, this is the defensive second check.
 //!
-//! "Run this slice's steps" is the [`SliceStepper`] port (B2's `SliceLane`). The scheduler
-//! never writes a state past `ready`; the stepper moves a slice on (B3: `green` to `queued`
-//! and `shipped`), and the scheduler ticks `green`, `queued` and `exception` slices too.
+//! "Run this story's steps" is the [`StoryStepper`] port (B2's `StoryLane`). The scheduler
+//! never writes a state past `ready`; the stepper moves a story on (B3: `green` to `queued`
+//! and `shipped`), and the scheduler ticks `green`, `queued` and `exception` stories too.
 
 use crate::ports::FeatureInbox;
 use crate::shape::{DROP, Outcome, RETRY};
@@ -50,18 +50,18 @@ pub const SATISFIED: &str = "satisfied";
 pub const WAITING: &str = "waiting";
 
 /// A tick that keeps advancing stops after this many, until the next pass.
-const MAX_TICKS_PER_SLICE: usize = 8;
+const MAX_TICKS_PER_STORY: usize = 8;
 
-/// Does one unit of work for one slice (B2's `SliceLane::tick`). A slice handed over is `ready`
+/// Does one unit of work for one story (B2's `StoryLane::tick`). A story handed over is `ready`
 /// or already `testing`/`building`; the stepper moves it on. Returns [`PlanWindowHeld`] (as an
 /// error) when it needed a run and the usage guard refused: the state is then unchanged.
 #[async_trait]
-pub trait SliceStepper: Send + Sync {
-    /// False for a stepper that does nothing: the scheduler then starts no slice.
+pub trait StoryStepper: Send + Sync {
+    /// False for a stepper that does nothing: the scheduler then starts no story.
     fn enabled(&self) -> bool {
         true
     }
-    async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome>;
+    async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome>;
 }
 
 /// Does one unit of work of the Accept lane for one `built` feature (G4 B2, `AcceptLane::tick`).
@@ -75,13 +75,13 @@ pub struct Scheduler {
     pool: PgPool,
     code: Arc<dyn CodeHost>,
     inbox: Arc<dyn FeatureInbox>,
-    stepper: Arc<dyn SliceStepper>,
+    stepper: Arc<dyn StoryStepper>,
     /// The Accept lane, when the daemon runs one (G4 B2).
     acceptor: Option<Arc<dyn AcceptStepper>>,
     window_pu: f64,
 }
 
-struct SliceRow {
+struct StoryRow {
     id: String,
     after: Vec<String>,
     state: String,
@@ -92,7 +92,7 @@ impl Scheduler {
         pool: PgPool,
         code: Arc<dyn CodeHost>,
         inbox: Arc<dyn FeatureInbox>,
-        stepper: Arc<dyn SliceStepper>,
+        stepper: Arc<dyn StoryStepper>,
         window_pu: f64,
     ) -> Scheduler {
         Scheduler {
@@ -111,12 +111,12 @@ impl Scheduler {
         self
     }
 
-    /// One pass over the features of `repo_id`: the slices of those that are `planned` or
+    /// One pass over the features of `repo_id`: the stories of those that are `planned` or
     /// `building`, then the Accept step of those that are `built`.
     pub async fn run_repo(&self, repo_id: i64) -> Result<()> {
-        let slices = self.run_slices(repo_id).await;
+        let stories = self.run_stories(repo_id).await;
         let accepts = self.run_accepts(repo_id).await;
-        slices.and(accepts)
+        stories.and(accepts)
     }
 
     /// Tick the Accept lane of every `built` feature of `repo_id` until it stops advancing.
@@ -131,7 +131,7 @@ impl Scheduler {
         .fetch_all(&self.pool)
         .await?;
         for id in ids {
-            for _ in 0..MAX_TICKS_PER_SLICE {
+            for _ in 0..MAX_TICKS_PER_STORY {
                 match acceptor.tick(id).await {
                     Ok(Outcome::Advanced) => {}
                     Ok(_) => break,
@@ -149,7 +149,7 @@ impl Scheduler {
         Ok(())
     }
 
-    async fn run_slices(&self, repo_id: i64) -> Result<()> {
+    async fn run_stories(&self, repo_id: i64) -> Result<()> {
         let ids: Vec<i64> = sqlx::query_scalar(
             "select id from features where repo_id = $1 and state in ('planned', 'building') \
              order by id",
@@ -176,7 +176,7 @@ impl Scheduler {
             .code
             .read_file(&repo, &repo.default_branch, "bureau42.toml")
             .await?;
-        let cap = Policy::from_toml(toml.as_deref())?.slice_cap;
+        let cap = Policy::from_toml(toml.as_deref())?.story_cap;
         let pass = Pass {
             cap,
             logged: Arc::default(),
@@ -189,59 +189,61 @@ impl Scheduler {
         Ok(())
     }
 
-    async fn slices(&self, feature_id: i64) -> Result<Vec<SliceRow>> {
+    async fn stories(&self, feature_id: i64) -> Result<Vec<StoryRow>> {
         let rows: Vec<(String, Vec<String>, String)> = sqlx::query_as(
-            "select slice_id, after, state from slices where feature_id = $1 order by position",
+            "select story_id, after, state from stories where feature_id = $1 order by position",
         )
         .bind(feature_id)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, after, state)| SliceRow { id, after, state })
+            .map(|(id, after, state)| StoryRow { id, after, state })
             .collect())
     }
 
     async fn feature(&self, id: i64, repo: &RepoRef, pass: &Pass) -> Result<()> {
         let mut f = store::get(&self.pool, id).await?.context("no feature")?;
-        let mut slices = self.slices(id).await?;
-        if slices.is_empty() {
+        let mut stories = self.stories(id).await?;
+        if stories.is_empty() {
             return Ok(());
         }
         if f.state()? == State::Planned {
             f.transition(State::Building)?;
             store::save(&self.pool, &f).await?;
         }
-        if let Err(m) = check_dag(&slices) {
+        if let Err(m) = check_dag(&stories) {
             return self
                 .raise(
                     &mut f,
-                    "the slice schedule",
-                    "The slice plan cannot be scheduled",
+                    "the story schedule",
+                    "The story plan cannot be scheduled",
                     m,
                 )
                 .await;
         }
 
-        // waiting -> ready: every `after` slice is shipped or satisfied.
-        let shipped: HashSet<String> = slices
+        // waiting -> ready: every `after` story is shipped or satisfied.
+        let shipped: HashSet<String> = stories
             .iter()
             .filter(|s| s.state == SHIPPED || s.state == SATISFIED)
             .map(|s| s.id.clone())
             .collect();
-        for s in slices.iter_mut().filter(|s| s.state == WAITING) {
+        for s in stories.iter_mut().filter(|s| s.state == WAITING) {
             if s.after.iter().all(|a| shipped.contains(a)) {
-                sqlx::query("update slices set state = $3 where feature_id = $1 and slice_id = $2")
-                    .bind(id)
-                    .bind(&s.id)
-                    .bind(READY)
-                    .execute(&self.pool)
-                    .await?;
+                sqlx::query(
+                    "update stories set state = $3 where feature_id = $1 and story_id = $2",
+                )
+                .bind(id)
+                .bind(&s.id)
+                .bind(READY)
+                .execute(&self.pool)
+                .await?;
                 s.state = READY.into();
             }
         }
 
-        if slices
+        if stories
             .iter()
             .all(|s| s.state == SHIPPED || s.state == SATISFIED)
         {
@@ -249,20 +251,20 @@ impl Scheduler {
         }
 
         // Exceptions first: this tick runs no agent, it takes the owner's answer. A retry puts
-        // the slice back into a state that is driven (or started, under the cap) below.
+        // the story back into a state that is driven (or started, under the cap) below.
         let mut answered = false;
-        for s in slices.iter().filter(|s| s.state == "exception") {
+        for s in stories.iter().filter(|s| s.state == "exception") {
             answered |= tick(self.stepper.as_ref(), id, &s.id).await == Some(Outcome::Advanced);
         }
         if answered {
-            slices = self.slices(id).await?;
+            stories = self.stories(id).await?;
         }
 
-        // Ready slices, to be started while there is a slot and the window is open.
+        // Ready stories, to be started while there is a slot and the window is open.
         let mut ready: VecDeque<&str> = VecDeque::new();
         if self.stepper.enabled() {
             ready.extend(
-                slices
+                stories
                     .iter()
                     .filter(|s| s.state == READY)
                     .map(|s| s.id.as_str()),
@@ -271,7 +273,7 @@ impl Scheduler {
 
         // In flight: their CI waits go on whatever the window says; a step that needs a new
         // run waits for a slot and an open window (`Slots`).
-        // Each slice is driven in its own task, so one slice's run does not hold up another's.
+        // Each story is driven in its own task, so one story's run does not hold up another's.
         let slots = Arc::new(Slots {
             pool: self.pool.clone(),
             repo_id: repo.id,
@@ -284,7 +286,7 @@ impl Scheduler {
         });
         let mut running = JoinSet::new();
         let mut tasks = Vec::new();
-        for s in slices.iter().filter(|s| {
+        for s in stories.iter().filter(|s| {
             matches!(
                 s.state.as_str(),
                 "testing" | "building" | "green" | "queued"
@@ -294,17 +296,17 @@ impl Scheduler {
             tasks.push((task.id(), s.id.clone()));
         }
         loop {
-            while let Some(&slice) = ready.front() {
+            while let Some(&story) = ready.front() {
                 // No `?` in this loop: leaving it early would abort the runs in flight.
-                match self.start(&slots, slice).await {
+                match self.start(&slots, story).await {
                     Ok(true) => {
                         ready.pop_front();
                         let task = running.spawn(drive(
                             self.stepper.clone(),
                             slots.clone(),
-                            slice.to_owned(),
+                            story.to_owned(),
                         ));
-                        tasks.push((task.id(), slice.to_owned()));
+                        tasks.push((task.id(), story.to_owned()));
                     }
                     Ok(false) => break,
                     Err(e) => {
@@ -316,42 +318,42 @@ impl Scheduler {
             let done = match running.join_next_with_id().await {
                 Some(Ok((task, ()))) => task,
                 Some(Err(e)) => {
-                    eprintln!("b42d: scheduler, feature {id}: a slice task failed: {e}");
+                    eprintln!("b42d: scheduler, feature {id}: a story task failed: {e}");
                     e.id()
                 }
                 None => break,
             };
-            if let Some((_, slice)) = tasks.iter().find(|(task, _)| *task == done) {
-                slots.free(slice).await;
+            if let Some((_, story)) = tasks.iter().find(|(task, _)| *task == done) {
+                slots.free(story).await;
             }
         }
         Ok(())
     }
 
-    /// Take a slot for the `ready` slice `slice_id` and stamp its start (SYS-37).
-    async fn start(&self, slots: &Slots, slice_id: &str) -> Result<bool> {
-        if !slots.take(slice_id).await? {
+    /// Take a slot for the `ready` story `story_id` and stamp its start (SYS-37).
+    async fn start(&self, slots: &Slots, story_id: &str) -> Result<bool> {
+        if !slots.take(story_id).await? {
             return Ok(false);
         }
         sqlx::query(
-            "update slices set started_at = coalesce(started_at, now()) \
-             where feature_id = $1 and slice_id = $2",
+            "update stories set started_at = coalesce(started_at, now()) \
+             where feature_id = $1 and story_id = $2",
         )
         .bind(slots.feature_id)
-        .bind(slice_id)
+        .bind(story_id)
         .execute(&self.pool)
         .await?;
         Ok(true)
     }
 
-    /// Every slice is shipped or satisfied: `built` once CI on the default branch is green
+    /// Every story is shipped or satisfied: `built` once CI on the default branch is green
     /// (SYS-41).
     async fn built(&self, f: &mut Feature, repo: &RepoRef) -> Result<()> {
-        // ASSUMPTION: "main" is judged at the merge commit of the slice shipped last. When no
-        // slice shipped (all satisfied) there is no merge commit: ASSUMPTION, main is judged at
+        // ASSUMPTION: "main" is judged at the merge commit of the story shipped last. When no
+        // story shipped (all satisfied) there is no merge commit: ASSUMPTION, main is judged at
         // its current head (the branch name stands for the commit when asking the forge).
         let pr: Option<i32> = sqlx::query_scalar(
-            "select pr_number from slices where feature_id = $1 and pr_number is not null \
+            "select pr_number from stories where feature_id = $1 and pr_number is not null \
              and state = 'shipped' order by shipped_at desc nulls last, position desc limit 1",
         )
         .bind(f.id)
@@ -365,7 +367,7 @@ impl Scheduler {
             },
             None => {
                 let any_shipped: bool = sqlx::query_scalar(
-                    "select exists(select 1 from slices where feature_id = $1 \
+                    "select exists(select 1 from stories where feature_id = $1 \
                      and state = 'shipped')",
                 )
                 .bind(f.id)
@@ -373,7 +375,7 @@ impl Scheduler {
                 .await?;
                 if any_shipped {
                     eprintln!(
-                        "b42d: feature {}: shipped slices have no pull request number",
+                        "b42d: feature {}: shipped stories have no pull request number",
                         f.id
                     );
                     return Ok(());
@@ -388,8 +390,8 @@ impl Scheduler {
                 store::save(&self.pool, f).await
             }
             CiStatus::Pending => Ok(()),
-            // ASSUMPTION: a red `main` after the last slice shipped is an exception for the
-            // owner (Resolve is B3's, for slice PRs only).
+            // ASSUMPTION: a red `main` after the last story shipped is an exception for the
+            // owner (Resolve is B3's, for story PRs only).
             other => {
                 let text = format!(
                     "CI on {} at {sha} is not green: {other:?}",
@@ -398,7 +400,7 @@ impl Scheduler {
                 self.raise(
                     f,
                     "the check of main",
-                    "CI on main is red after the last slice",
+                    "CI on main is red after the last story",
                     text,
                 )
                 .await
@@ -414,7 +416,7 @@ impl Scheduler {
              What happened: {title}.\n\n\
              What was tried: {step} ran. The error text:\n\n{text}\n\n\
              What each option does:\n\
-             - {RETRY}: schedule the slices again\n\
+             - {RETRY}: schedule the stories again\n\
              - {DROP}: the feature is dropped\n",
             f.title
         );
@@ -435,29 +437,29 @@ impl Scheduler {
     }
 }
 
-/// One tick of one slice. An error is logged and gives `None`; the slice keeps its state (the
+/// One tick of one story. An error is logged and gives `None`; the story keeps its state (the
 /// stepper raises its own exceptions).
-async fn tick(stepper: &dyn SliceStepper, feature_id: i64, slice_id: &str) -> Option<Outcome> {
-    match stepper.tick(feature_id, slice_id).await {
+async fn tick(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> Option<Outcome> {
+    match stepper.tick(feature_id, story_id).await {
         Ok(o) => Some(o),
         Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
             // SYS-38: not a failure; the next pass asks again.
-            eprintln!("b42d: slice {feature_id}/{slice_id}: waits for the plan window");
+            eprintln!("b42d: story {feature_id}/{story_id}: waits for the plan window");
             None
         }
         Err(e) => {
-            eprintln!("b42d: slice {feature_id}/{slice_id}: {e:#}");
+            eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
             None
         }
     }
 }
 
-/// Tick one slice until it stops advancing, or its next step is a run that has to wait.
-async fn drive(stepper: Arc<dyn SliceStepper>, slots: Arc<Slots>, slice_id: String) {
+/// Tick one story until it stops advancing, or its next step is a run that has to wait.
+async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, story_id: String) {
     let feature_id = slots.feature_id;
-    for _ in 0..MAX_TICKS_PER_SLICE {
-        let go = match slots.runs_next(&slice_id).await {
-            Ok(true) => slots.take(&slice_id).await,
+    for _ in 0..MAX_TICKS_PER_STORY {
+        let go = match slots.runs_next(&story_id).await {
+            Ok(true) => slots.take(&story_id).await,
             Ok(false) => Ok(true),
             Err(e) => Err(e),
         };
@@ -465,11 +467,11 @@ async fn drive(stepper: Arc<dyn SliceStepper>, slots: Arc<Slots>, slice_id: Stri
             Ok(true) => {}
             Ok(false) => break,
             Err(e) => {
-                eprintln!("b42d: slice {feature_id}/{slice_id}: {e:#}");
+                eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
                 break;
             }
         }
-        if tick(stepper.as_ref(), feature_id, &slice_id).await != Some(Outcome::Advanced) {
+        if tick(stepper.as_ref(), feature_id, &story_id).await != Some(Outcome::Advanced) {
             break;
         }
     }
@@ -490,81 +492,81 @@ struct Slots {
     feature_id: i64,
     window_pu: f64,
     cap: usize,
-    /// The slices with a slot taken in this pass, until their task ends.
+    /// The stories with a slot taken in this pass, until their task ends.
     running: Mutex<HashSet<String>>,
     logged: Arc<AtomicBool>,
 }
 
 impl Slots {
-    /// True when the next tick of the slice starts a run: Test, Build or Resolve.
-    async fn runs_next(&self, slice_id: &str) -> Result<bool> {
+    /// True when the next tick of the story starts a run: Test, Build or Resolve.
+    async fn runs_next(&self, story_id: &str) -> Result<bool> {
         Ok(sqlx::query_scalar(
             "select state = 'ready' \
              or (state = 'building' and green_sha is null) \
              or (state = 'queued' and queue_entry_id is null and input is not null) \
-             from slices where feature_id = $1 and slice_id = $2",
+             from stories where feature_id = $1 and story_id = $2",
         )
         .bind(self.feature_id)
-        .bind(slice_id)
+        .bind(story_id)
         .fetch_one(&self.pool)
         .await?)
     }
 
-    /// Whether a run of the slice may start now (SYS-37, SYS-38); takes its slot if so.
-    async fn take(&self, slice_id: &str) -> Result<bool> {
+    /// Whether a run of the story may start now (SYS-37, SYS-38); takes its slot if so.
+    async fn take(&self, story_id: &str) -> Result<bool> {
         // Held over the reads, so two tasks cannot take the last slot.
         let mut running = self.running.lock().await;
         if usage::plan_window(&self.pool, self.window_pu).await?.held() {
             if !self.logged.swap(true, Ordering::Relaxed) {
                 eprintln!(
-                    "b42d: repo {}: plan window held, no slice run starts (SYS-38)",
+                    "b42d: repo {}: plan window held, no story run starts (SYS-38)",
                     self.repo
                 );
             }
             return Ok(false);
         }
-        if running.contains(slice_id) {
+        if running.contains(story_id) {
             return Ok(true);
         }
         let ids: Vec<&str> = running.iter().map(String::as_str).collect();
-        // A `building` slice has its slot by its state; only the runs going on limit it (an
-        // owner's `retry` can leave more slices in these states than the cap).
+        // A `building` story has its slot by its state; only the runs going on limit it (an
+        // owner's `retry` can leave more stories in these states than the cap).
         let others: i64 = sqlx::query_scalar(
-            "select count(*) from slices s join features f on f.id = s.feature_id \
+            "select count(*) from stories s join features f on f.id = s.feature_id \
              where f.repo_id = $1 and s.state in ('testing', 'building') \
-             and not (s.feature_id = $2 and s.slice_id = any($3)) \
-             and not exists (select 1 from slices me where me.feature_id = $2 \
-             and me.slice_id = $4 and me.state = 'building')",
+             and not (s.feature_id = $2 and s.story_id = any($3)) \
+             and not exists (select 1 from stories me where me.feature_id = $2 \
+             and me.story_id = $4 and me.state = 'building')",
         )
         .bind(self.repo_id)
         .bind(self.feature_id)
         .bind(&ids)
-        .bind(slice_id)
+        .bind(story_id)
         .fetch_one(&self.pool)
         .await?;
         if others as usize + ids.len() >= self.cap {
             return Ok(false);
         }
-        running.insert(slice_id.to_owned());
+        running.insert(story_id.to_owned());
         Ok(true)
     }
 
-    async fn free(&self, slice_id: &str) {
-        self.running.lock().await.remove(slice_id);
+    async fn free(&self, story_id: &str) {
+        self.running.lock().await.remove(story_id);
     }
 }
 
 /// Unknown `after` ids and cycles (Kahn's algorithm); `Err` has the reason.
-fn check_dag(slices: &[SliceRow]) -> std::result::Result<(), String> {
-    let ids: HashSet<&str> = slices.iter().map(|s| s.id.as_str()).collect();
-    for s in slices {
+fn check_dag(stories: &[StoryRow]) -> std::result::Result<(), String> {
+    let ids: HashSet<&str> = stories.iter().map(|s| s.id.as_str()).collect();
+    for s in stories {
         for a in &s.after {
             if !ids.contains(a.as_str()) {
-                return Err(format!("slice {:?} comes after unknown slice {a:?}", s.id));
+                return Err(format!("story {:?} comes after unknown story {a:?}", s.id));
             }
         }
     }
-    let mut left: HashMap<&str, usize> = slices
+    let mut left: HashMap<&str, usize> = stories
         .iter()
         .map(|s| {
             let uniq: HashSet<&String> = s.after.iter().collect();
@@ -579,7 +581,7 @@ fn check_dag(slices: &[SliceRow]) -> std::result::Result<(), String> {
     let mut done = 0;
     while let Some(id) = queue.pop() {
         done += 1;
-        for s in slices.iter().filter(|s| s.after.iter().any(|a| a == id)) {
+        for s in stories.iter().filter(|s| s.after.iter().any(|a| a == id)) {
             let n = left.get_mut(s.id.as_str()).unwrap();
             *n -= 1;
             if *n == 0 {
@@ -587,7 +589,7 @@ fn check_dag(slices: &[SliceRow]) -> std::result::Result<(), String> {
             }
         }
     }
-    if done == slices.len() {
+    if done == stories.len() {
         Ok(())
     } else {
         let mut stuck: Vec<&str> = left
@@ -597,7 +599,7 @@ fn check_dag(slices: &[SliceRow]) -> std::result::Result<(), String> {
             .collect();
         stuck.sort();
         Err(format!(
-            "the slices {stuck:?} depend on each other in a cycle"
+            "the stories {stuck:?} depend on each other in a cycle"
         ))
     }
 }

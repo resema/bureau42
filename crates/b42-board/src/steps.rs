@@ -12,11 +12,11 @@
 //! | `shaped` | `T1` | the intent waits for the owner |
 //! | `intent-ok` | `design` | Design runs next or now |
 //! | `designed` | `cut` | Cut runs next or now (`ASSUMPTION`: F5 is not on `main`) |
-//! | `cut` | `T2` | the slices wait for the owner |
-//! | `cut-ok` | `planned` | `ASSUMPTION`: the slices load next, so it counts as planned |
+//! | `cut` | `T2` | the stories wait for the owner |
+//! | `cut-ok` | `planned` | `ASSUMPTION`: the stories load next, so it counts as planned |
 //! | `planned` | `planned` | |
-//! | `building` | `building` | G3: slices are being built |
-//! | `built` | `built` | G3: every slice shipped, `main` green |
+//! | `building` | `building` | G3: stories are being built |
+//! | `built` | `built` | G3: every story shipped, `main` green |
 //! | `exception` | the step of its `resume_state` | an item holds it, so the step lights up |
 //! | `dropped` | none | not shown |
 //!

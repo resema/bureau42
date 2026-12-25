@@ -10,12 +10,12 @@ use common::TestDb;
 use std::sync::Arc;
 
 const ISSUE: i32 = 3;
-const PLAN_PATH: &str = "docs/features/3/slices.toml";
+const PLAN_PATH: &str = "docs/features/3/stories.toml";
 const ARC42: &str = "docs/arc42/05-building-blocks/export.md";
 
-const PLAN: &str = "[[slice]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
+const PLAN: &str = "[[story]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
     paths = [\"src/export/**\"]\nspec = \"Write rows as CSV.\"\n\n\
-    [[slice]]\nid = \"cli\"\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
+    [[story]]\nid = \"cli\"\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
     paths = [\"src/cli.py\", \"tests/test_export.py\"]\nspec = \"Add the command.\"\n";
 
 struct World {
@@ -139,8 +139,8 @@ impl World {
         })
     }
 
-    async fn slice_count(&self) -> i64 {
-        sqlx::query_scalar("select count(*) from slices")
+    async fn story_count(&self) -> i64 {
+        sqlx::query_scalar("select count(*) from stories")
             .fetch_one(&self.db.pool)
             .await
             .unwrap()
@@ -221,7 +221,7 @@ async fn a_conflict_runs_rebase_pushes_requeues_and_the_merge_plans_the_feature(
         );
         assert!(s.inbox.is_empty());
     });
-    assert_eq!(w.slice_count().await, 2);
+    assert_eq!(w.story_count().await, 2);
     w.db.drop().await;
 }
 

@@ -152,8 +152,8 @@ impl Pane for FeatureApp {
     }
 }
 
-/// The plan pane: j/k move, enter or space fold, `m` grabs a feature for a goal, `n` makes a goal,
-/// `q` quits.
+/// The plan pane: j/k move, enter or space fold, `m` grabs a feature for a milestone, `n` makes a
+/// milestone, `q` quits.
 impl Pane for PlanApp {
     type Data = PlanView;
     fn draw(&self, area: Rect, buf: &mut Buffer) {
@@ -433,15 +433,15 @@ mod tests {
     }
 
     #[test]
-    fn demo_plan_screen_shows_goals_epics_and_stories() {
+    fn demo_plan_screen_shows_milestones_features_and_stories() {
         for (w, h) in [(80, 30), (50, 30)] {
             let app = crate::plan::PlanApp::new(demo::plan());
             let text = plan_render::frame_text(&app, w, h);
             check_fits(&text, w, h);
             for want in [
-                "plan · 2 goals · 5 epics · 4 stories",
-                "◎ goal 1  VAT on the invoice",
-                "no goal",
+                "plan · 2 milestones · 5 features · 4 stories",
+                "◎ milestone 1  VAT on the invoice",
+                "no milestone",
                 "■ demo#12",
                 "▾ ■ demo#20",
                 "S1",
@@ -453,7 +453,7 @@ mod tests {
                 "waiting",
                 "◆ demo#21",
                 "○ demo#25",
-                "j/k · enter fold · space mark · m move · n goal",
+                "j/k · ⏎ fold · space mark · m move · n milestone",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }
@@ -477,30 +477,34 @@ mod tests {
         ratatui::widgets::Widget::render(plan_render::Screen(&app), area, &mut buf);
         assert_eq!(buf[(7, 3)].bg, render::SELECTED);
         assert_ne!(buf[(7, 4)].bg, render::SELECTED);
-        assert_ne!(buf[(5, 2)].bg, render::SELECTED, "the goal row is not lit");
+        assert_ne!(
+            buf[(5, 2)].bg,
+            render::SELECTED,
+            "the milestone row is not lit"
+        );
         let empty = plan_render::frame_text(&crate::plan::PlanApp::new(Default::default()), 60, 12);
         assert!(empty.contains("no features yet"), "{empty}");
     }
 
     #[test]
-    fn plan_screen_shows_a_grab_a_new_goal_prompt_and_the_footer_of_each() {
+    fn plan_screen_shows_a_grab_a_new_milestone_prompt_and_the_footer_of_each() {
         use crate::model::Key;
         let mut app = crate::plan::PlanApp::new(demo::plan());
         app.selected = app
             .rows()
             .iter()
-            .position(|r| matches!(*r, crate::plan::Row::Epic(2, 0)))
+            .position(|r| matches!(*r, crate::plan::Row::Feature(2, 0)))
             .unwrap();
         app.key(Key::Char('m'));
         app.key(Key::Down);
         let text = plan_render::frame_text(&app, 80, 30);
         check_fits(&text, 80, 30);
         assert!(
-            text.contains("move demo#23 to goal 2 gift orders"),
+            text.contains("move demo#23 to milestone 2 gift orders"),
             "{text}"
         );
         assert!(
-            text.contains("j/k choose goal · enter drop · esc cancel"),
+            text.contains("j/k choose milestone · enter drop · esc cancel"),
             "{text}"
         );
         let area = ratatui::layout::Rect::new(0, 0, 80, 30);
@@ -511,10 +515,14 @@ mod tests {
                 (0..80)
                     .map(|x| buf[(x, y)].symbol().to_owned())
                     .collect::<String>()
-                    .contains("goal 2")
+                    .contains("milestone 2")
             })
             .unwrap();
-        assert_eq!(buf[(5, y)].bg, render::SELECTED, "the chosen goal is lit");
+        assert_eq!(
+            buf[(5, y)].bg,
+            render::SELECTED,
+            "the chosen milestone is lit"
+        );
         app.key(Key::Esc);
         let mut app = crate::plan::PlanApp::new(demo::plan());
         app.key(Key::Char('n'));
@@ -522,7 +530,7 @@ mod tests {
             app.key(Key::Char(c));
         }
         let text = plan_render::frame_text(&app, 80, 30);
-        assert!(text.contains("new goal, name: ship it"), "{text}");
+        assert!(text.contains("new milestone, name: ship it"), "{text}");
         assert!(text.contains("enter next · esc cancel"), "{text}");
         app.key(Key::Enter);
         let text = plan_render::frame_text(&app, 40, 12);
@@ -537,23 +545,26 @@ mod tests {
         app.selected = app
             .rows()
             .iter()
-            .position(|r| matches!(*r, crate::plan::Row::Epic(2, 0)))
+            .position(|r| matches!(*r, crate::plan::Row::Feature(2, 0)))
             .unwrap();
         app.key(Key::Char(' '));
         let text = plan_render::frame_text(&app, 50, 30);
         check_fits(&text, 50, 30);
         assert!(text.contains("✓    ○ demo#23"), "{text}");
-        assert!(text.contains("1 marked · n makes a goal"), "{text}");
+        assert!(text.contains("1 marked · n makes a milestone"), "{text}");
         assert!(text.contains("space mark"), "{text}");
         app.key(Key::Char('n'));
         let text = plan_render::frame_text(&app, 80, 30);
-        assert!(text.contains("new goal with 1 marked, name:"), "{text}");
+        assert!(
+            text.contains("new milestone with 1 marked, name:"),
+            "{text}"
+        );
     }
 
     #[test]
     fn a_long_plan_scrolls_to_the_selection() {
         let mut v = demo::plan();
-        v.goals[0].epics[0].stories = (0..30)
+        v.milestones[0].features[0].stories = (0..30)
             .map(|i| crate::plan::Story {
                 id: format!("S{i}"),
                 title: "t".into(),

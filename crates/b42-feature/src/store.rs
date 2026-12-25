@@ -107,7 +107,7 @@ pub async fn save(pool: &PgPool, f: &Feature) -> Result<()> {
     sqlx::query(
         "update features set state=$2, resume_state=$3, pr_number=$4, inbox_item_id=$5, \
          retries=$6, input=$7, detail=$8, queue_entry_id=$9, rebased=$10, \
-         goal_id = case when $2 = 'dropped' then null else goal_id end, \
+         milestone_id = case when $2 = 'dropped' then null else milestone_id end, \
          built_at = case when $2 = 'built' then coalesce(built_at, now()) else built_at end, \
          updated_at=now() where id=$1",
     )

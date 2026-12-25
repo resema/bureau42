@@ -1,7 +1,7 @@
 //! The Cut step of a feature, T2 and the merge of the design pull request
 //! (SYS-22 to SYS-24, SYS-25).
 //!
-//! `designed`: Cut runs, adds `docs/features/<n>/slices.toml` to the design
+//! `designed`: Cut runs, adds `docs/features/<n>/stories.toml` to the design
 //! pull request and moves the feature to `cut`. `cut`: T2 auto-passes or
 //! raises one Inbox item of kind `cut`; approve or auto-pass moves to
 //! `cut-ok`. `cut-ok`: the pull request goes into the merge queue; when it
@@ -15,9 +15,9 @@
 use crate::check::{Gate, Note, Stage};
 use crate::rebase::QUEUE_CONFLICT;
 use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
-use crate::slice::{has_word, named_test};
 use crate::state::State;
 use crate::store::{self, Feature};
+use crate::story::{has_word, named_test};
 use anyhow::{Context, Result, bail};
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -30,18 +30,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const CUT: &str = include_str!("../../../playbooks/cut.md");
 
-/// The state a slice has when it is loaded. ASSUMPTION: the docs name no
-/// slice states (G3 decides them); `waiting` is the one value F5 writes.
-pub const SLICE_WAITING: &str = "waiting";
+/// The state a story has when it is loaded. ASSUMPTION: the docs name no
+/// story states (G3 decides them); `waiting` is the one value F5 writes.
+pub const STORY_WAITING: &str = "waiting";
 
-pub fn slices_toml(issue: i32) -> String {
-    format!("docs/features/{issue}/slices.toml")
+pub fn stories_toml(issue: i32) -> String {
+    format!("docs/features/{issue}/stories.toml")
 }
 
 /// What T2 needs to show the owner: why it asks, the plan, the ADRs the feature adds.
 pub(crate) struct T2Facts {
     pub why: Vec<String>,
-    pub slices: Vec<Slice>,
+    pub stories: Vec<Story>,
     /// (path, text) of each ADR the feature adds.
     pub adrs: Vec<(String, String)>,
     /// What the Check step said (SYS-31): its first line and the findings still open.
@@ -51,16 +51,16 @@ pub(crate) struct T2Facts {
 /// The body of the T2 item: the whole plan, the reasons, what each answer does.
 pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
     let mut out = format!(
-        "{}\n\nFeature #{n} \"{title}\" is cut into {} slices.\n\nWhy you are asked: {}.\n",
+        "{}\n\nFeature #{n} \"{title}\" is cut into {} stories.\n\nWhy you are asked: {}.\n",
         facts.check.first_line(),
-        facts.slices.len(),
+        facts.stories.len(),
         facts.why.join("; ")
     );
     for (path, text) in &facts.adrs {
         out.push_str(&format!("\nADR added ({path}):\n\n{}\n", text.trim()));
     }
-    out.push_str("\nThe slices:\n");
-    for s in &facts.slices {
+    out.push_str("\nThe stories:\n");
+    for s in &facts.stories {
         let after = if s.after.is_empty() {
             "none".to_owned()
         } else {
@@ -83,24 +83,24 @@ pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
     out.push_str(&facts.check.section());
     out.push_str(&format!(
         "\nWhat each answer does:\n\
-         - {APPROVE}: the plan goes into the merge queue and, once merged, its slices are loaded\n\
+         - {APPROVE}: the plan goes into the merge queue and, once merged, its stories are loaded\n\
          - {SEND_BACK}: Cut runs again with your note\n\
          - {DROP}: the feature is dropped\n"
     ));
     out
 }
 
-/// One slice of the plan (ADR-0007).
+/// One story of the plan (ADR-0007).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Slice {
+pub struct Story {
     pub id: String,
     pub title: String,
-    /// ASSUMPTION: a slice with no predecessor may leave `after` out.
+    /// ASSUMPTION: a story with no predecessor may leave `after` out.
     #[serde(default)]
     pub after: Vec<String>,
     pub paths: Vec<String>,
     pub spec: String,
-    /// Existing tests on the default branch that pin behaviour this slice changes, as
+    /// Existing tests on the default branch that pin behaviour this story changes, as
     /// `path::name` (owner's decision, 25 Dec; no ID). Test changes them and they must fail
     /// until Build.
     #[serde(default)]
@@ -110,31 +110,31 @@ pub struct Slice {
 #[derive(Debug, Deserialize)]
 struct RawPlan {
     #[serde(default)]
-    slice: Vec<Slice>,
+    story: Vec<Story>,
 }
 
-/// Parse and validate `slices.toml` (SYS-22). `Err` is the text fed back to
+/// Parse and validate `stories.toml` (SYS-22). `Err` is the text fed back to
 /// the agent as new input.
 ///
-/// ASSUMPTIONS: the file is an array of `[[slice]]` tables; an id is one or
+/// ASSUMPTIONS: the file is an array of `[[story]]` tables; an id is one or
 /// more of letters, digits, `-`, `_`, `.`; title and spec are not blank and
-/// `paths` is not empty (the docs say each slice has them, not what empty
+/// `paths` is not empty (the docs say each story has them, not what empty
 /// means).
-pub fn parse_plan(text: &str) -> Result<Vec<Slice>, String> {
+pub fn parse_plan(text: &str) -> Result<Vec<Story>, String> {
     let plan: RawPlan = toml::from_str(text).map_err(|e| {
         format!(
-            "slices.toml is not valid: {}. It needs one [[slice]] table per slice with the \
+            "stories.toml is not valid: {}. It needs one [[story]] table per story with the \
              keys id, title, after, paths and spec (changes_tests is optional).",
             e.message()
         )
     })?;
-    let slices = plan.slice;
-    if slices.is_empty() {
-        return Err("slices.toml has no slice. Write at least one [[slice]] table.".into());
+    let stories = plan.story;
+    if stories.is_empty() {
+        return Err("stories.toml has no story. Write at least one [[story]] table.".into());
     }
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     let mut errs: Vec<String> = Vec::new();
-    for s in &slices {
+    for s in &stories {
         if s.id.is_empty()
             || !s
                 .id
@@ -142,46 +142,46 @@ pub fn parse_plan(text: &str) -> Result<Vec<Slice>, String> {
                 .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
         {
             errs.push(format!(
-                "slice id {:?} is not valid: use letters, digits, '-', '_' and '.'",
+                "story id {:?} is not valid: use letters, digits, '-', '_' and '.'",
                 s.id
             ));
         } else if !ids.insert(&s.id) {
-            errs.push(format!("slice id {:?} is used twice", s.id));
+            errs.push(format!("story id {:?} is used twice", s.id));
         }
         if s.title.trim().is_empty() || s.spec.trim().is_empty() {
-            errs.push(format!("slice {:?} needs a title and a spec outline", s.id));
+            errs.push(format!("story {:?} needs a title and a spec outline", s.id));
         }
         if s.paths.is_empty() {
-            errs.push(format!("slice {:?} has no paths", s.id));
+            errs.push(format!("story {:?} has no paths", s.id));
         }
         for p in &s.paths {
             if let Err(e) = Glob::new(p) {
                 errs.push(format!(
-                    "slice {:?}: path glob {p:?} is invalid ({})",
+                    "story {:?}: path glob {p:?} is invalid ({})",
                     s.id,
                     e.kind()
                 ));
             }
         }
     }
-    for s in &slices {
+    for s in &stories {
         for a in &s.after {
             if !ids.contains(a.as_str()) {
                 errs.push(format!(
-                    "slice {:?} comes after {a:?}, which is not a slice of the plan",
+                    "story {:?} comes after {a:?}, which is not a story of the plan",
                     s.id
                 ));
             }
         }
     }
     if !errs.is_empty() {
-        return Err(format!("slices.toml is rejected: {}.", errs.join("; ")));
+        return Err(format!("stories.toml is rejected: {}.", errs.join("; ")));
     }
-    // A cycle: peel off slices whose predecessors are all peeled; what is
+    // A cycle: peel off stories whose predecessors are all peeled; what is
     // left is on or behind a cycle.
     let mut done: BTreeSet<&str> = BTreeSet::new();
     loop {
-        let ready: Vec<&str> = slices
+        let ready: Vec<&str> = stories
             .iter()
             .filter(|s| !done.contains(s.id.as_str()))
             .filter(|s| s.after.iter().all(|a| done.contains(a.as_str())))
@@ -192,32 +192,32 @@ pub fn parse_plan(text: &str) -> Result<Vec<Slice>, String> {
         }
         done.extend(ready);
     }
-    if done.len() < slices.len() {
-        let stuck: Vec<&str> = slices
+    if done.len() < stories.len() {
+        let stuck: Vec<&str> = stories
             .iter()
             .map(|s| s.id.as_str())
             .filter(|i| !done.contains(i))
             .collect();
         return Err(format!(
-            "The `after` links of slices.toml form a cycle among: {}. Break the cycle.",
+            "The `after` links of stories.toml form a cycle among: {}. Break the cycle.",
             stuck.join(", ")
         ));
     }
-    Ok(slices)
+    Ok(stories)
 }
 
-/// Check what Cut committed (SYS-22): only `slices.toml` of this feature,
+/// Check what Cut committed (SYS-22): only `stories.toml` of this feature,
 /// and a valid plan. `file` is the text as the clone holds it, when it can be
 /// read; else the lines the commits added stand in.
 pub fn check_cut(
     issue: i32,
     commits: &[CommitInfo],
     file: Option<String>,
-) -> Result<Vec<Slice>, String> {
+) -> Result<Vec<Story>, String> {
     if commits.is_empty() {
         return Err("Cut left no commit.".into());
     }
-    let path = slices_toml(issue);
+    let path = stories_toml(issue);
     let outside: Vec<&str> = commits
         .iter()
         .flat_map(|c| c.files.iter())
@@ -247,18 +247,18 @@ pub fn check_cut(
 
 /// Check every `changes_tests` entry of the plan. `on_main` holds the default branch's text of
 /// the files the entries name (a missing file has no entry). The test must exist as
-/// [`check_satisfied`](crate::slice::check_satisfied) judges it: the file is there and the
+/// [`check_satisfied`](crate::story::check_satisfied) judges it: the file is there and the
 /// function name is found in it.
 ///
-/// ASSUMPTION: the file must also lie under the policy's test paths and inside the slice's
+/// ASSUMPTION: the file must also lie under the policy's test paths and inside the story's
 /// `paths`; else the Test step could not edit it (SYS-39).
 pub fn check_changes_tests(
     policy: &Policy,
-    slices: &[Slice],
+    stories: &[Story],
     on_main: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     let mut errs: Vec<String> = Vec::new();
-    for s in slices {
+    for s in stories {
         let mut set = globset::GlobSetBuilder::new();
         for p in &s.paths {
             set.add(Glob::new(p).map_err(|e| e.to_string())?);
@@ -274,19 +274,19 @@ pub fn check_changes_tests(
                     Some("is not under the test paths")
                 }
                 Some((file, _)) if !set.is_match(file) => {
-                    Some("is in a file outside the slice's paths")
+                    Some("is in a file outside the story's paths")
                 }
                 Some(_) => None,
             };
             if let Some(why) = why {
-                errs.push(format!("slice {:?}: changes_tests {id:?} {why}", s.id));
+                errs.push(format!("story {:?}: changes_tests {id:?} {why}", s.id));
             }
         }
     }
     if errs.is_empty() {
         Ok(())
     } else {
-        Err(format!("slices.toml is rejected: {}.", errs.join("; ")))
+        Err(format!("stories.toml is rejected: {}.", errs.join("; ")))
     }
 }
 
@@ -313,10 +313,10 @@ pub fn globs_overlap(a: &str, b: &str) -> bool {
     pa.starts_with(pb) || pb.starts_with(pa)
 }
 
-/// The slices and the `never:` path they overlap, as `(slice id, glob, never)`.
-pub fn never_overlaps(slices: &[Slice], never: &[String]) -> Vec<(String, String, String)> {
+/// The stories and the `never:` path they overlap, as `(story id, glob, never)`.
+pub fn never_overlaps(stories: &[Story], never: &[String]) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
-    for s in slices {
+    for s in stories {
         for p in &s.paths {
             for n in never {
                 if globs_overlap(p, n) {
@@ -385,7 +385,7 @@ impl FeatureLane {
         }
         // The previous result is the plan of an earlier attempt, when there
         // is one (a send-back or a rerun).
-        let previous = code.read_file(repo, &br, &slices_toml(n)).await?;
+        let previous = code.read_file(repo, &br, &stories_toml(n)).await?;
         let issue_block = format!("Feature #{n}: {}\n\n{}", f.title, f.body.trim());
         let pack = build_pack(&Inputs {
             issue: &issue_block,
@@ -443,7 +443,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Cut,
                 bug_id: f.id,
-                slice_id: None,
+                story_id: None,
                 prompt: prompt(f, &issue_block, previous.as_deref(), &hpath),
                 context_pack: files,
                 base_branch: br.clone(),
@@ -463,15 +463,15 @@ impl FeatureLane {
                 _ => self.raise(f, "Cut", title, detail).await,
             };
         }
-        let file = std::fs::read_to_string(res.repo_dir.join(slices_toml(n))).ok();
+        let file = std::fs::read_to_string(res.repo_dir.join(stories_toml(n))).ok();
         // The handoff is the step's own output (SYS-32), not part of what Cut may touch.
         let commits = handoff::strip(&res.commits, &hpath);
-        let slices = match check_cut(n, &commits, file) {
+        let stories = match check_cut(n, &commits, file) {
             Ok(s) => s,
             Err(m) => return self.retry_or_raise(f, "Cut", "Cut rejected", m).await,
         };
         let mut on_main = BTreeMap::new();
-        for (path, _) in slices
+        for (path, _) in stories
             .iter()
             .flat_map(|s| &s.changes_tests)
             .filter_map(|id| named_test(id))
@@ -480,9 +480,9 @@ impl FeatureLane {
                 on_main.insert(path.to_owned(), t);
             }
         }
-        if slices.iter().any(|s| !s.changes_tests.is_empty()) {
+        if stories.iter().any(|s| !s.changes_tests.is_empty()) {
             let policy = self.policy(repo).await?;
-            if let Err(m) = check_changes_tests(&policy, &slices, &on_main) {
+            if let Err(m) = check_changes_tests(&policy, &stories, &on_main) {
                 return self.retry_or_raise(f, "Cut", "Cut rejected", m).await;
             }
         }
@@ -496,7 +496,7 @@ impl FeatureLane {
         self.refresh_brief(f, repo, &br, Step::Cut).await;
         self.ports
             .forge
-            .comment(repo, n, &format!("Slice plan added to #{pr}."))
+            .comment(repo, n, &format!("Story plan added to #{pr}."))
             .await?;
         f.input = None;
         f.retries = 0;
@@ -516,7 +516,7 @@ impl FeatureLane {
     }
 
     /// Why T2 cannot auto-pass (SYS-23); empty when it can. The daemon
-    /// checks it on the pull request's files and `slices.toml`, not an agent.
+    /// checks it on the pull request's files and `stories.toml`, not an agent.
     async fn t2_reasons(&self, f: &Feature, repo: &RepoRef, check: Note) -> Result<T2Facts> {
         let n = f.issue_number;
         let pr = f.pr_number.context("cut without a pull request")?;
@@ -537,10 +537,10 @@ impl FeatureLane {
         let text = self
             .ports
             .code
-            .read_file(repo, &branch(n), &slices_toml(n))
+            .read_file(repo, &branch(n), &stories_toml(n))
             .await?
-            .with_context(|| format!("{} is missing on the branch", slices_toml(n)))?;
-        let slices = parse_plan(&text).map_err(|e| anyhow::anyhow!(e))?;
+            .with_context(|| format!("{} is missing on the branch", stories_toml(n)))?;
+        let stories = parse_plan(&text).map_err(|e| anyhow::anyhow!(e))?;
         let policy = self.policy(repo).await?;
         let mut adr_texts = Vec::new();
         for path in &adrs {
@@ -556,9 +556,9 @@ impl FeatureLane {
         if !adrs.is_empty() {
             why.push(format!("the pull request adds ADRs: {}", adrs.join(", ")));
         }
-        for (id, glob, never) in never_overlaps(&slices, &policy.never) {
+        for (id, glob, never) in never_overlaps(&stories, &policy.never) {
             why.push(format!(
-                "slice {id} may touch {glob}, which overlaps the never path {never}"
+                "story {id} may touch {glob}, which overlaps the never path {never}"
             ));
         }
         // SYS-31: T2 does not pass on its own while a finding is open, or when nothing checked
@@ -575,7 +575,7 @@ impl FeatureLane {
         }
         Ok(T2Facts {
             why,
-            slices,
+            stories,
             adrs: adr_texts,
             check,
         })
@@ -692,14 +692,14 @@ impl FeatureLane {
                 let Some(sha) = self.ports.code.pr_merge_sha(repo, pr).await? else {
                     return Ok(Outcome::Waiting);
                 };
-                let path = slices_toml(n);
+                let path = stories_toml(n);
                 let text = self
                     .ports
                     .code
                     .read_file(repo, &sha, &path)
                     .await?
                     .with_context(|| format!("{path} is not in the merge commit {sha}"))?;
-                let slices = match parse_plan(&text) {
+                let stories = match parse_plan(&text) {
                     Ok(s) => s,
                     Err(m) => {
                         return self
@@ -707,13 +707,13 @@ impl FeatureLane {
                             .await;
                     }
                 };
-                load_slices(&self.pool, f.id, &slices).await?;
+                load_stories(&self.pool, f.id, &stories).await?;
                 self.ports
                     .forge
                     .comment(
                         repo,
                         n,
-                        &format!("Plan merged in #{pr}: {} slices.", slices.len()),
+                        &format!("Plan merged in #{pr}: {} stories.", stories.len()),
                     )
                     .await?;
                 f.input = None;
@@ -725,16 +725,16 @@ impl FeatureLane {
     }
 }
 
-/// Load the plan of feature `feature_id` into `slices`. A slice that is
+/// Load the plan of feature `feature_id` into `stories`. A story that is
 /// already there is left as it is (its state may have moved on), so loading
 /// twice adds nothing.
-pub async fn load_slices(pool: &sqlx::PgPool, feature_id: i64, slices: &[Slice]) -> Result<()> {
+pub async fn load_stories(pool: &sqlx::PgPool, feature_id: i64, stories: &[Story]) -> Result<()> {
     let mut tx = pool.begin().await?;
-    for (i, s) in slices.iter().enumerate() {
+    for (i, s) in stories.iter().enumerate() {
         sqlx::query(
-            "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state, \
+            "insert into stories (feature_id, story_id, position, title, after, paths, spec, state, \
              changes_tests) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             on conflict (feature_id, slice_id) do nothing",
+             on conflict (feature_id, story_id) do nothing",
         )
         .bind(feature_id)
         .bind(&s.id)
@@ -743,11 +743,11 @@ pub async fn load_slices(pool: &sqlx::PgPool, feature_id: i64, slices: &[Slice])
         .bind(&s.after)
         .bind(&s.paths)
         .bind(&s.spec)
-        .bind(SLICE_WAITING)
+        .bind(STORY_WAITING)
         .bind(&s.changes_tests)
         .execute(&mut *tx)
         .await
-        .context("cannot load slice")?;
+        .context("cannot load story")?;
     }
     tx.commit().await?;
     Ok(())
@@ -758,12 +758,12 @@ mod tests {
     use super::*;
     use b42_bug::fakes::commit;
 
-    const PLAN: &str = "[[slice]]\nid = \"a\"\ntitle = \"A\"\nafter = []\npaths = [\"src/a/**\"]\n\
-                        spec = \"Do a.\"\n\n[[slice]]\nid = \"b\"\ntitle = \"B\"\nafter = [\"a\"]\n\
+    const PLAN: &str = "[[story]]\nid = \"a\"\ntitle = \"A\"\nafter = []\npaths = [\"src/a/**\"]\n\
+                        spec = \"Do a.\"\n\n[[story]]\nid = \"b\"\ntitle = \"B\"\nafter = [\"a\"]\n\
                         paths = [\"src/b.py\"]\nspec = \"Do b.\"\n";
 
     fn one(extra: &str) -> String {
-        format!("[[slice]]\nid = \"a\"\ntitle = \"A\"\npaths = [\"x\"]\nspec = \"s\"\n{extra}")
+        format!("[[story]]\nid = \"a\"\ntitle = \"A\"\npaths = [\"x\"]\nspec = \"s\"\n{extra}")
     }
 
     #[test]
@@ -788,7 +788,7 @@ mod tests {
         assert!(e.contains("zzz"), "{e}");
         let e = parse_plan(&format!("{}\n{}", one(""), one(""))).unwrap_err();
         assert!(e.contains("used twice"), "{e}");
-        assert!(parse_plan("").unwrap_err().contains("no slice"));
+        assert!(parse_plan("").unwrap_err().contains("no story"));
         assert!(parse_plan("not toml [").is_err());
         let e = parse_plan(&one("").replace("[\"x\"]", "[\"src/[\"]")).unwrap_err();
         assert!(e.contains("invalid"), "{e}");
@@ -797,16 +797,16 @@ mod tests {
     }
 
     #[test]
-    fn sys22_only_slices_toml_may_change() {
+    fn sys22_only_stories_toml_may_change() {
         let ok = vec![commit(
             "Cut #3: t",
-            &[("docs/features/3/slices.toml", &["x"])],
+            &[("docs/features/3/stories.toml", &["x"])],
         )];
         assert!(check_cut(3, &ok, Some(PLAN.into())).is_ok());
         let bad = vec![commit(
             "Cut #3: t",
             &[
-                ("docs/features/3/slices.toml", &["x"]),
+                ("docs/features/3/stories.toml", &["x"]),
                 ("src/lib.rs", &["x"]),
             ],
         )];
@@ -814,7 +814,7 @@ mod tests {
         assert!(e.contains("src/lib.rs"), "{e}");
         let other = vec![commit(
             "Cut #3: t",
-            &[("docs/features/4/slices.toml", &["x"])],
+            &[("docs/features/4/stories.toml", &["x"])],
         )];
         assert!(check_cut(3, &other, Some(PLAN.into())).is_err());
         assert!(check_cut(3, &[], None).is_err());
@@ -829,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn sys22_a_changes_test_must_exist_on_the_default_branch_inside_the_slice() {
+    fn sys22_a_changes_test_must_exist_on_the_default_branch_inside_the_story() {
         let policy = Policy::from_toml(None).unwrap();
         let on_main = BTreeMap::from([
             ("tests/test_a.py".to_string(), "def test_x():\n".to_string()),
@@ -851,7 +851,7 @@ mod tests {
             assert!(check(bad).unwrap_err().contains(bad), "{bad}");
         }
         let e = check("tests/test_b.py::test_x").unwrap_err();
-        assert!(e.contains("outside the slice's paths"), "{e}");
+        assert!(e.contains("outside the story's paths"), "{e}");
     }
 
     #[test]
@@ -868,11 +868,11 @@ mod tests {
     fn sys22_the_cut_prompt_forbids_tests_that_pin_interim_behaviour() {
         let p = playbook::section(CUT, "prompt").unwrap();
         assert!(
-            p.contains("pins behaviour a later slice of this plan changes"),
+            p.contains("pins behaviour a later story of this plan changes"),
             "{p}"
         );
         assert!(
-            p.contains("\"unchanged in this slice\"") && p.contains("\"not yet\""),
+            p.contains("\"unchanged in this story\"") && p.contains("\"not yet\""),
             "{p}"
         );
     }

@@ -342,7 +342,7 @@ async fn u8_a_typed_into_run_is_marked_on_running_and_shipped() {
 }
 
 #[tokio::test]
-async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dropped() {
+async fn u9_plan_lists_features_with_their_stories_in_written_order_and_skips_dropped() {
     let db = TestDb::migrated().await;
     seed(&db).await;
     db.exec(
@@ -354,7 +354,7 @@ async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dro
     .await
     .unwrap();
     db.exec(
-        "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state) \
+        "insert into stories (feature_id, story_id, position, title, after, paths, spec, state) \
          select id, v.sid, v.pos, v.t, v.aft::text[], v.p::text[], 'spec', v.st \
          from features, (values \
            ('S2', 1, 'second', '{S1}', '{a,b,c}', 'waiting'), \
@@ -364,27 +364,27 @@ async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dro
     .await
     .unwrap();
     let plan = load_plan(&db.pool).await.unwrap();
-    let epics: Vec<_> = plan.epics().collect();
-    let refs: Vec<_> = epics.iter().map(|e| e.reference.as_str()).collect();
+    let features: Vec<_> = plan.features().collect();
+    let refs: Vec<_> = features.iter().map(|e| e.reference.as_str()).collect();
     assert_eq!(refs, ["demo#20", "demo#21"]);
-    let vat = epics[0];
+    let vat = features[0];
     assert_eq!(
         (vat.title.as_str(), vat.state.as_str()),
         ("VAT lines", "planned")
     );
     let ids: Vec<_> = vat.stories.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["S1", "S2"], "slices.toml order, not insert order");
+    assert_eq!(ids, ["S1", "S2"], "stories.toml order, not insert order");
     assert_eq!(vat.stories[1].after, ["S1"]);
     assert_eq!(vat.stories[1].paths, 3);
     assert_eq!(vat.stories[0].state, "shipped");
     assert_eq!(vat.shipped(), 1);
-    assert!(epics[1].stories.is_empty());
+    assert!(features[1].stories.is_empty());
     assert_eq!(
-        plan.goals.len(),
+        plan.milestones.len(),
         1,
-        "no goal made yet: only the group no goal"
+        "no milestone made yet: only the group no milestone"
     );
-    assert_eq!(plan.goals[0].id, None);
+    assert_eq!(plan.milestones[0].id, None);
     db.drop().await;
 }
 
@@ -534,7 +534,7 @@ async fn sys33_the_prs_pane_lists_open_pull_requests_from_postgres_with_their_ha
 }
 
 #[tokio::test]
-async fn sys42_the_feature_pane_reads_steps_slices_and_the_dag_from_postgres() {
+async fn sys42_the_feature_pane_reads_steps_stories_and_the_dag_from_postgres() {
     use b42_board::db::{load_feature, resolve_feature};
     let db = TestDb::migrated().await;
     seed(&db).await;
@@ -545,7 +545,7 @@ async fn sys42_the_feature_pane_reads_steps_slices_and_the_dag_from_postgres() {
     .await
     .unwrap();
     db.exec(
-        "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state, \
+        "insert into stories (feature_id, story_id, position, title, after, paths, spec, state, \
                              pr_number) \
          select id, v.sid, v.pos, v.t, v.aft::text[], '{x.rs}', 'the spec of ' || v.sid, \
                 v.st, v.pr \
@@ -569,17 +569,17 @@ async fn sys42_the_feature_pane_reads_steps_slices_and_the_dag_from_postgres() {
         (v.reference.as_str(), v.state.as_str(), v.step.as_deref()),
         ("demo#4", "building", Some("building"))
     );
-    let ids: Vec<_> = v.slices.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["a", "b", "c"], "slices.toml order");
-    assert_eq!(v.slices[0].pr, Some(12));
-    assert_eq!(v.slices[2].after, ["a", "b"]);
-    assert_eq!(v.spec_slices()[0].spec, "the spec of b");
-    assert!(v.slices[1].handoffs.is_empty());
+    let ids: Vec<_> = v.stories.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c"], "stories.toml order");
+    assert_eq!(v.stories[0].pr, Some(12));
+    assert_eq!(v.stories[2].after, ["a", "b"]);
+    assert_eq!(v.spec_stories()[0].spec, "the spec of b");
+    assert!(v.stories[1].handoffs.is_empty());
     db.drop().await;
 }
 
 #[tokio::test]
-async fn sys42_the_board_has_one_line_per_building_feature_and_none_per_slice_run() {
+async fn sys42_the_board_has_one_line_per_building_feature_and_none_per_story_run() {
     let db = TestDb::migrated().await;
     seed(&db).await;
     db.exec(
@@ -589,7 +589,7 @@ async fn sys42_the_board_has_one_line_per_building_feature_and_none_per_slice_ru
     .await
     .unwrap();
     db.exec(
-        "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state) \
+        "insert into stories (feature_id, story_id, position, title, after, paths, spec, state) \
          select id, v.sid, v.pos, 't', '{}', '{x.rs}', 's', v.st from features, (values \
            ('a', 0, 'shipped'), ('b', 1, 'testing'), ('c', 2, 'building')) v(sid, pos, st) \
          where issue_number = 4",
@@ -597,7 +597,7 @@ async fn sys42_the_board_has_one_line_per_building_feature_and_none_per_slice_ru
     .await
     .unwrap();
     db.exec(
-        "insert into step_runs (feature_id, slice_id, step, input_hash, status) \
+        "insert into step_runs (feature_id, story_id, step, input_hash, status) \
          select id, 'b', 'test', 'h-b', 'running' from features where issue_number = 4",
     )
     .await

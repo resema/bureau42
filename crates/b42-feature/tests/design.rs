@@ -150,7 +150,7 @@ fn elsewhere() -> StepScript {
 async fn sys21_design_takes_intent_ok_to_designed_on_the_same_pr() {
     let w = world().await;
     w.script(good());
-    // `designed` is the end of this slice: Cut (F5) picks it up.
+    // `designed` is the end of this story: Cut (F5) picks it up.
     assert_eq!(w.drive().await, Outcome::Stopped);
     let f = w.feature().await;
     assert_eq!(f.state().unwrap(), State::Designed);

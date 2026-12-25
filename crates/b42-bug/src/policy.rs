@@ -17,9 +17,9 @@ pub const DEFAULT_TEST_COMMAND: &str = "pytest --junitxml=junit.xml";
 /// raises an exception. No doc fixes the value; it matches the merge queue's
 /// default check timeout (`b42_queue::RunOpts`, 30 minutes). The owner has not
 /// confirmed this.
-/// ASSUMPTION (G3 design Q3): at most 3 slices build at once per repository; the owner has not
-/// confirmed this. `slice_cap` in `bureau42.toml` overrides it.
-pub const DEFAULT_SLICE_CAP: usize = 3;
+/// ASSUMPTION (G3 design Q3): at most 3 stories build at once per repository; the owner has not
+/// confirmed this. `story_cap` in `bureau42.toml` overrides it.
+pub const DEFAULT_STORY_CAP: usize = 3;
 
 pub const DEFAULT_CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -30,7 +30,7 @@ struct RawConfig {
     never: Option<Vec<String>>,
     /// Minutes.
     ci_timeout_minutes: Option<u64>,
-    slice_cap: Option<usize>,
+    story_cap: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,8 +38,8 @@ pub struct Policy {
     pub test_command: String,
     /// Give up on pending CI for a pushed commit after this long.
     pub ci_timeout: Duration,
-    /// SYS-37: most slices in `testing` or `building` at once per repository.
-    pub slice_cap: usize,
+    /// SYS-37: most stories in `testing` or `building` at once per repository.
+    pub story_cap: usize,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
     tests: GlobSet,
@@ -64,10 +64,10 @@ impl Policy {
         let test_paths = raw
             .tests
             .unwrap_or_else(|| DEFAULT_TEST_PATHS.iter().map(|s| s.to_string()).collect());
-        let slice_cap = raw.slice_cap.unwrap_or(DEFAULT_SLICE_CAP);
+        let story_cap = raw.story_cap.unwrap_or(DEFAULT_STORY_CAP);
         anyhow::ensure!(
-            slice_cap >= 1,
-            "slice_cap in bureau42.toml must be at least 1"
+            story_cap >= 1,
+            "story_cap in bureau42.toml must be at least 1"
         );
         let never = raw.never.unwrap_or_default();
         Ok(Policy {
@@ -75,7 +75,7 @@ impl Policy {
             ci_timeout: raw
                 .ci_timeout_minutes
                 .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
-            slice_cap,
+            story_cap,
             tests: globs(&test_paths)?,
             never_set: globs(&never)?,
             test_paths,
@@ -147,7 +147,7 @@ pub fn check_reproduce(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCom
     Ok(red)
 }
 
-/// [`check_reproduce`] without the demand for a new test: the Test step of a slice that changes
+/// [`check_reproduce`] without the demand for a new test: the Test step of a story that changes
 /// an existing test may add none.
 pub fn check_test_commit(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCommit, String> {
     let [c] = commits else {
@@ -274,13 +274,13 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn sys37_slice_cap_defaults_to_three_and_refuses_zero() {
-        assert_eq!(Policy::from_toml(None).unwrap().slice_cap, 3);
+    fn sys37_story_cap_defaults_to_three_and_refuses_zero() {
+        assert_eq!(Policy::from_toml(None).unwrap().story_cap, 3);
         assert_eq!(
-            Policy::from_toml(Some("slice_cap = 2")).unwrap().slice_cap,
+            Policy::from_toml(Some("story_cap = 2")).unwrap().story_cap,
             2
         );
-        assert!(Policy::from_toml(Some("slice_cap = 0")).is_err());
+        assert!(Policy::from_toml(Some("story_cap = 0")).is_err());
     }
 
     fn commit(files: &[(&str, &[&str])]) -> CommitInfo {

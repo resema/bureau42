@@ -1,4 +1,4 @@
-//! The feature lane of G2 (slice F1): the `features` row, its state machine
+//! The feature lane of G2 (G2.F1): the `features` row, its state machine
 //! and intake of issues labelled `feature` (SYS-16). Shape (F3),
 //! Design (F4) and Cut (F5) are in `shape.rs`, `design.rs` and `cut.rs`.
 //!
@@ -13,16 +13,16 @@ pub mod check;
 pub mod cut;
 pub mod design;
 pub mod fakes;
-pub mod goal;
 pub mod ids;
 pub mod intake;
+pub mod milestone;
 pub mod ports;
 pub mod rebase;
 pub mod sched;
 pub mod shape;
-pub mod slice;
 pub mod state;
 pub mod store;
+pub mod story;
 
 pub use intake::{intake, intake_all};
 pub use ports::{Answer, DesignHost, FeatureForge, FeatureInbox};

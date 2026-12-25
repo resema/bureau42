@@ -1,5 +1,5 @@
-//! The slice scheduler (G3 B1): DAG order, the cap, the usage guard, exceptions, `built`.
-//! A fake stepper plays B2's slice lane: a tick moves a `ready` slice to `testing`.
+//! The story scheduler (G3 B1): DAG order, the cap, the usage guard, exceptions, `built`.
+//! A fake stepper plays B2's story lane: a tick moves a `ready` story to `testing`.
 
 mod common;
 
@@ -9,7 +9,7 @@ use b42_bug::fakes::{Fake, ci_green};
 use b42_bug::ports::{CiStatus, PlanWindowHeld};
 use b42_feature::Outcome;
 use b42_feature::fakes::FakeDesign;
-use b42_feature::sched::{Scheduler, SliceStepper};
+use b42_feature::sched::{Scheduler, StoryStepper};
 use b42_feature::store;
 use common::TestDb;
 use sqlx::PgPool;
@@ -21,7 +21,7 @@ struct FakeStepper {
     ticks: Mutex<Vec<String>>,
     /// Plays the runner's guard: every tick fails with `PlanWindowHeld`.
     refuse: bool,
-    /// When set, a tick of a `ready` slice is a run: it takes a while and ends in this state.
+    /// When set, a tick of a `ready` story is a run: it takes a while and ends in this state.
     run_to: Mutex<Option<&'static str>>,
     /// Runs going on now, and the most there were at once.
     runs: Mutex<(usize, usize)>,
@@ -30,22 +30,22 @@ struct FakeStepper {
 }
 
 #[async_trait]
-impl SliceStepper for FakeStepper {
-    async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
-        self.ticks.lock().unwrap().push(slice_id.to_owned());
+impl StoryStepper for FakeStepper {
+    async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
+        self.ticks.lock().unwrap().push(story_id.to_owned());
         if self.refuse {
             return Err(PlanWindowHeld("window held".into()).into());
         }
         let run_to = *self.run_to.lock().unwrap();
         if run_to.is_some() {
-            // A `queued` slice with no entry and an input is Resolve's.
+            // A `queued` story with no entry and an input is Resolve's.
             let (ready, resolve): (bool, bool) = sqlx::query_as(
                 "select state = 'ready', coalesce(state = 'queued' and queue_entry_id is null \
-                 and input is not null, false) from slices \
-                 where feature_id = $1 and slice_id = $2",
+                 and input is not null, false) from stories \
+                 where feature_id = $1 and story_id = $2",
             )
             .bind(feature_id)
-            .bind(slice_id)
+            .bind(story_id)
             .fetch_one(&self.pool)
             .await?;
             if ready || resolve {
@@ -63,7 +63,7 @@ impl SliceStepper for FakeStepper {
                          values ($1, 'test', $2, 'succeeded', $3)",
                     )
                     .bind(feature_id)
-                    .bind(slice_id)
+                    .bind(story_id)
                     .bind(pu)
                     .execute(&self.pool)
                     .await?;
@@ -71,21 +71,21 @@ impl SliceStepper for FakeStepper {
             }
             if resolve {
                 sqlx::query(
-                    "update slices set input = null where feature_id = $1 and slice_id = $2",
+                    "update stories set input = null where feature_id = $1 and story_id = $2",
                 )
                 .bind(feature_id)
-                .bind(slice_id)
+                .bind(story_id)
                 .execute(&self.pool)
                 .await?;
                 return Ok(Outcome::Waiting);
             }
         }
         let r = sqlx::query(
-            "update slices set state = $3 where feature_id = $1 and slice_id = $2 \
+            "update stories set state = $3 where feature_id = $1 and story_id = $2 \
              and state = 'ready'",
         )
         .bind(feature_id)
-        .bind(slice_id)
+        .bind(story_id)
         .bind(run_to.unwrap_or("testing"))
         .execute(&self.pool)
         .await?;
@@ -107,8 +107,8 @@ struct World {
     feature: i64,
 }
 
-/// A `planned` feature with `slices` (id, after) in order.
-async fn world(slices: &[(&str, &[&str])], refuse: bool) -> World {
+/// A `planned` feature with `stories` (id, after) in order.
+async fn world(stories: &[(&str, &[&str])], refuse: bool) -> World {
     let db = TestDb::migrated().await;
     let fake = Arc::new(Fake::default());
     let design = Arc::new(FakeDesign::default());
@@ -127,10 +127,10 @@ async fn world(slices: &[(&str, &[&str])], refuse: bool) -> World {
         .execute(&db.pool)
         .await
         .unwrap();
-    for (i, (id, after)) in slices.iter().enumerate() {
+    for (i, (id, after)) in stories.iter().enumerate() {
         let after: Vec<String> = after.iter().map(|a| (*a).to_owned()).collect();
         sqlx::query(
-            "insert into slices (feature_id, slice_id, position, title, after, paths, spec) \
+            "insert into stories (feature_id, story_id, position, title, after, paths, spec) \
              values ($1, $2, $3, $2, $4, '{src/**}', 'spec')",
         )
         .bind(feature)
@@ -169,18 +169,18 @@ async fn world(slices: &[(&str, &[&str])], refuse: bool) -> World {
 
 impl World {
     async fn states(&self) -> Vec<(String, String)> {
-        sqlx::query_as("select slice_id, state from slices order by position")
+        sqlx::query_as("select story_id, state from stories order by position")
             .fetch_all(&self.db.pool)
             .await
             .unwrap()
     }
 
-    async fn set(&self, slice: &str, state: &str) {
+    async fn set(&self, story: &str, state: &str) {
         sqlx::query(
-            "update slices set state = $2, pr_number = 7, shipped_at = now() \
-             where slice_id = $1",
+            "update stories set state = $2, pr_number = 7, shipped_at = now() \
+             where story_id = $1",
         )
-        .bind(slice)
+        .bind(story)
         .bind(state)
         .execute(&self.db.pool)
         .await
@@ -229,13 +229,13 @@ async fn sys37_dag_a_and_b_start_together_and_c_waits_for_both() {
 }
 
 #[tokio::test]
-async fn sys37_cap_of_three_with_four_ready_slices() {
+async fn sys37_cap_of_three_with_four_ready_stories() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false).await;
     w.pass().await;
     let s = w.states().await;
     assert_eq!(s.iter().filter(|(_, x)| x == "testing").count(), 3);
     assert_eq!(st(&s, "d"), "ready");
-    // A slice that is `green` no longer counts: d starts.
+    // A story that is `green` no longer counts: d starts.
     w.set("a", "green").await;
     w.pass().await;
     assert_eq!(st(&w.states().await, "d"), "testing");
@@ -245,7 +245,7 @@ async fn sys37_cap_of_three_with_four_ready_slices() {
 #[tokio::test]
 async fn sys37_cap_comes_from_bureau42_toml() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[])], false).await;
-    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
     w.pass().await;
     let s = w.states().await;
     assert_eq!(s.iter().filter(|(_, x)| x == "testing").count(), 1);
@@ -253,7 +253,7 @@ async fn sys37_cap_comes_from_bureau42_toml() {
 }
 
 #[tokio::test]
-async fn sys37_independent_slices_run_at_the_same_time() {
+async fn sys37_independent_stories_run_at_the_same_time() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &["a", "b"])], false).await;
     *w.stepper.run_to.lock().unwrap() = Some("testing");
     w.pass().await;
@@ -265,7 +265,7 @@ async fn sys37_independent_slices_run_at_the_same_time() {
 #[tokio::test]
 async fn sys37_the_cap_holds_while_runs_are_going_on() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false).await;
-    w.fake.with(|s| s.config = Some("slice_cap = 2\n".into()));
+    w.fake.with(|s| s.config = Some("story_cap = 2\n".into()));
     // Each run ends `green`, which frees its place: all four run in one pass, two at once.
     *w.stepper.run_to.lock().unwrap() = Some("green");
     w.pass().await;
@@ -278,9 +278,9 @@ async fn sys37_the_cap_holds_while_runs_are_going_on() {
 #[tokio::test]
 async fn sys37_a_resolve_run_counts_against_the_cap() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[])], false).await;
-    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
     *w.stepper.run_to.lock().unwrap() = Some("green");
-    sqlx::query("update slices set state = 'queued', input = 'conflict' where slice_id <> 'c'")
+    sqlx::query("update stories set state = 'queued', input = 'conflict' where story_id <> 'c'")
         .execute(&w.db.pool)
         .await
         .unwrap();
@@ -291,12 +291,12 @@ async fn sys37_a_resolve_run_counts_against_the_cap() {
 }
 
 #[tokio::test]
-async fn sys37_a_resolve_waits_while_the_cap_is_taken_by_a_building_slice() {
+async fn sys37_a_resolve_waits_while_the_cap_is_taken_by_a_building_story() {
     let w = world(&[("a", &[]), ("b", &[])], false).await;
-    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
     *w.stepper.run_to.lock().unwrap() = Some("green");
     sqlx::query(
-        "update slices set state = case slice_id when 'a' then 'testing' else 'queued' end, \
+        "update stories set state = case story_id when 'a' then 'testing' else 'queued' end, \
          input = 'conflict'",
     )
     .execute(&w.db.pool)
@@ -310,7 +310,7 @@ async fn sys37_a_resolve_waits_while_the_cap_is_taken_by_a_building_slice() {
 #[tokio::test]
 async fn sys38_a_window_that_closes_during_a_pass_starts_no_further_run() {
     let w = world(&[("a", &[]), ("b", &[])], false).await;
-    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
     *w.stepper.run_to.lock().unwrap() = Some("green");
     *w.stepper.run_usage.lock().unwrap() = Some(1.9);
     w.pass().await;
@@ -426,8 +426,8 @@ async fn sys37_a_cycle_or_unknown_after_raises_an_exception() {
         vec![("a", vec!["b"]), ("b", vec!["a"])],
         vec![("a", vec!["nope"])],
     ] {
-        let slices: Vec<(&str, Vec<&str>)> = plan;
-        let refs: Vec<(&str, &[&str])> = slices.iter().map(|(i, a)| (*i, a.as_slice())).collect();
+        let stories: Vec<(&str, Vec<&str>)> = plan;
+        let refs: Vec<(&str, &[&str])> = stories.iter().map(|(i, a)| (*i, a.as_slice())).collect();
         let w = world(&refs, false).await;
         w.pass().await;
         assert_eq!(w.feature_state().await, "exception");
@@ -438,7 +438,7 @@ async fn sys37_a_cycle_or_unknown_after_raises_an_exception() {
 }
 
 #[tokio::test]
-async fn sys36_green_queued_and_exception_slices_are_ticked_every_pass() {
+async fn sys36_green_queued_and_exception_stories_are_ticked_every_pass() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[])], true).await;
     w.set("a", "green").await;
     w.set("b", "queued").await;
@@ -451,10 +451,10 @@ async fn sys36_green_queued_and_exception_slices_are_ticked_every_pass() {
 }
 
 #[tokio::test]
-async fn satisfied_a_slice_after_a_satisfied_slice_starts_and_shipped_plus_satisfied_is_built() {
+async fn satisfied_a_story_after_a_satisfied_story_starts_and_shipped_plus_satisfied_is_built() {
     let w = world(&[("a", &[]), ("b", &["a"])], false).await;
     w.pass().await;
-    sqlx::query("update slices set state = 'satisfied' where slice_id = 'a'")
+    sqlx::query("update stories set state = 'satisfied' where story_id = 'a'")
         .execute(&w.db.pool)
         .await
         .unwrap();
@@ -462,7 +462,7 @@ async fn satisfied_a_slice_after_a_satisfied_slice_starts_and_shipped_plus_satis
     assert_eq!(
         st(&w.states().await, "b"),
         "testing",
-        "after a satisfied slice"
+        "after a satisfied story"
     );
 
     w.set("b", "shipped").await;
@@ -473,10 +473,10 @@ async fn satisfied_a_slice_after_a_satisfied_slice_starts_and_shipped_plus_satis
 }
 
 #[tokio::test]
-async fn satisfied_all_slices_satisfied_is_built_when_main_head_is_green() {
+async fn satisfied_all_stories_satisfied_is_built_when_main_head_is_green() {
     let w = world(&[("a", &[]), ("b", &["a"])], false).await;
     w.pass().await;
-    sqlx::query("update slices set state = 'satisfied'")
+    sqlx::query("update stories set state = 'satisfied'")
         .execute(&w.db.pool)
         .await
         .unwrap();
@@ -490,7 +490,7 @@ async fn satisfied_all_slices_satisfied_is_built_when_main_head_is_green() {
 }
 
 #[tokio::test]
-async fn satisfied_a_dropped_slice_still_blocks_built() {
+async fn satisfied_a_dropped_story_still_blocks_built() {
     let w = world(&[("a", &[]), ("b", &[])], false).await;
     w.pass().await;
     w.set("a", "shipped").await;

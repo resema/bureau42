@@ -4,7 +4,7 @@
 //! `b42 steps` draws a [`StepsView`] (both lanes, one line per step). Both
 //! views are plain data: [`demo`] fills them with fake data, [`db`] reads
 //! Postgres, and the renderers do not know the difference. `b42 plan` draws
-//! a [`PlanView`] (U9: epics and their stories); `b42 prs` draws a [`PrsView`] (SYS-33: the
+//! a [`PlanView`] (U9: features and their stories); `b42 prs` draws a [`PrsView`] (SYS-33: the
 //! open pull requests and the brief of the selected one). `b42 cost` draws a [`CostView`]
 //! (SYS-45: what the step runs cost, the plan window, one row per container); `b42 db` draws a
 //! [`DbView`] (SYS-45: the database, what to watch, the tables). `b42 cost --line` prints the

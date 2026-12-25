@@ -1,4 +1,4 @@
-//! SYS-50, SYS-51: `b42 goal` round trip against a private schema.
+//! SYS-50, SYS-51: `b42 milestone` round trip against a private schema.
 
 use sqlx::{Executor, postgres::PgPoolOptions};
 use std::process::{Command, Output};
@@ -21,8 +21,8 @@ fn out(o: &Output) -> String {
 }
 
 #[tokio::test]
-async fn sys51_b42_goal_new_add_move_rename_list_round_trip() {
-    let schema = format!("t_goal_cli_{}", std::process::id());
+async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
+    let schema = format!("t_milestone_cli_{}", std::process::id());
     let admin = PgPoolOptions::new()
         .max_connections(1)
         .connect(&base_url())
@@ -53,43 +53,48 @@ async fn sys51_b42_goal_new_add_move_rename_list_round_trip() {
 
     let o = b42(
         &url,
-        &["goal", "new", "Invoices", "Invoices can carry a fee."],
+        &["milestone", "new", "Invoices", "Invoices can carry a fee."],
     );
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(out(&o), "goal: 1 Invoices (open)");
-    assert!(b42(&url, &["goal", "new", "Invoices", "x"]).status.code() != Some(0));
+    assert_eq!(out(&o), "milestone: 1 Invoices (open)");
     assert!(
-        b42(&url, &["goal", "new", "Reports", "Reports export."])
+        b42(&url, &["milestone", "new", "Invoices", "x"])
+            .status
+            .code()
+            != Some(0)
+    );
+    assert!(
+        b42(&url, &["milestone", "new", "Reports", "Reports export."])
             .status
             .success()
     );
 
-    let o = b42(&url, &["goal", "add", "1", "3"]);
+    let o = b42(&url, &["milestone", "add", "1", "3"]);
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(out(&o), "goal: feature #3 added to goal 1");
-    let again = b42(&url, &["goal", "add", "2", "3"]);
-    assert!(!again.status.success(), "a second goal is refused");
+    assert_eq!(out(&o), "milestone: feature #3 added to milestone 1");
+    let again = b42(&url, &["milestone", "add", "2", "3"]);
+    assert!(!again.status.success(), "a second milestone is refused");
     assert!(
-        String::from_utf8_lossy(&again.stderr).contains("already in goal"),
+        String::from_utf8_lossy(&again.stderr).contains("already in milestone"),
         "{again:?}"
     );
 
-    let o = b42(&url, &["goal", "move", "2", "3", "--repo", "o/r"]);
+    let o = b42(&url, &["milestone", "move", "2", "3", "--repo", "o/r"]);
     assert!(o.status.success(), "{o:?}");
     assert!(
-        b42(&url, &["goal", "rename", "2", "Exports"])
+        b42(&url, &["milestone", "rename", "2", "Exports"])
             .status
             .success()
     );
-    assert!(b42(&url, &["goal", "add", "2", "4"]).status.success());
+    assert!(b42(&url, &["milestone", "add", "2", "4"]).status.success());
 
-    let o = b42(&url, &["goal", "list"]);
+    let o = b42(&url, &["milestone", "list"]);
     assert_eq!(
         out(&o),
         "1\tInvoices\topen\t0\tInvoices can carry a fee.\n2\tExports\topen\t2\tReports export."
     );
     let j: serde_json::Value =
-        serde_json::from_slice(&b42(&url, &["goal", "list", "--json"]).stdout).unwrap();
+        serde_json::from_slice(&b42(&url, &["milestone", "list", "--json"]).stdout).unwrap();
     assert_eq!(j[1]["name"], "Exports");
     assert_eq!(j[1]["features"], 2);
 

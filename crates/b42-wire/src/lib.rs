@@ -1,4 +1,4 @@
-//! Real adapters for the five ports of the bug lane (slice S4b): GitHub
+//! Real adapters for the five ports of the bug lane (G1.S4b): GitHub
 //! through `gh api` and `git`, the agent runner, the merge queue and the
 //! Inbox; and the daemon's bug loop.
 

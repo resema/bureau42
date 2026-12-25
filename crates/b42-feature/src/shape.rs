@@ -59,9 +59,9 @@ pub struct FeatureLane {
 }
 
 impl Ports {
-    /// The part of these ports the slice lane uses (B2): code host, runner and Inbox.
-    pub fn slice_ports(&self) -> crate::slice::Ports {
-        crate::slice::Ports {
+    /// The part of these ports the story lane uses (B2): code host, runner and Inbox.
+    pub fn story_ports(&self) -> crate::story::Ports {
+        crate::story::Ports {
             code: self.code.clone(),
             runner: self.runner.clone(),
             queue: self.queue.clone(),
@@ -438,7 +438,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Shape,
                 bug_id: f.id,
-                slice_id: None,
+                story_id: None,
                 prompt: prompt(f, &issue_block, previous.as_deref(), blocks, &hpath),
                 context_pack: pack.files(),
                 base_branch: base,

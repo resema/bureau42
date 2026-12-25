@@ -3,10 +3,10 @@
 
 use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
-use crate::feature::{FeatureView, Handoff, SliceLine};
+use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{Epic, GoalNode, PlanView, Story};
+use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use b42_store::usage;
@@ -56,74 +56,78 @@ pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
         .collect()
 }
 
-/// The goals, each with its features as epics and their slices as stories, as of now; the
-/// features without a goal come last as the group `no goal`. A dropped feature is not shown.
+/// The milestones, each with its features and their stories, as of now; the
+/// features without a milestone come last as the group `no milestone`. A dropped feature is not
+/// shown.
 pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
-    let goals = sqlx::query("select id, name, demo, state from goals order by id")
+    let milestones = sqlx::query("select id, name, demo, state from milestones order by id")
         .fetch_all(pool)
         .await?;
     let features = sqlx::query(
-        "select f.id, f.goal_id, r.name || '#' || f.issue_number as reference, f.title, f.state \
+        "select f.id, f.milestone_id, r.name || '#' || f.issue_number as reference, f.title, f.state \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> 'dropped' order by f.issue_number, f.id",
     )
     .fetch_all(pool)
     .await?;
-    let slices = sqlx::query(
-        "select feature_id, slice_id, title, after, cardinality(paths) as paths, state \
-         from slices order by feature_id, position",
+    let story_rows = sqlx::query(
+        "select feature_id, story_id, title, after, cardinality(paths) as paths, state \
+         from stories order by feature_id, position",
     )
     .fetch_all(pool)
     .await?;
-    let mut nodes: Vec<GoalNode> = Vec::new();
-    for g in &goals {
-        nodes.push(GoalNode {
+    let mut nodes: Vec<MilestoneNode> = Vec::new();
+    for g in &milestones {
+        nodes.push(MilestoneNode {
             id: Some(g.try_get("id")?),
             name: g.try_get("name")?,
             demo: g.try_get("demo")?,
             state: g.try_get("state")?,
-            epics: Vec::new(),
+            features: Vec::new(),
         });
     }
-    let mut no_goal = GoalNode {
+    let mut no_milestone = MilestoneNode {
         id: None,
-        name: "no goal".into(),
+        name: "no milestone".into(),
         demo: String::new(),
         state: "open".into(),
-        epics: Vec::new(),
+        features: Vec::new(),
     };
     for f in &features {
         let id: i64 = f.try_get("id")?;
         let mut stories = Vec::new();
-        for s in slices
+        for s in story_rows
             .iter()
             .filter(|s| s.get::<i64, _>("feature_id") == id)
         {
             stories.push(Story {
-                id: s.try_get("slice_id")?,
+                id: s.try_get("story_id")?,
                 title: s.try_get("title")?,
                 after: s.try_get("after")?,
                 paths: s.try_get::<i32, _>("paths")?.max(0) as usize,
                 state: s.try_get("state")?,
             });
         }
-        let epic = Epic {
+        let feature = Feature {
             id,
             reference: f.try_get("reference")?,
             title: f.try_get("title")?,
             state: f.try_get("state")?,
             stories,
         };
-        let goal: Option<i64> = f.try_get("goal_id")?;
-        match nodes.iter_mut().find(|n| n.id == goal && goal.is_some()) {
-            Some(n) => n.epics.push(epic),
-            None => no_goal.epics.push(epic),
+        let milestone: Option<i64> = f.try_get("milestone_id")?;
+        match nodes
+            .iter_mut()
+            .find(|n| n.id == milestone && milestone.is_some())
+        {
+            Some(n) => n.features.push(feature),
+            None => no_milestone.features.push(feature),
         }
     }
-    if !no_goal.epics.is_empty() {
-        nodes.push(no_goal);
+    if !no_milestone.features.is_empty() {
+        nodes.push(no_milestone);
     }
-    Ok(PlanView { goals: nodes })
+    Ok(PlanView { milestones: nodes })
 }
 
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
@@ -148,7 +152,7 @@ pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> a
     }
 }
 
-/// One feature with its slices, as of now (G3 B4).
+/// One feature with its stories, as of now (G3 B4).
 pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView> {
     let f = sqlx::query(
         "select r.name || '#' || f.issue_number as reference, f.title, f.state, f.resume_state \
@@ -170,27 +174,27 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         )
     });
     let rows = sqlx::query(
-        "select slice_id, title, after, paths, spec, state, pr_number, detail \
-         from slices where feature_id = $1 order by position",
+        "select story_id, title, after, paths, spec, state, pr_number, detail \
+         from stories where feature_id = $1 order by position",
     )
     .bind(id)
     .fetch_all(pool)
     .await?;
     let runs = sqlx::query(
-        "select slice_id, step, status, id from step_runs \
-         where feature_id = $1 and slice_id is not null order by id",
+        "select story_id, step, status, id from step_runs \
+         where feature_id = $1 and story_id is not null order by id",
     )
     .bind(id)
     .fetch_all(pool)
     .await?;
-    let slices = rows
+    let stories = rows
         .iter()
         .map(|s| {
-            let slice: String = s.try_get("slice_id")?;
+            let story: String = s.try_get("story_id")?;
             let mut handoffs = Vec::new();
             for r in runs
                 .iter()
-                .filter(|r| r.get::<String, _>("slice_id") == slice)
+                .filter(|r| r.get::<String, _>("story_id") == story)
             {
                 handoffs.push(Handoff {
                     step: r.try_get("step")?,
@@ -198,8 +202,8 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
                     run: r.try_get("id")?,
                 });
             }
-            Ok(SliceLine {
-                id: slice,
+            Ok(StoryLine {
+                id: story,
                 title: s.try_get("title")?,
                 after: s.try_get("after")?,
                 paths: s.try_get("paths")?,
@@ -217,7 +221,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         title: f.try_get("title")?,
         state,
         step: step.map(str::to_owned),
-        slices,
+        stories,
     })
 }
 
@@ -387,7 +391,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
          left join repos rb on rb.id = b.repo_id \
          left join features f on f.id = s.feature_id \
          left join repos rf on rf.id = f.repo_id \
-         where s.status = 'running' and s.slice_id is null \
+         where s.status = 'running' and s.story_id is null \
          order by s.started_at desc, s.id desc",
     )
     .fetch_all(pool)
@@ -407,21 +411,21 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
             blocked: r.try_get("blocked")?,
         });
     }
-    // G3 B4 (SYS-42): a building feature is one line here; its slice runs have their panes in
+    // G3 B4 (SYS-42): a building feature is one line here; its story runs have their panes in
     // the feature's own workspace and are not listed one by one.
     let building = sqlx::query(
         "select r.name || '#' || f.issue_number as reference, \
-                (select count(*) from slices s where s.feature_id = f.id) as total, \
-                (select count(*) from slices s where s.feature_id = f.id \
+                (select count(*) from stories s where s.feature_id = f.id) as total, \
+                (select count(*) from stories s where s.feature_id = f.id \
                     and s.state = 'shipped') as shipped, \
-                (select count(*) from slices s where s.feature_id = f.id \
+                (select count(*) from stories s where s.feature_id = f.id \
                     and s.state = 'satisfied') as satisfied, \
-                (select count(*) from slices s where s.feature_id = f.id \
+                (select count(*) from stories s where s.feature_id = f.id \
                     and s.state in ('testing', 'building')) as active, \
-                extract(epoch from now() - coalesce((select min(s.started_at) from slices s \
+                extract(epoch from now() - coalesce((select min(s.started_at) from stories s \
                     where s.feature_id = f.id), f.updated_at))::float8 as elapsed, \
                 (select sum(x.plan_usage)::float8 from step_runs x \
-                    where x.feature_id = f.id and x.slice_id is not null) as cost \
+                    where x.feature_id = f.id and x.story_id is not null) as cost \
          from features f join repos r on r.id = f.repo_id \
          where f.state = 'building' order by f.issue_number",
     )
@@ -818,7 +822,7 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
 /// exception 1`. A table without such a column has none.
 async fn table_detail(pool: &PgPool, name: &str, quoted: &str) -> anyhow::Result<String> {
     let group = match name {
-        "features" | "bugs" | "queue_entries" | "slices" => "state",
+        "features" | "bugs" | "queue_entries" | "stories" => "state",
         "step_runs" => "status",
         "feature_ids" => "kind",
         "feature_checks" => "verdict",

@@ -1,10 +1,10 @@
 //! The feature workspace (G3 B4, SYS-42, design Q6 option A): a herdr workspace for each feature
-//! that is `building`. Left, the `rail` pane (`b42 feature <n>`: steps, slices with state, DAG);
-//! in the centre the run panes of the feature's slices (closed 10 minutes after each run ends,
+//! that is `building`. Left, the `rail` pane (`b42 feature <n>`: steps, stories with state, DAG);
+//! in the centre the run panes of the feature's stories (closed 10 minutes after each run ends,
 //! as on the `runs` tab, SYS-29); right, the `spec` pane (`b42 feature <n> --spec`). The
 //! workspace opens when the feature turns `building` and closes 10 minutes after it turned
 //! `built`, also when Accept makes it `accepted` sooner (`features.built_at`). The run
-//! panes of slice runs open here and not on the `runs` tab, which keeps the bug runs (see
+//! panes of story runs open here and not on the `runs` tab, which keeps the bug runs (see
 //! `panes::running_runs`).
 //!
 //! The run helpers (labels, expiry, commands) are `panes`'s; only the layout is new.
@@ -67,7 +67,7 @@ pub struct Want {
     pub repo: String,
     /// `building`: the workspace is opened if missing. A `built` or `accepted` one is only kept.
     pub building: bool,
-    /// The feature's slice runs that run now, ended less than 10 minutes ago, and are
+    /// The feature's story runs that run now, ended less than 10 minutes ago, and are
     /// interactive.
     pub running: Vec<i64>,
     pub recent: Vec<i64>,
@@ -81,7 +81,7 @@ impl Want {
 }
 
 /// Features that are `building`, or turned `built` less than 10 minutes ago and are still
-/// `built` or `accepted`, with their slice runs.
+/// `built` or `accepted`, with their story runs.
 pub async fn load_wanted(pool: &PgPool) -> Result<Vec<Want>> {
     let features = sqlx::query(
         "select f.id, f.issue_number, f.state, r.name || '#' || f.issue_number as reference, \
@@ -102,7 +102,7 @@ pub async fn load_wanted(pool: &PgPool) -> Result<Vec<Want>> {
             "select id, status, session_id is not null as interactive, \
                     ended_at is not null and ended_at > now() - make_interval(mins => $2) \
                         as recent \
-             from step_runs where feature_id = $1 and slice_id is not null order by id",
+             from step_runs where feature_id = $1 and story_id is not null order by id",
         )
         .bind(id)
         .bind(KEEP_BUILT_MIN as i32)
@@ -240,7 +240,7 @@ fn largest(h: &Herdr, run_panes: &[&Pane], score: fn(u64, u64) -> u64) -> Option
 
 /// Keep the panes of an open workspace in order: close the panes of runs over for 10 minutes,
 /// restart the followers and the two `b42 feature` panes a herdr restart left as plain shells,
-/// open a pane for every running slice run that has none.
+/// open a pane for every running story run that has none.
 fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> Result<()> {
     let mut panes = list_panes(h, ws)?;
     let expired: Vec<String> = expired_run_panes(&panes, &w.running, &w.recent)

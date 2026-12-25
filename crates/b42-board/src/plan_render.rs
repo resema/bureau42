@@ -1,8 +1,8 @@
-//! Draws the plan pane: goals, each with its epics (features) and their stories (slices), the
-//! selection lit, and a last line for a move or a new goal in progress.
+//! Draws the plan pane: milestones, each with its features and their stories, the
+//! selection lit, and a last line for a move or a new milestone in progress.
 //! Layout and colours follow the click dummy's plan tab.
 
-use crate::plan::{Epic, GoalNode, PlanApp, Row, Story};
+use crate::plan::{Feature, MilestoneNode, PlanApp, Row, Story};
 use crate::render::{BLUE, DIM, GREEN, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
 use ratatui::{
     buffer::Buffer,
@@ -21,7 +21,7 @@ fn dim() -> Style {
     Style::default().fg(DIM)
 }
 
-fn epic_line(e: &Epic, folded: bool, marked: bool, width: usize) -> Line<'static> {
+fn feature_line(e: &Feature, folded: bool, marked: bool, width: usize) -> Line<'static> {
     // A marked feature shows `✓` in the first column of its indent.
     let indent = if marked { "✓ " } else { "  " };
     let (mark, color) = e.mark();
@@ -75,9 +75,9 @@ fn epic_line(e: &Epic, folded: bool, marked: bool, width: usize) -> Line<'static
     Line::from(spans)
 }
 
-/// `no goal` is not a goal: it has no number and no state.
-fn goal_line(g: &GoalNode, folded: bool, width: usize) -> Line<'static> {
-    let fold = if g.epics.is_empty() {
+/// `no milestone` is not a milestone: it has no number and no state.
+fn milestone_line(g: &MilestoneNode, folded: bool, width: usize) -> Line<'static> {
+    let fold = if g.features.is_empty() {
         " "
     } else if folded {
         "▸"
@@ -85,10 +85,10 @@ fn goal_line(g: &GoalNode, folded: bool, width: usize) -> Line<'static> {
         "▾"
     };
     let Some(id) = g.id else {
-        let sub = format!("{} features", g.epics.len());
+        let sub = format!("{} features", g.features.len());
         return Line::from(vec![
             Span::styled(format!(" {fold} "), dim()),
-            Span::styled("no goal", dim().add_modifier(Modifier::BOLD)),
+            Span::styled("no milestone", dim().add_modifier(Modifier::BOLD)),
             Span::styled(format!("  {sub}"), dim()),
         ]);
     };
@@ -97,9 +97,9 @@ fn goal_line(g: &GoalNode, folded: bool, width: usize) -> Line<'static> {
         "{} · {} of {} accepted",
         g.state,
         g.accepted(),
-        g.epics.len()
+        g.features.len()
     );
-    let head = format!(" {fold} ◎ goal {id}  ");
+    let head = format!(" {fold} ◎ milestone {id}  ");
     let room = width.saturating_sub(head.chars().count());
     // The name is kept whole when it fits; the state and count take what is left.
     let name = clip(&g.name, room);
@@ -107,7 +107,7 @@ fn goal_line(g: &GoalNode, folded: bool, width: usize) -> Line<'static> {
     let rest = width.saturating_sub(used + 2);
     Line::from(vec![
         Span::styled(format!(" {fold} "), dim()),
-        Span::styled(format!("◎ goal {id}"), Style::default().fg(color)),
+        Span::styled(format!("◎ milestone {id}"), Style::default().fg(color)),
         Span::raw("  "),
         Span::styled(name, Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
         Span::styled(format!("  {}", clip(&sub, rest)), dim()),
@@ -138,8 +138,13 @@ impl Widget for Screen<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let app = self.0;
         let w = area.width as usize;
-        let stories: usize = app.view.epics().map(|e| e.stories.len()).sum();
-        let goals = app.view.goals.iter().filter(|g| g.id.is_some()).count();
+        let stories: usize = app.view.features().map(|e| e.stories.len()).sum();
+        let milestones = app
+            .view
+            .milestones
+            .iter()
+            .filter(|g| g.id.is_some())
+            .count();
         put(
             buf,
             area,
@@ -151,8 +156,8 @@ impl Widget for Screen<'_> {
                 ),
                 Span::styled(
                     format!(
-                        " · {goals} goals · {} epics · {stories} stories",
-                        app.view.epics().count()
+                        " · {milestones} milestones · {} features · {stories} stories",
+                        app.view.features().count()
                     ),
                     dim(),
                 ),
@@ -167,42 +172,44 @@ impl Widget for Screen<'_> {
                 area,
                 2,
                 Line::styled(
-                    " no features yet · b42 feature \"text\" adds an idea · n makes a goal",
+                    " no features yet · b42 feature \"text\" adds an idea · n makes a milestone",
                     dim(),
                 ),
                 None,
             );
         }
-        // While a feature is grabbed the goal `j`/`k` chose is lit, not the cursor.
+        // While a feature is grabbed the milestone `j`/`k` chose is lit, not the cursor.
         let target = app.grab.as_ref().map(|g| g.target);
-        // Scroll so that the selection (or the chosen goal) is on screen.
+        // Scroll so that the selection (or the chosen milestone) is on screen.
         let focus = match target {
             Some(t) => rows
                 .iter()
-                .position(|r| *r == Row::Goal(t))
+                .position(|r| *r == Row::Milestone(t))
                 .unwrap_or(app.selected),
             None => app.selected,
         };
         let first = (focus + 1).saturating_sub(body.max(1));
         for (i, row) in rows.iter().enumerate().skip(first).take(body) {
             let line = match *row {
-                Row::Goal(g) => {
-                    let goal = &app.view.goals[g];
-                    goal_line(goal, app.is_goal_folded(goal), w)
+                Row::Milestone(g) => {
+                    let milestone = &app.view.milestones[g];
+                    milestone_line(milestone, app.is_milestone_folded(milestone), w)
                 }
-                Row::Epic(g, e) => {
-                    let e = &app.view.goals[g].epics[e];
-                    epic_line(
+                Row::Feature(g, e) => {
+                    let e = &app.view.milestones[g].features[e];
+                    feature_line(
                         e,
                         app.is_folded(&e.reference),
                         app.marked.contains(&e.id),
                         w,
                     )
                 }
-                Row::Story(g, e, s) => story_line(&app.view.goals[g].epics[e].stories[s], w),
+                Row::Story(g, e, s) => {
+                    story_line(&app.view.milestones[g].features[e].stories[s], w)
+                }
             };
             let lit = match target {
-                Some(t) => *row == Row::Goal(t),
+                Some(t) => *row == Row::Milestone(t),
                 None => i == app.selected,
             };
             put(
@@ -234,9 +241,9 @@ fn status_line(app: &PlanApp, w: usize) -> Line<'static> {
             n => format!(" with {n} marked"),
         };
         let ask = if p.name.is_none() {
-            format!("new goal{with}, name: ")
+            format!("new milestone{with}, name: ")
         } else {
-            format!("new goal{with}, what is true when it is reached: ")
+            format!("new milestone{with}, what is true when it is reached: ")
         };
         let text = format!(" {ask}{}▏", p.draft);
         // Keep the end of the text, where the cursor is.
@@ -247,12 +254,12 @@ fn status_line(app: &PlanApp, w: usize) -> Line<'static> {
         );
     }
     if let Some(g) = &app.grab {
-        let goal = &app.view.goals[g.target];
+        let milestone = &app.view.milestones[g.target];
         let text = format!(
-            " move {} to goal {} {} · enter drops it there",
+            " move {} to milestone {} {} · enter drops it there",
             g.reference,
-            goal.id.unwrap_or(0),
-            goal.name
+            milestone.id.unwrap_or(0),
+            milestone.name
         );
         return Line::styled(clip(&text, w), Style::default().fg(YELLOW));
     }
@@ -260,7 +267,10 @@ fn status_line(app: &PlanApp, w: usize) -> Line<'static> {
         Some(m) => Line::styled(format!(" {}", clip(m, w.saturating_sub(1))), dim()),
         None if !app.marked.is_empty() => Line::styled(
             clip(
-                &format!(" {} marked · n makes a goal with them", app.marked.len()),
+                &format!(
+                    " {} marked · n makes a milestone with them",
+                    app.marked.len()
+                ),
                 w,
             ),
             dim(),
@@ -273,9 +283,9 @@ fn footer(app: &PlanApp) -> &'static str {
     if app.prompt.is_some() {
         " enter next · esc cancel"
     } else if app.grab.is_some() {
-        " j/k choose goal · enter drop · esc cancel"
+        " j/k choose milestone · enter drop · esc cancel"
     } else {
-        " j/k · enter fold · space mark · m move · n goal"
+        " j/k · ⏎ fold · space mark · m move · n milestone"
     }
 }
 

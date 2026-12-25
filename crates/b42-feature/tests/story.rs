@@ -4,10 +4,10 @@ use b42_bug::fakes::merge_commit;
 use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
 use b42_bug::ports::{CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest};
 use b42_feature::Outcome;
-use b42_feature::cut::{Slice, load_slices};
+use b42_feature::cut::{Story, load_stories};
 use b42_feature::fakes::FakeDesign;
-use b42_feature::slice::{Ports, SliceLane, SliceRow, check_satisfied, get, state};
 use b42_feature::store;
+use b42_feature::story::{Ports, StoryLane, StoryRow, check_satisfied, get, state};
 use common::TestDb;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,12 +20,12 @@ struct World {
     db: TestDb,
     fake: Arc<Fake>,
     design: Arc<FakeDesign>,
-    lane: SliceLane,
+    lane: StoryLane,
     feature_id: i64,
 }
 
-fn plan() -> Vec<Slice> {
-    vec![Slice {
+fn plan() -> Vec<Story> {
+    vec![Story {
         id: "writer".into(),
         title: "CSV writer".into(),
         after: vec![],
@@ -35,8 +35,8 @@ fn plan() -> Vec<Slice> {
     }]
 }
 
-/// A feature that G2 has cut and merged, with one slice that B1 has made `ready`. The repo has a
-/// `never:` path inside the slice's paths.
+/// A feature that G2 has cut and merged, with one story that B1 has made `ready`. The repo has a
+/// `never:` path inside the story's paths.
 async fn world() -> World {
     let db = TestDb::migrated().await;
     let fake = Arc::new(Fake::default());
@@ -62,8 +62,8 @@ async fn world() -> World {
         .execute(&db.pool)
         .await
         .unwrap();
-    load_slices(&db.pool, feature_id, &plan()).await.unwrap();
-    sqlx::query("update slices set state = 'ready' where feature_id = $1")
+    load_stories(&db.pool, feature_id, &plan()).await.unwrap();
+    sqlx::query("update stories set state = 'ready' where feature_id = $1")
         .bind(feature_id)
         .execute(&db.pool)
         .await
@@ -75,7 +75,7 @@ async fn world() -> World {
             "# Export as CSV\n## Acceptance demo\nGiven a\nWhen b\nThen c\n".into(),
         );
     });
-    let lane = SliceLane::new(
+    let lane = StoryLane::new(
         db.pool.clone(),
         Ports {
             code: fake.clone(),
@@ -95,7 +95,7 @@ async fn world() -> World {
 }
 
 impl World {
-    async fn slice(&self) -> SliceRow {
+    async fn story(&self) -> StoryRow {
         get(&self.db.pool, self.feature_id, "writer")
             .await
             .unwrap()
@@ -114,7 +114,7 @@ impl World {
                 return o;
             }
         }
-        panic!("slice does not come to rest");
+        panic!("story does not come to rest");
     }
 
     fn runs(&self) -> Vec<StepRequest> {
@@ -145,7 +145,7 @@ impl World {
     }
 
     async fn shipped_at(&self) -> bool {
-        sqlx::query_scalar("select shipped_at is not null from slices where feature_id = $1 and slice_id = 'writer'")
+        sqlx::query_scalar("select shipped_at is not null from stories where feature_id = $1 and story_id = 'writer'")
             .bind(self.feature_id)
             .fetch_one(&self.db.pool)
             .await
@@ -172,7 +172,7 @@ impl World {
         self.test_script(&[(TEST_FILE, &["def test_writes_rows():", "    assert False"])]);
     }
 
-    /// The next queue entry stays in line, so the slice rests `queued`.
+    /// The next queue entry stays in line, so the story rests `queued`.
     fn hold_queue(&self) {
         self.fake.with(|f| {
             f.queue_outcomes.push_back(QueueEntryState {
@@ -196,25 +196,25 @@ impl World {
     fn resolve_script(&self, files: &[(&str, &[&str])]) {
         self.fake.with(|f| {
             f.resolve.push_back(StepScript::ok(vec![merge_commit(
-                "Merge main into slice/3/writer",
+                "Merge main into story/3/writer",
                 files,
                 "main0",
             )]))
         });
     }
 
-    /// Run the slice through Test and Build to the open pull request, not yet queued.
+    /// Run the story through Test and Build to the open pull request, not yet queued.
     async fn until_green(&self) {
         self.good_test();
         self.good_build();
         self.ci(vec![red_ok(), ci_green()]);
         for _ in 0..20 {
-            if self.slice().await.state == state::GREEN {
+            if self.story().await.state == state::GREEN {
                 return;
             }
             self.tick().await;
         }
-        panic!("slice does not turn green");
+        panic!("story does not turn green");
     }
 
     fn good_build(&self) {
@@ -227,18 +227,18 @@ fn red_ok() -> CiStatus {
 }
 
 #[tokio::test]
-async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
+async fn sys35_sys36_a_story_goes_red_then_green_and_opens_one_pr() {
     let w = world().await;
     w.good_test();
     w.good_build();
     w.ci(vec![red_ok(), ci_green()]);
-    // The queue holds the entry, so the slice rests `queued`.
+    // The queue holds the entry, so the story rests `queued`.
     w.hold_queue();
     assert_eq!(w.drive().await, Outcome::Waiting);
 
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::QUEUED);
-    assert_eq!(s.branch.as_deref(), Some("slice/3/writer"));
+    assert_eq!(s.branch.as_deref(), Some("story/3/writer"));
     assert_eq!(s.pr_number, Some(101));
     assert_eq!(s.test_ids, [format!("{TEST_FILE}::test_writes_rows")]);
     assert_eq!(s.failing_tests, [format!("{TEST_FILE}::test_writes_rows")]);
@@ -247,11 +247,11 @@ async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
     let runs = w.runs();
     assert_eq!(runs.len(), 2);
     assert_eq!((runs[0].step, runs[1].step), (Step::Test, Step::Build));
-    assert_eq!(runs[0].slice_id.as_deref(), Some("writer"));
+    assert_eq!(runs[0].story_id.as_deref(), Some("writer"));
     assert_eq!(runs[0].bug_id, w.feature_id);
-    // Test starts from the default branch, Build from the slice branch (SYS-36).
+    // Test starts from the default branch, Build from the story branch (SYS-36).
     assert_eq!(runs[0].base_branch, "main");
-    assert_eq!(runs[1].base_branch, "slice/3/writer");
+    assert_eq!(runs[1].base_branch, "story/3/writer");
     assert_eq!(
         runs[0].handoff.as_deref(),
         Some("docs/features/3/handoffs/writer-test.md")
@@ -282,13 +282,13 @@ async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
                 .iter()
                 .map(|p| (p.0.as_str(), p.2))
                 .collect::<Vec<_>>(),
-            [("slice/3/writer", true), ("slice/3/writer", false)]
+            [("story/3/writer", true), ("story/3/writer", false)]
         );
         assert_eq!(f.prs.len(), 1);
         let (title, body) = &f.prs[0];
-        assert_eq!(title, "Slice 3/writer: CSV writer");
+        assert_eq!(title, "Story 3/writer: CSV writer");
         assert!(body.contains("Red proof:") && body.contains("Green proof:"));
-        // The brief holds this slice's two handoffs and no other.
+        // The brief holds this story's two handoffs and no other.
         assert!(
             body.contains("## Handoff `docs/features/3/handoffs/writer-test.md`"),
             "{body}"
@@ -297,10 +297,10 @@ async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
             body.contains("## Handoff `docs/features/3/handoffs/writer-build.md`"),
             "{body}"
         );
-        // B3: the one pull request is queued once, from the slice branch.
-        assert_eq!(f.enqueued, [(101, "slice/3/writer".to_string())]);
+        // B3: the one pull request is queued once, from the story branch.
+        assert_eq!(f.enqueued, [(101, "story/3/writer".to_string())]);
     });
-    // A queued slice waits; the pull request is not queued again.
+    // A queued story waits; the pull request is not queued again.
     assert_eq!(w.tick().await, Outcome::Waiting);
     assert_eq!(w.fake.with(|f| f.enqueued.len()), 1);
     assert_eq!(w.fake.with(|f| f.prs.len()), 1);
@@ -310,14 +310,14 @@ async fn sys35_sys36_a_slice_goes_red_then_green_and_opens_one_pr() {
 #[tokio::test]
 async fn sys35_a_test_commit_touching_non_test_files_is_rejected_then_rerun_with_the_reason() {
     let w = world().await;
-    // Inside the slice's paths, but not a test path.
+    // Inside the story's paths, but not a test path.
     w.test_script(&[
         (TEST_FILE, &["def test_writes_rows():"]),
         (CODE_FILE, &["x = 1"]),
     ]);
     w.good_test();
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!((s.state.as_str(), s.retries), (state::READY, 1));
     assert!(
         s.input
@@ -337,7 +337,7 @@ async fn sys35_a_test_commit_touching_non_test_files_is_rejected_then_rerun_with
             .contains("Your previous attempt was rejected")
     );
     assert!(runs[1].prompt.contains("may only touch the test paths"));
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!((s.state.as_str(), s.retries), (state::TESTING, 1));
     // The count goes back to 0 only when the red proof holds.
     w.db.drop().await;
@@ -348,7 +348,7 @@ async fn sys35_a_test_commit_without_a_test_is_rejected() {
     let w = world().await;
     w.test_script(&[(TEST_FILE, &["x = 1"])]);
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::READY);
     assert!(s.input.as_deref().unwrap().contains("adds no test"));
     w.db.drop().await;
@@ -368,7 +368,7 @@ async fn sys35_ci_red_on_other_tests_than_the_added_ones_is_rejected() {
     ]);
     assert_eq!(w.drive().await, Outcome::Waiting);
     // Second rejection: the exception (no further rerun).
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert_eq!(s.resume_state.as_deref(), Some(state::READY));
     assert!(
@@ -389,7 +389,7 @@ async fn sys35_ci_green_on_the_test_commit_is_rejected() {
     w.ci(vec![ci_green()]);
     assert_eq!(w.tick().await, Outcome::Advanced);
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::READY);
     assert!(s.input.as_deref().unwrap().contains("do not fail"));
     w.db.drop().await;
@@ -399,7 +399,7 @@ async fn sys35_ci_green_on_the_test_commit_is_rejected() {
 async fn sys35_a_build_commit_changing_a_test_file_is_rejected_then_rerun() {
     let w = world().await;
     w.good_test();
-    // Inside the slice's paths, and the Test step's own file.
+    // Inside the story's paths, and the Test step's own file.
     w.build_script(&[
         (CODE_FILE, &["x = 1"]),
         (TEST_FILE, &["def test_writes_rows():", "    pass"]),
@@ -410,7 +410,7 @@ async fn sys35_a_build_commit_changing_a_test_file_is_rejected_then_rerun() {
     for _ in 0..3 {
         assert_eq!(w.tick().await, Outcome::Advanced);
     }
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!((s.state.as_str(), s.retries), (state::BUILDING, 1));
     assert!(s.green_sha.is_none());
     assert!(
@@ -430,7 +430,7 @@ async fn sys35_a_build_commit_changing_a_test_file_is_rejected_then_rerun() {
     assert_eq!(w.drive().await, Outcome::Stopped);
     let runs = w.runs();
     assert!(runs[2].prompt.contains("must not change test files"));
-    assert_eq!(w.slice().await.state, state::SHIPPED);
+    assert_eq!(w.story().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
@@ -443,7 +443,7 @@ async fn sys35_a_second_build_that_changes_a_test_raises_an_exception_and_retry_
     w.build_script(&bad);
     w.ci(vec![red_ok()]);
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert_eq!(s.resume_state.as_deref(), Some(state::BUILDING));
     let items = w.design.of_kind("exception");
@@ -460,51 +460,51 @@ async fn sys35_a_second_build_that_changes_a_test_raises_an_exception_and_retry_
     let runs = w.runs();
     assert!(runs[3].prompt.contains("use csv.writer"));
     assert!(runs[3].prompt.contains("must not change test files"));
-    assert_eq!(w.slice().await.state, state::SHIPPED);
+    assert_eq!(w.story().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys39_a_file_outside_the_slice_paths_is_rerun_once_then_an_exception() {
+async fn sys39_a_file_outside_the_story_paths_is_rerun_once_then_an_exception() {
     let w = world().await;
     w.good_test();
     w.build_script(&[("src/other.py", &["x = 1"])]);
     w.build_script(&[(CODE_FILE, &["ok = 1"]), ("README.md", &["x"])]);
     w.ci(vec![red_ok()]);
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
-    assert!(s.detail.contains("outside the slice's paths") && s.detail.contains("README.md"));
+    assert!(s.detail.contains("outside the story's paths") && s.detail.contains("README.md"));
     // The first violation went back as new input of the rerun.
     let runs = w.runs();
     assert_eq!(runs.len(), 3);
-    assert!(runs[2].prompt.contains("outside the slice's paths"));
+    assert!(runs[2].prompt.contains("outside the story's paths"));
     assert!(runs[2].prompt.contains("src/other.py"));
     assert_eq!(w.fake.with(|f| f.prs.len()), 0);
     assert_eq!(w.design.of_kind("exception").len(), 1);
     // The Inbox text says what happened and what each option does.
     w.design.with(|d| {
         let item = &d.items[0];
-        assert!(item.1.contains("slice writer") && item.2.contains("slice paths violated"));
+        assert!(item.1.contains("story writer") && item.2.contains("story paths violated"));
         assert_eq!(item.4, ["retry", "drop"]);
     });
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys39_a_test_commit_outside_the_slice_paths_is_rejected() {
+async fn sys39_a_test_commit_outside_the_story_paths_is_rejected() {
     let w = world().await;
-    // A test path, but not one of this slice's paths: it belongs to a sibling slice.
+    // A test path, but not one of this story's paths: it belongs to a sibling story.
     w.test_script(&[("tests/test_other.py", &["def test_other():"])]);
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::READY);
     assert!(s.input.as_deref().unwrap().contains("tests/test_other.py"));
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys39_a_never_path_is_rejected_and_dropping_the_exception_drops_the_slice() {
+async fn sys39_a_never_path_is_rejected_and_dropping_the_exception_drops_the_story() {
     let w = world().await;
     w.good_test();
     let never = [("src/export/secret/key.py", &["x = 1"][..])];
@@ -512,7 +512,7 @@ async fn sys39_a_never_path_is_rejected_and_dropping_the_exception_drops_the_sli
     w.build_script(&never);
     w.ci(vec![red_ok()]);
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert!(
         s.detail
@@ -525,7 +525,7 @@ async fn sys39_a_never_path_is_rejected_and_dropping_the_exception_drops_the_sli
     let item = w.design.of_kind("exception")[0];
     w.design.answer(item, "drop", None);
     assert_eq!(w.drive().await, Outcome::Stopped);
-    assert_eq!(w.slice().await.state, state::DROPPED);
+    assert_eq!(w.story().await.state, state::DROPPED);
     w.db.drop().await;
 }
 
@@ -539,7 +539,7 @@ async fn sys9_a_same_input_refusal_is_an_exception_not_a_rerun() {
         ))
     });
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert_eq!(w.runs().len(), 1);
     w.db.drop().await;
@@ -554,7 +554,7 @@ async fn sys35_a_failed_agent_run_is_rerun_once() {
     });
     w.good_test();
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::TESTING);
     assert!(w.runs()[1].prompt.contains("agent crashed"));
     w.db.drop().await;
@@ -575,14 +575,14 @@ async fn sys35_ci_red_after_build_reruns_build_with_the_ci_output() {
     let runs = w.runs();
     assert_eq!(runs.len(), 3);
     assert!(runs[2].prompt.contains("assert 1 == 2"));
-    // The rerun builds on the slice branch, which already holds the first Build.
-    assert_eq!(runs[2].base_branch, "slice/3/writer");
-    assert_eq!(w.slice().await.state, state::SHIPPED);
+    // The rerun builds on the story branch, which already holds the first Build.
+    assert_eq!(runs[2].base_branch, "story/3/writer");
+    assert_eq!(w.story().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys35_red_ci_on_a_test_outside_the_slice_names_it_when_build_cannot_fix_it() {
+async fn sys35_red_ci_on_a_test_outside_the_story_names_it_when_build_cannot_fix_it() {
     let w = world().await;
     w.good_test();
     w.good_build();
@@ -596,13 +596,13 @@ async fn sys35_red_ci_on_a_test_outside_the_slice_names_it_when_build_cannot_fix
         )]),
     ]);
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     let d = &s.detail;
     assert!(d.contains("tests/test_gift_wrap_fee.py"), "{d}");
     assert!(d.contains("test_totals_unchanged"), "{d}");
     assert!(
-        d.contains("not written by this slice and lie outside its paths"),
+        d.contains("not written by this story and lie outside its paths"),
         "{d}"
     );
     assert!(d.contains("Build may not change tests (SYS-35)"), "{d}");
@@ -616,7 +616,7 @@ async fn sys35_pending_ci_waits_and_times_out_into_an_exception() {
     let db_world = world().await;
     let now = Arc::new(Mutex::new(Instant::now()));
     let clock = now.clone();
-    let lane = SliceLane::new(
+    let lane = StoryLane::new(
         db_world.db.pool.clone(),
         Ports {
             code: db_world.fake.clone(),
@@ -647,20 +647,20 @@ async fn sys35_pending_ci_waits_and_times_out_into_an_exception() {
         lane.tick(db_world.feature_id, "writer").await.unwrap(),
         Outcome::Advanced
     );
-    let s = db_world.slice().await;
+    let s = db_world.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert!(s.detail.contains("timed out waiting for CI"));
     db_world.db.drop().await;
 }
 
-/// B1's scheduler holds the lane as a `SliceStepper`: the adapter must behave as `tick`.
+/// B1's scheduler holds the lane as a `StoryStepper`: the adapter must behave as `tick`.
 #[tokio::test]
-async fn wiring_a_ready_slice_advances_to_testing_through_the_stepper() {
-    use b42_feature::sched::SliceStepper;
+async fn wiring_a_ready_story_advances_to_testing_through_the_stepper() {
+    use b42_feature::sched::StoryStepper;
     let w = world().await;
     w.good_test();
     w.ci(vec![red_ok()]);
-    let stepper: Arc<dyn SliceStepper> = Arc::new(SliceLane::new(
+    let stepper: Arc<dyn StoryStepper> = Arc::new(StoryLane::new(
         w.db.pool.clone(),
         Ports {
             code: w.fake.clone(),
@@ -675,20 +675,20 @@ async fn wiring_a_ready_slice_advances_to_testing_through_the_stepper() {
         stepper.tick(w.feature_id, "writer").await.unwrap(),
         Outcome::Advanced
     );
-    assert_eq!(w.slice().await.state, state::TESTING);
+    assert_eq!(w.story().await.state, state::TESTING);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn wiring_a_failing_slice_goes_to_exception_with_its_own_inbox_item() {
-    use b42_feature::sched::SliceStepper;
+async fn wiring_a_failing_story_goes_to_exception_with_its_own_inbox_item() {
+    use b42_feature::sched::StoryStepper;
     let w = world().await;
     w.good_test();
     let never = [("src/export/secret/key.py", &["x = 1"][..])];
     w.build_script(&never);
     w.build_script(&never);
     w.ci(vec![red_ok()]);
-    let stepper: Arc<dyn SliceStepper> = Arc::new(SliceLane::new(
+    let stepper: Arc<dyn StoryStepper> = Arc::new(StoryLane::new(
         w.db.pool.clone(),
         Ports {
             code: w.fake.clone(),
@@ -703,33 +703,33 @@ async fn wiring_a_failing_slice_goes_to_exception_with_its_own_inbox_item() {
             break;
         }
     }
-    assert_eq!(w.slice().await.state, state::EXCEPTION);
+    assert_eq!(w.story().await.state, state::EXCEPTION);
     assert_eq!(w.design.of_kind("exception").len(), 1);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys36_a_green_slice_is_queued_and_ships_when_the_queue_merges() {
+async fn sys36_a_green_story_is_queued_and_ships_when_the_queue_merges() {
     let w = world().await;
     w.until_green().await;
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!((s.state.as_str(), s.pr_number), (state::GREEN, Some(101)));
     assert!(w.fake.with(|f| f.enqueued.is_empty()));
 
-    // green -> queued: one entry for the one pull request, from the slice branch.
+    // green -> queued: one entry for the one pull request, from the story branch.
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::QUEUED);
     assert!(s.queue_entry_id.is_some());
     assert_eq!(
         w.fake.with(|f| f.enqueued.clone()),
-        [(101, "slice/3/writer".to_string())]
+        [(101, "story/3/writer".to_string())]
     );
 
     // queued -> shipped: the merge commit, the pull request number and `shipped_at` are what the
     // scheduler's `built` check reads (SYS-41).
     assert_eq!(w.tick().await, Outcome::Stopped);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::SHIPPED);
     assert_eq!(
         (s.merge_sha.as_deref(), s.pr_number),
@@ -742,7 +742,7 @@ async fn sys36_a_green_slice_is_queued_and_ships_when_the_queue_merges() {
 }
 
 #[tokio::test]
-async fn sys36_a_queued_slice_waits_while_the_queue_checks() {
+async fn sys36_a_queued_story_waits_while_the_queue_checks() {
     let w = world().await;
     w.until_green().await;
     w.fake.with(|f| {
@@ -753,7 +753,7 @@ async fn sys36_a_queued_slice_waits_while_the_queue_checks() {
     });
     assert_eq!(w.tick().await, Outcome::Advanced);
     assert_eq!(w.tick().await, Outcome::Waiting);
-    assert_eq!(w.slice().await.state, state::QUEUED);
+    assert_eq!(w.story().await.state, state::QUEUED);
     assert!(!w.shipped_at().await);
     w.db.drop().await;
 }
@@ -766,7 +766,7 @@ async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again
     w.resolve_script(&[(CODE_FILE, &["def write(rows): ...", "def head(): ..."])]);
     assert_eq!(w.drive().await, Outcome::Stopped);
 
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::SHIPPED);
     assert_eq!(s.resolves, 1);
     // Queued, failed, Resolve, queued again, merged.
@@ -774,15 +774,15 @@ async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again
     let runs = w.runs();
     let r = runs.last().unwrap();
     assert_eq!(r.step, Step::Resolve);
-    assert_eq!(r.slice_id.as_deref(), Some("writer"));
-    assert_eq!(r.base_branch, "slice/3/writer");
+    assert_eq!(r.story_id.as_deref(), Some("writer"));
+    assert_eq!(r.base_branch, "story/3/writer");
     assert_eq!(r.merge_branch.as_deref(), Some("main"));
     assert_eq!(
         r.handoff.as_deref(),
         Some("docs/features/3/handoffs/writer-resolve.md")
     );
-    assert!(r.prompt.contains("`Resolve") || r.prompt.contains("Resolve step of slice `writer`"));
-    // The agent gets the queue's text, this slice's spec and the files of the pull request.
+    assert!(r.prompt.contains("`Resolve") || r.prompt.contains("Resolve step of story `writer`"));
+    // The agent gets the queue's text, this story's spec and the files of the pull request.
     assert!(r.prompt.contains("conflict with main") && r.prompt.contains("Write rows as CSV."));
     assert!(!r.prompt.contains("This is a rerun"));
     // SYS-32: the description is rebuilt with the Resolve handoff.
@@ -803,8 +803,8 @@ async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again
     assert_eq!(
         names,
         [
-            "00-slice.md",
-            "10-shipped-slices.md",
+            "00-story.md",
+            "10-shipped-stories.md",
             "20-failure.txt",
             "30-pr-files.md"
         ]
@@ -814,17 +814,17 @@ async fn sys40_a_conflict_runs_resolve_once_and_the_pull_request_is_queued_again
         assert_eq!(f.pushes.last().map(|p| p.2), Some(false));
         assert_eq!(
             f.pushes.last().map(|p| p.0.as_str()),
-            Some("slice/3/writer")
+            Some("story/3/writer")
         );
     });
     w.db.drop().await;
 }
 
 /// SYS-39, SYS-40: the merge commit's files are its diff against `main`, so they hold the
-/// slice's Test and Build handoffs too. Those are the slice's own output, not files outside its
-/// paths (live 2026-12-24: demo #30 slice label-helper was rejected for them).
+/// story's Test and Build handoffs too. Those are the story's own output, not files outside its
+/// paths (live 2026-12-24: demo #30 story label-helper was rejected for them).
 #[tokio::test]
-async fn sys40_resolve_does_not_count_the_slice_handoffs_as_files_outside_its_paths() {
+async fn sys40_resolve_does_not_count_the_story_handoffs_as_files_outside_its_paths() {
     let w = world().await;
     w.until_green().await;
     w.queue_fails("conflict with main");
@@ -840,7 +840,7 @@ async fn sys40_resolve_does_not_count_the_slice_handoffs_as_files_outside_its_pa
         ),
     ]);
     assert_eq!(w.drive().await, Outcome::Stopped);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::SHIPPED, "{:?}", s.detail);
     assert_eq!(s.resolves, 1);
     w.db.drop().await;
@@ -858,7 +858,7 @@ async fn sys40_red_ci_after_the_queue_merged_main_in_runs_resolve_with_the_faili
     let r = runs.last().unwrap();
     assert_eq!(r.step, Step::Resolve);
     assert!(r.prompt.contains("checks failed: test"));
-    assert_eq!(w.slice().await.state, state::SHIPPED);
+    assert_eq!(w.story().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
@@ -870,7 +870,7 @@ async fn sys40_a_second_queue_failure_raises_an_exception_and_retry_runs_resolve
     w.queue_fails("checks failed: test");
     w.resolve_script(&[(CODE_FILE, &["a = 1"])]);
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert_eq!(s.resume_state.as_deref(), Some(state::QUEUED));
     assert!(s.detail.contains("checks failed: test"));
@@ -902,12 +902,12 @@ async fn sys40_a_second_queue_failure_raises_an_exception_and_retry_runs_resolve
     assert_eq!(r.step, Step::Resolve);
     assert!(r.prompt.contains("keep the header row") && r.prompt.contains("checks failed: test"));
     assert!(r.prompt.contains("This is a rerun"));
-    assert_eq!(w.slice().await.state, state::SHIPPED);
+    assert_eq!(w.story().await.state, state::SHIPPED);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys40_drop_answers_leave_the_slice_dropped() {
+async fn sys40_drop_answers_leave_the_story_dropped() {
     let w = world().await;
     w.until_green().await;
     w.queue_fails("conflict with main");
@@ -917,7 +917,7 @@ async fn sys40_drop_answers_leave_the_slice_dropped() {
     let items = w.design.of_kind("exception");
     w.design.answer(items[0], "drop", None);
     assert_eq!(w.drive().await, Outcome::Stopped);
-    assert_eq!(w.slice().await.state, state::DROPPED);
+    assert_eq!(w.story().await.state, state::DROPPED);
     assert_eq!(w.fake.with(|f| f.enqueued.len()), 2);
     // The owner's drop closes the pull request and deletes the branch.
     assert_eq!(
@@ -926,7 +926,7 @@ async fn sys40_drop_answers_leave_the_slice_dropped() {
     );
     assert_eq!(
         w.design.with(|d| d.deleted_branches.clone()),
-        ["slice/3/writer".to_string()]
+        ["story/3/writer".to_string()]
     );
     w.db.drop().await;
 }
@@ -943,7 +943,7 @@ async fn sys40_sys39_a_resolve_that_leaves_markers_or_touches_other_files_is_rer
     )]);
     w.resolve_script(&[(CODE_FILE, &["ok = 1"]), ("src/other.py", &["x = 1"])]);
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert_eq!(s.resume_state.as_deref(), Some(state::QUEUED));
     assert!(s.detail.contains("src/other.py"), "{}", s.detail);
@@ -971,20 +971,20 @@ async fn sys40_a_failed_resolve_run_is_rerun_once_then_an_exception() {
             .push_back(StepScript::failed(FailReason::AgentError, "crashed again"));
     });
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION);
     assert!(s.detail.contains("crashed again"));
     assert_eq!(w.design.of_kind("exception").len(), 1);
     w.db.drop().await;
 }
 
-/// The two-slice case of the demo: the second slice's pull request conflicts once the first has
+/// The two-story case of the demo: the second story's pull request conflicts once the first has
 /// shipped; Resolve fixes it and the second ships as well.
 #[tokio::test]
-async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve_fixes_it() {
+async fn sys40_two_stories_the_second_conflicts_after_the_first_ships_and_resolve_fixes_it() {
     let w = world().await;
-    // A second slice, `second`, starting at once like the first.
-    let more = vec![Slice {
+    // A second story, `second`, starting at once like the first.
+    let more = vec![Story {
         id: "second".into(),
         title: "CSV header".into(),
         after: vec![],
@@ -992,8 +992,8 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
         spec: "Write a header row.".into(),
         changes_tests: vec![],
     }];
-    load_slices(&w.db.pool, w.feature_id, &more).await.unwrap();
-    sqlx::query("update slices set state = 'ready' where feature_id = $1 and slice_id = 'second'")
+    load_stories(&w.db.pool, w.feature_id, &more).await.unwrap();
+    sqlx::query("update stories set state = 'ready' where feature_id = $1 and story_id = 'second'")
         .bind(w.feature_id)
         .execute(&w.db.pool)
         .await
@@ -1002,7 +1002,7 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
     // `writer` goes first and ships.
     w.until_green().await;
     assert_eq!(w.drive().await, Outcome::Stopped);
-    assert_eq!(w.slice().await.state, state::SHIPPED);
+    assert_eq!(w.story().await.state, state::SHIPPED);
 
     // `second` is built after it; its pull request conflicts with what `writer` merged.
     w.test_script_for(
@@ -1023,7 +1023,7 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
     w.queue_fails("conflict with main");
     w.fake.with(|f| {
         f.resolve.push_back(StepScript::ok(vec![merge_commit(
-            "Merge main into slice/3/second",
+            "Merge main into story/3/second",
             &[(
                 "src/export/header.py",
                 &["def header(): ...", "# merged with csv.py"],
@@ -1047,7 +1047,7 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
     let runs = w.runs();
     let steps: Vec<(Step, &str)> = runs
         .iter()
-        .map(|r| (r.step, r.slice_id.as_deref().unwrap()))
+        .map(|r| (r.step, r.story_id.as_deref().unwrap()))
         .collect();
     assert_eq!(
         steps,
@@ -1059,14 +1059,14 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
             (Step::Resolve, "second")
         ]
     );
-    // Resolve sees the spec of the slice that shipped as well as its own.
+    // Resolve sees the spec of the story that shipped as well as its own.
     let r = runs.last().unwrap();
     assert!(r.prompt.contains("Write a header row."));
     assert!(r.prompt.contains("Write rows as CSV."));
     let shipped_pack = &r
         .context_pack
         .iter()
-        .find(|(n, _)| n == "10-shipped-slices.md")
+        .find(|(n, _)| n == "10-shipped-stories.md")
         .unwrap()
         .1;
     assert!(shipped_pack.contains("Write rows as CSV.") && !shipped_pack.contains("header row"));
@@ -1074,9 +1074,9 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
     assert_eq!(
         w.fake.with(|f| f.enqueued.clone()),
         [
-            (101, "slice/3/writer".to_string()),
-            (102, "slice/3/second".to_string()),
-            (102, "slice/3/second".to_string())
+            (101, "story/3/writer".to_string()),
+            (102, "story/3/second".to_string()),
+            (102, "story/3/second".to_string())
         ]
     );
     w.db.drop().await;
@@ -1084,9 +1084,9 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
 
 #[test]
 fn the_test_prompt_forbids_tests_that_pin_interim_behaviour() {
-    let p = b42_bug::playbook::section(b42_feature::slice::TEST, "prompt").unwrap();
+    let p = b42_bug::playbook::section(b42_feature::story::TEST, "prompt").unwrap();
     assert!(
-        p.contains("do not write a test that pins behaviour a later slice changes"),
+        p.contains("do not write a test that pins behaviour a later story changes"),
         "{p}"
     );
 }
@@ -1108,11 +1108,11 @@ impl World {
 }
 
 #[tokio::test]
-async fn slice_satisfied_a_verdict_naming_existing_tests_ends_the_slice_without_a_pr() {
+async fn story_satisfied_a_verdict_naming_existing_tests_ends_the_story_without_a_pr() {
     let w = world().await;
     w.satisfied_script(SATISFIED_JSON, &[(TEST_FILE, EXISTING_TESTS)]);
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::SATISFIED);
     assert!(s.branch.is_none() && s.pr_number.is_none() && s.red_sha.is_none());
     assert_eq!(
@@ -1120,9 +1120,9 @@ async fn slice_satisfied_a_verdict_naming_existing_tests_ends_the_slice_without_
         "already on main: covered by tests/test_export.py::test_writes_rows"
     );
     let (handoff,): (Option<String>,) =
-        sqlx::query_as("select handoff from slices where feature_id = $1 and slice_id = $2")
+        sqlx::query_as("select handoff from stories where feature_id = $1 and story_id = $2")
             .bind(w.feature_id)
-            .bind(&s.slice_id)
+            .bind(&s.story_id)
             .fetch_one(&w.db.pool)
             .await
             .unwrap();
@@ -1130,12 +1130,12 @@ async fn slice_satisfied_a_verdict_naming_existing_tests_ends_the_slice_without_
     assert_eq!(w.fake.with(|f| f.pushes.len()), 0, "no branch pushed");
     // Terminal: the next tick does nothing.
     assert_eq!(w.tick().await, Outcome::Stopped);
-    assert_eq!(w.slice().await.state, state::SATISFIED);
+    assert_eq!(w.story().await.state, state::SATISFIED);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn slice_satisfied_a_verdict_naming_a_missing_test_is_rejected_with_the_reason() {
+async fn story_satisfied_a_verdict_naming_a_missing_test_is_rejected_with_the_reason() {
     let w = world().await;
     // The file is there, the function is not; then a second run names a missing file.
     w.satisfied_script(
@@ -1143,7 +1143,7 @@ async fn slice_satisfied_a_verdict_naming_a_missing_test_is_rejected_with_the_re
         &[(TEST_FILE, "def test_other():\n    pass\n")],
     );
     assert_eq!(w.tick().await, Outcome::Advanced);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!((s.state.as_str(), s.retries), (state::READY, 1));
     let input = s.input.unwrap();
     assert!(
@@ -1152,13 +1152,13 @@ async fn slice_satisfied_a_verdict_naming_a_missing_test_is_rejected_with_the_re
     );
     w.satisfied_script(SATISFIED_JSON, &[]);
     w.tick().await;
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::EXCEPTION, "second rejection raises");
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn slice_satisfied_check_rejects_other_verdicts_empty_lists_and_paths_outside_the_clone() {
+async fn story_satisfied_check_rejects_other_verdicts_empty_lists_and_paths_outside_the_clone() {
     let dir = std::env::temp_dir().join(format!("b42-satisfied-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     std::fs::write(
@@ -1188,7 +1188,7 @@ const OLD_TESTS: &str =
 async fn changing_world() -> World {
     let w = world().await;
     sqlx::query(
-        "update slices set changes_tests = array['tests/test_render.py::test_empty'], \
+        "update stories set changes_tests = array['tests/test_render.py::test_empty'], \
          paths = paths || 'tests/test_render.py'::text where feature_id = $1",
     )
     .bind(w.feature_id)
@@ -1236,7 +1236,7 @@ async fn a_named_changed_test_is_part_of_the_red_proof() {
     w.ci(vec![red_with_named(), ci_green()]);
     w.hold_queue();
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::QUEUED, "{}", s.detail);
     assert_eq!(
         s.test_ids,
@@ -1252,10 +1252,10 @@ async fn a_named_changed_test_is_part_of_the_red_proof() {
 /// The reason the second Test run of a rejected first one got.
 async fn rejection(w: &World) -> String {
     w.tick().await;
-    if w.slice().await.state == state::TESTING {
+    if w.story().await.state == state::TESTING {
         w.tick().await;
     }
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!((s.state.as_str(), s.retries), (state::READY, 1));
     s.input.unwrap()
 }
@@ -1294,7 +1294,7 @@ async fn removing_a_line_of_an_existing_test_file_without_a_named_test_rejects_t
     let w = removing_world(TEST_FILE).await;
     let e = rejection(&w).await;
     assert!(
-        e.contains("hold no test the slice plan names: tests/test_export.py"),
+        e.contains("hold no test the story plan names: tests/test_export.py"),
         "{e}"
     );
     w.db.drop().await;
@@ -1308,7 +1308,7 @@ async fn adding_lines_to_an_unnamed_file_and_changing_a_named_one_are_accepted()
     w.ci(vec![red_with_named(), ci_green()]);
     w.hold_queue();
     assert_eq!(w.drive().await, Outcome::Waiting);
-    let s = w.slice().await;
+    let s = w.story().await;
     assert_eq!(s.state, state::QUEUED, "{}", s.detail);
     w.db.drop().await;
 }

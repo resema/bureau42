@@ -1,14 +1,14 @@
 //! `b42 feature report <issue>`: the G3 Demo bar (design Q7 A), measured from Postgres.
 //!
-//! Reads `features`, `slices`, `step_runs`, `inbox_items` and the design PR's `queue_entries`
+//! Reads `features`, `stories`, `step_runs`, `inbox_items` and the design PR's `queue_entries`
 //! row; writes nothing. The numbers of the bar are `ASSUMPTION`s of the design, not facts.
 //!
 //! What the schema cannot show (said in the output, not hidden):
 //! - There is no timestamp for "planned". The design PR's queue entry (`merged`) stands for it;
-//!   without one the report falls back to the first slice start and says so.
-//! - Slices keep no state history. "At once" is measured from the step runs of the slices
-//!   (Test, Build, Rebase/Resolve): two runs of different slices overlapping in time. The span
-//!   from `slices.started_at` to `slices.shipped_at` (which also holds the wait for CI and the
+//!   without one the report falls back to the first story start and says so.
+//! - Stories keep no state history. "At once" is measured from the step runs of the stories
+//!   (Test, Build, Rebase/Resolve): two runs of different stories overlapping in time. The span
+//!   from `stories.started_at` to `stories.shipped_at` (which also holds the wait for CI and the
 //!   queue) is shown as an upper bound.
 
 use anyhow::{Context, Result};
@@ -16,7 +16,7 @@ use sqlx::{PgPool, Row};
 use std::fmt::Write;
 
 /// The Demo bar of design Q7 A. ASSUMPTION: the numbers are the design's, not measured yet.
-pub const BAR_SLICES: usize = 3;
+pub const BAR_STORIES: usize = 3;
 pub const BAR_AT_ONCE: usize = 2;
 pub const BAR_MINUTES: f64 = 45.0;
 pub const BAR_PU: f64 = 1.0;
@@ -30,20 +30,20 @@ pub struct RunStat {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SliceReport {
-    pub slice_id: String,
+pub struct StoryReport {
+    pub story_id: String,
     pub state: String,
     pub test: RunStat,
     pub build: RunStat,
-    /// Rebase and Resolve runs of the slice.
+    /// Rebase and Resolve runs of the story.
     pub rebase: RunStat,
-    /// Inbox exceptions raised for the slice.
+    /// Inbox exceptions raised for the story.
     pub exceptions: usize,
     /// `started_at` to `shipped_at` (or now), seconds; includes CI and queue waits.
     pub in_flight_s: Option<f64>,
 }
 
-impl SliceReport {
+impl StoryReport {
     pub fn pu(&self) -> f64 {
         self.test.pu + self.build.pu + self.rebase.pu
     }
@@ -71,15 +71,15 @@ pub struct Report {
     pub built_at: Option<String>,
     /// Seconds from `planned` to `built` (to now while not built).
     pub wall_s: Option<f64>,
-    pub slices: Vec<SliceReport>,
-    /// Plan usage of every run from `planned` to `built` (slice runs and feature runs).
+    pub stories: Vec<StoryReport>,
+    /// Plan usage of every run from `planned` to `built` (story runs and feature runs).
     pub total_pu: f64,
     /// Runs started after `built` (Accept and later), by step; not part of the bar.
     pub after_built: Vec<(String, RunStat)>,
     pub running_runs: usize,
     pub max_runs_at_once: usize,
     pub max_in_flight: usize,
-    /// Answered Inbox items from `planned` to `built`, for the feature, its slices and their
+    /// Answered Inbox items from `planned` to `built`, for the feature, its stories and their
     /// runs.
     pub touches: Vec<Touch>,
     /// Items still open for the feature (each would stop the run), raised until `built`.
@@ -89,7 +89,7 @@ pub struct Report {
 }
 
 /// Highest number of intervals `(start, end)` that overlap at one instant; intervals of the
-/// same group (slice) count once. Touching ends do not overlap.
+/// same group (story) count once. Touching ends do not overlap.
 pub fn max_overlap(intervals: &[(f64, f64, usize)]) -> usize {
     // (time, +1/-1, group): ends sort before starts at the same time.
     let mut ev: Vec<(f64, i32, usize)> = vec![];
@@ -132,7 +132,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     let now_s: f64 = f.try_get("now_s")?;
     let queue_entry: Option<i64> = f.try_get("queue_entry_id")?;
 
-    // planned: the merge of the design PR; else the first slice start.
+    // planned: the merge of the design PR; else the first story start.
     let mut planned: Option<(f64, String)> = None;
     let mut planned_source = "none";
     if let Some(q) = queue_entry {
@@ -153,14 +153,14 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         let r = sqlx::query(
             "select extract(epoch from min(started_at))::float8 as s,
                     to_char(min(started_at) at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as t
-             from slices where feature_id = $1",
+             from stories where feature_id = $1",
         )
         .bind(fid)
         .fetch_one(pool)
         .await?;
         if let Some(s) = r.try_get::<Option<f64>, _>("s")? {
             planned = Some((s, r.try_get("t")?));
-            planned_source = "first slice start (approximation)";
+            planned_source = "first story start (approximation)";
         }
     }
     let planned_s = planned.as_ref().map_or(f64::NEG_INFINITY, |p| p.0);
@@ -186,7 +186,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
 
     // Runs of the feature from `planned` on.
     let runs = sqlx::query(
-        "select id, slice_id, step, status,
+        "select id, story_id, step, status,
                 coalesce(plan_usage, 0)::float8 as pu,
                 coalesce(wall_s, extract(epoch from (coalesce(ended_at, now()) - started_at)))::float8 as wall,
                 extract(epoch from started_at)::float8 as s,
@@ -195,7 +195,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
                     as after_built
          from step_runs
          where feature_id = $1
-           and (slice_id is not null or extract(epoch from started_at) >= $2)
+           and (story_id is not null or extract(epoch from started_at) >= $2)
          order by id",
     )
     .bind(fid)
@@ -203,26 +203,26 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     .fetch_all(pool)
     .await?;
 
-    let slice_rows = sqlx::query(
-        "select slice_id, state,
+    let story_rows = sqlx::query(
+        "select story_id, state,
                 extract(epoch from started_at)::float8 as s,
                 extract(epoch from coalesce(shipped_at, now()))::float8 as e
-         from slices where feature_id = $1 order by position",
+         from stories where feature_id = $1 order by position",
     )
     .bind(fid)
     .fetch_all(pool)
     .await?;
 
-    let mut slices: Vec<SliceReport> = vec![];
+    let mut stories: Vec<StoryReport> = vec![];
     let mut in_flight: Vec<(f64, f64, usize)> = vec![];
-    for (i, r) in slice_rows.iter().enumerate() {
+    for (i, r) in story_rows.iter().enumerate() {
         let s: Option<f64> = r.try_get("s")?;
         let e: f64 = r.try_get("e")?;
         if let Some(s) = s {
             in_flight.push((s, e, i));
         }
-        slices.push(SliceReport {
-            slice_id: r.try_get("slice_id")?,
+        stories.push(StoryReport {
+            story_id: r.try_get("story_id")?,
             state: r.try_get("state")?,
             test: RunStat::default(),
             build: RunStat::default(),
@@ -240,7 +240,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     for r in &runs {
         let id: i64 = r.try_get("id")?;
         run_ids.push(id);
-        let slice_id: Option<String> = r.try_get("slice_id")?;
+        let story_id: Option<String> = r.try_get("story_id")?;
         let step: String = r.try_get("step")?;
         let status: String = r.try_get("status")?;
         let pu: f64 = r.try_get("pu")?;
@@ -264,16 +264,16 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         if status == "running" {
             running_runs += 1;
         }
-        let Some(idx) = slice_id
+        let Some(idx) = story_id
             .as_ref()
-            .and_then(|sid| slices.iter().position(|s| &s.slice_id == sid))
+            .and_then(|sid| stories.iter().position(|s| &s.story_id == sid))
         else {
             continue;
         };
         let stat = match step.as_str() {
-            "test" => &mut slices[idx].test,
-            "build" => &mut slices[idx].build,
-            "rebase" | "resolve" => &mut slices[idx].rebase,
+            "test" => &mut stories[idx].test,
+            "build" => &mut stories[idx].build,
+            "rebase" | "resolve" => &mut stories[idx].rebase,
             _ => continue,
         };
         stat.runs += 1;
@@ -283,7 +283,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         spans.push((r.try_get("s")?, r.try_get("e")?, idx));
     }
 
-    // Inbox items: the feature, its slices, and the permission prompts of its runs.
+    // Inbox items: the feature, its stories, and the permission prompts of its runs.
     let items = sqlx::query(
         "select subject, kind, title, answer is not null as answered,
                 extract(epoch from answered_at)::float8 as answered_s,
@@ -293,7 +293,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
          order by id",
     )
     .bind(format!("feature #{issue}"))
-    .bind(format!("feature #{issue} slice %"))
+    .bind(format!("feature #{issue} story %"))
     .bind(
         run_ids
             .iter()
@@ -310,9 +310,9 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         let kind: String = r.try_get("kind")?;
         let answered: bool = r.try_get("answered")?;
         if kind == "exception"
-            && let Some(sl) = slices
+            && let Some(sl) = stories
                 .iter_mut()
-                .find(|s| subject == format!("feature #{issue} slice {}", s.slice_id))
+                .find(|s| subject == format!("feature #{issue} story {}", s.story_id))
         {
             sl.exceptions += 1;
         }
@@ -345,7 +345,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         planned_source,
         built_at,
         wall_s,
-        slices,
+        stories,
         total_pu,
         after_built,
         running_runs,
@@ -367,7 +367,7 @@ pub struct BarItem {
 /// Pass or fail for every item of the bar. A fail is never read as met: the bar is changed
 /// openly (a proposal to the owner), see `docs/design/G3-results.md`.
 pub fn bar(r: &Report) -> Vec<BarItem> {
-    let shipped = r.slices.iter().filter(|s| s.state == "shipped").count();
+    let shipped = r.stories.iter().filter(|s| s.state == "shipped").count();
     let item = |name: &str, pass: bool, measured: String| BarItem {
         name: name.into(),
         pass,
@@ -377,15 +377,15 @@ pub fn bar(r: &Report) -> Vec<BarItem> {
     let built = r.built_at.is_some();
     vec![
         item(
-            "three slices shipped",
-            r.slices.len() == BAR_SLICES && shipped == BAR_SLICES,
-            format!("{shipped} of {} shipped", r.slices.len()),
+            "three stories shipped",
+            r.stories.len() == BAR_STORIES && shipped == BAR_STORIES,
+            format!("{shipped} of {} shipped", r.stories.len()),
         ),
         item("feature reached built", built, format!("state {}", r.state)),
         item(
-            "at least two slices at once",
+            "at least two stories at once",
             r.max_runs_at_once >= BAR_AT_ONCE,
-            format!("{} slice(s) with a run at once", r.max_runs_at_once),
+            format!("{} story(s) with a run at once", r.max_runs_at_once),
         ),
         item(
             "zero touches",
@@ -455,14 +455,14 @@ pub fn render(r: &Report) -> String {
     let _ = writeln!(
         w,
         "{:<14} {:<10} {:>14} {:>14} {:>14} {:>9} {:>9} {:>5} {:>10}",
-        "slice", "state", "test", "build", "rebase/resolve", "pu", "wall", "exc", "in flight"
+        "story", "state", "test", "build", "rebase/resolve", "pu", "wall", "exc", "in flight"
     );
-    for s in &r.slices {
+    for s in &r.stories {
         let cell = |x: &RunStat| format!("{}x {:.3}pu", x.runs, x.pu);
         let _ = writeln!(
             w,
             "{:<14} {:<10} {:>14} {:>14} {:>14} {:>9.3} {:>9} {:>5} {:>10}",
-            s.slice_id,
+            s.story_id,
             s.state,
             cell(&s.test),
             cell(&s.build),
@@ -476,7 +476,7 @@ pub fn render(r: &Report) -> String {
     let _ = writeln!(w);
     let _ = writeln!(
         w,
-        "at once: {} slices with a run at once; {} slices in flight at most \
+        "at once: {} stories with a run at once; {} stories in flight at most \
          (started to shipped, includes CI and queue waits)",
         r.max_runs_at_once, r.max_in_flight
     );
@@ -531,7 +531,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn at_once_counts_slices_not_runs() {
+    fn at_once_counts_stories_not_runs() {
         // A: 0-10, B: 5-15, C: 20-30; A has two runs that overlap each other.
         let v = [
             (0.0, 10.0, 0),

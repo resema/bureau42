@@ -4,6 +4,9 @@
 - Requirements: [SYS-22](../../requirements/system.md#sys-22-cut),
   [SYS-24](../../requirements/system.md#sys-24-design-pull-request-merge)
 
+Names: see [ADR-0020](ADR-0020-names-levels-and-ids.md)
+(slice is now story, product goal is now milestone).
+
 ## Context
 
 Cut produces the slices of a feature and the DAG between them. G3 builds

@@ -144,15 +144,15 @@ request. Design SHALL run no spikes.
 ### SYS-22 Cut
 
 WHEN Design succeeds, THE SYSTEM SHALL run a Cut step that adds a
-`slices.toml` to the pull request: per slice an id, a title, the slices it
+`stories.toml` to the pull request: per story an id, a title, the stories it
 comes `after`, the paths it may touch and a spec outline. THE SYSTEM SHALL
-reject a slice plan whose `after` links form a cycle or name an unknown
-slice.
+reject a story plan whose `after` links form a cycle or name an unknown
+story.
 
 ### SYS-23 T2 cut and its auto-pass
 
 WHEN Cut succeeds, THE SYSTEM SHALL pass T2 without the owner if the pull
-request adds no ADR and no slice's paths match a `never:` path in
+request adds no ADR and no story's paths match a `never:` path in
 `bureau42.toml`; otherwise it SHALL raise one Inbox item of kind `cut` with
 the same options as T1.
 
@@ -160,7 +160,7 @@ the same options as T1.
 
 WHEN T2 passes, THE SYSTEM SHALL put the design pull request in the merge
 queue with no further approval, on the demo project only, and WHEN it is
-merged SHALL load its `slices.toml` into Postgres and set the feature to
+merged SHALL load its `stories.toml` into Postgres and set the feature to
 `planned`.
 
 ### SYS-25 Context pack
@@ -254,7 +254,7 @@ the target repository first, reuse an existing one instead of restating it, list
 the reused IDs in the intent, and write new IDs only for what is genuinely new.
 (Owner, 2026-12-24.)
 
-## G3: three slices build in parallel
+## G3: three stories build in parallel
 
 From [the G3 design](../design/G3-three-slices-build-in-parallel.md),
 2026-12-24. The owner chose every recommended answer ("as recommended").
@@ -262,37 +262,37 @@ Decisions: ADR-0012 to ADR-0015.
 
 ### SYS-35 Test, then Build
 
-WHEN a slice starts, THE SYSTEM SHALL run a Test step that writes the slice's
+WHEN a story starts, THE SYSTEM SHALL run a Test step that writes the story's
 scenarios as tests only, and CI SHALL fail on exactly them; THEN THE SYSTEM
 SHALL run a Build step that writes the code, SHALL NOT let it change tests, and
 CI SHALL pass. The Test step MAY add tests, and of the existing tests it SHALL
-change only those the slice plan names, keeping their file and name; in an
+change only those the story plan names, keeping their file and name; in an
 existing test file that holds no named test it SHALL only add lines. CI SHALL
 fail on the named tests too. A rejected result reruns the step once with the
 reason as new input; a second rejection is an Inbox exception. (Owner,
 2026-12-24, ADR-0012; owner decision 2026-12-25.)
 
 ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): IF
-the slice's behaviour is already on the default branch, THEN the Test step MAY
+the story's behaviour is already on the default branch, THEN the Test step MAY
 end with a verdict `satisfied` instead of a failing test: it commits nothing,
 writes `.b42/test.json` (`{"verdict": "satisfied", "tests": [...]}`) and its
 handoff naming the existing tests that cover each acceptance point. THE SYSTEM
 SHALL accept the verdict only if every named test exists in the clone (the file
 is there and the function name is found); otherwise it SHALL reject it like any
 Test run, rerun once with the reason, then raise an exception. An accepted
-slice is `satisfied`: no branch, no pull request.
+story is `satisfied`: no branch, no pull request.
 
-### SYS-36 Slice pull request
+### SYS-36 Story pull request
 
-THE SYSTEM SHALL open one pull request per slice from the default branch, on
-branch `slice/<n>/<id>`, and the merge queue SHALL merge it on its CI proof
+THE SYSTEM SHALL open one pull request per story from the default branch, on
+branch `story/<n>/<id>`, and the merge queue SHALL merge it on its CI proof
 with no owner approval on the demo project. (Owner, 2026-12-24, ADR-0013.)
 
-### SYS-37 Slice scheduling
+### SYS-37 Story scheduling
 
-WHEN every slice in a slice's `after` list is `shipped` (ASSUMPTION: or
+WHEN every story in a story's `after` list is `shipped` (ASSUMPTION: or
 `satisfied`, see SYS-35), THE SYSTEM SHALL
-start it, with at most 3 slices building at once per repository
+start it, with at most 3 stories building at once per repository
 (`ASSUMPTION`: cap 3, set in `bureau42.toml`). THE SYSTEM SHALL schedule
 without an agent. (Owner, 2026-12-24, ADR-0013.)
 
@@ -301,37 +301,37 @@ without an agent. (Owner, 2026-12-24, ADR-0013.)
 WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
 a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
 
-### SYS-39 Slice paths
+### SYS-39 Story paths
 
-IF a slice diff changes a file outside the slice's `paths`, or a `never:`
+IF a story diff changes a file outside the story's `paths`, or a `never:`
 path, THEN THE SYSTEM SHALL reject it, rerun the step once with the reason,
 and then raise an exception. (Owner, 2026-12-24, ADR-0013.)
 
-### SYS-40 Slice conflict
+### SYS-40 Story conflict
 
-WHEN the queue reports a conflict on a slice pull request, THE SYSTEM SHALL
+WHEN the queue reports a conflict on a story pull request, THE SYSTEM SHALL
 run Rebase and, if CI is then red or Rebase fails, run one Resolve step with
-the two diffs, both slice specs and the failing output; a second failure
+the two diffs, both story specs and the failing output; a second failure
 SHALL raise an Inbox exception. (Owner, 2026-12-24, ADR-0014.)
 
 ### SYS-41 Built feature
 
-WHEN every slice of a feature is `shipped` and CI on the default branch is
+WHEN every story of a feature is `shipped` and CI on the default branch is
 green, THE SYSTEM SHALL set the feature to `built`. (Owner, 2026-12-24,
 ADR-0015.)
 
 ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): a
-slice that is `satisfied` counts as `shipped` here. CI is judged at the merge
-commit of the last shipped slice's pull request; when every slice is
+story that is `satisfied` counts as `shipped` here. CI is judged at the merge
+commit of the last shipped story's pull request; when every story is
 `satisfied` there is none, and ASSUMPTION: CI is judged at the current head of
-the default branch. A `dropped` slice still keeps the feature from `built`; an
+the default branch. A `dropped` story still keeps the feature from `built`; an
 Inbox item "mark the feature built anyway / leave it" is an open point, not
 built.
 
 ### SYS-42 Feature workspace
 
 WHILE a feature is `building`, THE SYSTEM SHALL show a herdr workspace with
-its steps, slices, DAG and run panes, and SHALL close it 10 minutes after the
+its steps, stories, DAG and run panes, and SHALL close it 10 minutes after the
 feature is `built`, also when it is `accepted` sooner. (Owner, 2026-12-24,
 ADR-0015; 2026-12-25.)
 
@@ -372,7 +372,7 @@ is not possible restart the daemon in a new pane of the strip; WHEN it finds a
 pane `cost-line` in the strip, it SHALL close it. ASSUMPTION: the
 columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
 
-## G4: a goal is reached and closes itself
+## G4: a milestone is reached and closes itself
 
 From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
 decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-49,
@@ -382,7 +382,7 @@ SYS-53, SYS-54 and SYS-56 are added by the build step that implements them.
 
 WHEN a feature is `built`, THE SYSTEM SHALL run an Accept step that writes
 acceptance tests from the feature's `## Acceptance demo` and the public
-interface of the code, with no slice test or slice diff in its context pack, one
+interface of the code, with no story test or story diff in its context pack, one
 test per scenario, and only under `tests/acceptance/<n>/`. THE SYSTEM SHALL
 reject a result that changes any other file (the handoff excepted) or a `never:`
 path, or that leaves no test. THE SYSTEM SHALL also reject a green CI run
@@ -404,39 +404,40 @@ the merge commit, THE SYSTEM SHALL set the feature `accepted`. The feature
 stays `built` until then, also while an Accept exception waits for the owner.
 (G4 Q1 A and Q3 A.)
 
-### SYS-50 Goals in Postgres
+### SYS-50 Milestones in Postgres
 
-THE SYSTEM SHALL keep goals as tags in Postgres: a name, one demo sentence and
-a state (`open` or `closed`); a feature has at most one goal, and a feature
-without a goal is allowed. Goal names are unique across all repositories. A goal
-is addressed by its number; the name is a label. WHEN a feature is dropped, THE
-SYSTEM SHALL clear its goal link in the same write, and SHALL refuse to put a
-dropped feature into a goal. (Owner, 2026-12-25, G4 Q4 and B1 decisions 1, 3,
-4.)
+THE SYSTEM SHALL keep milestones as tags in Postgres: a name, one demo sentence
+and a state (`open` or `closed`); a feature has at most one milestone, and a
+feature without a milestone is allowed. Milestone names are unique across all
+repositories. A milestone is addressed by its number; the name is a label. WHEN
+a feature is dropped, THE SYSTEM SHALL clear its milestone link in the same
+write, and SHALL refuse to put a dropped feature into a milestone. (Owner,
+2026-12-25, G4 Q4 and B1 decisions 1, 3, 4.)
 
-### SYS-51 Goal commands
+### SYS-51 Milestone commands
 
-THE SYSTEM SHALL let the owner create a goal, rename it, list goals, put a
-feature into a goal and move a feature to another goal with `b42 goal`, with no
-pull request; `add`, `move` and `rename` take the goal's number, and `list`
-shows it. A built feature may go to `accepted` or `dropped`, not to
-`exception`. The Plan tab move is added with its own step (G4 B6). (Owner,
-2026-12-25, G4 Q5 and Q10, and B1 decisions 2 and 4.)
+THE SYSTEM SHALL let the owner create a milestone, rename it, list milestones,
+put a feature into a milestone and move a feature to another milestone with `b42
+milestone`, with no pull request; `add`, `move` and `rename` take the
+milestone's number, and `list` shows it. A built feature may go to `accepted` or
+`dropped`, not to `exception`. The Plan tab move is added with its own step (G4
+B6). (Owner, 2026-12-25, G4 Q5 and Q10, and B1 decisions 2 and 4.)
 
-### SYS-52 Goal closes itself
+### SYS-52 Milestone closes itself
 
-WHEN every feature of a goal is `accepted` or `dropped`, at least one is
+WHEN every feature of a milestone is `accepted` or `dropped`, at least one is
 `accepted`, and CI on the default branch of every repository with a feature in
-the goal is green, THE SYSTEM SHALL close the goal without an owner touch, and
-SHALL reopen it when this stops holding. WHEN the features meet the rule, no
-repository's CI is red and one is pending or cannot be read, THE SYSTEM SHALL
-leave the goal as it is. (Owner, 2026-12-25, G4 Q6 and ADR-0018.)
+the milestone is green, THE SYSTEM SHALL close the milestone without an owner
+touch, and SHALL reopen it when this stops holding. WHEN the features meet the
+rule, no repository's CI is red and one is pending or cannot be read, THE SYSTEM
+SHALL leave the milestone as it is. (Owner, 2026-12-25, G4 Q6 and ADR-0018.)
 
-### SYS-55 Goals in the Plan tab
+### SYS-55 Milestones in the Plan tab
 
-THE SYSTEM SHALL show the goals in the Plan tab, each with its features and
-their slices, and the features without a goal in a last group `no goal`, shown
-only while it has a feature. A dropped feature is not shown. THE SYSTEM SHALL
-let the owner move a feature to another goal there, and make a new goal with
-the marked features in one transaction. The tab has no way to take a feature
-out of its goal. (Owner, 2026-12-25, G4 Q9 and Q10, and the G4 B6 decisions.)
+THE SYSTEM SHALL show the milestones in the Plan tab, each with its features and
+their stories, and the features without a milestone in a last group `no
+milestone`, shown only while it has a feature. A dropped feature is not shown.
+THE SYSTEM SHALL let the owner move a feature to another milestone there, and
+make a new milestone with the marked features in one transaction. The tab has no
+way to take a feature out of its milestone. (Owner, 2026-12-25, G4 Q9 and Q10,
+and the G4 B6 decisions.)

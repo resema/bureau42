@@ -83,7 +83,7 @@ pub async fn reset(
 pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
     let mut tx = pool.begin().await.context("database")?;
     // The lanes' Inbox items carry no repo_id; they hang off their bug, feature,
-    // slice or Accept row, so they go before those. `decision_items` references
+    // story or Accept row, so they go before those. `decision_items` references
     // its item, so it goes in the same statement.
     for sql in [
         "with repo as (select id from repos where github = $1), \
@@ -94,7 +94,7 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
              select inbox_item_id from decisions \
              union all select inbox_item_id from bugs where repo_id in (select id from repo) \
              union all select inbox_item_id from feats \
-             union all select inbox_item_id from slices \
+             union all select inbox_item_id from stories \
                  where feature_id in (select id from feats) \
              union all select inbox_item_id from accepts \
                  where feature_id in (select id from feats))",
@@ -102,7 +102,7 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
          (select b.id from bugs b join repos r on r.id = b.repo_id where r.github = $1)",
         "delete from step_runs where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
-        "delete from slices where feature_id in \
+        "delete from stories where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
         "delete from feature_ids where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",

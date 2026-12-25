@@ -243,7 +243,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             spec.effort = e.to_owned();
         }
         spec.budget_tokens = self.budget_tokens;
-        spec.slice_id = req.slice_id.clone();
+        spec.story_id = req.story_id.clone();
         if req.step == p::Step::Check {
             spec.budget_tokens = spec
                 .budget_tokens

@@ -297,16 +297,16 @@ pub fn added_lines(old: &str, new: &str) -> String {
         .join("\n")
 }
 
-/// One slice of another feature, for the upcoming-work file.
+/// One story of another feature, for the upcoming-work file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpSlice {
+pub struct UpStory {
     pub id: String,
     pub title: String,
     pub state: String,
     pub paths: Vec<String>,
 }
 
-/// One other feature that is not final, or planned with slices not done.
+/// One other feature that is not final, or planned with stories not done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpEntry {
     /// The feature's id: smaller is older.
@@ -318,7 +318,7 @@ pub struct UpEntry {
     pub blocks: Vec<(String, i32, i32)>,
     /// The files its pull request changes, when known.
     pub files: Vec<String>,
-    pub slices: Vec<UpSlice>,
+    pub stories: Vec<UpStory>,
 }
 
 fn render_entry(e: &UpEntry) -> String {
@@ -341,9 +341,9 @@ fn render_entry(e: &UpEntry) -> String {
             out.push_str(&format!("- {f}\n"));
         }
     }
-    if !e.slices.is_empty() {
-        out.push_str("Planned slices:\n");
-        for s in &e.slices {
+    if !e.stories.is_empty() {
+        out.push_str("Planned stories:\n");
+        for s in &e.stories {
             out.push_str(&format!(
                 "- {} \"{}\" ({}): {}\n",
                 s.id,
@@ -361,7 +361,7 @@ fn render_entry(e: &UpEntry) -> String {
 pub fn render_upcoming(entries: &[UpEntry], limit: usize) -> (String, Vec<i32>) {
     let mut sorted: Vec<&UpEntry> = entries.iter().collect();
     sorted.sort_by_key(|e| e.order);
-    let head = "# Upcoming work\n\nThe other features that are not final, and the slices still \
+    let head = "# Upcoming work\n\nThe other features that are not final, and the stories still \
                 to be built. Oldest feature first.\n\n";
     let build = |from: usize| {
         let mut s = String::from(head);
@@ -508,8 +508,8 @@ fn prompt(
             "`shape` (the intent and the requirements it adds)",
         ),
         Stage::T2 => (
-            "the design and the slice plan that Design and Cut added, before T2 is decided",
-            "`design` (the arc42 sections and ADRs it adds) and `cut` (the slice plan); \
+            "the design and the story plan that Design and Cut added, before T2 is decided",
+            "`design` (the arc42 sections and ADRs it adds) and `cut` (the story plan); \
              the intent was approved at T1, so give `shape` only for a problem you cannot \
              name to Design or Cut",
         ),
@@ -565,16 +565,16 @@ impl FeatureLane {
         .await?;
         let mut out = Vec::new();
         for (id, number, title, state, pr) in others {
-            // ASSUMPTION: the docs name no slice states (G3 decides them); a slice that is
+            // ASSUMPTION: the docs name no story states (G3 decides them); a story that is
             // `done` or `merged` is built, any other is still to build.
-            let slices: Vec<(String, String, String, Vec<String>)> = sqlx::query_as(
-                "select slice_id, title, state, paths from slices \
+            let stories: Vec<(String, String, String, Vec<String>)> = sqlx::query_as(
+                "select story_id, title, state, paths from stories \
                  where feature_id = $1 and state not in ('done', 'merged') order by position",
             )
             .bind(id)
             .fetch_all(&self.pool)
             .await?;
-            if state == "planned" && slices.is_empty() {
+            if state == "planned" && stories.is_empty() {
                 continue;
             }
             let blocks: Vec<(String, i32, i32)> = sqlx::query_as(
@@ -603,9 +603,9 @@ impl FeatureLane {
                 state,
                 blocks,
                 files,
-                slices: slices
+                stories: stories
                     .into_iter()
-                    .map(|(id, title, state, paths)| UpSlice {
+                    .map(|(id, title, state, paths)| UpStory {
                         id,
                         title,
                         state,
@@ -804,7 +804,7 @@ impl FeatureLane {
                     repo: repo.clone(),
                     step: Step::Check,
                     bug_id: f.id,
-                    slice_id: None,
+                    story_id: None,
                     prompt: prompt(
                         f,
                         repo,
@@ -1174,7 +1174,7 @@ mod tests {
             state: "shaped".into(),
             blocks: vec![("SYS".into(), 40, 49)],
             files: (0..files).map(|i| format!("src/file{i}.rs")).collect(),
-            slices: vec![UpSlice {
+            stories: vec![UpStory {
                 id: "s1".into(),
                 title: "First".into(),
                 state: "waiting".into(),
@@ -1184,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn sys31_the_upcoming_work_lists_features_ids_files_and_slices() {
+    fn sys31_the_upcoming_work_lists_features_ids_files_and_stories() {
         let (text, cut) = render_upcoming(&[entry(2, 5, 2)], 10_000);
         assert!(cut.is_empty());
         assert!(text.contains("## Feature #5: Feature 5 (shaped)"));
@@ -1284,9 +1284,9 @@ mod tests {
         // The shape the playbook pins is the shape the parser reads.
         let p = playbook::section(CHECK, "prompt").unwrap();
         assert!(p.contains("\"verdict\"") && p.contains("\"ref\"") && p.contains(REPORT_PATH));
-        // A slice spec that pins interim behaviour is an `upcoming` finding on `cut`.
+        // A story spec that pins interim behaviour is an `upcoming` finding on `cut`.
         assert!(
-            p.contains("pinning behaviour a later slice of the same plan changes"),
+            p.contains("pinning behaviour a later story of the same plan changes"),
             "{p}"
         );
     }

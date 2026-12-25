@@ -1,5 +1,5 @@
 //! The ports the bug lane needs. Real adapters (GitHub, the merge queue, the
-//! agent runner, the Inbox) are wired in slice S4b; tests use `fakes`.
+//! agent runner, the Inbox) are wired in G1.S4b; tests use `fakes`.
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -91,11 +91,11 @@ pub enum Step {
     Cut,
     Rebase,
     Check,
-    /// A slice's Test step (ADR-0012): tests only, CI must fail on exactly them.
+    /// A story's Test step (ADR-0012): tests only, CI must fail on exactly them.
     Test,
-    /// A slice's Build step (ADR-0012): code only, the Test step's tests stay as they are.
+    /// A story's Build step (ADR-0012): code only, the Test step's tests stay as they are.
     Build,
-    /// A slice's Resolve step (ADR-0014): merges the default branch into the slice branch.
+    /// A story's Resolve step (ADR-0014): merges the default branch into the story branch.
     Resolve,
     /// A feature.s Accept step (ADR-0017): acceptance tests from the acceptance demo.
     Accept,
@@ -126,9 +126,9 @@ pub struct StepRequest {
     /// The bug's id; for `Step::Shape`, `Step::Design`, `Step::Cut`, `Step::Rebase` and `Step::Check` the
     /// feature's id.
     pub bug_id: i64,
-    /// For `Step::Test`, `Step::Build` and `Step::Resolve` the slice id within the feature (`bug_id` is then the
-    /// feature's id); `None` for every other step.
-    pub slice_id: Option<String>,
+    /// For `Step::Test`, `Step::Build` and `Step::Resolve` the story id within the feature
+    /// (`bug_id` is then the feature's id); `None` for every other step.
+    pub story_id: Option<String>,
     pub prompt: String,
     /// Files (relative path, content) handed to the agent as its context.
     pub context_pack: Vec<(String, String)>,

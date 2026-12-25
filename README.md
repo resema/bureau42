@@ -1,6 +1,6 @@
 # bureau42
 
-An AI-driven software delivery line: you state the intent and approve the slice
+An AI-driven software delivery line: you state the intent and approve the story
 plan; agents shape, design, build and ship it, and a daemon schedules, merges
 and reports.
 

@@ -34,13 +34,13 @@ async fn sys12_migrations_create_all_tables() {
             "feature_checks",
             "feature_ids",
             "features",
-            "goals",
             "inbox_items",
+            "milestones",
             "plan_usage_readings",
             "queue_entries",
             "repos",
-            "slices",
-            "step_runs"
+            "step_runs",
+            "stories"
         ]
     );
     db.drop().await;
@@ -251,10 +251,10 @@ async fn perm_the_kind_check_takes_permission_and_decision_but_not_others() {
 }
 
 #[tokio::test]
-async fn sys50_goal_state_check_and_unique_name() {
+async fn sys50_milestone_state_check_and_unique_name() {
     let db = TestDb::migrated().await;
     let ins = |name: &str, state: &str| {
-        format!("insert into goals (name, demo, state) values ('{name}', 'd', '{state}')")
+        format!("insert into milestones (name, demo, state) values ('{name}', 'd', '{state}')")
     };
     db.exec(&ins("a", "open")).await.unwrap();
     db.exec(&ins("b", "closed")).await.unwrap();
@@ -283,5 +283,67 @@ async fn sys48_feature_state_check_knows_accepted_not_a_resume_state() {
         db.exec(&ins(3, "exception", "'accepted'")).await.is_err(),
         "accepted is never a resume state"
     );
+    db.drop().await;
+}
+
+/// ADR-0020: rows written under the old names (0030) are still there after the rename.
+#[tokio::test]
+async fn sys12_the_rename_to_milestones_and_stories_keeps_the_rows() {
+    let db = TestDb::empty().await;
+    let all = sqlx::migrate!("./migrations");
+    let before: Vec<_> = all.iter().filter(|m| m.version <= 30).cloned().collect();
+    let old = sqlx::migrate::Migrator {
+        migrations: before.into(),
+        ..sqlx::migrate!("./migrations")
+    };
+    old.run(&db.pool).await.unwrap();
+    db.exec(REPO).await.unwrap();
+    for sql in [
+        "insert into goals (name, demo) values ('m', 'd')",
+        "insert into features (repo_id, issue_number, title, state, goal_id) \
+         select r.id, 54, 't', 'building', g.id from repos r, goals g",
+        "insert into slices (feature_id, slice_id, position, title, paths, spec, branch) \
+         select id, 'csv', 0, 't', '{a}', 's', 'slice/54/csv' from features",
+        "insert into step_runs (feature_id, slice_id, step, input_hash, status) \
+         select id, 'csv', 'test', 'h', 'succeeded' from features",
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('exception', 'feature #54 slice csv', 't', '{retry,drop}')",
+    ] {
+        db.exec(sql).await.unwrap();
+    }
+
+    b42_store::migrate(&db.pool).await.unwrap();
+
+    let row: (String, String, String, String, String) = sqlx::query_as(
+        "select m.name, s.story_id, s.branch, r.story_id, i.subject \
+         from features f join milestones m on m.id = f.milestone_id \
+         join stories s on s.feature_id = f.id \
+         join step_runs r on r.feature_id = f.id, inbox_items i",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            "m".into(),
+            "csv".into(),
+            "slice/54/csv".into(),
+            "csv".into(),
+            "feature #54 story csv".into()
+        )
+    );
+    db.exec("insert into milestones (name, demo) values ('n', 'd')")
+        .await
+        .unwrap();
+    let old_names: i64 = sqlx::query_scalar(
+        "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace \
+         where n.nspname = $1 and c.relname ~ 'goal|slice'",
+    )
+    .bind(&db.schema)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(old_names, 0);
     db.drop().await;
 }

@@ -1,5 +1,8 @@
 # G4 design: a goal is reached and closes itself
 
+Names: see [ADR-0020](../arc42/09-decisions/ADR-0020-names-levels-and-ids.md)
+(slice is now story, product goal is now milestone).
+
 Status: decided, 2026-12-25. The owner took every recommendation ("go with
 recommendations"): Q1 to Q13 are A, and no choice in section 2 was vetoed.
 Numbers marked `ASSUMPTION` (the demo bar) stay assumptions until measured.
@@ -284,8 +287,9 @@ The existing pane (UI design section 6) keeps its keys. G4 changes:
   while it has a feature; keyboard only (no mouse); the footer is short (it fits
   in 50 columns: `j/k · enter fold · space mark · m move · n goal`, `q` and
   `esc` still quit). Decided (owner, 2026-12-25): no `q quit` hint in the
-  footer; the short footer stays. The plan drawing is brought to the goal tree (goal,
-  epics, stories, `no goal` last) later: it lives in the owner's design canvas.
+  footer; the short footer stays. The plan drawing shows the goal tree
+  (goal, epics, stories, `no goal` last), in the words of ADR-0020 (milestone,
+  feature, story): redrawn on 2026-12-25.
 - Decided (owner, 2026-12-25): taking a feature out of its goal in the Plan
   tab is not wanted, so it stays impossible (the CLI has no way either).
 - No chat pane change.

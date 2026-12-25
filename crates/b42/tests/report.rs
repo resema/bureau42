@@ -66,7 +66,7 @@ impl Env {
         sqlx::query(sql).execute(&self.pool).await.unwrap();
     }
 
-    /// Feature 3 with slices a, b (parallel) and c (after both); `T0` is the design PR merge,
+    /// Feature 3 with stories a, b (parallel) and c (after both); `T0` is the design PR merge,
     /// `at(m)` is T0 plus m minutes. `built_min` is when it turned `built`, if it did.
     async fn feature(&self, built_min: Option<i32>) {
         let t0 = "now() - interval '60 minutes'";
@@ -99,7 +99,7 @@ impl Env {
         .enumerate()
         {
             self.exec(&format!(
-                "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state, started_at, shipped_at)
+                "insert into stories (feature_id, story_id, position, title, after, paths, spec, state, started_at, shipped_at)
                  values (1, '{id}', {i}, '{id}', '{after}', '{{src/**}}', 's', 'shipped',
                          {t0} + interval '{a} minutes', {t0} + interval '{b} minutes')"
             ))
@@ -107,10 +107,10 @@ impl Env {
         }
     }
 
-    async fn run(&self, slice: &str, step: &str, from: i32, to: i32, pu: f64, status: &str) {
+    async fn run(&self, story: &str, step: &str, from: i32, to: i32, pu: f64, status: &str) {
         self.exec(&format!(
-            "insert into step_runs (feature_id, slice_id, step, input_hash, status, plan_usage, started_at, ended_at)
-             values (1, '{slice}', '{step}', '{slice}{step}{from}', '{status}', {pu},
+            "insert into step_runs (feature_id, story_id, step, input_hash, status, plan_usage, started_at, ended_at)
+             values (1, '{story}', '{step}', '{story}{step}{from}', '{status}', {pu},
                      now() - interval '60 minutes' + interval '{from} minutes',
                      now() - interval '60 minutes' + interval '{to} minutes')"
         ))
@@ -144,7 +144,7 @@ async fn b6_report_a_run_that_meets_the_bar() {
     assert!(out.contains("planned to built: 35.0 min"), "{out}");
     assert!(out.contains("0.480 pu"), "{out}");
     assert!(
-        out.contains("at once: 2 slices with a run at once"),
+        out.contains("at once: 2 stories with a run at once"),
         "{out}"
     );
     assert!(
@@ -152,7 +152,7 @@ async fn b6_report_a_run_that_meets_the_bar() {
         "{out}"
     );
     assert!(
-        out.contains("PASS  three slices shipped  (3 of 3 shipped)"),
+        out.contains("PASS  three stories shipped  (3 of 3 shipped)"),
         "{out}"
     );
     assert!(out.contains("Demo bar: met."), "{out}");
@@ -163,8 +163,9 @@ async fn b6_report_a_run_that_meets_the_bar() {
 #[tokio::test]
 async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     let e = Env::new().await;
-    // Built after 50 minutes; the slices run one after the other; a has one Rebase run (the Resolve step is B3's); the
-    // owner answered an exception of slice b and a permission prompt of a run of slice c.
+    // Built after 50 minutes; the stories run one after the other; a has one Rebase run (the
+    // Resolve step is B3's); the owner answered an exception of story b and a permission prompt of
+    // a run of story c.
     e.feature(Some(50)).await;
     e.run("a", "test", 1, 3, 0.07, "succeeded").await;
     e.run("a", "build", 4, 8, 0.09, "failed").await;
@@ -173,18 +174,18 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     e.run("c", "build", 30, 40, 0.7, "succeeded").await;
     e.exec(
         "insert into inbox_items (kind, subject, title, options, answer, answered_at)
-         values ('exception', 'feature #3 slice b', 'b stopped', '{retry,drop}', 'retry', now() - interval '30 minutes')",
+         values ('exception', 'feature #3 story b', 'b stopped', '{retry,drop}', 'retry', now() - interval '30 minutes')",
     )
     .await;
     e.exec(
         "insert into inbox_items (kind, subject, title, options, answer, answered_at)
          select 'permission', 'run ' || max(id), 'Bash(git push)?', '{allow,deny}', 'allow', now() - interval '15 minutes'
-         from step_runs where slice_id = 'c'",
+         from step_runs where story_id = 'c'",
     )
     .await;
     e.exec(
         "insert into inbox_items (kind, subject, title, options, created_at)
-         values ('exception', 'feature #3 slice c', 'c stopped', '{retry,drop}',
+         values ('exception', 'feature #3 story c', 'c stopped', '{retry,drop}',
                  now() - interval '20 minutes')",
     )
     .await;
@@ -192,7 +193,7 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     assert!(ok, "{out}");
     assert!(out.contains("planned to built: 50.0 min"), "{out}");
     assert!(
-        out.contains("FAIL  at least two slices at once  (1 slice(s)"),
+        out.contains("FAIL  at least two stories at once  (1 story(s)"),
         "{out}"
     );
     assert!(
@@ -209,7 +210,7 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     );
     assert!(out.contains("[permission] Bash(git push)?"), "{out}");
     assert!(out.contains("propose changing the bar openly"), "{out}");
-    // The slice table counts the failed Build and the Resolve run of a.
+    // The story table counts the failed Build and the Resolve run of a.
     let a = out.lines().find(|l| l.starts_with("a ")).unwrap();
     assert!(a.contains("1x 0.090pu") && a.contains("1x 0.100pu"), "{a}");
     let b = out.lines().find(|l| l.starts_with("b ")).unwrap();
@@ -221,7 +222,7 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
 async fn b6_report_a_feature_still_building_is_not_met() {
     let e = Env::new().await;
     e.feature(None).await;
-    e.exec("update slices set state = 'building', shipped_at = null where slice_id = 'c'")
+    e.exec("update stories set state = 'building', shipped_at = null where story_id = 'c'")
         .await;
     e.run("c", "build", 27, 30, 0.09, "running").await;
     let (ok, out) = e.report(3);
@@ -299,7 +300,7 @@ async fn b6_report_answers_after_built_are_not_touches() {
     // One answered before `built` counts, and only that one.
     e.exec(
         "insert into inbox_items (kind, subject, title, options, answer, answered_at)
-         values ('exception', 'feature #3 slice a', 'a stopped', '{retry,drop}', 'retry',
+         values ('exception', 'feature #3 story a', 'a stopped', '{retry,drop}', 'retry',
                  now() - interval '40 minutes')",
     )
     .await;

@@ -56,7 +56,7 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
-    /// The plan pane: features as epics, their slices as stories (reads Postgres)
+    /// The plan pane: features and their stories, by milestone (reads Postgres)
     Plan {
         /// Show fake data, no database
         #[arg(long)]
@@ -86,13 +86,13 @@ enum Command {
         #[command(subcommand)]
         command: BugCommand,
     },
-    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `b42 feature <n>` shows one (steps, slices, DAG)
+    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `b42 feature <n>` shows one (steps, stories, DAG)
     #[command(args_conflicts_with_subcommands = true)]
     Feature(FeatureArgs),
-    /// Goals: `b42 goal new "<name>" "<demo>"`, `add`/`move` a feature to a goal, `rename`, `list`
-    Goal {
+    /// Milestones: `b42 milestone new "<name>" "<demo>"`, `add`/`move` a feature to a milestone, `rename`, `list`
+    Milestone {
         #[command(subcommand)]
-        command: GoalCommand,
+        command: MilestoneCommand,
     },
     /// Reset or seed the demo repository on GitHub (needs `gh` logged in)
     Demo {
@@ -143,7 +143,7 @@ struct FeatureArgs {
     /// repository, if several have a feature <n>)
     #[arg(long)]
     repo: Option<String>,
-    /// With `<n>`: show the spec of the slices being built, not the rail
+    /// With `<n>`: show the spec of the stories being built, not the rail
     #[arg(long)]
     spec: bool,
     /// With `<n>`: show fake data, no database
@@ -166,35 +166,35 @@ enum FeatureCommand {
 }
 
 #[derive(Subcommand)]
-enum GoalCommand {
-    /// Create an open goal: a name and one sentence of what is true when it is reached
+enum MilestoneCommand {
+    /// Create an open milestone: a name and one sentence of what is true when it is reached
     New { name: String, demo: String },
-    /// Put a feature without a goal into a goal
+    /// Put a feature without a milestone into a milestone
     Add {
-        /// The goal's number (see `b42 goal list`)
-        goal: i64,
+        /// The milestone's number (see `b42 milestone list`)
+        milestone: i64,
         /// The feature's issue number
         issue: i32,
         /// The repository `owner/name` or its name, if several have a feature <issue>
         #[arg(long)]
         repo: Option<String>,
     },
-    /// Move a feature from its goal to another goal
+    /// Move a feature from its milestone to another milestone
     Move {
-        /// The goal's number
-        goal: i64,
+        /// The milestone's number
+        milestone: i64,
         /// The feature's issue number
         issue: i32,
         #[arg(long)]
         repo: Option<String>,
     },
-    /// Give a goal a new name
+    /// Give a milestone a new name
     Rename {
-        /// The goal's number
-        goal: i64,
+        /// The milestone's number
+        milestone: i64,
         new: String,
     },
-    /// List the goals
+    /// List the milestones
     List {
         #[arg(long)]
         json: bool,
@@ -282,22 +282,27 @@ fn block_answer(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
-/// The Plan tab's writes: the same calls as `b42 goal add`, `move` and `new`.
-struct GoalWriter(sqlx::PgPool);
+/// The Plan tab's writes: the same calls as `b42 milestone add`, `move` and `new`.
+struct MilestoneWriter(sqlx::PgPool);
 
-impl b42_board::plan::Writer for GoalWriter {
-    fn put_in_goal(&mut self, feature: i64, goal: i64, has_goal: bool) -> anyhow::Result<()> {
+impl b42_board::plan::Writer for MilestoneWriter {
+    fn put_in_milestone(
+        &mut self,
+        feature: i64,
+        milestone: i64,
+        has_milestone: bool,
+    ) -> anyhow::Result<()> {
         block(async {
-            if has_goal {
-                b42_feature::goal::move_to(&self.0, goal, feature).await
+            if has_milestone {
+                b42_feature::milestone::move_to(&self.0, milestone, feature).await
             } else {
-                b42_feature::goal::add(&self.0, goal, feature).await
+                b42_feature::milestone::add(&self.0, milestone, feature).await
             }
         })
     }
 
-    fn new_goal(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64> {
-        block(b42_feature::goal::create_with(
+    fn new_milestone(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64> {
+        block(b42_feature::milestone::create_with(
             &self.0, name, demo, features,
         ))
     }
@@ -411,7 +416,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             } else {
                 let pool = b42_store::connect_from_env().await?;
                 let pane = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
-                    .with_writer(Box::new(GoalWriter(pool.clone())));
+                    .with_writer(Box::new(MilestoneWriter(pool.clone())));
                 b42_board::tui::run(pane, || block(b42_board::db::load_plan(&pool)))?;
             }
             Ok(0)
@@ -496,7 +501,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
         Command::Feature(args) => feature(args).await,
-        Command::Goal { command } => goal(command).await,
+        Command::Milestone { command } => milestone(command).await,
         Command::Demo {
             command: DemoCommand::Reset(t),
         } => {
@@ -577,39 +582,39 @@ async fn feature_pane(n: i32, repo: Option<&str>, spec: bool, demo: bool) -> any
     Ok(0)
 }
 
-/// `b42 goal ...` (SYS-50, SYS-51): goals are rows in Postgres; no pull request.
-async fn goal(command: GoalCommand) -> anyhow::Result<i32> {
-    use b42_feature::goal;
+/// `b42 milestone ...` (SYS-50, SYS-51): milestones are rows in Postgres; no pull request.
+async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
+    use b42_feature::milestone;
     let pool = b42_store::connect_from_env().await?;
     match command {
-        GoalCommand::New { name, demo } => {
-            let id = goal::create(&pool, &name, &demo).await?;
-            println!("goal: {id} {} (open)", name.trim());
+        MilestoneCommand::New { name, demo } => {
+            let id = milestone::create(&pool, &name, &demo).await?;
+            println!("milestone: {id} {} (open)", name.trim());
         }
-        GoalCommand::Add {
-            goal: g,
+        MilestoneCommand::Add {
+            milestone: g,
             issue,
             repo,
         } => {
             let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
-            goal::add(&pool, g, id).await?;
-            println!("goal: feature #{issue} added to goal {g}");
+            milestone::add(&pool, g, id).await?;
+            println!("milestone: feature #{issue} added to milestone {g}");
         }
-        GoalCommand::Move {
-            goal: g,
+        MilestoneCommand::Move {
+            milestone: g,
             issue,
             repo,
         } => {
             let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
-            goal::move_to(&pool, g, id).await?;
-            println!("goal: feature #{issue} moved to goal {g}");
+            milestone::move_to(&pool, g, id).await?;
+            println!("milestone: feature #{issue} moved to milestone {g}");
         }
-        GoalCommand::Rename { goal: g, new } => {
-            goal::rename(&pool, g, &new).await?;
-            println!("goal: goal {g} renamed to {}", new.trim());
+        MilestoneCommand::Rename { milestone: g, new } => {
+            milestone::rename(&pool, g, &new).await?;
+            println!("milestone: milestone {g} renamed to {}", new.trim());
         }
-        GoalCommand::List { json } => {
-            let gs = goal::list(&pool).await?;
+        MilestoneCommand::List { json } => {
+            let gs = milestone::list(&pool).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&gs)?);
             } else {

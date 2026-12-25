@@ -1,21 +1,21 @@
-//! G3 B6: a three-slice feature (A and B in parallel, C after both) from `planned` to `built`,
-//! through the scheduler and the slice lane with the fake runner, code host and Inbox.
+//! G3 B6: a three-story feature (A and B in parallel, C after both) from `planned` to `built`,
+//! through the scheduler and the story lane with the fake runner, code host and Inbox.
 //!
-//! The fake queue merges every entry at once, so a slice that turns green is shipped in the same
+//! The fake queue merges every entry at once, so a story that turns green is shipped in the same
 //! pass (B3).
 //!
 //! The fake hands out its scripts and head shas in call order, so it cannot serve two runs at
-//! once: `slice_cap` is 1 here, and runs at the same time are tested in `sched.rs`.
+//! once: `story_cap` is 1 here, and runs at the same time are tested in `sched.rs`.
 
 mod common;
 
 use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
 use b42_bug::ports::CiStatus;
-use b42_feature::cut::{Slice, load_slices};
+use b42_feature::cut::{Story, load_stories};
 use b42_feature::fakes::FakeDesign;
 use b42_feature::sched::Scheduler;
-use b42_feature::slice::{Ports, SliceLane};
 use b42_feature::store;
+use b42_feature::story::{Ports, StoryLane};
 use common::TestDb;
 use std::sync::Arc;
 
@@ -29,18 +29,18 @@ struct World {
     feature: i64,
 }
 
-fn slice(id: &str, after: &[&str]) -> Slice {
-    Slice {
+fn story(id: &str, after: &[&str]) -> Story {
+    Story {
         changes_tests: vec![],
         id: id.into(),
-        title: format!("Slice {id}"),
+        title: format!("Story {id}"),
         after: after.iter().map(|a| (*a).to_owned()).collect(),
         paths: vec![format!("src/{id}/**"), format!("tests/test_{id}.py")],
         spec: format!("Do the work of {id}."),
     }
 }
 
-/// A `planned` feature with slices a and b (no `after`) and c (after a and b).
+/// A `planned` feature with stories a and b (no `after`) and c (after a and b).
 async fn world() -> World {
     let db = TestDb::migrated().await;
     let fake = Arc::new(Fake::default());
@@ -60,16 +60,16 @@ async fn world() -> World {
         .execute(&db.pool)
         .await
         .unwrap();
-    let plan = vec![slice("a", &[]), slice("b", &[]), slice("c", &["a", "b"])];
-    load_slices(&db.pool, feature, &plan).await.unwrap();
+    let plan = vec![story("a", &[]), story("b", &[]), story("c", &["a", "b"])];
+    load_stories(&db.pool, feature, &plan).await.unwrap();
     fake.with(|f| {
-        f.config = Some("slice_cap = 1\n".into());
+        f.config = Some("story_cap = 1\n".into());
         f.files.insert(
             "docs/features/3/feature.md".into(),
             "# Export as CSV\n## Acceptance demo\nGiven a\nWhen b\nThen c\n".into(),
         );
     });
-    let lane = SliceLane::new(
+    let lane = StoryLane::new(
         db.pool.clone(),
         Ports {
             code: fake.clone(),
@@ -96,7 +96,7 @@ async fn world() -> World {
 }
 
 impl World {
-    /// The scripted Test and Build runs and the CI results of one slice, in the order the
+    /// The scripted Test and Build runs and the CI results of one story, in the order the
     /// scheduler reaches it (red on the Test push, green on the Build push).
     fn script(&self, id: &str) {
         let test_file = format!("tests/test_{id}.py");
@@ -104,11 +104,11 @@ impl World {
         let test_line = format!("def test_{id}_works():");
         self.fake.with(|f| {
             f.test.push_back(StepScript::ok(vec![commit(
-                &format!("Test 3/{id}: Slice {id}"),
+                &format!("Test 3/{id}: Story {id}"),
                 &[(&test_file, &[&test_line, "    assert False"])],
             )]));
             f.build.push_back(StepScript::ok(vec![commit(
-                &format!("Build 3/{id}: Slice {id}"),
+                &format!("Build 3/{id}: Story {id}"),
                 &[(&code_file, &["def run(): ..."])],
             )]));
             f.ci_for_pushes.extend([
@@ -126,11 +126,13 @@ impl World {
     }
 
     async fn states(&self) -> Vec<(String, String)> {
-        sqlx::query_as("select slice_id, state from slices where feature_id = $1 order by position")
-            .bind(self.feature)
-            .fetch_all(&self.db.pool)
-            .await
-            .unwrap()
+        sqlx::query_as(
+            "select story_id, state from stories where feature_id = $1 order by position",
+        )
+        .bind(self.feature)
+        .fetch_all(&self.db.pool)
+        .await
+        .unwrap()
     }
 
     async fn feature_state(&self) -> String {
@@ -153,7 +155,7 @@ async fn b6_a_and_b_ship_in_one_pass_c_waits_and_the_feature_reaches_built() {
     w.script("b");
     w.script("c");
 
-    // One pass: the feature turns `building`; A and then B start (a shipped slice frees its
+    // One pass: the feature turns `building`; A and then B start (a shipped story frees its
     // place), run to a green PR, and the lane queues and ships them; C waits for both.
     w.pass().await;
     assert_eq!(w.feature_state().await, "building");
@@ -162,7 +164,7 @@ async fn b6_a_and_b_ship_in_one_pass_c_waits_and_the_feature_reaches_built() {
     assert_eq!(state_of(&s, "b"), "shipped");
     assert_eq!(state_of(&s, "c"), "waiting");
     let started: Vec<(String, bool)> = sqlx::query_as(
-        "select slice_id, started_at is not null from slices where feature_id = $1 order by position",
+        "select story_id, started_at is not null from stories where feature_id = $1 order by position",
     )
     .bind(w.feature)
     .fetch_all(&w.db.pool)
@@ -210,10 +212,10 @@ async fn b6_main_ci_not_green_keeps_the_feature_building() {
     w.db.drop().await;
 }
 
-/// The lane queues each green slice and marks it `shipped` when the queue merges it (B3), with
+/// The lane queues each green story and marks it `shipped` when the queue merges it (B3), with
 /// `pr_number` and `shipped_at` set for the `built` check.
 #[tokio::test]
-async fn b6_green_slices_are_queued_and_shipped_by_the_lane() {
+async fn b6_green_stories_are_queued_and_shipped_by_the_lane() {
     let w = world().await;
     for id in ["a", "b", "c"] {
         w.script(id);
@@ -224,7 +226,7 @@ async fn b6_green_slices_are_queued_and_shipped_by_the_lane() {
     assert_eq!(w.feature_state().await, "built");
     w.fake.with(|f| assert_eq!(f.enqueued.len(), 3));
     let (n,): (i64,) = sqlx::query_as(
-        "select count(*) from slices where pr_number is not null and shipped_at is not null \
+        "select count(*) from stories where pr_number is not null and shipped_at is not null \
          and queue_entry_id is not null",
     )
     .fetch_one(&w.db.pool)

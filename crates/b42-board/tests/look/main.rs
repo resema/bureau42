@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("board", 6.0),
     ("runs", 15.0),
-    ("plan", 24.0),
+    ("plan", 4.0),
     ("data", 12.0),
     ("feature", 14.0),
 ];

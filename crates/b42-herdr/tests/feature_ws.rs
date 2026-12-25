@@ -225,22 +225,22 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
         .unwrap();
         ids.push(id);
     }
-    // Slice runs of feature 4: running (interactive), ended 2 min ago, ended 40 min ago, and a
-    // feature run (no slice) that is not this module's.
-    for (slice, status, session, ago) in [
+    // Story runs of feature 4: running (interactive), ended 2 min ago, ended 40 min ago, and a
+    // feature run (no story) that is not this module's.
+    for (story, status, session, ago) in [
         (Some("a"), "running", Some("s"), None),
         (Some("a"), "succeeded", None, Some(2)),
         (Some("b"), "succeeded", None, Some(40)),
         (None, "running", None, None),
     ] {
         sqlx::query(
-            "insert into step_runs (feature_id, slice_id, step, input_hash, status, model, \
+            "insert into step_runs (feature_id, story_id, step, input_hash, status, model, \
                                     session_id, ended_at) \
              values ($1, $2, 'test', gen_random_uuid()::text, $3, 'm', $4, \
                      now() - make_interval(mins => $5))",
         )
         .bind(ids[0])
-        .bind(slice)
+        .bind(story)
         .bind(status)
         .bind(session)
         .bind(ago)
@@ -265,7 +265,7 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
         "only the run that ended 2 minutes ago"
     );
     assert_eq!(wants[0].repo, "o/demo");
-    // The runs tab no longer shows the slice runs.
+    // The runs tab no longer shows the story runs.
     assert!(
         b42_herdr::panes::running_runs(&db.pool)
             .await
