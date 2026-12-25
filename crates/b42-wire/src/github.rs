@@ -318,19 +318,6 @@ impl b42_feature::monitor::MainWatch for GitHub {
         }
         Ok(Ok(()))
     }
-
-    async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
-        let v = self
-            .api(
-                "POST",
-                &format!("repos/{}/issues", repo.github),
-                &[("title", title), ("body", body), ("labels[]", "bug")],
-            )
-            .await?;
-        Ok(i32::try_from(
-            v["number"].as_i64().context("issue without number")?,
-        )?)
-    }
 }
 
 #[async_trait]

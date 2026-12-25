@@ -35,19 +35,6 @@ impl MainWatch for Watch {
         self.reruns.lock().unwrap().push(sha.into());
         Ok(Ok(()))
     }
-
-    /// The new issue is open on the fake forge, as on GitHub.
-    async fn create_bug(&self, _repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
-        Ok(self.fake.with(|s| {
-            let number = 60 + (s.issues.len() + s.closed.len()) as i32;
-            s.issues.push(Issue {
-                number,
-                title: title.into(),
-                body: body.into(),
-            });
-            number
-        }))
-    }
 }
 
 struct World {
@@ -150,7 +137,10 @@ async fn sys54_a_red_merge_opens_one_bug_and_the_fix_closes_the_milestone_again(
 
     w.merge("bbbbbbb2", red());
     let line = w.pass().await.unwrap();
-    assert_eq!(line, "demo: main bbbbbbb red on acceptance tests, bug #60");
+    assert_eq!(
+        line,
+        "demo: main bbbbbbb red on acceptance tests, bug #1001"
+    );
     let bugs = w.bugs();
     assert_eq!(bugs.len(), 1);
     assert!(bugs[0].title.contains("feature #3 \"Export\""), "{bugs:?}");
@@ -190,7 +180,7 @@ async fn sys54_an_open_bug_with_the_marker_is_taken_over() {
         s.issues.push(Issue {
             number: 41,
             title: "t".into(),
-            body: b42_bug::policy::acceptance_marker(
+            body: b42_feature::accept::bug_marker(
                 3,
                 "tests/acceptance/3/test_export.py::test_two_lines",
             ),

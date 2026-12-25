@@ -23,10 +23,12 @@ if it is independent of the slices that made the code.
 | An acceptance test that is red on its own scenario opens one `bug` issue per failing test, marked `<!-- b42:acceptance feature=<n> test=<path>::<name> -->`, none while an open one has the marker; the bug lane fixes it and Accept runs again; a second red round is an Inbox exception | G4 Q2 A |
 | The bug lane proves the bug with a failing test of its own on the default branch: the issue holds the scenarios and the test output, and the acceptance test stays on the unmerged `accept/<n>` | B3 |
 | The lane waits in `fixing` until every bug of the round is `done` in `bugs`; the state, the issue numbers and the round count are in `accepts`, so a daemon restart changes nothing (migration 0033) | B3 |
-| `ASSUMPTION`: a dropped bug raises an Inbox exception once the other bugs of the round have ended | B3 |
-| `ASSUMPTION`: `retry` of any Accept exception counts red rounds and queue failures afresh | B3 |
-| `ASSUMPTION`: every JUnit test name is its own failing test, so each parametrized case gets its own issue | B3 |
-| A red `main` after the acceptance pull request merged is an Inbox exception for now; `retry` reads CI at the merge commit again. Once the monitor exists (G4 B5), a red `main` there opens a bug instead (not built yet) | Owner decision 2026-12-25 |
+| A dropped bug raises an Inbox exception once the other bugs of the round have ended | Owner decision 2026-12-25 |
+| `retry` of any Accept exception counts red rounds and queue failures afresh | Owner decision 2026-12-25 |
+| Every JUnit test name is its own failing test, so each parametrized case gets its own issue | Owner decision 2026-12-25 |
+| A red `main` at the merge commit of the acceptance pull request on an acceptance test is a bug, opened by the monitor (ADR-0019); the lane waits and accepts once the head of `main` is green. `retry` of an exception raised before this takes the same path | Owner decision 2026-12-25 |
+| `ASSUMPTION`: a red `main` there with no red acceptance test stays an Inbox exception (the monitor opens no bug for it); `retry` reads CI at the merge commit again | B5 |
+| A bug issue of this lane that is closed before the bug lane took it in counts as dropped | B5 |
 | A failed or cancelled queue entry of the acceptance pull request is queued again once by itself; the second failure is an Inbox exception, and `retry` counts afresh (no Resolve step for Accept) | Owner decision 2026-12-25 |
 | A green CI run is accepted only with evidence: the `junit` artifact of a successful run of the pushed commit shows at least one test under `tests/acceptance/<n>/` that ran and passed, one in every `test_*.py` or `*_test.py` file the step wrote, and none there that failed. A skipped test did not run. A missing or unreadable report is a rejected result (one rerun, then an exception) | Owner decision 2026-12-25 |
 | Which scenario a test covers is not checked: nothing records it in a form the daemon can read | B2 |

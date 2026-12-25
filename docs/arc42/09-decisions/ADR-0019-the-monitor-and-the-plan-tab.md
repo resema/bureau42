@@ -34,13 +34,16 @@ dependency, the clock). The demo project has no running product to probe.
   the default branch. It needs no change in the target repository, no agent and
   no plan usage. A downtime gives one run, not one per missed day.
   `b42 monitor --now` makes it due at once (the demo's hand trigger).
+  Checked on 2026-12-25 on bureau42's own CI: a re-run succeeds, and its
+  report artifact replaces the first one under the same name.
 - `ASSUMPTION`: GitHub refuses to re-run a run older than 30 days. A head with
   no merge for that long gets no daily run; the status line says why. The way
   out, not built: `workflow_dispatch:` under `on:` in the target's CI workflow,
   and a dispatch when the re-run is refused.
 - A red test is matched by `tests/acceptance/<n>/` to a feature that is
   `accepted` or `built` (owner, 2026-12-25: a red `main` right after the Accept
-  merge is a bug once the monitor exists).
+  merge is a bug once the monitor exists). The Accept lane then raises nothing
+  and accepts the feature once the head is green (ADR-0017).
 - The marker is `<!-- b42:acceptance feature=<issue> test=<path>::<name> -->`,
   the same for Accept and the monitor, instead of the `monitor:<feature>:<test>`
   line of the design's section 2.
@@ -61,6 +64,8 @@ dependency, the clock). The demo project has no running product to probe.
 - Bad: two acceptance tests broken by one cause give two bugs. One fix turns
   both green, and the second bug then cannot be reproduced: it ends in an
   exception.
+- Bad: a `built` feature alone gets no daily run; if its monitor bug is closed
+  without a fix, it waits for the next merge.
 - Bad: a repository's open bugs are read 100 at a time; a monitor bug past the
   first page would count as closed.
 - Bad: for a project that deploys, this is a regression watch on `main`, not

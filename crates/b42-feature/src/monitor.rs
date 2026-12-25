@@ -10,11 +10,10 @@
 //! the head they left (`ASSUMPTION`). A red head with no red acceptance test opens nothing and
 //! raises nothing; it is said in the status line (`ASSUMPTION`).
 
-use crate::accept::{check_accept_evidence, dir};
+use crate::accept::{bug_marker, check_accept_evidence, dir};
 use crate::story::test_file_of;
 use anyhow::Result;
 use async_trait::async_trait;
-use b42_bug::policy::acceptance_marker;
 use b42_bug::ports::{CiStatus, CodeHost, FailedTest, IssueForge, RepoRef};
 use b42_bug::prompts::tail;
 use sqlx::PgPool;
@@ -34,8 +33,6 @@ pub trait MainWatch: Send + Sync {
     /// Run the CI of `sha` on the default branch again. The inner `Err` says why it cannot be
     /// (no run to repeat, too old); the outer one is a call to try again later.
     async fn rerun_ci(&self, repo: &RepoRef, sha: &str) -> Result<Result<(), String>>;
-    /// Open an issue labelled `bug`; returns its number.
-    async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32>;
 }
 
 /// Unix seconds.
@@ -232,7 +229,7 @@ impl Monitor {
                 continue;
             };
             let test = format!("{file}::{}", t.name);
-            let marker = acceptance_marker(*n, &test);
+            let marker = bug_marker(*n, &test);
             let known: Option<i32> = sqlx::query_scalar(
                 "select issue_number from monitor_bugs \
                  where feature_id = $1 and test = $2 and closed_at is null",
@@ -263,7 +260,7 @@ impl Monitor {
                                 "Acceptance test {} of feature #{n} \"{title}\" is red",
                                 t.name
                             );
-                            self.watch.create_bug(repo, &title, &body).await?
+                            self.forge.create_bug(repo, &title, &body).await?
                         }
                     };
                     sqlx::query(

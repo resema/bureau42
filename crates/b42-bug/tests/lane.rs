@@ -1015,7 +1015,7 @@ async fn sys38_a_held_plan_window_leaves_the_bug_unchanged_for_the_next_pass() {
 async fn sys54_the_marked_acceptance_test_counts_as_red_in_the_proof() {
     let w = world().await;
     let marker =
-        b42_bug::policy::acceptance_marker(3, "tests/acceptance/3/test_export.py::test_two_lines");
+        "<!-- b42:acceptance feature=3 test=tests/acceptance/3/test_export.py::test_two_lines -->";
     w.fake
         .with(|s| s.issues[0].body = format!("The test is red.\n\n{marker}\n"));
     let id = w.bug_id().await;

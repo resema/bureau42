@@ -24,6 +24,10 @@
 //! (owner decision 2026-12-25). Which scenario a test covers is not checked: nothing records it in
 //! a form the daemon can read.
 //!
+//! A red `main` at the merge commit on an acceptance test is the monitor's (SYS-54): it opens the
+//! `bug` issue, and the lane waits in `queued` until the head of `main` is green. Any other red
+//! `main` there is an Inbox exception.
+//!
 //! An acceptance test that is red on its own scenario is a finding, not a rejected result
 //! (SYS-49): the lane opens one `bug` issue per failing test, waits in `fixing` until the bug lane
 //! has fixed them all, then runs Accept again. The bug lane proves each bug with a test of its
@@ -756,7 +760,8 @@ impl AcceptLane {
         a.bug_issues = issues;
         a.red_rounds += 1;
         a.state = state::FIXING.into();
-        Ok(Outcome::Advanced)
+        // The next pass looks: a new issue may not show in the forge's list at once.
+        Ok(Outcome::Waiting)
     }
 
     // fixing: wait until the bug lane has ended every bug of this round, then run Accept again.
@@ -772,11 +777,22 @@ impl AcceptLane {
         .fetch_all(&self.pool)
         .await?;
         let mut dropped = Vec::new();
+        let mut open = None;
         for issue in &a.bug_issues {
             match bugs.iter().find(|b| b.0 == *issue) {
                 Some((_, s, _)) if s == "done" => {}
                 Some((_, s, d)) if s == "exception" && d == "dropped" => dropped.push(*issue),
-                _ => return Ok(Outcome::Waiting),
+                Some(_) => return Ok(Outcome::Waiting),
+                None => {
+                    if open.is_none() {
+                        open = Some(self.forge.open_bugs(repo).await?);
+                    }
+                    if open.iter().flatten().any(|i| i.number == *issue) {
+                        return Ok(Outcome::Waiting);
+                    }
+                    // Closed before the bug lane took it in: it never will.
+                    dropped.push(*issue);
+                }
             }
         }
         if !dropped.is_empty() {
@@ -884,17 +900,28 @@ impl AcceptLane {
                 };
                 match self.ports.code.main_ci_status(repo, &sha).await? {
                     CiStatus::Pending => Ok(Outcome::Waiting),
-                    CiStatus::Success { .. } => {
-                        a.merge_sha = Some(sha);
-                        a.state = state::ACCEPTED.into();
-                        f.detail.clear();
-                        f.transition(State::Accepted)?;
-                        feature_store::save(&self.pool, f).await?;
-                        Ok(Outcome::Stopped)
+                    CiStatus::Success { .. } => self.accepted(a, f, sha).await,
+                    // Owner decision 2026-12-25: a bug, not an exception. The monitor opens it
+                    // (SYS-54); the feature is accepted once `main` is green again.
+                    CiStatus::Failure { failed, .. }
+                        if failed.iter().any(|t| {
+                            test_file_of(&t.classname).starts_with("tests/acceptance/")
+                        }) =>
+                    {
+                        let head = &repo.default_branch;
+                        match self.ports.code.main_ci_status(repo, head).await? {
+                            CiStatus::Success { .. } => self.accepted(a, f, sha).await,
+                            _ => {
+                                a.detail = format!(
+                                    "an acceptance test is red on {head} at {sha}: waits for the \
+                                     monitor's bug"
+                                );
+                                a.merge_sha = Some(sha);
+                                Ok(Outcome::Waiting)
+                            }
+                        }
                     }
                     other => {
-                        // Owner decision 2026-12-25: the owner's for now; with the monitor (G4
-                        // B5) this opens a bug instead.
                         let text = format!(
                             "CI on {} at {sha} is not green after the acceptance tests merged: \
                              {other:?}",
@@ -919,6 +946,21 @@ impl AcceptLane {
                     .await
             }
         }
+    }
+
+    async fn accepted(
+        &self,
+        a: &mut AcceptRow,
+        f: &mut feature_store::Feature,
+        merge_sha: String,
+    ) -> Result<Outcome> {
+        a.merge_sha = Some(merge_sha);
+        a.detail.clear();
+        a.state = state::ACCEPTED.into();
+        f.detail.clear();
+        f.transition(State::Accepted)?;
+        feature_store::save(&self.pool, f).await?;
+        Ok(Outcome::Stopped)
     }
 
     // exception: wait for the owner's answer.
