@@ -51,7 +51,8 @@ pub const NO_CHANGE: &str = "no arc42 change";
 
 /// Check what Design committed (SYS-21). `existing` are the file names in the
 /// ADR folder before the run; `block` is the feature's reserved ADR range:
-/// new ADRs are numbered consecutively from its first number.
+/// new ADRs continue consecutively after the block's ADRs already on the
+/// branch (from its first number when there are none).
 pub fn check_design(
     commits: &[CommitInfo],
     existing: &[String],
@@ -114,26 +115,47 @@ pub fn check_design(
         ));
     }
     new.sort_unstable();
-    for (i, n) in new.iter().enumerate() {
-        let want = block.first + i as u32;
+    // ADRs of this feature's block already on the branch the run started from
+    // (a rerun after a revise round): the new ones continue after them.
+    let mut used: Vec<u32> = existing
+        .iter()
+        .filter_map(|e| adr_number(e))
+        .filter(|n| block.contains(*n))
+        .collect();
+    used.sort_unstable();
+    let on_branch = if used.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<String> = used.iter().map(|n| format!("{n:04}")).collect();
+        format!(
+            " The branch already has the ADRs {} of this range.",
+            names.join(", ")
+        )
+    };
+    let mut want = block.first;
+    for n in &new {
+        while used.contains(&want) {
+            want += 1;
+        }
         if !block.contains(*n) {
             return Err(format!(
                 "A new ADR has the number {n:04}, outside the numbers reserved for this \
-                 feature: {:04} to {:04}. Number new ADRs in {adr_dir} consecutively from {:04}.",
+                 feature: {:04} to {:04}. Number new ADRs in {adr_dir} consecutively from \
+                 {want:04}.{on_branch}",
                 block.first,
                 block.last(),
-                block.first
             ));
         }
         if *n != want {
             return Err(format!(
                 "A new ADR has the number {n:04}. The next number in this feature's range \
-                 {:04} to {:04} is {want:04}: start at {:04}, then one more for each further ADR.",
+                 {:04} to {:04} is {want:04}: start at {want:04}, then one more for each \
+                 further ADR.{on_branch}",
                 block.first,
                 block.last(),
-                block.first
             ));
         }
+        want += 1;
     }
     Ok(())
 }
@@ -298,6 +320,35 @@ mod tests {
             "docs/arc42/09-decisions/ADR-0010-more.md",
         ]);
         assert_eq!(check_design(&ok, &existing(), block()), Ok(()));
+    }
+
+    #[test]
+    fn sys21_a_rerun_after_a_revise_round_continues_after_the_blocks_adrs_on_the_branch() {
+        // Design run 1 already added ADR-0009 on the branch; the rerun adds ADR-0010.
+        let mut on_branch = existing();
+        on_branch.push("ADR-0009-csv.md".into());
+        let ok = c(&["docs/arc42/09-decisions/ADR-0010-more.md"]);
+        assert_eq!(check_design(&ok, &on_branch, block()), Ok(()));
+        // 0011 with 0010 missing is a gap.
+        let gap = c(&["docs/arc42/09-decisions/ADR-0011-x.md"]);
+        let e = check_design(&gap, &on_branch, block()).unwrap_err();
+        assert!(
+            e.contains("is 0010") && e.contains("already has the ADRs 0009"),
+            "{e}"
+        );
+        // Reuse of 0009 is an edit of an existing ADR; outside the block is rejected.
+        let reuse = c(&["docs/arc42/09-decisions/ADR-0009-csv.md"]);
+        assert!(
+            check_design(&reuse, &on_branch, block())
+                .unwrap_err()
+                .contains("existing ADR")
+        );
+        let out = c(&["docs/arc42/09-decisions/ADR-0020-x.md"]);
+        assert!(
+            check_design(&out, &on_branch, block())
+                .unwrap_err()
+                .contains("outside")
+        );
     }
 
     #[test]
