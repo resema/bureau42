@@ -120,21 +120,24 @@ async fn move_in(conn: &mut PgConnection, goal: i64, feature: i64) -> Result<()>
     refusal(conn, feature, "move").await
 }
 
-/// Why an `add` or `move` changed no row.
+/// Why an `add` or `move` changed no row. A feature is named by its reference (`demo#23`), as
+/// the board shows it; one that does not exist has none, so its id stays.
 async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()> {
-    let row: Option<(String, Option<i64>)> =
-        sqlx::query_as("select state, goal_id from features where id = $1")
-            .bind(feature)
-            .fetch_optional(conn)
-            .await?;
+    let row: Option<(String, String, Option<i64>)> = sqlx::query_as(
+        "select r.name || '#' || f.issue_number, f.state, f.goal_id \
+         from features f join repos r on r.id = f.repo_id where f.id = $1",
+    )
+    .bind(feature)
+    .fetch_optional(conn)
+    .await?;
     match row {
         None => bail!("no feature {feature}"),
-        Some((s, _)) if s == "dropped" => bail!("feature {feature} is dropped; it has no goal"),
-        Some((_, Some(g))) if verb == "add" => {
-            bail!("feature {feature} is already in goal {g}; use `goal move`")
+        Some((r, s, _)) if s == "dropped" => bail!("{r} is dropped; it has no goal"),
+        Some((r, _, Some(g))) if verb == "add" => {
+            bail!("{r} is already in goal {g}; use `goal move`")
         }
-        Some((_, None)) => bail!("feature {feature} has no goal; use `goal add`"),
-        Some((_, Some(g))) => bail!("feature {feature} is already in goal {g}"),
+        Some((r, _, None)) => bail!("{r} has no goal; use `goal add`"),
+        Some((r, _, Some(g))) => bail!("{r} is already in goal {g}"),
     }
 }
 

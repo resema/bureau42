@@ -533,7 +533,7 @@ mod tests {
                 anyhow::bail!("a goal named {name:?} exists");
             }
             if let Some(f) = l.stuck.filter(|f| fs.contains(f)) {
-                anyhow::bail!("feature {f} is dropped; it has no goal");
+                anyhow::bail!("demo#{f} is dropped; it has no goal");
             }
             l.goals.push((name.into(), demo.into(), fs.to_vec()));
             Ok(9)
@@ -852,7 +852,7 @@ mod tests {
         make_goal(&mut app);
         let m = app.message.as_deref().unwrap();
         assert!(
-            m.contains("nothing written") && m.contains("feature 23 is dropped"),
+            m.contains("nothing written") && m.contains("demo#23 is dropped"),
             "{m}"
         );
         assert!(log.borrow().goals.is_empty());
