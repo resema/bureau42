@@ -43,7 +43,7 @@ pub fn board() -> BoardView {
         needs_you: vec![
             NeedsYou {
                 id: 21,
-                reference: "demo#21".into(),
+                reference: "demo F21".into(),
                 kind: "intent".into(),
                 title: "gift wrapping".into(),
                 options: vec!["approve".into(), "send back".into(), "drop".into()],
@@ -70,7 +70,7 @@ pub fn board() -> BoardView {
             },
         ],
         running: vec![
-            run("demo#23", "shape", 35, 95, 0.05, "VAT inside gross"),
+            run("demo F23", "shape", 35, 95, 0.05, "VAT inside gross"),
             Running {
                 typed_into: true,
                 ..run("demo#17", "fix", 34, 41, 0.02, "")
@@ -113,7 +113,7 @@ pub fn inbox() -> Vec<InboxItem> {
     vec![
         item(
             21,
-            "demo#21",
+            "demo F21",
             "intent",
             "Gift wrapping: is this what you meant?",
             "Shape (run 32) wrote the intent:\nAdd a gift-wrapping option at checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo:\ngiven a basket of 100.00\nwhen gift wrapping is chosen\nthen the total is 114.28",
@@ -159,10 +159,10 @@ pub fn steps() -> steps::StepsView {
     };
     steps::build(
         &[
-            feature("demo#25", "idea", false, false),
-            feature("demo#23", "idea", false, true),
-            feature("demo#21", "shaped", true, false),
-            feature("demo#20", "planned", false, false),
+            feature("demo F25", "idea", false, false),
+            feature("demo F23", "idea", false, true),
+            feature("demo F21", "shaped", true, false),
+            feature("demo F20", "planned", false, false),
         ],
         &[
             bug("demo#17", "fixing", None, true, false),
@@ -328,7 +328,7 @@ pub fn prs() -> PrsView {
     let mut shaped = pr(
         PrKind::Feature,
         22,
-        "demo#21",
+        "demo F21",
         "gift wrapping",
         240,
         "shaped",
@@ -370,7 +370,7 @@ pub fn prs() -> PrsView {
     let designing = pr(
         PrKind::Feature,
         29,
-        "demo#22",
+        "demo F22",
         "board chat",
         120,
         "intent-ok",
@@ -395,8 +395,8 @@ pub fn cost_input() -> CostInput {
         Option<&'static str>,
         &'static str,
     );
-    let t30 = |what: &'static str| ("#30", what);
-    let t28 = |what: &'static str| ("#28", what);
+    let t30 = |what: &'static str| ("F30", what);
+    let t28 = |what: &'static str| ("F28", what);
     let specs: [Spec; 8] = [
         (
             35,
@@ -605,7 +605,7 @@ pub fn db() -> DbView {
         stuck: vec![],
         old_items: vec![],
         failed: vec![(31, "conflict with main".into())],
-        reruns: vec![("demo#28".into(), "shape".into(), 3)],
+        reruns: vec![("demo F28".into(), "shape".into(), 3)],
         id_blocks: vec![("StR".into(), 4), ("SYS".into(), 4), ("ADR".into(), 4)],
         tables: vec![
             table("features", 4, "planned 4"),

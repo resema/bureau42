@@ -13,7 +13,7 @@ use std::cell::Cell;
 #[derive(Debug, Clone, PartialEq)]
 pub struct InboxItem {
     pub id: i64,
-    /// What it is about, e.g. `demo#21`.
+    /// What it is about, e.g. `demo F21`.
     pub reference: String,
     pub kind: String,
     pub title: String,

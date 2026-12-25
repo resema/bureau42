@@ -9,7 +9,7 @@ use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
-use b42_store::usage;
+use b42_store::{refs, usage};
 use sqlx::{PgPool, Row};
 
 /// The panel's data, as of now.
@@ -25,20 +25,14 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
 
 /// The open inbox items with their bodies, in the Inbox order.
 pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
-    let rows = sqlx::query(
-        "select i.id, i.kind, i.title, i.body, i.options, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, \
-                         i.subject) as reference, \
+    let rows = sqlx::query(&format!(
+        "select i.id, i.kind, i.title, i.body, i.options, {reference} as reference, \
                 extract(epoch from now() - i.created_at)::float8 as age \
-         from inbox_items i \
-         left join bugs b on b.inbox_item_id = i.id \
-         left join repos rb on rb.id = b.repo_id \
-         left join features f on f.inbox_item_id = i.id \
-         left join repos rf on rf.id = f.repo_id \
-         where i.answer is null \
+         from inbox_items i where i.answer is null \
          order by case i.kind when 'intent' then 0 when 'cut' then 1 \
                   when 'exception' then 2 else 3 end, i.id",
-    )
+        reference = refs::of_item("i")
+    ))
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -234,7 +228,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
 /// Both lanes, as of now.
 pub async fn load_steps(pool: &PgPool) -> anyhow::Result<StepsView> {
     let features = sqlx::query(
-        "select r.name || '#' || f.issue_number as reference, f.state, f.resume_state, \
+        "select r.name || ' F' || f.issue_number as reference, f.state, f.resume_state, \
                 exists (select 1 from step_runs s where s.feature_id = f.id \
                         and s.step = 'shape' and s.status = 'running') as shape_running, \
                 exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
@@ -288,10 +282,11 @@ pub async fn load_steps(pool: &PgPool) -> anyhow::Result<StepsView> {
 /// [`crate::prs`]).
 pub async fn load_prs(pool: &PgPool) -> anyhow::Result<PrsView> {
     let mut inputs = Vec::new();
-    for (kind, table, running, extra, done) in [
+    for (kind, table, mark, running, extra, done) in [
         (
             PrKind::Feature,
             "features",
+            "' F'",
             "s.feature_id = x.id",
             "false",
             "x.state not in ('planned', 'dropped')",
@@ -299,13 +294,14 @@ pub async fn load_prs(pool: &PgPool) -> anyhow::Result<PrsView> {
         (
             PrKind::Bug,
             "bugs",
+            "'#'",
             "s.bug_id = x.id",
             "x.green_ci_url is not null",
             "x.state <> 'done'",
         ),
     ] {
         let rows = sqlx::query(&format!(
-            "select r.name || '#' || x.issue_number as reference, x.pr_number, x.state, \
+            "select r.name || {mark} || x.issue_number as reference, x.pr_number, x.state, \
                     x.resume_state, x.handoff, x.handoff_step, x.title, \
                     extract(epoch from now() - x.updated_at)::float8 as age, {extra} as green, \
                     (select s.step from step_runs s where {running} and s.status = 'running' \
@@ -341,23 +337,18 @@ pub async fn load_prs(pool: &PgPool) -> anyhow::Result<PrsView> {
 /// Open inbox items; the reference comes from the bug or feature that holds
 /// the item, else from the item's own subject.
 async fn needs_you(pool: &PgPool) -> anyhow::Result<Vec<NeedsYou>> {
-    let rows = sqlx::query(
-        "select i.id, i.kind, i.title, i.options, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, \
-                         i.subject) as reference, \
+    let rows = sqlx::query(&format!(
+        "select i.id, i.kind, i.title, i.options, {reference} as reference, \
                 extract(epoch from now() - i.created_at)::float8 as age, \
                 case when di.inbox_item_id is not null \
                      then di.open_count || ' of ' || di.total_count || ' open' end as detail \
          from inbox_items i \
          left join decision_items di on di.inbox_item_id = i.id \
-         left join bugs b on b.inbox_item_id = i.id \
-         left join repos rb on rb.id = b.repo_id \
-         left join features f on f.inbox_item_id = i.id \
-         left join repos rf on rf.id = f.repo_id \
          where i.answer is null \
          order by case i.kind when 'intent' then 0 when 'cut' then 1 \
                   when 'exception' then 2 else 3 end, i.id",
-    )
+        reference = refs::of_item("i")
+    ))
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -383,23 +374,19 @@ fn secs(f: f64) -> u64 {
 /// fixing with no run) and the open merge-queue entries.
 async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
     let mut out = Vec::new();
-    let runs = sqlx::query(
-        "select s.id, s.step, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number) \
-                    as reference, \
+    let runs = sqlx::query(&format!(
+        "select s.id, s.step, {reference} as reference, \
                 coalesce(f.title, '') as note, \
                 extract(epoch from now() - s.started_at)::float8 as elapsed, \
                 s.plan_usage::float8 as cost, s.typed_into, \
                 exists (select 1 from inbox_items i where i.kind = 'permission' \
                         and i.answer is null and i.subject = 'run ' || s.id) as blocked \
          from step_runs s \
-         left join bugs b on b.id = s.bug_id \
-         left join repos rb on rb.id = b.repo_id \
          left join features f on f.id = s.feature_id \
-         left join repos rf on rf.id = f.repo_id \
          where s.status = 'running' and s.story_id is null \
          order by s.started_at desc, s.id desc",
-    )
+        reference = refs::of_run("s")
+    ))
     .fetch_all(pool)
     .await?;
     for r in &runs {
@@ -420,7 +407,7 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
     // G3 B4 (SYS-42): a building feature is one line here; its story runs have their panes in
     // the feature's own workspace and are not listed one by one.
     let building = sqlx::query(
-        "select r.name || '#' || f.issue_number as reference, \
+        "select r.name || ' F' || f.issue_number as reference, \
                 (select count(*) from stories s where s.feature_id = f.id) as total, \
                 (select count(*) from stories s where s.feature_id = f.id \
                     and s.state = 'shipped') as shipped, \
@@ -653,8 +640,7 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
     // The handoff of the owner counts only for the newest run of the step that wrote it.
     let runs = sqlx::query(&format!(
         "select s.id, to_char(s.started_at at time zone {ZONE}, 'HH24:MI') as started, s.step, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number) \
-                    as reference, \
+                {reference} as reference, \
                 coalesce(f.title, b.title, '') as title, \
                 s.tokens_in, s.tokens_out, s.cache_read, s.cache_write, \
                 s.plan_usage::float8 as plan_usage, s.wall_s::float8 as wall_s, \
@@ -667,10 +653,9 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                      else '' end as handoff \
          from step_runs s \
          left join bugs b on b.id = s.bug_id \
-         left join repos rb on rb.id = b.repo_id \
          left join features f on f.id = s.feature_id \
-         left join repos rf on rf.id = f.repo_id \
-         order by s.started_at desc, s.id desc limit {RUN_ROWS}"
+         order by s.started_at desc, s.id desc limit {RUN_ROWS}",
+        reference = refs::of_run("s")
     ))
     .bind(&zone)
     .fetch_all(pool)
@@ -740,7 +725,7 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
     .fetch_all(pool)
     .await?;
     let stuck: Vec<(String, String, f64)> = sqlx::query_as(
-        "select r.name || '#' || f.issue_number, f.state, \
+        "select r.name || ' F' || f.issue_number, f.state, \
                 extract(epoch from now() - f.updated_at)::float8 \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> all ($1) and f.updated_at < now() - interval '1 hour' \
@@ -756,11 +741,13 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
     )
     .fetch_all(pool)
     .await?;
-    let old_items: Vec<(i64, String, String, f64)> = sqlx::query_as(
-        "select id, kind, subject, extract(epoch from now() - created_at)::float8 \
-         from inbox_items where answer is null and created_at < now() - interval '24 hours' \
-         order by created_at",
-    )
+    let old_items: Vec<(i64, String, String, f64)> = sqlx::query_as(&format!(
+        "select i.id, i.kind, {reference}, extract(epoch from now() - i.created_at)::float8 \
+         from inbox_items i \
+         where i.answer is null and i.created_at < now() - interval '24 hours' \
+         order by i.created_at",
+        reference = refs::of_item("i")
+    ))
     .fetch_all(pool)
     .await?;
     let failed: Vec<(i32, String)> = sqlx::query_as(&format!(
@@ -772,7 +759,7 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
     .fetch_all(pool)
     .await?;
     let reruns: Vec<(String, String, i64)> = sqlx::query_as(&format!(
-        "select coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, '?'), \
+        "select coalesce(rb.name || '#' || b.issue_number, rf.name || ' F' || f.issue_number, '?'), \
                 g.step, g.n \
          from (select bug_id, feature_id, step, count(*) as n from step_runs \
                where started_at >= {today} group by bug_id, feature_id, step \

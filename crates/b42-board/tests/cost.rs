@@ -163,8 +163,8 @@ async fn sys45_the_cost_pane_adds_tokens_and_pu_and_keeps_the_handoff_of_the_new
         .iter()
         .map(|r| (r.step.as_str(), r.task.as_str()))
         .collect();
-    assert_eq!(ids[0], ("check", "demo#31 gift wrapping fee"));
-    assert_eq!(ids[1], ("design", "demo#31 gift wrapping fee"));
+    assert_eq!(ids[0], ("check", "demo F31 gift wrapping fee"));
+    assert_eq!(ids[1], ("design", "demo F31 gift wrapping fee"));
     assert_eq!(v.runs[0].outcome, Outcome::Running);
     assert_eq!(v.runs[1].outcome, Outcome::Lost);
     assert_eq!(v.runs[2].outcome, Outcome::Failed("agent-error".into()));
@@ -264,7 +264,7 @@ async fn sys45_a_feature_that_waits_on_an_open_inbox_item_is_not_stuck() {
         .unwrap();
     db.exec(
         "insert into inbox_items (kind, subject, title, options) \
-         values ('intent', 'demo#30', 't', array['approve'])",
+         values ('intent', 'demo F30', 't', array['approve'])",
     )
     .await
     .unwrap();
@@ -320,7 +320,7 @@ async fn sys45_the_db_pane_reports_migration_size_tables_and_what_to_watch() {
     }
     db.exec(
         "insert into inbox_items (kind, subject, title, options, created_at) \
-         values ('intent', 'demo#30', 't', array['approve'], now() - interval '2 days')",
+         values ('intent', 'demo F30', 't', array['approve'], now() - interval '2 days')",
     )
     .await
     .unwrap();
@@ -348,14 +348,14 @@ async fn sys45_the_db_pane_reports_migration_size_tables_and_what_to_watch() {
         (1, Level::Warn)
     );
     assert_eq!((w("features").count, w("features").level), (1, Level::Warn));
-    assert!(w("features").holds[0].starts_with("demo#30 · shaped · 2 h"));
+    assert!(w("features").holds[0].starts_with("demo F30 · shaped · 2 h"));
     assert_eq!(w("inbox").count, 1);
-    assert!(w("inbox").holds[0].starts_with("item 1 · intent · demo#30 · 2 d"));
+    assert!(w("inbox").holds[0].starts_with("item 1 · intent · demo F30 · 2 d"));
     assert_eq!(w("queue").count, 1);
     assert_eq!(w("queue").holds, ["PR #9 · conflict with main"]);
     // Two shape runs of feature 31 today: one rerun.
     assert_eq!(w("reruns").count, 1);
-    assert_eq!(w("reruns").holds, ["demo#31 · shape ran 2x"]);
+    assert_eq!(w("reruns").holds, ["demo F31 · shape ran 2x"]);
     assert_eq!(w("reserved").holds, ["SYS 1"]);
 
     // Every table of the schema but the migration log, with its row count and detail.

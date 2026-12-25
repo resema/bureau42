@@ -623,7 +623,7 @@ mod tests {
             "merge queue       daemon code; its CI reruns are in CI",
             "sessions          board chat and orchestrator (sample)",
             "containers · newest first",
-            "12:41  run 35  cut      #30 percent discount line: cut",
+            "12:41  run 35  cut      F30 percent discount line: cut",
             "1.4k  0.073   $0.29    0.15 %   2:23 ok",
             "lost",
             "agent",
@@ -640,7 +640,7 @@ mod tests {
         let text = frame_text(&app, 120, 44);
         assert!(text.contains("▸12:41  run 35"), "{text}");
         assert!(
-            text.contains("run 35 · cut · #30 percent discount line: cut"),
+            text.contains("run 35 · cut · F30 percent discount line: cut"),
             "{text}"
         );
         assert!(

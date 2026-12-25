@@ -1,0 +1,37 @@
+//! The reference column of the panes (SYS-60, ADR-0020): `demo#16` for a bug, `demo F54` for a
+//! feature, `demo F54.2` for a story. The SQL counterpart of `b42_feature::names`, as columns to
+//! put into a query.
+
+/// The reference of the row of `step_runs` called `s`; null when it belongs to nothing.
+pub fn of_run(s: &str) -> String {
+    format!(
+        "(select coalesce(rb.name || '#' || b.issue_number, \
+                          rf.name || ' F' || f.issue_number \
+                              || coalesce('.' || coalesce(t.n, t.position + 1), '')) \
+          from (select) one \
+          left join bugs b on b.id = {s}.bug_id \
+          left join repos rb on rb.id = b.repo_id \
+          left join features f on f.id = {s}.feature_id \
+          left join repos rf on rf.id = f.repo_id \
+          left join stories t on t.feature_id = f.id and t.story_id = {s}.story_id)"
+    )
+}
+
+/// The reference of the row of `inbox_items` called `i`: of the bug, feature, story or acceptance
+/// that holds the item, else the item's own subject.
+pub fn of_item(i: &str) -> String {
+    format!(
+        "coalesce( \
+             (select r.name || '#' || b.issue_number from bugs b \
+              join repos r on r.id = b.repo_id where b.inbox_item_id = {i}.id limit 1), \
+             (select r.name || ' F' || f.issue_number from features f \
+              join repos r on r.id = f.repo_id where f.inbox_item_id = {i}.id limit 1), \
+             (select r.name || ' F' || f.issue_number || '.' || coalesce(t.n, t.position + 1) \
+              from stories t join features f on f.id = t.feature_id \
+              join repos r on r.id = f.repo_id where t.inbox_item_id = {i}.id limit 1), \
+             (select r.name || ' F' || f.issue_number from accepts a \
+              join features f on f.id = a.feature_id \
+              join repos r on r.id = f.repo_id where a.inbox_item_id = {i}.id limit 1), \
+             {i}.subject)"
+    )
+}

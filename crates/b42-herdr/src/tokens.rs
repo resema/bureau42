@@ -9,6 +9,7 @@
 use crate::Herdr;
 use crate::panes::{self, WORKSPACE, run_label};
 use anyhow::{Result, bail};
+use b42_store::refs;
 use sqlx::{PgPool, Row};
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,7 @@ pub const PASS_BUDGET: Duration = Duration::from_secs(4);
 pub struct RunRow {
     pub run_id: i64,
     pub step: String,
-    /// `repo#issue`.
+    /// `demo#16`, `demo F54` or `demo F54.2` ([`refs`]).
     pub reference: String,
 }
 
@@ -58,7 +59,7 @@ pub fn state_text(at: &str) -> String {
     format!("daemon ● {at}")
 }
 
-/// `shape demo#23`.
+/// `shape demo F23`.
 pub fn run_text(step: &str, reference: &str) -> String {
     format!("{step} {reference}")
 }
@@ -96,17 +97,11 @@ pub async fn load(pool: &PgPool, at: &str) -> Result<Snapshot> {
     let needs: i64 = sqlx::query_scalar("select count(*) from inbox_items where answer is null")
         .fetch_one(pool)
         .await?;
-    let rows = sqlx::query(
-        "select s.id, s.step, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number) \
-                    as reference \
-         from step_runs s \
-         left join bugs b on b.id = s.bug_id \
-         left join repos rb on rb.id = b.repo_id \
-         left join features f on f.id = s.feature_id \
-         left join repos rf on rf.id = f.repo_id \
-         where s.status = 'running' order by s.id",
-    )
+    let rows = sqlx::query(&format!(
+        "select s.id, s.step, {reference} as reference \
+         from step_runs s where s.status = 'running' order by s.id",
+        reference = refs::of_run("s")
+    ))
     .fetch_all(pool)
     .await?;
     let mut runs = vec![];

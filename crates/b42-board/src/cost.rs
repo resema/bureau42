@@ -126,7 +126,7 @@ pub struct RunInput {
     /// Start time, `HH:MM` in the host's time zone.
     pub started: String,
     pub step: String,
-    /// `demo#30` of the feature or bug.
+    /// `demo F30` of the feature, `demo F30.2` of a story, `demo#16` of a bug.
     pub reference: Option<String>,
     pub title: String,
     pub tokens_in: Option<i64>,
@@ -211,7 +211,7 @@ pub struct RunRow {
     pub id: i64,
     pub time: String,
     pub step: String,
-    /// `demo#30 percent discount line`.
+    /// `demo F30 percent discount line`.
     pub task: String,
     pub tokens: Option<i64>,
     pub pu: Option<f64>,
@@ -443,7 +443,7 @@ mod tests {
             id,
             started: "12:41".into(),
             step: step.into(),
-            reference: Some("demo#30".into()),
+            reference: Some("demo F30".into()),
             title: "percent discount line".into(),
             tokens_in: Some(13),
             tokens_out: Some(1000),
@@ -542,7 +542,7 @@ mod tests {
         lost.exit_reason = Some("lost".into());
         i.runs = vec![run(35, "cut"), lost];
         let v = build(i);
-        assert_eq!(v.runs[0].task, "demo#30 percent discount line");
+        assert_eq!(v.runs[0].task, "demo F30 percent discount line");
         assert_eq!(v.runs[0].tokens, Some(1400));
         assert_eq!(
             (v.runs[1].tokens, v.runs[1].outcome.clone()),

@@ -31,7 +31,7 @@ pub struct PermissionWatch<'a> {
     agent: &'a dyn AgentCli,
     run_id: i64,
     dir: PathBuf,
-    /// `Shape demo#30`, read from the database on the first request.
+    /// `Shape demo F30`, read from the database on the first request.
     label: Option<String>,
     pending: Vec<Pending>,
 }
@@ -51,16 +51,10 @@ impl<'a> PermissionWatch<'a> {
         if let Some(l) = &self.label {
             return Ok(l.clone());
         }
-        let row: Option<(String, Option<String>)> = sqlx::query_as(
-            "select s.step, coalesce(rb.name || '#' || b.issue_number, \
-                                     rf.name || '#' || f.issue_number) \
-             from step_runs s \
-             left join bugs b on b.id = s.bug_id \
-             left join repos rb on rb.id = b.repo_id \
-             left join features f on f.id = s.feature_id \
-             left join repos rf on rf.id = f.repo_id \
-             where s.id = $1",
-        )
+        let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+            "select s.step, {reference} from step_runs s where s.id = $1",
+            reference = b42_store::refs::of_run("s")
+        ))
         .bind(self.run_id)
         .fetch_optional(pool)
         .await?;

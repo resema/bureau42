@@ -315,8 +315,8 @@ mod tests {
     fn build_places_items_marks_touches_and_lights_needs_you() {
         let v = build(
             &[
-                feature("demo#21", "shaped", true),
-                feature("demo#20", "planned", false),
+                feature("demo F21", "shaped", true),
+                feature("demo F20", "planned", false),
                 feature("demo#9", "dropped", false),
                 feature("demo#8", "bogus", false),
             ],
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(labels, FEATURE_STEPS);
         let t1 = &v.features[2];
         assert!(t1.touch && t1.needs_you());
-        assert_eq!(t1.items[0].reference, "demo#21");
+        assert_eq!(t1.items[0].reference, "demo F21");
         assert!(v.features[5].touch && v.features[5].items.is_empty());
         assert!(!v.features[0].touch);
         let planned = &v.features[6];
@@ -357,7 +357,7 @@ mod tests {
                 .map(|i| i.reference.clone())
                 .collect()
         };
-        assert_eq!(refs(&v.features, "T1"), ["demo#21"]);
+        assert_eq!(refs(&v.features, "T1"), ["demo F21"]);
         assert_eq!(refs(&v.bugs, "fix"), ["demo#17", "demo#16"]);
         assert_eq!(refs(&v.bugs, "shipped"), ["demo#10", "demo#12", "demo#14"]);
     }

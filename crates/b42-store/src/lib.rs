@@ -1,6 +1,7 @@
 //! Postgres access for bureau42: connection and embedded migrations.
 
 pub mod heartbeat;
+pub mod refs;
 pub mod usage;
 
 use anyhow::{Context, Result};
