@@ -327,3 +327,44 @@ async fn sys32_branch_commits_lists_the_compare_commits_oldest_first_with_merges
     );
     assert_eq!(f.calls().len(), 1);
 }
+
+const RUNS_GREEN: &str = r#"{"workflow_runs": [
+ {"id": 444, "conclusion": "success", "html_url": "https://github.com/o/r/actions/runs/444"}]}"#;
+
+#[tokio::test]
+async fn sys47_ci_tests_reads_the_cases_of_a_green_run() {
+    let (h, _) = hub(FakeGh::new("ci-cases")
+        .route(
+            "GET repos/o/r/actions/runs?head_sha=ggg&per_page=20",
+            RUNS_GREEN,
+        )
+        .artifact("run download 444", &junit()));
+    let cases = h.ci_tests(&repo(), "ggg").await.unwrap().unwrap();
+    assert_eq!(cases.len(), 6);
+}
+
+#[tokio::test]
+async fn sys47_ci_tests_without_a_readable_report_says_why() {
+    let cut = std::env::temp_dir().join(format!("b42-cut-{}.xml", std::process::id()));
+    std::fs::write(
+        &cut,
+        "<testsuites><testsuite><testcase classname=\"a\" name=\"b\" />",
+    )
+    .unwrap();
+    let (h, _) = hub(FakeGh::new("ci-cut")
+        .route(
+            "GET repos/o/r/actions/runs?head_sha=hhh&per_page=20",
+            RUNS_GREEN,
+        )
+        .artifact("run download 444", &cut));
+    let why = h.ci_tests(&repo(), "hhh").await.unwrap().unwrap_err();
+    assert!(why.contains("unreadable"), "{why}");
+    std::fs::remove_file(&cut).unwrap();
+
+    let (h, _) = hub(FakeGh::new("ci-green-nojunit").route(
+        "GET repos/o/r/actions/runs?head_sha=iii&per_page=20",
+        RUNS_GREEN,
+    ));
+    let why = h.ci_tests(&repo(), "iii").await.unwrap().unwrap_err();
+    assert!(why.contains("`junit` artifact"), "{why}");
+}

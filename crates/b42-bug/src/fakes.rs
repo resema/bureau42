@@ -177,6 +177,8 @@ pub struct FakeState {
     pub ci_for_pushes: VecDeque<CiStatus>,
     pub ci: HashMap<String, CiStatus>,
     pub main_ci: CiStatus,
+    /// The JUnit cases of every green run; `None`: there is no report.
+    pub ci_cases: Option<Vec<TestCase>>,
     /// (branch, sha, force)
     pub pushes: Vec<(String, String, bool)>,
     /// (title, body)
@@ -229,6 +231,7 @@ impl Default for Fake {
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
                 main_ci: ci_green(),
+                ci_cases: None,
                 pushes: vec![],
                 prs: vec![],
                 pr_edits: vec![],
@@ -330,6 +333,14 @@ impl CodeHost for Fake {
 
     async fn ci_status(&self, _repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         Ok(self.with(|s| s.ci.get(sha).cloned().unwrap_or(CiStatus::Pending)))
+    }
+
+    async fn ci_tests(&self, _repo: &RepoRef, _sha: &str) -> Result<Result<Vec<TestCase>, String>> {
+        Ok(self.with(|s| {
+            s.ci_cases
+                .clone()
+                .ok_or_else(|| "fake: no junit report".to_string())
+        }))
     }
 
     async fn open_pr(

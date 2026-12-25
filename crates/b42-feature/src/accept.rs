@@ -5,7 +5,8 @@
 //! It is the slice lane's loop for a row of `accepts`: the step writes tests only, from the
 //! feature's `## Acceptance demo` and the public interface, without the slice tests in its
 //! context pack (G4 Q1 A). The daemon checks that only `tests/acceptance/<n>/` changed, that no
-//! `never:` path did, and that CI on the pushed branch is green; the pull request then goes into
+//! `never:` path did, that CI on the pushed branch is green and that its JUnit report shows
+//! acceptance tests that ran and passed; the pull request then goes into
 //! the bug lane's merge queue on that proof (ADR-0013 for slices, ADR-0002 for bugs), and when
 //! it is merged and `main` is green the feature becomes `accepted`.
 //!
@@ -17,6 +18,10 @@
 //!
 //! The feature stays `built` while the lane runs: `built` goes to `accepted` or `dropped`, never
 //! to `exception` (SYS-51), so the lane's own state, retries and Inbox item are in `accepts`.
+//!
+//! A skipped test did not run. No report, or one that cannot be read, is a rejected result
+//! (owner decision 2026-12-25). Which scenario a test covers is not checked: nothing records it in
+//! a form the daemon can read.
 //!
 //! What B2 leaves to B3 (SYS-49): an acceptance test that is red on its own scenario is a finding
 //! that opens a `bug` issue. Until then the lane raises an Inbox exception for it.
@@ -31,7 +36,8 @@ use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{
-    CiStatus, CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus,
+    CiStatus, CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus, TestCase,
+    TestOutcome,
 };
 use b42_bug::prompts::tail;
 use globset::{Glob, GlobSetBuilder};
@@ -146,6 +152,54 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
     } else {
         Err(reasons.join(" "))
     }
+}
+
+/// SYS-47: a green run proves nothing unless its report shows that acceptance tests of `n` ran
+/// and passed: at least one, and one in every test file of `files` (pytest's `test_*.py` and
+/// `*_test.py`). `Err` is the reason fed back as new input.
+pub fn check_accept_evidence(n: i32, files: &[String], cases: &[TestCase]) -> Result<(), String> {
+    let prefix = dir(n);
+    let mut passed: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for c in cases {
+        let file = test_file_of(&c.classname);
+        if !file.starts_with(&prefix) {
+            continue;
+        }
+        match c.outcome {
+            TestOutcome::Passed => passed.push(file),
+            TestOutcome::Failed => failed.push(format!("{file}::{}", c.name)),
+            TestOutcome::Skipped => {}
+        }
+    }
+    if !failed.is_empty() {
+        return Err(format!(
+            "CI is green, but its report names failing acceptance tests: {}.",
+            failed.join(", ")
+        ));
+    }
+    if passed.is_empty() {
+        return Err(format!(
+            "CI is green, but its report shows no test in {prefix} that ran and passed (a \
+             skipped test did not run)."
+        ));
+    }
+    let empty: Vec<&str> = files
+        .iter()
+        .filter(|f| {
+            let name = f.rsplit('/').next().unwrap_or_default();
+            name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
+        })
+        .filter(|f| !passed.contains(f))
+        .map(String::as_str)
+        .collect();
+    if !empty.is_empty() {
+        return Err(format!(
+            "CI is green, but its report shows no test that ran and passed in: {}.",
+            empty.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// Prompt and pack of the Accept step (`playbooks/accept.md`). The pack holds the acceptance demo
@@ -552,6 +606,17 @@ impl AcceptLane {
                     .await
             }
             CiStatus::Success { url } => {
+                let evidence = match self.ports.code.ci_tests(repo, &sha).await? {
+                    Ok(cases) => check_accept_evidence(n, &a.test_files, &cases),
+                    Err(why) => Err(format!(
+                        "CI is green, but there is no evidence that a test ran: {why}."
+                    )),
+                };
+                if let Err(why) = evidence {
+                    return self
+                        .retry_or_raise(a, n, state::READY, "Accept rejected", why)
+                        .await;
+                }
                 a.ci_url = Some(url);
                 self.open_pr(a, repo, f).await?;
                 a.state = state::GREEN.into();
@@ -588,8 +653,9 @@ impl AcceptLane {
                         )
                         .await;
                 }
-                // ASSUMPTION: a red scenario is a finding (G4 Q2), which B3 turns into a `bug`
-                // issue (SYS-49). B2 stops for the owner instead; `retry` runs Accept again.
+                // A red scenario is a finding (G4 Q2), which B3 turns into a `bug` issue (SYS-49).
+                // Until then B2 stops for the owner; `retry` runs Accept again (owner decision
+                // 2026-12-25).
                 a.ci_url = Some(url);
                 let text = format!(
                     "The acceptance tests are red on the default branch's code. Opening a bug \
@@ -797,6 +863,39 @@ mod tests {
         );
         let e = check_accept_paths(&policy(), 3, &[commit("m", &[])]).unwrap_err();
         assert!(e.contains("no acceptance test"), "{e}");
+    }
+
+    #[test]
+    fn sys47_evidence_is_a_passed_test_in_every_test_file_of_the_folder() {
+        let case = |classname: &str, outcome| TestCase {
+            classname: classname.into(),
+            name: "test_a".into(),
+            outcome,
+        };
+        let files: Vec<String> = [
+            "tests/acceptance/3/conftest.py",
+            "tests/acceptance/3/test_a.py",
+            "tests/acceptance/3/b_test.py",
+        ]
+        .map(String::from)
+        .into();
+        // A class in the file and a skipped sibling of a passed test are fine; a helper file
+        // needs no test.
+        let mut cases = vec![
+            case("tests.acceptance.3.test_a.TestX", TestOutcome::Passed),
+            case("tests.acceptance.3.test_a", TestOutcome::Skipped),
+            case("tests.acceptance.3.b_test", TestOutcome::Passed),
+        ];
+        assert_eq!(check_accept_evidence(3, &files, &cases), Ok(()));
+        cases.pop();
+        let e = check_accept_evidence(3, &files, &cases).unwrap_err();
+        assert!(
+            e.ends_with("passed in: tests/acceptance/3/b_test.py."),
+            "{e}"
+        );
+        // Another feature's acceptance tests are no evidence.
+        let other = [case("tests.acceptance.33.test_a", TestOutcome::Passed)];
+        assert!(check_accept_evidence(3, &[], &other).is_err());
     }
 
     #[test]

@@ -20,13 +20,21 @@ if it is independent of the slices that made the code.
 | The tests go through branch `accept/<n>` and a pull request into the bug lane's merge queue on their CI proof, as slices (ADR-0013) | G4 section 2 |
 | The lane's state is a row in `accepts` (migration 0028), not a feature state: `built` goes to `accepted` or `dropped`, never to `exception` | G4 Q3 A, B1 |
 | When the pull request is merged and CI on the default branch is green at the merge commit, the feature becomes `accepted` | G4 Q1 A, Q3 A |
-| `ASSUMPTION`: until B3, an acceptance test that is red on its own scenario raises an Inbox exception (`retry` runs the step again, `drop` leaves the feature `built`); a red `main` after the merge and a failed queue entry do too (no Resolve step for Accept) | B2 |
-| `ASSUMPTION`: a green CI run that ran no scenario is not detected; only a red run that names no test, or tests outside the folder, is a rejected result | B2 |
+| Until B3, an acceptance test that is red on its own scenario raises an Inbox exception (`retry` runs the step again, `drop` leaves the feature `built`) | Owner decision 2026-12-25 |
+| `ASSUMPTION`: a red `main` after the merge and a failed queue entry raise an Inbox exception too (no Resolve step for Accept) | B2 |
+| A green CI run is accepted only with evidence: the `junit` artifact of a successful run of the pushed commit shows at least one test under `tests/acceptance/<n>/` that ran and passed, one in every `test_*.py` or `*_test.py` file the step wrote, and none there that failed. A skipped test did not run. A missing or unreadable report is a rejected result (one rerun, then an exception) | Owner decision 2026-12-25 |
+| Which scenario a test covers is not checked: nothing records it in a form the daemon can read | B2 |
+| Keeping the slice tests out of the agent's input is a playbook rule | Owner decision 2026-12-25 |
+| The step uses the runner's default model and budget, with no Accept cap; a cap is set after the first real runs are measured | Owner decision 2026-12-25 |
+| A feature with no `## Acceptance demo` raises an Inbox exception | Owner decision 2026-12-25 |
+| Scenarios must be runnable as plain tests | Owner decision 2026-12-25 |
 
 ## Consequences
 
 - Good: an independent check of each feature; the test files remain for the
   monitor (B5).
+- Bad: the target repository's CI must upload its JUnit report as the
+  `junit` artifact, also on success; else every Accept is rejected.
 - Bad: the clone holds the slice tests, so the playbook asks the agent not to
   read them; this is an instruction, not a mount rule.
 - Open: the red path (SYS-49) is B3's.

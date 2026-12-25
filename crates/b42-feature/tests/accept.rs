@@ -4,7 +4,9 @@ mod common;
 
 use async_trait::async_trait;
 use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
-use b42_bug::ports::{CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest};
+use b42_bug::ports::{
+    CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest, TestCase, TestOutcome,
+};
 use b42_feature::Outcome;
 use b42_feature::accept::{AcceptLane, AcceptRow, Ports, get, state};
 use b42_feature::fakes::FakeDesign;
@@ -15,6 +17,15 @@ use std::sync::Arc;
 
 const ISSUE: i32 = 3;
 const TEST_FILE: &str = "tests/acceptance/3/test_export.py";
+const CLASS: &str = "tests.acceptance.3.test_export";
+
+fn case(classname: &str, outcome: TestOutcome) -> TestCase {
+    TestCase {
+        classname: classname.into(),
+        name: "test_two_lines".into(),
+        outcome,
+    }
+}
 
 struct World {
     db: TestDb,
@@ -61,6 +72,7 @@ async fn world() -> World {
         .await
         .unwrap();
     fake.with(|s| {
+        s.ci_cases = Some(vec![case(CLASS, TestOutcome::Passed)]);
         s.config = Some("never = [\"tests/acceptance/3/secret/**\"]\n".into());
         s.files.insert(
             "docs/features/3/feature.md".into(),
@@ -309,6 +321,50 @@ async fn sys47_ci_red_outside_a_scenario_is_a_rejected_result_with_one_rerun() {
     assert!(w.runs()[1].prompt.contains("does not run"));
     assert_eq!(w.feature_state().await, "accepted");
     w.db.drop().await;
+}
+
+/// Owner decision 2026-12-25: green with no evidence of a test that ran is rejected, rerun once,
+/// then an exception; no pull request.
+#[tokio::test]
+async fn sys47_green_without_an_acceptance_test_that_ran_is_rejected() {
+    use TestOutcome::{Failed, Passed, Skipped};
+    let slice = "tests.test_export";
+    for (cases, why) in [
+        (None, "no evidence that a test ran"),
+        (Some(vec![]), "no test in tests/acceptance/3/"),
+        (
+            Some(vec![case(slice, Passed)]),
+            "no test in tests/acceptance/3/",
+        ),
+        (
+            Some(vec![case(slice, Passed), case(CLASS, Skipped)]),
+            "no test in tests/acceptance/3/",
+        ),
+        (
+            Some(vec![case("tests.acceptance.3.test_other", Passed)]),
+            "passed in: tests/acceptance/3/test_export.py",
+        ),
+        (
+            Some(vec![case(CLASS, Passed), case(CLASS, Failed)]),
+            "names failing acceptance tests",
+        ),
+    ] {
+        let w = world().await;
+        w.good();
+        w.good();
+        w.ci(vec![ci_green(), ci_green()]);
+        w.fake.with(|s| s.ci_cases = cases.clone());
+        assert_eq!(w.drive().await, Outcome::Waiting, "{cases:?}");
+        let a = w.row().await;
+        assert_eq!(a.state, state::EXCEPTION, "{cases:?}");
+        assert!(a.detail.contains(why), "{}", a.detail);
+        let runs = w.runs();
+        assert_eq!(runs.len(), 2);
+        assert!(runs[1].prompt.contains(why), "{}", runs[1].prompt);
+        assert!(w.fake.with(|f| f.prs.is_empty() && f.enqueued.is_empty()));
+        assert_eq!(w.feature_state().await, "built");
+        w.db.drop().await;
+    }
 }
 
 #[tokio::test]

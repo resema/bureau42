@@ -378,12 +378,17 @@ acceptance tests from the feature's `## Acceptance demo` and the public
 interface of the code, with no slice test or slice diff in its context pack, one
 test per scenario, and only under `tests/acceptance/<n>/`. THE SYSTEM SHALL
 reject a result that changes any other file (the handoff excepted) or a `never:`
-path, or that leaves no test, and rerun the step once with the reason as new
-input; a second rejection is an Inbox exception. The tests go through `accept/<n>`
-and a pull request into the merge queue on their CI proof, with no owner
-approval (demo project only). ASSUMPTION: the step is a Sonnet run at medium
-effort within the runner's budget and timeout, not measured; the acceptance
-scenarios are runnable as plain tests. (G4 Q1 A, section 2.)
+path, or that leaves no test. THE SYSTEM SHALL also reject a green CI run
+whose JUnit report does not show at least one acceptance test that ran and
+passed in every test file of the step, or is missing or unreadable; a skipped
+test did not run. A rejected result reruns the step once with the reason as new
+input; a second rejection is an Inbox exception. That each scenario has its own
+test is not checked. A feature with no `## Acceptance demo` is an Inbox
+exception. The tests go through `accept/<n>` and a pull request into the merge
+queue on their CI proof, with no owner approval (demo project only). The step
+runs with the runner's default model, budget and timeout; a cap for Accept is
+set after the first real runs are measured. The acceptance scenarios must be
+runnable as plain tests. (G4 Q1 A, section 2; owner decision 2026-12-25.)
 
 ### SYS-48 Accepted feature
 
