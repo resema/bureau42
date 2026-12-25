@@ -264,8 +264,13 @@ Decisions: ADR-0012 to ADR-0015.
 
 WHEN a slice starts, THE SYSTEM SHALL run a Test step that writes the slice's
 scenarios as tests only, and CI SHALL fail on exactly them; THEN THE SYSTEM
-SHALL run a Build step that writes the code, SHALL NOT let it change those
-tests, and CI SHALL pass. (Owner, 2026-12-24, ADR-0012.)
+SHALL run a Build step that writes the code, SHALL NOT let it change tests, and
+CI SHALL pass. The Test step MAY add tests, and of the existing tests it SHALL
+change only those the slice plan names, keeping their file and name; in an
+existing test file that holds no named test it SHALL only add lines. CI SHALL
+fail on the named tests too. A rejected result reruns the step once with the
+reason as new input; a second rejection is an Inbox exception. (Owner,
+2026-12-24, ADR-0012; owner decision 2026-12-25.)
 
 ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): IF
 the slice's behaviour is already on the default branch, THEN the Test step MAY

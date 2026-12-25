@@ -1273,18 +1273,43 @@ async fn a_named_test_that_still_passes_rejects_the_test_commit() {
     w.db.drop().await;
 }
 
-#[tokio::test]
-async fn editing_an_existing_test_file_without_a_named_test_rejects_the_test_commit() {
+/// `changing_world` where `TEST_FILE` is on the default branch too and the Test commit
+/// removes `removed` from `file`.
+async fn removing_world(file: &str) -> World {
     let w = changing_world().await;
     w.fake.with(|f| {
         f.main_files.insert(TEST_FILE.into(), OLD_TESTS.into());
     });
     w.changing_test(OLD_TESTS);
+    w.fake.with(|f| {
+        let c = &mut f.test[0].commits[0];
+        c.removed
+            .insert(file.into(), vec!["    assert True".into()]);
+    });
+    w
+}
+
+#[tokio::test]
+async fn removing_a_line_of_an_existing_test_file_without_a_named_test_rejects_the_test_commit() {
+    let w = removing_world(TEST_FILE).await;
     let e = rejection(&w).await;
     assert!(
         e.contains("hold no test the slice plan names: tests/test_export.py"),
         "{e}"
     );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn adding_lines_to_an_unnamed_file_and_changing_a_named_one_are_accepted() {
+    // `TEST_FILE` only gets added lines; a line of the named test's file is changed.
+    let w = removing_world(OLD_FILE).await;
+    w.good_build();
+    w.ci(vec![red_with_named(), ci_green()]);
+    w.hold_queue();
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::QUEUED, "{}", s.detail);
     w.db.drop().await;
 }
 

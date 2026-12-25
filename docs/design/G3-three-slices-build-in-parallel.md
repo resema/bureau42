@@ -452,8 +452,11 @@ its nearest requirement).
   it (SYS-39). Migration `0029_slice_changes_tests.sql` keeps it on the row.
 - Red proof: CI on the Test commit must fail on exactly the new tests and the
   named ones. A new or named test that still passes rejects the step.
-- Test may edit an existing test file only if it holds a named test, and every
-  named test must still exist by file and function name after its commit.
+- In an existing test file that holds no named test, Test may only add lines:
+  a removed or changed line, or a rename of the file, rejects the step (owner
+  decision, 25 Dec). In a file that holds a named test it may also change
+  lines. Every named test must still exist by file and function name after its
+  commit.
   `ASSUMPTION`: a "test file" is one that defines a `test_` function.
 - Build is unchanged: it may touch no test file, and the named tests pass with
   the green CI after Build. The note on red tests outside the slice counts the
@@ -463,6 +466,6 @@ its nearest requirement).
 
 - `ASSUMPTION`: the check is per file, not per function. Test could weaken an
   unnamed test in a named test's file that still passes.
-- A test file that is already on the default branch and holds no named test can
-  no longer get new tests from Test; a slice whose only test path is such a file
-  ends in an exception. `playbooks/cut.md` asks for a new test file.
+- `ASSUMPTION` (risk): added lines can weaken a test too (an early `return`, a
+  second `def` of the same name), in any existing test file. The add-only rule
+  does not see that.

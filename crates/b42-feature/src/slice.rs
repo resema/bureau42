@@ -329,34 +329,36 @@ fn named_files(changes_tests: &[String]) -> Vec<String> {
 }
 
 /// What the Test commit must satisfy beyond the red proof (owner's decision, 25 Dec; no ID).
-/// `on_main` holds the default branch's text of the commit's files, `dir` is the clone after the
-/// commit.
+/// `on_main` holds the default branch's text of the commit's files and of those in `removed`
+/// (see `CommitInfo::removed`), `dir` is the clone after the commit.
 ///
-/// A test file that is on the default branch may be touched only when it holds a named test, and
-/// every named test must still be there by file and function name. Returns the ids that CI must
-/// fail on: the new tests and the named ones.
+/// In a test file that is on the default branch and holds no named test the commit may only add
+/// lines (owner's decision, 25 Dec). Every named test must still be there by file and function
+/// name. Returns the ids that CI must fail on: the new tests and the named ones.
 ///
 /// ASSUMPTION: the check is per file, not per function; a weakened unnamed test in a named test's
-/// file that still passes is not seen. ASSUMPTION: a "test file" is one that defines a `test_`
-/// function, so a `conftest.py` or a fixture is not held to this.
+/// file that still passes is not seen, nor is one that only added lines weaken. ASSUMPTION: a
+/// "test file" is one that defines a `test_` function, so a `conftest.py` or a fixture is not
+/// held to this.
 fn check_changed_tests(
     changes_tests: &[String],
-    files: &[String],
+    removed: &[&str],
     added: &[policy::AddedTest],
     on_main: &HashMap<String, String>,
     dir: &std::path::Path,
 ) -> Result<Vec<String>, String> {
     let named_in = named_files(changes_tests);
-    let unnamed: Vec<&str> = files
+    let unnamed: Vec<&str> = removed
         .iter()
-        .filter(|f| !named_in.contains(f))
+        .copied()
+        .filter(|f| !named_in.iter().any(|n| n == f))
         .filter(|f| on_main.get(*f).is_some_and(|t| holds_tests(t)))
-        .map(String::as_str)
         .collect();
     if !unnamed.is_empty() {
         return Err(format!(
-            "The Test commit edits existing test files that hold no test the slice plan names: \
-             {}. Put new tests in a new test file inside the slice's paths.",
+            "The Test commit removes or changes lines in existing test files that hold no test \
+             the slice plan names: {}. In such a file only add lines; leave every line that is \
+             there as it is.",
             unnamed.join(", ")
         ));
     }
@@ -1079,19 +1081,29 @@ impl SliceLane {
             }
         };
         let mut on_main = HashMap::new();
-        for path in &red.files {
+        // Exactly one commit, so its removed lines are against the default branch.
+        let removed: Vec<&str> = commits
+            .iter()
+            .flat_map(|c| c.removed.keys().map(String::as_str))
+            .collect();
+        for path in red
+            .files
+            .iter()
+            .map(String::as_str)
+            .chain(removed.iter().copied())
+        {
             if let Some(t) = self
                 .ports
                 .code
                 .read_file(repo, &repo.default_branch, path)
                 .await?
             {
-                on_main.insert(path.clone(), t);
+                on_main.insert(path.to_owned(), t);
             }
         }
         let test_ids = match check_changed_tests(
             &s.changes_tests,
-            &red.files,
+            &removed,
             &red.tests,
             &on_main,
             &res.repo_dir,

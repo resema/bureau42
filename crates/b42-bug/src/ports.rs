@@ -166,6 +166,9 @@ pub struct CommitInfo {
     pub files: Vec<String>,
     /// Added lines per file (without the leading `+`).
     pub added: BTreeMap<String, Vec<String>>,
+    /// Removed lines per file (without the leading `-`), only for files that have any. A path the
+    /// commit renames away has an entry with no lines; it is not in `files`.
+    pub removed: BTreeMap<String, Vec<String>>,
     /// The parent shas; two or more for a merge commit. For a merge commit `files` and `added`
     /// are against its second parent (what the merge leaves different from the merged-in
     /// branch), not the combined diff.
