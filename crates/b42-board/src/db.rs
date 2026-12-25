@@ -667,6 +667,8 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
         planned_features,
         running_pu,
         window,
+        ci: None,
+        extra_kinds: vec![],
         kinds,
         runs,
     }))
@@ -763,8 +765,11 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
         let detail = table_detail(pool, &name, &quoted).await?;
         tables.push(TableRow { name, rows, detail });
     }
+    let opts = pool.connect_options();
+    let host = format!("{}:{}", opts.get_host(), opts.get_port());
     Ok(dbpane::build(DbInput {
         name,
+        host,
         migration,
         size_bytes,
         heartbeat_age,

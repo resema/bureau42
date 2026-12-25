@@ -15,6 +15,11 @@ use ratatui::{
 
 pub struct Screen<'a>(pub &'a DbApp);
 
+/// The background of the box that explains the selected line.
+const NOTE: Color = Color::Rgb(0x16, 0x16, 0x1E);
+/// Width of the tables' detail column.
+const DETAIL_W: usize = 19;
+
 fn dim() -> Style {
     Style::default().fg(DIM)
 }
@@ -53,30 +58,25 @@ impl Widget for Screen<'_> {
             *y += 1;
         };
 
-        row(
-            Line::from(vec![
-                Span::styled(" db · postgres", bold(BLUE)),
-                Span::styled(" · read only", dim()),
-            ]),
-            None,
-            &mut y,
-        );
         let migration = match &v.migration {
+            Some((n, d)) if d.is_empty() => format!("migration {n}"),
             Some((n, d)) => format!("migration {n} {d}"),
             None => "no migration".to_owned(),
+        };
+        let name = if v.name.is_empty() {
+            "database"
+        } else {
+            &v.name
+        };
+        let at = if v.host.is_empty() {
+            String::new()
+        } else {
+            format!(" @ {}", v.host)
         };
         row(
             Line::styled(
                 clip(
-                    &format!(
-                        " {} · {migration} · {}",
-                        if v.name.is_empty() {
-                            "database"
-                        } else {
-                            &v.name
-                        },
-                        fmt_size(v.size_bytes)
-                    ),
+                    &format!("{name}{at} · {migration} · {}", fmt_size(v.size_bytes)),
                     w,
                 ),
                 dim(),
@@ -91,7 +91,7 @@ impl Widget for Screen<'_> {
         };
         row(
             Line::from(vec![
-                Span::styled(" daemon heartbeat ", dim()),
+                Span::styled("daemon heartbeat ", dim()),
                 Span::styled(beat, fg(colour)),
                 Span::styled(format!(" · pass every {} s", PASS_EVERY.as_secs()), dim()),
             ]),
@@ -100,12 +100,12 @@ impl Widget for Screen<'_> {
         );
         y += 1;
 
-        row(Line::styled(" to watch", bold(BLUE)), None, &mut y);
+        row(Line::styled("to watch", bold(BLUE)), None, &mut y);
         for (i, wt) in v.watch.iter().enumerate() {
             let sel = i == app.selected;
             let c = level_color(wt.level);
             let count = wt.count.to_string();
-            let label_w = w.saturating_sub(5 + count.chars().count() + 1);
+            let label_w = w.saturating_sub(5 + count.chars().count());
             row(
                 Line::from(vec![
                     Span::styled(if sel { "▸" } else { " " }, fg(BLUE)),
@@ -122,24 +122,28 @@ impl Widget for Screen<'_> {
             for l in wrap(&wt.why, w.saturating_sub(2)).into_iter().take(3) {
                 row(
                     Line::styled(format!(" {l}"), fg(Color::Rgb(0xA9, 0xB1, 0xD6))),
-                    None,
+                    Some(NOTE),
                     &mut y,
                 );
             }
             for l in wt.holds.iter().take(4) {
-                row(Line::styled(clip(&format!(" {l}"), w), dim()), None, &mut y);
+                row(
+                    Line::styled(clip(&format!(" {l}"), w), dim()),
+                    Some(NOTE),
+                    &mut y,
+                );
             }
         }
         y += 1;
 
-        row(Line::styled(" tables", bold(BLUE)), None, &mut y);
-        let rows_w = 7;
-        let name_w = 16usize.min(w.saturating_sub(rows_w + 3));
-        let detail_w = w.saturating_sub(1 + name_w + 1 + rows_w + 1);
+        row(Line::styled("tables", bold(BLUE)), None, &mut y);
+        let rows_w = 4;
+        let detail_w = DETAIL_W.min(w.saturating_sub(rows_w + 3));
+        let name_w = w.saturating_sub(rows_w + detail_w + 2).max(1);
         row(
             Line::styled(
                 format!(
-                    " {:<name_w$} {:>rows_w$} {}",
+                    "{:<name_w$} {:>rows_w$} {}",
                     "table",
                     "rows",
                     clip("detail", detail_w)
@@ -152,7 +156,7 @@ impl Widget for Screen<'_> {
         for t in &v.tables {
             row(
                 Line::from(vec![
-                    Span::styled(format!(" {:<name_w$} ", clip(&t.name, name_w)), fg(TEXT)),
+                    Span::styled(format!("{:<name_w$} ", clip(&t.name, name_w)), fg(TEXT)),
                     Span::styled(format!("{:>rows_w$} ", t.rows), fg(TEXT)),
                     Span::styled(clip(&t.detail, detail_w), dim()),
                 ]),
@@ -169,7 +173,7 @@ impl Widget for Screen<'_> {
                 buf,
                 area,
                 (h - 1) as u16,
-                Line::styled(clip(&format!(" {more}"), w), dim()),
+                Line::styled(clip(&more, w), dim()),
                 None,
             );
         }
@@ -195,14 +199,14 @@ mod tests {
     fn sys45_the_header_shows_database_migration_size_and_heartbeat() {
         let text = frame_text(&DbApp::new(demo::db()), 60, 40);
         for want in [
-            "db · postgres · read only",
-            "b42 · migration 20 handoff · 761 MB",
+            "b42 @ localhost:5442 · migration 19 · 761 MB",
             "daemon heartbeat 2 s ago · pass every 5 s",
             "to watch",
             "▸✓ runs running",
+            "✓ features stuck over 1 h (not final)",
             "◆ queue entries failed today",
             "tables",
-            "step_runs             15 succeeded 12 · failed 3",
+            "ok 12 · failed 3",
             "read only · j/k select · q quit",
         ] {
             assert!(text.contains(want), "{want}\n{text}");
@@ -221,7 +225,7 @@ mod tests {
             text.contains("b42d marks it lost at the next start"),
             "{text}"
         );
-        assert!(text.contains("run 36 · running 3 m"), "{text}");
+        assert!(text.contains("none running"), "{text}");
         for _ in 0..3 {
             app.key(Key::Down);
         }

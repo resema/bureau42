@@ -27,7 +27,7 @@ const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("board", 19.0),
     ("runs", 17.0),
     ("plan", 24.0),
-    ("data", 39.0),
+    ("data", 12.0),
     ("feature", 14.0),
 ];
 

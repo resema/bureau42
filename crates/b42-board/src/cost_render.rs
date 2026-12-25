@@ -1,10 +1,11 @@
 //! Draws the cost pane (SYS-45): the totals, the plan window with the guard's mark at 85 %,
 //! today by step kind, then one row per container (step run), newest first, and under the list
-//! the selected run's detail. Colours and layout follow the other board panes.
+//! the selected run's detail. Colours and layout follow the other board panes and the
+//! drawing of the data tab (`docs/design/prototypes/board/data-tab.png`).
 
 use crate::cost::{
-    BUDGET_USD, CostApp, CostView, KindRow, Outcome, RunRow, USD_PER_PU, budget_pct, fmt_pct,
-    fmt_pu, fmt_tokens, fmt_usd, fmt_wall,
+    BUDGET_USD, CostApp, CostView, ExtraKind, KindRow, Outcome, RunRow, USD_PER_PU, budget_pct,
+    fmt_pct, fmt_pu, fmt_pu2, fmt_tokens, fmt_usd, fmt_wall,
 };
 use crate::prs_render::wrap;
 use crate::render::{BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
@@ -21,15 +22,21 @@ pub struct Screen<'a>(pub &'a CostApp);
 
 /// From this width on the totals are boxes side by side; below it one line each.
 const GRID: usize = 72;
+/// Rows of text under a total's value.
+const SUB_ROWS: usize = 3;
 /// Rows under the list: the run's title, up to three lines about it, how it ran.
 const DETAIL: usize = 5;
 /// Below this width the list drops the "% budget" and "wall" columns.
 const COMPACT: usize = 90;
-/// Width of the kind column, and of all the columns of the kinds table but "what it is".
-const KIND_W: usize = 12;
-const KIND_FIXED: usize = 1 + KIND_W + 1 + 5 + 8 + 7 + 8 + 9 + 6;
+/// Width of the plan window's bar, in cells.
+const BAR_W: usize = 40;
+/// Width of the kind column, and of the columns of the kinds table but "what it is".
+const KIND_W: usize = 17;
+/// Width of the "tokens / min" column.
+const USE_W: usize = 12;
+const KIND_FIXED: usize = KIND_W + 1 + 1 + 5 + 1 + USE_W + 1 + 7 + 1 + 8 + 1 + 9;
 /// The widths of a run row's columns: time, run, step, tokens, pu, $, %, wall, result.
-const RUN_COLS: [usize; 9] = [5, 7, 7, 7, 6, 7, 8, 5, 11];
+const RUN_COLS: [usize; 9] = [6, 7, 8, 7, 6, 7, 9, 6, 10];
 
 fn dim() -> Style {
     Style::default().fg(DIM)
@@ -59,42 +66,69 @@ fn outcome_color(o: &Outcome) -> Color {
     }
 }
 
-/// `(label, value, sub, value colour)` of the four totals.
+/// `(label, value, sub, value colour)` of the totals: today, since reset, CI today when it is
+/// known, per feature, budget this month.
 fn totals(v: &CostView) -> Vec<(String, String, String, Color)> {
     let month_usd = v.month_pu * USD_PER_PU;
     let month_pct = budget_pct(month_usd);
-    vec![
+    let steps_pu: f64 = v.kinds.iter().map(|k| k.pu).sum();
+    let today_sub = match v.extra_kinds.iter().find(|k| k.kind == "sessions") {
+        Some(s) => format!(
+            "steps {} · sessions {}{}",
+            fmt_pu2(steps_pu),
+            fmt_pu2(s.pu),
+            if s.sample { " (sample)" } else { "" }
+        ),
+        None => format!("{} · ${USD_PER_PU:.0} per pu", fmt_usd(v.today_pu)),
+    };
+    let mut out = vec![
         (
             "today".into(),
-            format!("{} pu", fmt_pu(v.today_pu)),
-            format!("{} · ${USD_PER_PU:.0} per pu", fmt_usd(v.today_pu)),
+            format!("{} pu", fmt_pu2(v.today_pu)),
+            today_sub,
             TEXT,
         ),
         (
             "since reset".into(),
-            format!("{} pu", fmt_pu(v.all_pu)),
+            format!("{} pu", fmt_pu2(v.all_pu)),
             format!("{} runs · {} features", v.all_runs, v.all_features),
             TEXT,
         ),
-        (
-            "per feature".into(),
-            match v.per_feature {
-                Some((pu, _)) => format!("{} pu", fmt_pu(pu)),
-                None => "–".into(),
-            },
-            match v.per_feature {
-                Some((pu, n)) => format!("to planned, avg of {n} · {}", fmt_usd(pu)),
-                None => "no feature planned yet".into(),
-            },
-            GREEN,
+    ];
+    if let Some(ci) = &v.ci {
+        out.push((
+            "CI today".into(),
+            format!("{} min", ci.minutes),
+            format!(
+                "of {} free a month{}",
+                ci.free_per_month,
+                if ci.sample { " (sample)" } else { "" }
+            ),
+            BLUE,
+        ));
+    }
+    out.push((
+        "per feature".into(),
+        match v.per_feature {
+            Some((pu, _)) => format!("{} pu", fmt_pu2(pu)),
+            None => "–".into(),
+        },
+        match v.per_feature {
+            Some((pu, n)) => format!("idea to planned, avg of {n} · {}", fmt_usd(pu)),
+            None => "no feature planned yet".into(),
+        },
+        GREEN,
+    ));
+    out.push((
+        "budget this month".into(),
+        format!("${month_usd:.2}"),
+        format!(
+            "of ${BUDGET_USD:.0} · {month_pct:.1} % · today {} · ${USD_PER_PU:.0} per pu",
+            fmt_usd(v.today_pu)
         ),
-        (
-            "budget this month".into(),
-            format!("${month_usd:.2}"),
-            format!("of ${BUDGET_USD:.0} · {month_pct:.1} %"),
-            if month_pct >= 80.0 { RED } else { YELLOW },
-        ),
-    ]
+        if month_pct >= 80.0 { RED } else { YELLOW },
+    ));
+    out
 }
 
 fn kind_line(k: &KindRow, w: usize) -> Line<'static> {
@@ -106,24 +140,24 @@ fn kind_line(k: &KindRow, w: usize) -> Line<'static> {
         ("–".into(), "–".into(), "–".into(), "–".into())
     } else {
         (
-            fmt_tokens(k.tokens),
+            format!("{} tok", fmt_tokens(k.tokens)),
             fmt_pu(k.pu),
             fmt_usd(k.pu),
             fmt_pct(k.pu),
         )
     };
     Line::from(vec![
-        cell(format!(" {} ", left(&k.kind, KIND_W))),
+        cell(format!("{} ", left(&k.kind, KIND_W))),
         Span::styled(format!("{} ", left(&k.what, what_w)), dim()),
         cell(format!("{} ", right(&k.count.to_string(), 5))),
-        Span::styled(format!("{} ", right(&tok, 8)), dim()),
+        Span::styled(format!("{} ", right(&tok, USE_W)), dim()),
         cell(format!("{} ", right(&pu, 7))),
         cell(format!("{} ", right(&usd, 8))),
         Span::styled(right(&pct, 9), dim()),
     ])
 }
 
-/// The rows of the kinds table the pane cannot fill yet.
+/// The rows of the kinds table the pane cannot fill unless the data has them.
 const NOT_RECORDED: [(&str, &str); 3] = [
     ("CI", "GitHub Actions minutes · not recorded yet"),
     (
@@ -136,13 +170,13 @@ const NOT_RECORDED: [(&str, &str); 3] = [
 fn unrecorded_line(kind: &str, what: &str, w: usize) -> Line<'static> {
     let what_w = w.saturating_sub(KIND_FIXED);
     Line::from(vec![
-        Span::styled(format!(" {} ", left(kind, KIND_W)), dim()),
+        Span::styled(format!("{} ", left(kind, KIND_W)), dim()),
         Span::styled(format!("{} ", left(what, what_w)), dim()),
         Span::styled(
             format!(
                 "{} {} {} {} {}",
                 right("–", 5),
-                right("–", 8),
+                right("–", USE_W),
                 right("–", 7),
                 right("–", 8),
                 right("–", 9)
@@ -152,13 +186,43 @@ fn unrecorded_line(kind: &str, what: &str, w: usize) -> Line<'static> {
     ])
 }
 
+/// A row of CI, the merge queue or sessions whose figures the data has.
+fn extra_line(k: &ExtraKind, w: usize) -> Line<'static> {
+    let what_w = w.saturating_sub(KIND_FIXED);
+    let colour = match k.kind.as_str() {
+        "CI" => BLUE,
+        "merge queue" => GREEN,
+        _ => YELLOW,
+    };
+    let pu = if k.pu == 0.0 {
+        "0".to_owned()
+    } else {
+        fmt_pu(k.pu)
+    };
+    Line::from(vec![
+        Span::styled(format!("{} ", left(&k.kind, KIND_W)), fg(colour)),
+        Span::styled(format!("{} ", left(&k.what, what_w)), fg(TEXT)),
+        Span::styled(format!("{} ", right(&k.count.to_string(), 5)), fg(TEXT)),
+        Span::styled(format!("{} ", right(&k.usage, USE_W)), dim()),
+        Span::styled(format!("{} ", right(&pu, 7)), fg(colour)),
+        Span::styled(format!("{} ", right(&fmt_usd(k.pu), 8)), fg(TEXT)),
+        Span::styled(right(&fmt_pct(k.pu), 9), dim()),
+    ])
+}
+
 /// What a run row takes besides the task: the mark, the columns and their gaps.
 fn run_fixed(w: usize) -> usize {
     let cols = if w < COMPACT { 7 } else { RUN_COLS.len() };
     1 + RUN_COLS[..cols].iter().map(|c| c + 1).sum::<usize>() + 1
 }
 
-fn run_line(r: &RunRow, selected: bool, w: usize) -> Line<'static> {
+/// How the run ended, as words; a long one goes on a second line.
+fn result_words(r: &RunRow) -> Vec<String> {
+    wrap(&r.outcome.label().replace('-', " "), RUN_COLS[8])
+}
+
+/// The row of a run, and the lines under it that the long result needs.
+fn run_lines(r: &RunRow, selected: bool, w: usize) -> Vec<Line<'static>> {
     let task_w = w.saturating_sub(run_fixed(w));
     let none = || "–".to_owned();
     let tok = r.tokens.map_or_else(none, fmt_tokens);
@@ -168,6 +232,7 @@ fn run_line(r: &RunRow, selected: bool, w: usize) -> Line<'static> {
     };
     let wall = r.wall_s.map_or_else(none, fmt_wall);
     let c = RUN_COLS;
+    let words = result_words(r);
     let mut spans = vec![
         Span::styled(if selected { "▸" } else { " " }, fg(BLUE)),
         Span::styled(format!("{} ", left(&r.time, c[0])), dim()),
@@ -185,11 +250,21 @@ fn run_line(r: &RunRow, selected: bool, w: usize) -> Line<'static> {
         spans.push(Span::styled(format!("{} ", right(&pct, c[6])), dim()));
         spans.push(Span::styled(format!("{} ", right(&wall, c[7])), dim()));
     }
-    spans.push(Span::styled(
-        left(r.outcome.label(), c[8]),
-        fg(outcome_color(&r.outcome)),
-    ));
-    Line::from(spans)
+    let indent: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    let colour = fg(outcome_color(&r.outcome));
+    let mut lines = vec![];
+    for (i, word) in words.iter().enumerate() {
+        if i == 0 {
+            spans.push(Span::styled(left(word, c[8]), colour));
+            lines.push(Line::from(std::mem::take(&mut spans)));
+        } else {
+            lines.push(Line::from(vec![
+                Span::raw(" ".repeat(indent)),
+                Span::styled(left(word, c[8]), colour),
+            ]));
+        }
+    }
+    lines
 }
 
 /// The window bar: used share in cells, the guard's mark at 85 %.
@@ -198,17 +273,19 @@ fn bar(v: &CostView, width: usize) -> Line<'static> {
     let colour = if v.window.held() { RED } else { GREEN };
     let used = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
     let mark = ((GUARD_SHARE * width as f64).round() as usize).min(width.saturating_sub(1));
-    let mut spans = vec![Span::raw(" ")];
-    spans.extend((0..width).map(|i| {
-        if i == mark {
-            Span::styled("┃", fg(RED))
-        } else if i < used {
-            Span::styled("█", fg(colour))
-        } else {
-            Span::styled("░", fg(Color::Rgb(0x3B, 0x42, 0x61)))
-        }
-    }));
-    Line::from(spans)
+    Line::from(
+        (0..width)
+            .map(|i| {
+                if i == mark {
+                    Span::styled("┃", fg(RED))
+                } else if i < used {
+                    Span::styled("█", fg(colour))
+                } else {
+                    Span::styled("█", fg(Color::Rgb(0x24, 0x28, 0x3B)))
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 impl Widget for Screen<'_> {
@@ -223,32 +300,25 @@ impl Widget for Screen<'_> {
             *y += 1;
         };
 
-        row(
-            Line::from(vec![
-                Span::styled(" cost", bold(BLUE)),
-                Span::styled(
-                    format!(" · {} runs · ${USD_PER_PU:.0} per pu", v.runs.len()),
-                    dim(),
-                ),
-            ]),
-            None,
-            &mut y,
-        );
-
         // Totals.
         let totals = totals(v);
         if w >= GRID {
-            let cw = w / totals.len();
-            for part in 0..3 {
+            let cw = w.div_ceil(totals.len());
+            let subs: Vec<Vec<String>> = totals
+                .iter()
+                .map(|t| wrap(&t.2, cw - 1).into_iter().take(SUB_ROWS).collect())
+                .collect();
+            for part in 0..2 + SUB_ROWS {
                 let spans: Vec<Span<'static>> = totals
                     .iter()
-                    .map(|(label, value, sub, colour)| {
+                    .zip(&subs)
+                    .map(|((label, value, _, colour), sub)| {
                         let (text, st) = match part {
                             0 => (label.clone(), dim()),
                             1 => (value.clone(), bold(*colour)),
-                            _ => (sub.clone(), dim()),
+                            n => (sub.get(n - 2).cloned().unwrap_or_default(), dim()),
                         };
-                        Span::styled(format!(" {}", left(&text, cw - 1)), st)
+                        Span::styled(format!("{} ", left(&text, cw - 1)), st)
                     })
                     .collect();
                 row(Line::from(spans), None, &mut y);
@@ -257,9 +327,9 @@ impl Widget for Screen<'_> {
             for (label, value, sub, colour) in &totals {
                 row(
                     Line::from(vec![
-                        Span::styled(format!(" {} ", left(label, 18)), dim()),
+                        Span::styled(format!("{} ", left(label, 18)), dim()),
                         Span::styled(format!("{value} "), bold(*colour)),
-                        Span::styled(clip(sub, w.saturating_sub(24)), dim()),
+                        Span::styled(clip(sub, w.saturating_sub(23)), dim()),
                     ]),
                     None,
                     &mut y,
@@ -272,16 +342,20 @@ impl Widget for Screen<'_> {
         let win = &v.window;
         let colour = if win.held() { RED } else { GREEN };
         let used = format!(
-            "{:.0} % used ({}){}",
+            "{:.0}% used{}{}",
             win.share() * 100.0,
-            win.source.label(),
+            if win.source == Source::Estimate {
+                " (estimate)"
+            } else {
+                ""
+            },
             win.frees_at
                 .as_deref()
-                .map(|t| format!(" · frees {t}"))
+                .map(|t| format!(" · resets {t}"))
                 .unwrap_or_default()
         );
-        let title = " plan window · 5 h";
-        let gap = w.saturating_sub(title.chars().count() + used.chars().count() + 1);
+        let title = "plan window · 5 h";
+        let gap = w.saturating_sub(title.chars().count() + used.chars().count());
         row(
             Line::from(vec![
                 Span::styled(title, fg(TEXT)),
@@ -291,11 +365,11 @@ impl Widget for Screen<'_> {
             None,
             &mut y,
         );
-        row(bar(v, w.saturating_sub(2)), None, &mut y);
-        row(
-            if win.held() {
+        row(bar(v, BAR_W.min(w)), None, &mut y);
+        if win.held() {
+            row(
                 Line::from(vec![
-                    Span::styled(" new runs wait (SYS-38)", bold(RED)),
+                    Span::styled("new runs wait (SYS-38)", bold(RED)),
                     Span::styled(
                         win.frees_at
                             .as_deref()
@@ -303,32 +377,32 @@ impl Widget for Screen<'_> {
                             .unwrap_or_default(),
                         dim(),
                     ),
-                ])
-            } else {
-                let basis = match win.source {
-                    Source::Claude => "Claude Code's rate limits".to_owned(),
-                    Source::Estimate => format!("window {:.1} pu, ASSUMPTION", win.window_pu),
-                };
-                Line::styled(
-                    clip(
-                        &format!(
-                            " new runs wait at {:.0} % (red mark) · {basis}",
-                            GUARD_SHARE * 100.0
-                        ),
-                        w,
-                    ),
-                    dim(),
-                )
-            },
-            None,
-            &mut y,
-        );
+                ]),
+                None,
+                &mut y,
+            );
+        } else {
+            let basis = match win.source {
+                Source::Claude => "The share is read from Claude Code's rate limits.".to_owned(),
+                Source::Estimate => format!(
+                    "ASSUMPTION: the share is estimated from the pu spent (window {:.1} pu).",
+                    win.window_pu
+                ),
+            };
+            let note = format!(
+                "New runs wait above {:.0} % (red mark) and start again after the reset. {basis}",
+                GUARD_SHARE * 100.0
+            );
+            for l in wrap(&note, w) {
+                row(Line::styled(l, dim()), None, &mut y);
+            }
+        }
         if let Some(seven) = &win.seven_day {
             row(
                 Line::styled(
                     clip(
                         &format!(
-                            " 7 days {:.0} % used · frees {} · no guard on it",
+                            "7 days {:.0} % used · frees {} · no guard on it",
                             seven.pct, seven.frees_at
                         ),
                         w,
@@ -342,15 +416,15 @@ impl Widget for Screen<'_> {
         y += 1;
 
         // Today by kind.
-        row(Line::styled(" today by kind", bold(BLUE)), None, &mut y);
+        row(Line::styled("today by kind", bold(BLUE)), None, &mut y);
         row(
             Line::styled(
                 format!(
-                    " {} {} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {}",
                     left("kind", KIND_W),
                     left("what it is", w.saturating_sub(KIND_FIXED)),
                     right("count", 5),
-                    right("tokens", 8),
+                    right("tokens / min", USE_W),
                     right("pu", 7),
                     right("$", 8),
                     right("% budget", 9)
@@ -364,13 +438,17 @@ impl Widget for Screen<'_> {
             row(kind_line(k, w), None, &mut y);
         }
         for (kind, what) in NOT_RECORDED {
-            row(unrecorded_line(kind, what, w), None, &mut y);
+            let line = match v.extra_kinds.iter().find(|k| k.kind == kind) {
+                Some(k) => extra_line(k, w),
+                None => unrecorded_line(kind, what, w),
+            };
+            row(line, None, &mut y);
         }
         y += 1;
 
         // Containers.
         row(
-            Line::styled(" containers · newest first", bold(BLUE)),
+            Line::styled("containers · newest first", bold(BLUE)),
             None,
             &mut y,
         );
@@ -400,31 +478,37 @@ impl Widget for Screen<'_> {
             &mut y,
         );
         let top_rows = y as usize;
-        let room = h.saturating_sub(top_rows + DETAIL + 1).max(1);
+        // The list ends above a blank row and the selected run's detail.
+        let list_end = h.saturating_sub(DETAIL + 2);
+        let room = list_end.saturating_sub(top_rows).max(1);
         if v.runs.is_empty() {
             row(Line::styled(" no step run yet", dim()), None, &mut y);
         }
         let top = app.selected.saturating_sub(room - 1);
         for (i, r) in v.runs.iter().enumerate().skip(top).take(room) {
             let sel = i == app.selected;
-            row(run_line(r, sel, w), sel.then_some(SELECTED), &mut y);
+            for (k, line) in run_lines(r, sel, w).into_iter().enumerate() {
+                if (y as usize) < list_end.max(top_rows + 1) {
+                    row(line, (sel && k == 0).then_some(SELECTED), &mut y);
+                }
+            }
         }
 
         // The selected run.
         if let Some(r) = app.current() {
-            let at = y;
+            let at = y + 1;
             put(
                 buf,
                 area,
                 at,
                 Line::styled(
-                    clip(&format!(" run {} · {} · {}", r.id, r.step, r.task), w),
+                    clip(&format!("run {} · {} · {}", r.id, r.step, r.task), w),
                     bold(TEXT),
                 ),
                 None,
             );
             let about: Vec<String> = if !r.handoff.trim().is_empty() {
-                wrap(r.handoff.trim_end(), w.saturating_sub(2))
+                wrap(r.handoff.trim_end(), w)
             } else {
                 match &r.outcome {
                     Outcome::Failed(why) => vec![format!("failed: {why}")],
@@ -440,17 +524,19 @@ impl Widget for Screen<'_> {
             };
             let lines = DETAIL - 2;
             let start = app.scroll.min(about.len().saturating_sub(lines));
+            let mut shown = 0u16;
             for (k, l) in about.iter().skip(start).take(lines).enumerate() {
                 put(
                     buf,
                     area,
                     at + 1 + k as u16,
-                    Line::styled(clip(&format!(" {l}"), w), fg(Color::Rgb(0xA9, 0xB1, 0xD6))),
+                    Line::styled(clip(l, w), fg(Color::Rgb(0xA9, 0xB1, 0xD6))),
                     None,
                 );
+                shown += 1;
             }
             let how = format!(
-                " {} · {}",
+                "{} · {}",
                 r.model.as_deref().unwrap_or("no model recorded"),
                 if r.has_transcript {
                     format!("transcript runs/{}", r.id)
@@ -461,7 +547,7 @@ impl Widget for Screen<'_> {
             put(
                 buf,
                 area,
-                at + (DETAIL - 1) as u16,
+                at + 1 + shown,
                 Line::styled(clip(&how, w), dim()),
                 None,
             );
@@ -475,7 +561,7 @@ impl Widget for Screen<'_> {
                 buf,
                 area,
                 (h - 1) as u16,
-                Line::styled(clip(&format!(" {more}"), w), dim()),
+                Line::styled(clip(&more, w), dim()),
                 None,
             );
         }
@@ -514,28 +600,33 @@ mod tests {
         let app = CostApp::new(demo::cost());
         let text = frame_text(&app, 120, 44);
         for want in [
-            "cost · 9 runs · $4 per pu",
-            "0.950 pu",
-            "$3.80 · $4 per pu",
-            "46 runs · 9 features",
-            "to planned, avg of 4 · $0.84",
+            "0.95 pu",
+            "steps 0.54 · sessions",
+            "15 runs · 4 features",
+            "27 min",
+            "of 2000 free a month",
+            "idea to planned, avg",
+            "4 · $0.84",
             "$41.20",
-            "of $200 · 20.6 %",
+            "of $200 · 20.6 % ·",
+            "today $3.80 · $4 per",
             "plan window · 5 h",
-            "38 % used (estimate) · frees 16:00",
-            "new runs wait at 85 % (red mark)",
+            "38% used (estimate) · resets 16:00",
+            "New runs wait above 85 % (red mark)",
+            "ASSUMPTION: the share is estimated",
             "today by kind",
-            "shape        intent, StR, SYS, acceptance demo",
-            "0.450    $1.80    0.90 %",
-            "rebase       merges main into a design PR",
-            "CI           GitHub Actions minutes · not recorded yet",
-            "merge queue  daemon code, 0 tokens itself · not recorded yet",
-            "sessions     board chat, orchestrator · not recorded yet",
+            "shape             intent, StR, SYS, acceptance demo",
+            "0.254    $1.02    0.51 %",
+            "rebase            merges main into a design PR",
+            "fix · reproduce   bug lane",
+            "CI                GitHub Actions minutes, all PRs (sample)",
+            "merge queue       daemon code; its CI reruns are in CI",
+            "sessions          board chat and orchestrator (sample)",
             "containers · newest first",
-            "12:41 run 35  cut     demo#30 percent discount line",
-            "1.4k  0.073   $0.29   0.15 %  2:23 ok",
+            "12:41  run 35  cut      #30 percent discount line: cut",
+            "1.4k  0.073   $0.29    0.15 %   2:23 ok",
             "lost",
-            "agent-error",
+            "agent",
             "j/k select run · pgup/pgdn handoff · q quit",
         ] {
             assert!(text.contains(want), "{want}\n{text}");
@@ -546,19 +637,18 @@ mod tests {
     #[test]
     fn sys45_the_selected_run_shows_its_handoff_model_and_transcript() {
         let mut app = CostApp::new(demo::cost());
-        app.key(Key::Down);
         let text = frame_text(&app, 120, 44);
-        assert!(text.contains("▸12:41 run 35"), "{text}");
+        assert!(text.contains("▸12:41  run 35"), "{text}");
         assert!(
-            text.contains("run 35 · cut · demo#30 percent discount line"),
+            text.contains("run 35 · cut · #30 percent discount line: cut"),
             "{text}"
         );
         assert!(
-            text.contains("## State") && text.contains("Cut wrote"),
+            text.contains("Cut wrote docs/features/30/slices.toml: 2 slices."),
             "{text}"
         );
         assert!(
-            text.contains("claude-sonnet-5-5 · transcript runs/35"),
+            text.contains("Sonnet · medium · transcript runs/35"),
             "{text}"
         );
         // A run without a handoff says why it has none, a lost one has no transcript.
@@ -583,21 +673,22 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("92 % used (estimate) · frees 16:00"),
+            text.contains("92% used (estimate) · resets 16:00"),
             "{text}"
         );
         assert!(!text.contains("(red mark)"), "{text}");
         assert_eq!(cell_fg(&app, 120, 44, "new runs wait (SYS-38)"), RED);
         // The mark of the guard stands at 85 % of the bar.
-        let bar = text.lines().nth(6).unwrap();
-        assert_eq!(bar.chars().position(|c| c == '┃'), Some(101), "{bar}");
+        let bar = text.lines().nth(7).unwrap();
+        assert_eq!(bar.chars().position(|c| c == '┃'), Some(34), "{bar}");
     }
 
     #[test]
     fn sys45_the_kinds_that_did_not_run_today_are_dim_and_the_ones_that_did_are_not() {
         let app = CostApp::new(demo::cost());
         assert_eq!(cell_fg(&app, 120, 44, "rebase"), DIM);
-        assert_eq!(cell_fg(&app, 120, 44, "CI  "), DIM);
+        assert_eq!(cell_fg(&app, 120, 44, "check"), DIM);
+        assert_eq!(cell_fg(&app, 120, 44, "CI  "), BLUE);
         assert_eq!(cell_fg(&app, 120, 44, "shape  "), TEXT);
     }
 
@@ -653,8 +744,12 @@ mod tests {
         });
         v.window = w;
         let text = frame_text(&CostApp::new(v), 120, 44);
-        assert!(text.contains("42 % used (claude) · frees 16:00"), "{text}");
-        assert!(text.contains("Claude Code's rate limits"), "{text}");
+        assert!(text.contains("42% used · resets 16:00"), "{text}");
+        assert!(!text.contains("(estimate) ·"), "{text}");
+        assert!(
+            text.contains("read from Claude Code's rate limits"),
+            "{text}"
+        );
         assert!(
             text.contains("7 days 11 % used · frees Mon 09:00 · no guard on it"),
             "{text}"
@@ -665,8 +760,10 @@ mod tests {
     #[test]
     fn real_usage_the_pane_marks_the_estimate_as_an_assumption_without_a_seven_day_row() {
         let text = frame_text(&CostApp::new(demo::cost()), 120, 44);
-        assert!(text.contains("(estimate)"), "{text}");
-        assert!(text.contains("ASSUMPTION"), "{text}");
+        assert!(
+            text.contains("ASSUMPTION: the share is estimated"),
+            "{text}"
+        );
         assert!(!text.contains("7 days"), "{text}");
     }
 }

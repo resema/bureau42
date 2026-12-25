@@ -209,6 +209,8 @@ fn title(label: &str) -> &str {
         "plan-chat" => "chat · plan",
         "rail" => "rail · b42 feature 28",
         "spec" => "spec · fee-type",
+        "cost" => "cost · b42 cost",
+        "db" => "db · postgres",
         "run-51" => "run-51 · build fee-type",
         "run-50" => "run-50 · build fee-totals · done, ended ok",
         other => other,
@@ -221,6 +223,8 @@ fn focus(layout: &TabLayout) -> &'static str {
         "board" => "inbox",
         "runs" => "run panes",
         "feature" => "run-51",
+        // The drawing of the data tab focuses neither of its two panes.
+        "data" => "",
         _ => layout.root.first_leaf().label(),
     }
 }
