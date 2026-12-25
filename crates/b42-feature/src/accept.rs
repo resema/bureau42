@@ -426,12 +426,17 @@ impl AcceptLane {
         } else {
             ""
         };
+        let again = match (resume, &a.merge_sha) {
+            (state::QUEUED, Some(_)) => "read CI on the default branch at the merge commit again",
+            (state::QUEUED, None) => "queue the pull request again",
+            _ => "run the step again with the error text above (and your note) as new input",
+        };
         let body = format!(
             "The acceptance of feature #{n} stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
              What each option does:\n\
-             - {RETRY}: run the step again with the error text above (and your note) as new input\n\
+             - {RETRY}: {again}\n\
              - {DROP}: leave the feature `built`, nothing more runs for its acceptance\n"
         );
         let id = self
@@ -800,13 +805,12 @@ impl AcceptLane {
                     Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
                     None => detail,
                 };
+                // `queued` keeps its entry: a merged one is read again, so only CI on `main` is
+                // checked anew (the failed-entry path has cleared it already).
                 // Only the step reads the text; the queue state needs none.
                 a.input = (resume == state::READY).then_some(text);
                 a.retries = 0;
                 a.inbox_item_id = None;
-                if resume == state::QUEUED {
-                    a.queue_entry_id = None;
-                }
                 a.state = resume;
                 Ok(Outcome::Advanced)
             }
