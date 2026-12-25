@@ -32,3 +32,20 @@ Decision 2 keeps live state out of git.
   special case for it.
 - Open: a goal whose features were all dropped has none left and stays open
   (B4 closes only a goal with at least one `accepted` feature).
+
+## As built (G4 B4)
+
+- The goal pass is `b42_feature::goal::pass`, run every 30 s by `b42d`. It
+  sets `closed` (and `closed_at`) when the rule above holds, and `open`
+  (clears `closed_at`, sets `reopened_at`) when it stops; migration 0027.
+- `main` is green as G3 judges it for `built`: the forge's CI status of the
+  default branch. A pending CI, or a forge error, leaves the goal as it is;
+  a red `main` reopens a closed goal.
+- `ASSUMPTION`: a goal with features in several repositories needs `main`
+  green in all of them.
+- `ASSUMPTION`: a goal whose features were all dropped stays open (and a
+  closed goal that loses its last accepted feature to a drop reopens). Not
+  confirmed by the owner.
+- Hook for B5: `goal::monitor_bug_open` is false until the monitor exists;
+  B5 makes it true while a monitor bug is open on a feature of the goal
+  (Q6 A).
