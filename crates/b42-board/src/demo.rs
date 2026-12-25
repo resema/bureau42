@@ -66,7 +66,7 @@ pub fn board() -> BoardView {
                 title: "Q2: may the board chat act?".into(),
                 options: vec!["B".into(), "A".into(), "C".into()],
                 age_secs: 120,
-                detail: Some("2 of 3 open".into()),
+                detail: Some("1 of 3 open".into()),
             },
         ],
         running: vec![
@@ -116,7 +116,7 @@ pub fn inbox() -> Vec<InboxItem> {
             "demo#21",
             "intent",
             "Gift wrapping: is this what you meant?",
-            "Feature demo#21 \"Gift wrapping\" is shaped. The intent the Shape step wrote:\n\nAdd a gift-wrapping option at checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo:\n  given a basket of 100.00\n  when gift wrapping is chosen\n  then the total is 114.28\n\nWhat each answer does:\n- approve: Design runs next\n- send back: Shape runs again with your note\n- drop: the feature is dropped",
+            "Shape (run 32) wrote the intent:\nAdd a gift-wrapping option at checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo:\ngiven a basket of 100.00\nwhen gift wrapping is chosen\nthen the total is 114.28",
             &["approve", "send back", "drop"],
             240,
         ),
@@ -236,10 +236,16 @@ pub fn prs() -> PrsView {
     let handoff = |state: &str, assumption: &str, next: &str| {
         format!(
             "## State\n{state}\n\n## Assumptions\n- ASSUMPTION: {assumption}\n\n\
-             ## Owner answers\nnone\n\n## Next\n{next}\n"
+             ## Owner answers\nNone yet.\n\n## Next\n{next}\n"
         )
     };
-    let pr = |kind, number, reference: &str, state: &str, resume: Option<&str>| PrInput {
+    let pr = |kind,
+              number,
+              reference: &str,
+              title: &str,
+              age_secs,
+              state: &str,
+              resume: Option<&str>| PrInput {
         kind,
         number,
         reference: reference.into(),
@@ -250,8 +256,18 @@ pub fn prs() -> PrsView {
         green: false,
         handoff: String::new(),
         handoff_step: None,
+        title: title.into(),
+        age_secs,
     };
-    let mut queued = pr(PrKind::Bug, 19, "demo#19", "queued", None);
+    let mut queued = pr(
+        PrKind::Bug,
+        19,
+        "demo#19",
+        "zero discount",
+        60,
+        "queued",
+        None,
+    );
     queued.green = true;
     queued.handoff = handoff(
         "The fix makes `abs(total)` the result for a zero discount.",
@@ -259,24 +275,58 @@ pub fn prs() -> PrsView {
         "The merge queue runs CI on main, then merges.",
     );
     queued.handoff_step = Some("fix".into());
-    let mut shaped = pr(PrKind::Feature, 22, "demo#21", "shaped", None);
+    let mut shaped = pr(
+        PrKind::Feature,
+        22,
+        "demo#21",
+        "gift wrapping",
+        240,
+        "shaped",
+        None,
+    );
     shaped.handoff = handoff(
-        "feature.md has a vision, two assumptions and one acceptance scenario.",
-        "comma separated, one row per item",
-        "T1: approve, send back or drop the intent.",
+        "An option at checkout adds a fixed 14.28 to the gross total: 100.00 becomes 114.28.",
+        "The fee already includes VAT.",
+        "You approve the intent, then Design.",
     );
     shaped.handoff_step = Some("shape".into());
-    let mut fixing = pr(PrKind::Bug, 24, "demo#17", "fixing", None);
-    fixing.running_step = Some("fix".into());
+    let mut fixing = pr(
+        PrKind::Bug,
+        24,
+        "demo#17",
+        "round per line",
+        180,
+        "fixing",
+        None,
+    );
+    // The fix is pushed and no step runs: CI decides.
     fixing.green = false;
-    let mut stopped = pr(PrKind::Bug, 26, "demo#16", "exception", Some("red"));
+    let mut stopped = pr(
+        PrKind::Bug,
+        26,
+        "demo#16",
+        "CI red after retry",
+        720,
+        "exception",
+        Some("red"),
+    );
     stopped.handoff = handoff(
         "The fix is still red after one retry.",
         "the odd VAT rates are the only failing case",
         "Retry the fix with the error text, or drop the bug.",
     );
     stopped.handoff_step = Some("fix".into());
-    prs::build(&[queued, shaped, fixing, stopped])
+    // A design pull request whose next step has not started yet.
+    let designing = pr(
+        PrKind::Feature,
+        29,
+        "demo#22",
+        "board chat",
+        120,
+        "intent-ok",
+        None,
+    );
+    prs::build(&[queued, shaped, fixing, stopped, designing])
 }
 
 /// The cost pane's input, as the click dummy's data tab shows it (2026-12-24 drawing). The

@@ -217,6 +217,37 @@ fn title(label: &str) -> &str {
     }
 }
 
+/// The run panes of the drawing: the runs of the demo board that have a run id, then the run that
+/// ended 4 minutes ago (its pane closes 10 minutes after the end, `panes::RUN_PANE_KEEP_MIN`).
+/// The titles are the drawing's; the text inside is the follower's (not ours): frames only.
+fn run_titles() -> Vec<String> {
+    let mut v: Vec<String> = demo::board()
+        .running
+        .iter()
+        .filter_map(|r| Some(format!("run-{} · {} {}", r.run_id?, r.step, r.reference)))
+        .collect();
+    v.push("run-33 · fix demo#14 · done, closes in 4m".into());
+    v
+}
+
+/// The room of the `run panes` leaf, split into one column per run (up to three, which
+/// `panes::KEEP_FIRST_RUN_COLUMN` makes even), the first one focused.
+fn run_columns(buf: &mut Buffer, r: Rect, focus: bool) {
+    let titles = run_titles();
+    let n = titles.len().min(3) as u16;
+    let each = r.width / n;
+    for (i, t) in titles.iter().take(n as usize).enumerate() {
+        let i = i as u16;
+        let w = if i + 1 == n { r.width - each * i } else { each };
+        frame(
+            buf,
+            Rect::new(r.x + each * i, r.y, w, r.height),
+            t,
+            focus && i == 0,
+        );
+    }
+}
+
 /// The pane the dummy draws focused.
 fn focus(layout: &TabLayout) -> &'static str {
     match layout.tab {
@@ -270,12 +301,29 @@ pub fn tab(layout: &TabLayout, tabs: &[&str]) -> (Buffer, Vec<&'static str>) {
     let focused = focus(layout);
     let panes = panes(layout);
     for (leaf, reg) in &panes {
+        if leaf.label() == "run panes" {
+            run_columns(&mut buf, reg.rect, focused == "run panes");
+            continue;
+        }
         frame(
             &mut buf,
             reg.rect,
             title(leaf.label()),
             leaf.label() == focused,
         );
+    }
+    // The `runs` pane prints what `panes::hint_command` echoes.
+    for (leaf, reg) in &panes {
+        if leaf.label() == b42_herdr::panes::RUNS_PANE_LABEL {
+            let r = inner(reg.rect);
+            put(
+                &mut buf,
+                r.x,
+                r.y,
+                "step runs open below this line",
+                Style::default().fg(render::DIM).bg(BG),
+            );
+        }
     }
     // Our own panes, with demo data. Chats, the daemon and the run panes belong to claude and
     // the daemon: frame only.

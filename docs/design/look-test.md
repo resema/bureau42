@@ -244,6 +244,70 @@ drawing's words:
   line stays; the plan window note says how the share is known (estimate
   or Claude Code's rate limits) instead of the drawing's one sentence.
 
+## The board and runs tabs aligned with the drawing
+
+Same method as the data tab: the render code follows the drawing's columns and
+rows, the `--demo` data takes the drawing's sample values, and a label that the
+code cannot back stays ours. Measured with the code of this change; plan, data
+and feature did not move:
+
+| Tab | Before | Now | Ratchet |
+| --- | --- | --- | --- |
+| board | 18.39 % (19) | 5.83 % | 6 (lowered from 19) |
+| runs | 16.27 % (17) | 14.23 % | 15 (lowered from 17) |
+
+Regions, before then now (percent of cells that mismatch): board: board 16.2
+then 0.2, inbox 45.8 then 1.5, prs 62.7 then 19.0, chat 8.6 (unchanged), steps
+0.6, tab bar 0.6, rail 4.4. runs: runs 3.5 then 0.0, run panes 17.8 then 15.2,
+daemon 24.2 and cli 13.7 (unchanged), tab bar 0.6, rail 4.4.
+
+What changed:
+
+- `board` pane: the tabs have one cell between them, the rows start one cell in
+  with icon, reference and title one cell apart, the second line says what you
+  are asked (`approve the intent? · 4m`, `retry or drop · 12m`, `design decision
+  · 1 of 3 open`, from the item's options, in dim), a decision's icon is purple,
+  and the footer is the hint then the daemon line with no rule between them. The
+  demo decision reads `1 of 3 open`.
+- `inbox` pane: no header line and no list (the board pane lists the items;
+  `j/k` picks), the first line is `T1 intent 4m · demo#21`, the body is text
+  colour, there is no rule above the note line, which starts one cell in, the
+  keys have two cells between them (first answer yellow, `drop` bold, the others
+  dim) and the hint is right-aligned and always has the scroll keys. The demo
+  body takes the drawing's words.
+- `prs` pane: a `queue` line, a blank line, rows of mark, `#number`, step, what
+  it waits for and the age (from `updated_at`, new `age` in `load_prs`), the
+  yours-first order (then the pipeline: step, CI, next step, queue), then the
+  selected item as `#22 gift wrapping` (new `title`) and its handoff as `state`,
+  `assumed`, `answers`, `next`. The CI column and the `brief · ... · from fix`
+  line are gone (the drawing has neither). The demo has five pull requests, like
+  the drawing.
+- `runs` tab harness (`tests/look/compose.rs`): the `run panes` area is drawn as
+  the runs' columns (three even ones, as `panes::KEEP_FIRST_RUN_COLUMN` makes
+  them) with the drawing's titles, and the `runs` pane has the hint that
+  `panes::hint_command` echoes.
+
+What stays different from the drawing, and why:
+
+- Run panes, `daemon`, `cli` and the `chat` pane are text of other programs (the
+  follower, `b42d`, the shell, Claude); the test frames them only, so their text
+  counts as mismatch (run panes 15.2, daemon 24.2, cli 13.7, chat 8.6). The
+  follower's first line also says `session started (<model>)` where the drawing
+  says `(container b42-run-35)`.
+- `inbox`: the first line ends with the item's reference (`demo#21`), the
+  drawing's `PR #22` (the pull request is not stored on the item).
+- `prs`: the step of a pull request at the owner's gate is `T1` (the steps
+  panel's name), the drawing says `design`; an exception waits for `you ·
+  exception`, the drawing says `you · CI red`; the queue row says `queue`, the
+  drawing `queue 1 of 1 ...` (no position is stored); the queue line lists the
+  pull requests waiting for the queue (`queue #19`), the drawing's `queue #44 CI
+  3m → #45 → #46 today ...` is the repo's merge queue, which the pane does not
+  read; the decision pull request #29 of the drawing (`you · question`) is a
+  plain `next step` row (the pane does not read inbox items); the `next` label
+  is yellow only when it waits for you.
+- `board`: a running or shipped view keeps its own second line (kind and note),
+  the drawing draws only the needs-you view.
+
 ## The feature workspace (G3 B4, SYS-42)
 
 `feature-tab.png` is the workspace of a building feature (design Q6), not a

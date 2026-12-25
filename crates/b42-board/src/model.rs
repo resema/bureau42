@@ -114,6 +114,8 @@ pub enum Tone {
     Alert,
     /// A question.
     Info,
+    /// A design decision.
+    Decision,
     Done,
     Dim,
     Plain,
@@ -128,6 +130,9 @@ pub struct Row {
     pub title: String,
     /// Shown in the row's tone before `sub` (the Inbox kind).
     pub kind: Option<String>,
+    /// What the owner is asked, dim under the title of a needs-you row (`approve the intent?`);
+    /// it replaces `kind` on the second line.
+    pub ask: Option<String>,
     pub sub: String,
     /// The inbox item of a needs-you row.
     pub inbox_id: Option<i64>,
@@ -173,10 +178,23 @@ pub fn kind_label(kind: &str) -> String {
     }
 }
 
+/// What a needs-you item asks of the owner, in the words of the board: the approval an intent
+/// or cut waits for, the choice of an exception, the kind of anything else.
+fn ask(n: &NeedsYou) -> String {
+    if n.options.iter().any(|o| o == "approve") {
+        return format!("approve the {}?", n.kind);
+    }
+    match n.kind.as_str() {
+        "exception" => n.options.join(" or "),
+        other => kind_label(other),
+    }
+}
+
 fn kind_tone(kind: &str) -> Tone {
     match kind {
         "intent" | "cut" => Tone::Touch,
         "exception" => Tone::Alert,
+        "decision" => Tone::Decision,
         _ => Tone::Info,
     }
 }
@@ -223,6 +241,7 @@ impl BoardView {
                     reference: n.reference.clone(),
                     title: n.title.clone(),
                     kind: Some(kind_label(&n.kind)),
+                    ask: Some(ask(n)),
                     sub: n.detail.clone().unwrap_or_else(|| age(n.age_secs)),
                     inbox_id: Some(n.id),
                 })
@@ -269,6 +288,7 @@ impl BoardView {
                         reference: r.reference.clone(),
                         title,
                         kind: None,
+                        ask: None,
                         sub,
                         inbox_id: None,
                     }
@@ -283,6 +303,7 @@ impl BoardView {
                     reference: s.reference.clone(),
                     title: s.title.clone(),
                     kind: None,
+                    ask: None,
                     sub: format!(
                         "{} · PR #{} · {}{}",
                         minutes(s.minutes),
@@ -419,7 +440,10 @@ mod tests {
         assert_eq!(rows[1].inbox_id, Some(16));
         // U10: a decision shows `k of m open` where the others show the age.
         assert_eq!(rows[2].kind.as_deref(), Some("design decision"));
-        assert_eq!(rows[2].sub, "2 of 3 open");
+        assert_eq!(rows[2].sub, "1 of 3 open");
+        assert_eq!(rows[0].ask.as_deref(), Some("approve the intent?"));
+        assert_eq!(rows[1].ask.as_deref(), Some("retry or drop"));
+        assert_eq!(rows[2].ask.as_deref(), Some("design decision"));
         assert_eq!(rows[2].reference, "PR #29");
         assert_eq!(kind_label("cut"), "T2 cut");
         assert_eq!(kind_tone("cut"), Tone::Touch);

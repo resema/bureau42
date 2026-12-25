@@ -1,11 +1,9 @@
 //! Draws the inbox pane: the open items, the selected one in full, the note
 //! line, the keys. Pure, like [`crate::render`]. Look: the click dummy.
 
-use crate::inbox::{InboxItem, InboxPane, option_key};
+use crate::inbox::{InboxPane, option_key};
 use crate::model::{age, kind_label};
-use crate::render::{
-    BLUE, DIM, GREEN, RED, SELECTED, TAB_ON, TEXT, YELLOW, buffer_text, clip, put,
-};
+use crate::render::{BLUE, DIM, PURPLE, RED, TAB_ON, TEXT, YELLOW, buffer_text, clip, put};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -13,9 +11,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::Widget,
 };
-
-const PURPLE: Color = Color::Rgb(0xBB, 0x9A, 0xF7);
-const MAX_LIST: usize = 4;
 
 fn fg(c: Color) -> Style {
     Style::default().fg(c)
@@ -60,16 +55,6 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-fn list_line(i: &InboxItem, width: usize) -> Line<'static> {
-    let color = kind_color(&i.kind);
-    let head = format!("◆ {:<8} ", i.reference);
-    let room = width.saturating_sub(head.chars().count());
-    Line::from(vec![
-        Span::styled(head, fg(color)),
-        Span::styled(clip(&i.title, room), fg(TEXT)),
-    ])
-}
-
 pub struct Screen<'a>(pub &'a InboxPane);
 
 impl Widget for Screen<'_> {
@@ -93,43 +78,9 @@ impl Widget for Screen<'_> {
             footer(p, area, buf, w, h);
             return;
         };
-        put(
-            buf,
-            area,
-            0,
-            Line::styled(
-                clip(
-                    &format!("inbox · {} · {} open", item.reference, p.items.len()),
-                    w,
-                ),
-                bold_blue,
-            ),
-            None,
-        );
-
-        // The list: a window of the open items, only when there is more than one.
-        let mut row = 1u16;
-        if p.items.len() > 1 {
-            let rows = p
-                .items
-                .len()
-                .min(MAX_LIST)
-                .min(h.saturating_sub(10).max(1) as usize);
-            let start = (p.selected + 1).saturating_sub(rows);
-            for (n, i) in p.items.iter().enumerate().skip(start).take(rows) {
-                let bg = (n == p.selected).then_some(SELECTED);
-                put(buf, area, row, list_line(i, w), bg);
-                row += 1;
-            }
-            put(
-                buf,
-                area,
-                row,
-                Line::styled("─".repeat(w), fg(TAB_ON)),
-                None,
-            );
-            row += 1;
-        }
+        // The drawing has no list and no header: the board pane lists the items, this pane is the
+        // selected one in full, above the note line and the keys (`j/k` picks).
+        let mut row = 0u16;
 
         // The selected item in full, above the note line and the keys.
         put(
@@ -137,16 +88,16 @@ impl Widget for Screen<'_> {
             area,
             row,
             Line::from(vec![
+                Span::styled(kind_label(&item.kind), fg(kind_color(&item.kind))),
                 Span::styled(
-                    format!("#{} {}", item.id, kind_label(&item.kind)),
-                    fg(kind_color(&item.kind)),
+                    format!(" {} · {}", age(item.age_secs), item.reference),
+                    fg(DIM),
                 ),
-                Span::styled(format!("  {}", age(item.age_secs)), fg(DIM)),
             ]),
             None,
         );
         row += 1;
-        let bottom = h - 4; // first row of the note/keys block
+        let bottom = h - 3; // first row of the note/keys block
         // The title stays; the body scrolls (J/K, PgUp/PgDn).
         let title = wrap(&item.title, w);
         let head = (title.len() + 1).min(bottom.saturating_sub(row) as usize);
@@ -167,11 +118,11 @@ impl Widget for Screen<'_> {
                 area,
                 row - 1,
                 Line::from(vec![
+                    Span::styled(kind_label(&item.kind), fg(kind_color(&item.kind))),
                     Span::styled(
-                        format!("#{} {}", item.id, kind_label(&item.kind)),
-                        fg(kind_color(&item.kind)),
+                        format!(" {} · {}", age(item.age_secs), item.reference),
+                        fg(DIM),
                     ),
-                    Span::styled(format!("  {}", age(item.age_secs)), fg(DIM)),
                     Span::styled(
                         format!(
                             "  lines {}-{} of {}",
@@ -200,61 +151,57 @@ impl Widget for Screen<'_> {
             if row >= bottom {
                 break;
             }
-            put(buf, area, row, Line::styled(l, fg(DIM)), None);
+            put(buf, area, row, Line::styled(l, fg(TEXT)), None);
             row += 1;
         }
         footer(p, area, buf, w, h);
     }
 }
 
-/// Rule, note line, option keys, message or hint: the last four rows.
+/// Note line, option keys, message or hint: the last three rows (no rule, as in the drawing).
 fn footer(p: &InboxPane, area: Rect, buf: &mut Buffer, w: usize, h: u16) {
-    put(
-        buf,
-        area,
-        h - 4,
-        Line::styled("─".repeat(w), fg(TAB_ON)),
-        None,
-    );
     let note = match &p.draft {
         Some(d) => Line::from(vec![
-            Span::styled("› ", fg(YELLOW)),
-            Span::styled(clip(&format!("{d}█"), w.saturating_sub(2)), fg(TEXT)),
+            Span::styled(" › ", fg(YELLOW)),
+            Span::styled(clip(&format!("{d}█"), w.saturating_sub(3)), fg(TEXT)),
         ]),
         None if p.note.is_empty() => Line::from(vec![
-            Span::raw("› "),
+            Span::raw(" › "),
             Span::styled(
                 clip(
-                    "note for the agent (n; needed for send back)",
-                    w.saturating_sub(2),
+                    "note for the agent (needed for send back)",
+                    w.saturating_sub(3),
                 ),
                 fg(DIM),
             ),
         ]),
         None => Line::from(vec![
-            Span::raw("› "),
-            Span::styled(clip(&p.note, w.saturating_sub(2)), fg(TEXT)),
+            Span::raw(" › "),
+            Span::styled(clip(&p.note, w.saturating_sub(3)), fg(TEXT)),
         ]),
     };
     put(buf, area, h - 3, note, Some(TAB_ON));
     let mut spans = vec![Span::styled("▸▸", fg(YELLOW))];
     if let Some(item) = p.current() {
         for (n, o) in item.options.iter().enumerate() {
-            let color = if o == "drop" { DIM } else { GREEN };
-            spans.push(Span::styled(
-                format!(" [{}] {o}", option_key(o, n)),
-                fg(color),
-            ));
+            // The drawing: the first answer in yellow, the drop bold, the others dim.
+            let style = match (n, o.as_str()) {
+                (_, "drop") => fg(TEXT).add_modifier(Modifier::BOLD),
+                (0, _) => fg(YELLOW),
+                _ => fg(DIM),
+            };
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(format!("[{}] {o}", option_key(o, n)), style));
         }
     }
     put(buf, area, h - 2, Line::from(spans), None);
     let hint = match (&p.message, p.draft.is_some()) {
         (Some(m), _) => Line::styled(clip(m, w), fg(YELLOW)),
         (None, true) => Line::styled("enter confirm · esc cancel", fg(DIM)),
-        (None, false) if p.max_scroll.get() > 0 => {
-            Line::styled(clip("j/k pick · J/K scroll · n note · q quit", w), fg(DIM))
+        (None, false) => {
+            let keys = "j/k pick · J/K scroll · n note · q quit";
+            Line::styled(format!("{keys:>w$}"), fg(DIM))
         }
-        (None, false) => Line::styled(clip("j/k move · n note · q quit", w), fg(DIM)),
     };
     put(buf, area, h - 1, hint, None);
 }
@@ -272,6 +219,7 @@ mod tests {
     use super::*;
     use crate::demo;
     use crate::inbox::Answerer;
+    use crate::inbox::InboxItem;
     use crate::model::Key;
     use crate::tui::Pane;
 
@@ -291,19 +239,17 @@ mod tests {
     }
 
     #[test]
-    fn demo_pane_shows_list_selected_item_note_line_and_keys() {
+    fn demo_pane_shows_the_selected_item_note_line_and_keys() {
         for (w, h) in SIZES {
             let text = frame_text(&pane(demo::inbox()), w, h);
             check_fits(&text, w, h);
             for want in [
-                "inbox · demo#21 · 3 open",
-                "◆ demo#16",
-                "T1 intent",
-                "4m",
+                "T1 intent 4m · demo#21",
                 "Gift wrapping",
-                "[a] approve [s] send back [d] drop",
+                "Shape (run 32) wrote the intent:",
+                "[a] approve  [s] send back  [d] drop",
                 "› note for the agent",
-                "j/k move · n note · q quit",
+                "j/k pick · J/K scroll · n note · q quit",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }
@@ -343,7 +289,7 @@ mod tests {
         let second = frame_text(&p, 60, 20);
         check_fits(&second, 60, 20);
         assert!(
-            !second.contains("line 1\n") && second.contains("line 12"),
+            !second.contains("line 1\n") && second.contains("line 14"),
             "{second}"
         );
         // The title stays while the body moves.
@@ -372,21 +318,21 @@ mod tests {
         for (w, h) in SIZES {
             let text = frame_text(&p, w, h);
             check_fits(&text, w, h);
-            assert!(text.contains("[r] retry [d] drop"), "{text}");
+            assert!(text.contains("[r] retry  [d] drop"), "{text}");
             assert!(!text.contains("approve ["), "{text}");
             assert!(text.contains("The fix for demo#16"), "{text}");
         }
     }
 
     #[test]
-    fn the_header_of_the_open_item_shows_its_id_and_the_last_answer_says_answered() {
+    fn the_header_of_the_open_item_shows_its_reference_and_the_last_answer_says_answered() {
         let mut p = pane(demo::inbox());
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("#21 T1 intent"), "{text}");
+        assert!(text.contains("T1 intent 4m · demo#21"), "{text}");
         p.key(Key::Char('a'));
         // The next item is open now: its id is in the header, the answered one in the message.
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("#16 exception"), "{text}");
+        assert!(text.contains("exception 12m · demo#16"), "{text}");
         assert!(text.contains("answered #21: approve"), "{text}");
     }
 
@@ -396,7 +342,7 @@ mod tests {
         p.key(Key::Down);
         p.key(Key::Down);
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("[1] B [2] A [3] C"), "{text}");
+        assert!(text.contains("[1] B  [2] A  [3] C"), "{text}");
     }
 
     #[test]
