@@ -394,6 +394,11 @@ async fn sys41_built_only_when_all_shipped_and_main_is_green() {
     w.fake.with(|s| s.main_ci = ci_green());
     w.pass().await;
     assert_eq!(w.feature_state().await, "built");
+    let stamped: bool = sqlx::query_scalar("select built_at is not null from features")
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    assert!(stamped, "entering built sets built_at");
     w.db.drop().await;
 }
 

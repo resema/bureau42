@@ -72,8 +72,10 @@ pub struct Report {
     /// Seconds from `planned` to `built` (to now while not built).
     pub wall_s: Option<f64>,
     pub slices: Vec<SliceReport>,
-    /// Plan usage of every run from `planned` on (slice runs and feature runs).
+    /// Plan usage of every run from `planned` to `built` (slice runs and feature runs).
     pub total_pu: f64,
+    /// Runs started after `built` (Accept and later), by step; not part of the bar.
+    pub after_built: Vec<(String, RunStat)>,
     pub running_runs: usize,
     pub max_runs_at_once: usize,
     pub max_in_flight: usize,
@@ -107,7 +109,9 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         "select f.id, f.title, f.state, f.queue_entry_id,
                 extract(epoch from now())::float8 as now_s,
                 extract(epoch from f.updated_at)::float8 as updated_s,
-                to_char(f.updated_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as updated_txt
+                to_char(f.updated_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as updated_txt,
+                extract(epoch from f.built_at)::float8 as built_s,
+                to_char(f.built_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as built_txt
          from features f join repos r on r.id = f.repo_id
          where f.issue_number = $1 and ($2::text is null or r.github = $2)",
     )
@@ -158,13 +162,16 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     }
     let planned_s = planned.as_ref().map_or(f64::NEG_INFINITY, |p| p.0);
 
-    let (built_at, end_s) = if state == "built" {
-        (
+    // `built_at` stays when Accept moves the feature on; a `built` one without it was last
+    // saved when it got there.
+    let built_s: Option<f64> = f.try_get("built_s")?;
+    let (built_at, end_s) = match built_s {
+        Some(s) => (Some(f.try_get::<String, _>("built_txt")?), s),
+        None if state == "built" => (
             Some(f.try_get::<String, _>("updated_txt")?),
             f.try_get::<f64, _>("updated_s")?,
-        )
-    } else {
-        (None, now_s)
+        ),
+        None => (None, now_s),
     };
     let wall_s = planned.as_ref().map(|p| (end_s - p.0).max(0.0));
 
@@ -174,7 +181,9 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
                 coalesce(plan_usage, 0)::float8 as pu,
                 coalesce(wall_s, extract(epoch from (coalesce(ended_at, now()) - started_at)))::float8 as wall,
                 extract(epoch from started_at)::float8 as s,
-                extract(epoch from coalesce(ended_at, now()))::float8 as e
+                extract(epoch from coalesce(ended_at, now()))::float8 as e,
+                coalesce(started_at > (select built_at from features where id = $1), false)
+                    as after_built
          from step_runs
          where feature_id = $1
            and (slice_id is not null or extract(epoch from started_at) >= $2)
@@ -215,6 +224,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     }
 
     let mut total_pu = 0.0;
+    let mut after_built: Vec<(String, RunStat)> = vec![];
     let mut running_runs = 0;
     let mut spans: Vec<(f64, f64, usize)> = vec![];
     let mut run_ids: Vec<i64> = vec![];
@@ -226,6 +236,21 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         let status: String = r.try_get("status")?;
         let pu: f64 = r.try_get("pu")?;
         let wall: f64 = r.try_get("wall")?;
+        if r.try_get("after_built")? {
+            let i = match after_built.iter().position(|(s, _)| *s == step) {
+                Some(i) => i,
+                None => {
+                    after_built.push((step, RunStat::default()));
+                    after_built.len() - 1
+                }
+            };
+            let stat = &mut after_built[i].1;
+            stat.runs += 1;
+            stat.failed += usize::from(status == "failed");
+            stat.pu += pu;
+            stat.wall_s += wall;
+            continue;
+        }
         total_pu += pu;
         if status == "running" {
             running_runs += 1;
@@ -306,6 +331,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         wall_s,
         slices,
         total_pu,
+        after_built,
         running_runs,
         max_runs_at_once: max_overlap(&spans),
         max_in_flight: max_overlap(&in_flight),
@@ -331,17 +357,14 @@ pub fn bar(r: &Report) -> Vec<BarItem> {
         measured,
     };
     let minutes = r.wall_s.map(|s| s / 60.0);
+    let built = r.built_at.is_some();
     vec![
         item(
             "three slices shipped",
             r.slices.len() == BAR_SLICES && shipped == BAR_SLICES,
             format!("{shipped} of {} shipped", r.slices.len()),
         ),
-        item(
-            "feature reached built",
-            r.state == "built",
-            format!("state {}", r.state),
-        ),
+        item("feature reached built", built, format!("state {}", r.state)),
         item(
             "at least two slices at once",
             r.max_runs_at_once >= BAR_AT_ONCE,
@@ -354,12 +377,12 @@ pub fn bar(r: &Report) -> Vec<BarItem> {
         ),
         item(
             "at most 45 minutes planned to built",
-            r.state == "built" && minutes.is_some_and(|m| m <= BAR_MINUTES),
+            built && minutes.is_some_and(|m| m <= BAR_MINUTES),
             minutes.map_or("no planned time".into(), |m| format!("{m:.1} min")),
         ),
         item(
             "at most 1.0 pu planned to built",
-            r.state == "built" && r.total_pu <= BAR_PU,
+            built && r.total_pu <= BAR_PU,
             format!("{:.3} pu", r.total_pu),
         ),
     ]
@@ -392,6 +415,14 @@ pub fn render(r: &Report) -> String {
             String::new()
         }
     );
+    if !r.after_built.is_empty() {
+        let steps: Vec<String> = r
+            .after_built
+            .iter()
+            .map(|(step, x)| format!("{step} {}x {:.3} pu", x.runs, x.pu))
+            .collect();
+        let _ = writeln!(w, "after built: {}", steps.join(", "));
+    }
     let _ = writeln!(w);
     let _ = writeln!(
         w,
