@@ -377,8 +377,8 @@ plan change that adds a row must raise it or bring the drawing up to date. The
 drawing of the plan tab is not changed (needs the owner's canvas).
 
 G4 B6, owner decisions of 2026-12-25: the group `no goal` stays (last, hidden
-when empty); the Plan tab is keyboard only, with a short footer (` j/k · enter
-fold · space mark · m move · n goal`, 48 columns); `space` marks features, `n`
+when empty); the Plan tab is keyboard only, with a short footer (48 columns:
+`j/k · enter fold · space mark · m move · n goal`); `space` marks features, `n`
 makes a goal with them (a `✓` on the row, `1 marked` in the status line). Plan
 re-measured with this: 23.93 % (plan pane 35.6 %, was 23.96 / 35.7 %), ratchet
 stays 24. The drawing of the plan tab (`plan-tab.png`) is still the old epics
