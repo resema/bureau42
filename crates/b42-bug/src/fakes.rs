@@ -283,6 +283,19 @@ impl IssueForge for Fake {
         Ok(self.with(|s| s.issues.clone()))
     }
 
+    /// Numbers from 1001 on.
+    async fn create_bug(&self, _repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
+        Ok(self.with(|s| {
+            let number = 1001 + s.issues.len() as i32;
+            s.issues.push(Issue {
+                number,
+                title: title.into(),
+                body: body.into(),
+            });
+            number
+        }))
+    }
+
     async fn comment(&self, _repo: &RepoRef, issue: i32, body: &str) -> Result<()> {
         self.with(|s| s.comments.push((issue, body.into())));
         Ok(())

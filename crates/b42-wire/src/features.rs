@@ -74,7 +74,11 @@ impl FeatureLoop {
             stepper,
             window_pu,
         )
-        .with_acceptor(Arc::new(AcceptLane::new(pool.clone(), ports.story_ports())));
+        .with_acceptor(Arc::new(AcceptLane::new(
+            pool.clone(),
+            ports.story_ports(),
+            ports.forge.clone(),
+        )));
         FeatureLoop {
             pool,
             lane: Arc::new(lane),

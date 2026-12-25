@@ -385,8 +385,8 @@ columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
 ## G4: a milestone is reached and closes itself
 
 From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
-decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-49,
-SYS-53, SYS-54 and SYS-56 are added by the build step that implements them.
+decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0017 and ADR-0018. SYS-53,
+SYS-54 and SYS-56 are added by the build step that implements them.
 
 ### SYS-47 Accept step
 
@@ -412,7 +412,24 @@ runnable as plain tests. (G4 Q1 A, section 2; owner decision 2026-12-25.)
 WHEN the acceptance tests are merged and CI on the default branch is green at
 the merge commit, THE SYSTEM SHALL set the feature `accepted`. The feature
 stays `built` until then, also while an Accept exception waits for the owner.
-(G4 Q1 A and Q3 A.)
+IF CI is red at that merge commit, THEN THE SYSTEM SHALL raise an Inbox
+exception whose `retry` reads CI at the merge commit again. IF the merge queue
+entry of the acceptance pull request fails or is cancelled, THEN THE SYSTEM
+SHALL queue the pull request again once; a second failure is an Inbox
+exception, and `retry` counts afresh. (G4 Q1 A and Q3 A; owner decisions
+2026-12-25.)
+
+### SYS-49 Red acceptance test
+
+WHEN an acceptance test is red on its own scenario, THE SYSTEM SHALL open one
+issue labelled `bug` per failing test, with the feature's scenarios, the test
+output and the marker `<!-- b42:acceptance feature=<n> test=<path>::<name> -->`,
+and none while an open issue carries the same marker. A test run that names no
+failing test, names one outside `tests/acceptance/<n>/`, or has no readable
+report is a rejected result, not a red scenario (SYS-47). WHEN the bug lane has
+fixed every one of these bugs, THE SYSTEM SHALL run the Accept step again. THE
+SYSTEM SHALL raise an Inbox exception when an acceptance test is red a second
+time, and when one of these bugs was dropped. (G4 Q2 A.)
 
 ### SYS-50 Milestones in Postgres
 
