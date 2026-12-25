@@ -3,6 +3,9 @@
 //!
 //! The fake queue merges every entry at once, so a slice that turns green is shipped in the same
 //! pass (B3).
+//!
+//! The fake hands out its scripts and head shas in call order, so it cannot serve two runs at
+//! once: `slice_cap` is 1 here, and runs at the same time are tested in `sched.rs`.
 
 mod common;
 
@@ -59,6 +62,7 @@ async fn world() -> World {
     let plan = vec![slice("a", &[]), slice("b", &[]), slice("c", &["a", "b"])];
     load_slices(&db.pool, feature, &plan).await.unwrap();
     fake.with(|f| {
+        f.config = Some("slice_cap = 1\n".into());
         f.files.insert(
             "docs/features/3/feature.md".into(),
             "# Export as CSV\n## Acceptance demo\nGiven a\nWhen b\nThen c\n".into(),
@@ -142,14 +146,14 @@ fn state_of(v: &[(String, String)], id: &str) -> String {
 }
 
 #[tokio::test]
-async fn b6_a_and_b_start_together_c_waits_and_the_feature_reaches_built() {
+async fn b6_a_and_b_ship_in_one_pass_c_waits_and_the_feature_reaches_built() {
     let w = world().await;
     w.script("a");
     w.script("b");
     w.script("c");
 
-    // One pass: the feature turns `building`; A and B both start (the cap is 3), run to a
-    // green PR, and the lane queues and ships them; C waits for both.
+    // One pass: the feature turns `building`; A and then B start (a shipped slice frees its
+    // place), run to a green PR, and the lane queues and ships them; C waits for both.
     w.pass().await;
     assert_eq!(w.feature_state().await, "building");
     let s = w.states().await;

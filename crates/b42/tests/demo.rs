@@ -321,6 +321,74 @@ async fn sys13_reset_removes_only_that_repos_live_state() {
 }
 
 #[tokio::test]
+async fn sys13_reset_removes_slice_feature_accept_and_decision_items_of_the_repo_only() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    for (name, issue) in [(REPO, 7), ("other/repo", 8)] {
+        let feature: i64 = sqlx::query_scalar(
+            "insert into features (repo_id, issue_number, title) \
+             select id, $2, 't' from repos where github = $1 returning id",
+        )
+        .bind(name)
+        .bind(issue)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into slices (feature_id, slice_id, position, title, paths, spec) \
+             values ($1, 'a', 0, 't', '{x}', 's')",
+        )
+        .bind(feature)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query("insert into accepts (feature_id) values ($1)")
+            .bind(feature)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        // Exceptions have no repo_id; they are linked from their row.
+        for table in ["features", "slices", "accepts"] {
+            let key = if table == "features" {
+                "id"
+            } else {
+                "feature_id"
+            };
+            sqlx::query(&format!(
+                "with i as (insert into inbox_items (kind, subject, title, options) \
+                 values ('exception', 's', 't', '{{retry,drop}}') returning id) \
+                 update {table} set inbox_item_id = (select id from i) where {key} = $1"
+            ))
+            .bind(feature)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "with i as (insert into inbox_items (kind, subject, title, options, repo_id) \
+             select 'decision', 's', 't', '{ok}', id from repos where github = $1 \
+             returning id, repo_id) \
+             insert into decision_items \
+             (inbox_item_id, repo_id, pr_number, path, q_id, open_count, total_count) \
+             select id, repo_id, 9, 'p', 'Q1', 1, 1 from i",
+        )
+        .bind(name)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    // Per repo: question, bug, feature, slice, accept and decision.
+    assert_eq!(db.count("inbox_items").await, 12);
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(db.count("inbox_items").await, 6);
+    assert_eq!(db.count("decision_items").await, 1);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn sys13_reset_refuses_without_yes() {
     let fx = Fixture::new(true);
     fx.push_commit("main", "extra.txt");

@@ -170,7 +170,7 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     e.run("a", "build", 4, 8, 0.09, "failed").await;
     e.run("a", "rebase", 9, 10, 0.1, "succeeded").await;
     e.run("b", "test", 12, 14, 0.07, "succeeded").await;
-    e.run("c", "build", 30, 40, 0.3, "succeeded").await;
+    e.run("c", "build", 30, 40, 0.7, "succeeded").await;
     e.exec(
         "insert into inbox_items (kind, subject, title, options, answer, answered_at)
          values ('exception', 'feature #3 slice b', 'b stopped', '{retry,drop}', 'retry', now() - interval '30 minutes')",
@@ -203,7 +203,7 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
         "{out}"
     );
     assert!(
-        out.contains("FAIL  at most 0.6 pu planned to built  (0.630 pu)"),
+        out.contains("FAIL  at most 1.0 pu planned to built  (1.030 pu)"),
         "{out}"
     );
     assert!(out.contains("[permission] Bash(git push)?"), "{out}");

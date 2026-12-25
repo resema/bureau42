@@ -82,12 +82,22 @@ pub async fn reset(
 /// `repo` is `owner/name`, the registered repo's `github`, not its short name.
 pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
     let mut tx = pool.begin().await.context("database")?;
-    // The lane's Inbox items carry no repo_id; they hang off their bug, so
-    // they go before the bugs.
+    // The lanes' Inbox items carry no repo_id; they hang off their bug, feature,
+    // slice or Accept row, so they go before those. `decision_items` references
+    // its item, so it goes in the same statement.
     for sql in [
-        "delete from inbox_items where repo_id in (select id from repos where github = $1) \
-         or id in (select b.inbox_item_id from bugs b join repos r on r.id = b.repo_id \
-                   where r.github = $1 and b.inbox_item_id is not null)",
+        "with repo as (select id from repos where github = $1), \
+         feats as (select id, inbox_item_id from features where repo_id in (select id from repo)), \
+         decisions as (delete from decision_items where repo_id in (select id from repo) \
+                       returning inbox_item_id) \
+         delete from inbox_items where repo_id in (select id from repo) or id in ( \
+             select inbox_item_id from decisions \
+             union all select inbox_item_id from bugs where repo_id in (select id from repo) \
+             union all select inbox_item_id from feats \
+             union all select inbox_item_id from slices \
+                 where feature_id in (select id from feats) \
+             union all select inbox_item_id from accepts \
+                 where feature_id in (select id from feats))",
         "delete from step_runs where bug_id in \
          (select b.id from bugs b join repos r on r.id = b.repo_id where r.github = $1)",
         "delete from step_runs where feature_id in \

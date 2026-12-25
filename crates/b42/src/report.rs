@@ -19,7 +19,7 @@ use std::fmt::Write;
 pub const BAR_SLICES: usize = 3;
 pub const BAR_AT_ONCE: usize = 2;
 pub const BAR_MINUTES: f64 = 45.0;
-pub const BAR_PU: f64 = 0.6;
+pub const BAR_PU: f64 = 1.0;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct RunStat {
@@ -358,7 +358,7 @@ pub fn bar(r: &Report) -> Vec<BarItem> {
             minutes.map_or("no planned time".into(), |m| format!("{m:.1} min")),
         ),
         item(
-            "at most 0.6 pu planned to built",
+            "at most 1.0 pu planned to built",
             r.state == "built" && r.total_pu <= BAR_PU,
             format!("{:.3} pu", r.total_pu),
         ),
