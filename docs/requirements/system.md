@@ -385,8 +385,8 @@ columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
 ## G4: a milestone is reached and closes itself
 
 From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
-decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0017 and ADR-0018. SYS-53,
-SYS-54 and SYS-56 are added by the build step that implements them.
+decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0017, ADR-0018 and ADR-0019.
+SYS-56 is added by the build step that implements it.
 
 ### SYS-47 Accept step
 
@@ -412,7 +412,10 @@ runnable as plain tests. (G4 Q1 A, section 2; owner decision 2026-12-25.)
 WHEN the acceptance tests are merged and CI on the default branch is green at
 the merge commit, THE SYSTEM SHALL set the feature `accepted`. The feature
 stays `built` until then, also while an Accept exception waits for the owner.
-IF CI is red at that merge commit, THEN THE SYSTEM SHALL raise an Inbox
+IF CI is red at that merge commit on an acceptance test, THEN THE SYSTEM SHALL
+raise no exception: the monitor opens the bug (SYS-54), and THE SYSTEM SHALL set
+the feature `accepted` once CI on the head of the default branch is green. IF CI
+is red there with no red acceptance test, THEN THE SYSTEM SHALL raise an Inbox
 exception whose `retry` reads CI at the merge commit again. IF the merge queue
 entry of the acceptance pull request fails or is cancelled, THEN THE SYSTEM
 SHALL queue the pull request again once; a second failure is an Inbox
@@ -427,7 +430,8 @@ output and the marker `<!-- b42:acceptance feature=<n> test=<path>::<name> -->`,
 and none while an open issue carries the same marker. A test run that names no
 failing test, names one outside `tests/acceptance/<n>/`, or has no readable
 report is a rejected result, not a red scenario (SYS-47). WHEN the bug lane has
-fixed every one of these bugs, THE SYSTEM SHALL run the Accept step again. THE
+fixed every one of these bugs, THE SYSTEM SHALL run the Accept step again. A
+bug issue closed before the bug lane took it in counts as dropped. THE
 SYSTEM SHALL raise an Inbox exception when an acceptance test is red a second
 time, and when one of these bugs was dropped. (G4 Q2 A.)
 
@@ -458,6 +462,27 @@ the milestone is green, THE SYSTEM SHALL close the milestone without an owner
 touch, and SHALL reopen it when this stops holding. WHEN the features meet the
 rule, no repository's CI is red and one is pending or cannot be read, THE SYSTEM
 SHALL leave the milestone as it is. (Owner, 2026-12-25, G4 Q6 and ADR-0018.)
+
+### SYS-53 The monitor watches the default branch
+
+THE SYSTEM SHALL read CI of the head of every registered repository's default
+branch after it moved, and SHALL run CI of that head again once a day
+(`ASSUMPTION`: 24 h) while the repository has an `accepted` feature, without an
+agent and without plan usage. THE SYSTEM SHALL read the same commit once per CI
+run, SHALL start one run after a downtime, and SHALL say in one status line per
+repository when the run cannot be started, when a green run shows no passed
+acceptance test of an `accepted` feature, and when the head is red with no red
+acceptance test (`ASSUMPTION`: then no issue and no Inbox item). (G4 Q7 A,
+ADR-0019.)
+
+### SYS-54 A red acceptance test is a bug
+
+WHEN CI of the head of the default branch is red on a test under
+`tests/acceptance/<n>/` and feature `<n>` is `accepted` or `built`, THE SYSTEM
+SHALL open one `bug` issue for that test, and none while an open issue carries
+its marker, and SHALL keep the feature's milestone open while that issue is
+open. THE SYSTEM SHALL count the marked test as red proof in the bug lane
+(SYS-3). (G4 Q8 A; owner decision 2026-12-25; ADR-0019.)
 
 ### SYS-55 Milestones in the Plan tab
 

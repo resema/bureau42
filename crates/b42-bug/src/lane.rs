@@ -373,7 +373,13 @@ impl Lane {
             }
             CiStatus::Failure { url, failed, log } => {
                 let text = failure_text(&failed, &log);
-                match policy::check_red_ci(&failed, &bug.repro_tests) {
+                // A bug for a red acceptance test: the default branch is red on it already, and
+                // maybe on other marked tests (SYS-54, ADR-0019).
+                let mut known = bug.repro_tests.clone();
+                if policy::marked_test(&bug.body).is_some() {
+                    known.extend(store::marked_tests(&self.pool, bug.repo_id).await?);
+                }
+                match policy::check_red_ci(&failed, &known) {
                     Err(m) => {
                         let m = format!("{m}\n\n{text}");
                         self.retry_or_raise(bug, State::Recorded, "cannot reproduce", m)

@@ -192,11 +192,16 @@ pub fn features_reached(states: &[&str]) -> bool {
     accepted > 0
 }
 
-/// Hook for B5 (the monitor): true while a monitor bug is open on a feature of the milestone. B5
-/// fills this in; until then no milestone has one. Q6 A: a milestone reopens "when a monitor bug
-/// opens on one of its features".
-pub async fn monitor_bug_open(_pool: &PgPool, _milestone: i64) -> Result<bool> {
-    Ok(false)
+/// True while a bug the monitor tracks is open on a feature of the milestone (Q6 A: a milestone
+/// reopens "when a monitor bug opens on one of its features"; `crate::monitor`).
+pub async fn monitor_bug_open(pool: &PgPool, milestone: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from monitor_bugs m join features f on f.id = m.feature_id \
+         where f.milestone_id = $1 and m.closed_at is null)",
+    )
+    .bind(milestone)
+    .fetch_one(pool)
+    .await?)
 }
 
 /// The milestone pass (G4 B4, SYS-52): close every open milestone for which Q6 A holds and reopen

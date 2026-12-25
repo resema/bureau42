@@ -94,6 +94,12 @@ enum Command {
         #[command(subcommand)]
         command: MilestoneCommand,
     },
+    /// The monitor: one status line per repository (CI of the default branch, bugs it opened)
+    Monitor {
+        /// Make the daily run due now; the daemon starts it on its next pass
+        #[arg(long)]
+        now: bool,
+    },
     /// Reset or seed the demo repository on GitHub (needs `gh` logged in)
     Demo {
         #[command(subcommand)]
@@ -348,6 +354,17 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         Command::Queue(c) => {
             let pool = b42_store::connect_from_env().await?;
             c.execute(&pool, &b42_queue::GhCli::default()).await?;
+            Ok(0)
+        }
+        Command::Monitor { now } => {
+            let pool = b42_store::connect_from_env().await?;
+            if now {
+                let n = b42_feature::monitor::run_now(&pool).await?;
+                println!("daily run due now in {n} repositories");
+            }
+            for line in b42_feature::monitor::status(&pool).await? {
+                println!("{line}");
+            }
             Ok(0)
         }
         Command::Board { demo } => {

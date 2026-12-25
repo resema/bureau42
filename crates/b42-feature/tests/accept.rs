@@ -626,3 +626,72 @@ async fn sys48_a_failed_queue_entry_is_queued_again_once_then_an_exception() {
     assert_eq!(w.feature_state().await, "accepted");
     w.db.drop().await;
 }
+
+/// Owner decision 2026-12-25: a red acceptance test at the merge commit is the monitor's bug, not
+/// an exception; a green head of `main` accepts.
+#[tokio::test]
+async fn sys54_a_red_acceptance_test_after_the_merge_waits_for_the_fix() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    let red = w.red(&["test_two_lines"]);
+    w.fake.with(|f| {
+        f.main_ci = red.clone();
+        f.main_ci_at.insert("mergesha".into(), red.clone());
+    });
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let a = w.row().await;
+    assert_eq!(a.state, state::QUEUED);
+    assert!(a.detail.contains("monitor's bug"), "{}", a.detail);
+    assert!(w.design.of_kind("exception").is_empty());
+    assert!(w.bugs().await.is_empty());
+    assert_eq!(w.feature_state().await, "built");
+
+    w.fake.with(|f| f.main_ci = ci_green());
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.feature_state().await, "accepted");
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 1);
+    w.db.drop().await;
+}
+
+/// A row that waits in an exception raised before the monitor: `retry` takes the new path.
+#[tokio::test]
+async fn sys54_retry_of_an_older_red_main_exception_waits_for_the_fix() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    w.fake.with(|f| {
+        f.main_ci = ci_red(vec![failed_test("tests.test_x", "test_y")]);
+    });
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let item = w.design.of_kind("exception")[0];
+    let red = w.red(&["test_two_lines"]);
+    w.fake.with(|f| f.main_ci = red);
+    w.design.answer(item, "retry", None);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.row().await.state, state::QUEUED);
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+    w.fake.with(|f| f.main_ci = ci_green());
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.feature_state().await, "accepted");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys49_a_bug_closed_before_the_bug_lane_took_it_in_is_dropped() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![w.red(&["test_two_lines"])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let issue = w.row().await.bug_issues[0];
+    w.fake.with(|f| f.issues.clear());
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let a = w.row().await;
+    assert_eq!(a.state, state::EXCEPTION);
+    assert!(
+        a.detail.contains(&format!("#{issue} was dropped")),
+        "{}",
+        a.detail
+    );
+    w.db.drop().await;
+}

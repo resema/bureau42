@@ -5,6 +5,7 @@
 use crate::daemon::with_lane_lock;
 use anyhow::Result;
 use b42_feature::accept::AcceptLane;
+use b42_feature::monitor::Monitor;
 use b42_feature::sched::{Scheduler, StoryStepper};
 use b42_feature::story::StoryLane;
 use b42_feature::{FeatureLane, Outcome};
@@ -125,6 +126,25 @@ impl FeatureLoop {
         }
         Ok(started)
     }
+}
+
+/// The monitor pass (G4 B5, SYS-53, SYS-54) over every registered repository, one at a time.
+/// Returns the status lines that changed. One repository's error does not stop the others.
+pub async fn monitor_pass(pool: &PgPool, monitor: &Monitor) -> Result<Vec<String>> {
+    let repos: Vec<i64> = sqlx::query_scalar("select id from repos order by id")
+        .fetch_all(pool)
+        .await?;
+    let mut lines = Vec::new();
+    for repo in repos {
+        let pass = with_lane_lock(pool, "monitor", repo, async {
+            lines.extend(monitor.repo_pass(repo).await?);
+            Ok(())
+        });
+        if let Err(e) = pass.await {
+            eprintln!("b42d: monitor, repo {repo}: {e:#}");
+        }
+    }
+    Ok(lines)
 }
 
 /// Tick every feature of `repo` that has work or waits for an answer.

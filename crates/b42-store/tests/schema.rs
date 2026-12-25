@@ -36,6 +36,8 @@ async fn sys12_migrations_create_all_tables() {
             "features",
             "inbox_items",
             "milestones",
+            "monitor",
+            "monitor_bugs",
             "plan_usage_readings",
             "queue_entries",
             "repos",

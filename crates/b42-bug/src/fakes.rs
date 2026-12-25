@@ -193,6 +193,8 @@ pub struct FakeState {
     pub ci_for_pushes: VecDeque<CiStatus>,
     pub ci: HashMap<String, CiStatus>,
     pub main_ci: CiStatus,
+    /// `main_ci_status` of one sha, where it differs from `main_ci`.
+    pub main_ci_at: HashMap<String, CiStatus>,
     /// The JUnit cases of every green run; `None`: there is no report.
     pub ci_cases: Option<Vec<TestCase>>,
     /// (branch, sha, force)
@@ -254,6 +256,7 @@ impl Default for Fake {
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
                 main_ci: ci_green(),
+                main_ci_at: HashMap::new(),
                 ci_cases: None,
                 pushes: vec![],
                 prs: vec![],
@@ -410,8 +413,8 @@ impl CodeHost for Fake {
         Ok(Some("mergesha".into()))
     }
 
-    async fn main_ci_status(&self, _repo: &RepoRef, _sha: &str) -> Result<CiStatus> {
-        Ok(self.with(|s| s.main_ci.clone()))
+    async fn main_ci_status(&self, _repo: &RepoRef, sha: &str) -> Result<CiStatus> {
+        Ok(self.with(|s| s.main_ci_at.get(sha).unwrap_or(&s.main_ci).clone()))
     }
 }
 
