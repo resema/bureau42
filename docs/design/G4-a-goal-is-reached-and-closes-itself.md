@@ -217,13 +217,24 @@ or runs no scenario, is a rejected result and gets one rerun. So a green run
 counts only when its JUnit report shows acceptance tests that ran and passed,
 at least one in every test file; skipped tests do not count, and a missing or
 unreadable report is rejected. That each scenario has its own test is not
-checked. Keeping the slice tests out of the agent's input is a playbook rule,
+checked. Decided (owner, 2026-12-25): that check, which needs a
+machine-readable list of scenarios and their tests, is not built now; today's
+check (every test file Accept wrote has a test that passed) stays, and the gap
+stays open. Keeping the slice tests out of the agent's input is a playbook rule,
 and a feature with no `## Acceptance demo` raises an Inbox exception (owner
 decision 2026-12-25).
 
 The demo's scenarios must be runnable as plain tests (owner decision
 2026-12-25): Shape already writes them as one-line Given/When/Then with
 concrete values (see feature 4 in `demo/seeds/features/`).
+
+`ASSUMPTION`: a red `main` after the Accept merge, and a failed Accept queue
+entry, each raise an Inbox exception (ADR-0017). Decided (owner, 2026-12-25):
+both stay `ASSUMPTION`; a short yes/no proposal for each follows after the G3
+B7 rerun.
+
+The demo repository's baseline runs CI on `accept/**` pushes too (commit
+`a0c7121` in `resema/bureau42-demo`), so a live Accept gets CI.
 
 ### Goals
 
@@ -272,11 +283,11 @@ The existing pane (UI design section 6) keeps its keys. G4 changes:
 - Owner decisions of 2026-12-25: the group `no goal` stays, last, shown only
   while it has a feature; keyboard only (no mouse); the footer is short (it fits
   in 50 columns: `j/k · enter fold · space mark · m move · n goal`, `q` and
-  `esc` still quit; `ASSUMPTION`: the footer has no `q quit` hint, the owner
-  decides on it later); the plan drawing is brought to the goal tree (goal,
+  `esc` still quit). Decided (owner, 2026-12-25): no `q quit` hint in the
+  footer; the short footer stays. The plan drawing is brought to the goal tree (goal,
   epics, stories, `no goal` last) later: it lives in the owner's design canvas.
-- `ASSUMPTION`: the pane has no way to take a feature out of its goal (the CLI
-  has none either); the owner has not confirmed it.
+- Decided (owner, 2026-12-25): taking a feature out of its goal in the Plan
+  tab is not wanted, so it stays impossible (the CLI has no way either).
 - No chat pane change.
 
 Why not a drawn graph with arrows: a terminal pane cannot draw arrows
