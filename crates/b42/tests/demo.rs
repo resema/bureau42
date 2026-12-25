@@ -678,7 +678,7 @@ fn b5_idea_4_is_prepared_with_marker_and_refused_twice() {
     assert!(err.to_string().contains("b42 demo reset"), "{err}");
     assert_eq!(forge.issues().len(), 1);
     assert!(is_refusal(
-        &demo::seed_feature(&forge, REPO, 5).unwrap_err()
+        &demo::seed_feature(&forge, REPO, 6).unwrap_err()
     ));
 }
 
@@ -758,4 +758,26 @@ async fn b5_reset_clears_slice_rows_of_the_repo_only() {
     .unwrap();
     assert!(left.iter().all(|g| g == "other/repo"));
     db.drop().await;
+}
+
+#[test]
+fn b7_idea_5_is_prepared_with_three_parts_in_separate_modules() {
+    let idea = b42::seeds::feature_idea(5).unwrap();
+    assert!(
+        idea.title.starts_with("Export an invoice"),
+        "{}",
+        idea.title
+    );
+    assert!(idea.body.contains("**Acceptance demo:**"));
+    // Three parts that do not depend on each other, so Cut has no reason to chain them.
+    for part in ["CSV", "Items: 3", "VAT rate"] {
+        assert!(idea.body.contains(part), "{part}");
+    }
+    let forge = FakeForge::default();
+    demo::seed_feature(&forge, REPO, 5).unwrap();
+    assert!(forge.issues()[0].body.contains(&demo::seed_marker(5)));
+    assert_eq!(forge.issues()[0].labels, ["feature"]);
+    assert!(is_refusal(
+        &demo::seed_feature(&forge, REPO, 6).unwrap_err()
+    ));
 }

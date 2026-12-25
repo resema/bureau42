@@ -145,7 +145,7 @@ fn sys27_seed_feature_files_the_idea_with_title_body_and_label() {
 
 #[test]
 fn sys27_seed_feature_with_an_unknown_number_is_refused_without_calling_gh() {
-    for n in ["0", "5"] {
+    for n in ["0", "6"] {
         let gh = fake_gh();
         let out = b42(&gh)
             .args(["demo", "seed-feature", n, "--repo", "o/r"])

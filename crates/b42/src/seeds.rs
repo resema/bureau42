@@ -62,18 +62,19 @@ pub struct FeatureIdea {
     pub body: String,
 }
 
-const FEATURES: [&str; 4] = [
+const FEATURES: [&str; 5] = [
     include_str!("../../../demo/seeds/features/feature-1.md"),
     include_str!("../../../demo/seeds/features/feature-2.md"),
     include_str!("../../../demo/seeds/features/feature-3.md"),
     include_str!("../../../demo/seeds/features/feature-4.md"),
+    include_str!("../../../demo/seeds/features/feature-5.md"),
 ];
 
 /// Feature idea `n` (1-based). The first line of its file is the title, the
 /// rest the body. An unknown `n` is a refusal.
 pub fn feature_idea(n: u32) -> Result<FeatureIdea> {
     let Some(text) = n.checked_sub(1).and_then(|i| FEATURES.get(i as usize)) else {
-        return crate::refuse(format!("there is no feature idea {n}; ideas are 1 to 4"));
+        return crate::refuse(format!("there is no feature idea {n}; ideas are 1 to 5"));
     };
     let (title, body) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
     Ok(FeatureIdea {
