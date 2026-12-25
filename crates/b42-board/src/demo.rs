@@ -5,7 +5,7 @@ use crate::cost::{self, CiToday, CostInput, CostView, ExtraKind, KindInput, RunI
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
-use crate::plan::{Epic, PlanView, Story};
+use crate::plan::{Epic, GoalNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
 use b42_store::usage::PlanWindow;
@@ -176,8 +176,8 @@ pub fn steps() -> steps::StepsView {
     )
 }
 
-/// The click dummy's plan tab: one planned epic with four stories, three
-/// epics earlier on the way (no slices yet).
+/// The plan tab: two goals and the features without one. One planned epic has four stories, the
+/// others are earlier on the way (no slices yet) or accepted.
 pub fn plan() -> PlanView {
     let story = |id: &str, title: &str, after: &[&str], paths: usize, state: &str| Story {
         id: id.into(),
@@ -187,45 +187,78 @@ pub fn plan() -> PlanView {
         state: state.into(),
     };
     let epic = |r: &str, title: &str, state: &str, stories: Vec<Story>| Epic {
+        id: r
+            .rsplit('#')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0),
         reference: r.into(),
         title: title.into(),
         state: state.into(),
         stories,
     };
+    let goal = |id: Option<i64>, name: &str, demo: &str, epics: Vec<Epic>| GoalNode {
+        id,
+        name: name.into(),
+        demo: demo.into(),
+        state: "open".into(),
+        epics,
+    };
+    let planned = epic(
+        "demo#20",
+        "VAT lines on the invoice",
+        "planned",
+        vec![
+            story("S1", "VAT amount per rate in the model", &[], 2, "shipped"),
+            story(
+                "S2",
+                "invoice prints one line per rate",
+                &["S1"],
+                2,
+                "building",
+            ),
+            story(
+                "S3",
+                "rounding per line, not per total",
+                &["S1"],
+                1,
+                "ready",
+            ),
+            story(
+                "S4",
+                "demo: 7.7 % and 2.5 % on one invoice",
+                &["S2", "S3"],
+                1,
+                "waiting",
+            ),
+        ],
+    );
     PlanView {
-        epics: vec![
-            epic(
-                "demo#20",
-                "VAT lines on the invoice",
-                "planned",
+        goals: vec![
+            goal(
+                Some(1),
+                "VAT on the invoice",
+                "an invoice shows VAT per rate",
                 vec![
-                    story("S1", "VAT amount per rate in the model", &[], 2, "shipped"),
-                    story(
-                        "S2",
-                        "invoice prints one line per rate",
-                        &["S1"],
-                        2,
-                        "building",
-                    ),
-                    story(
-                        "S3",
-                        "rounding per line, not per total",
-                        &["S1"],
-                        1,
-                        "ready",
-                    ),
-                    story(
-                        "S4",
-                        "demo: 7.7 % and 2.5 % on one invoice",
-                        &["S2", "S3"],
-                        1,
-                        "waiting",
-                    ),
+                    planned,
+                    epic("demo#12", "invoice total", "accepted", vec![]),
                 ],
             ),
-            epic("demo#21", "gift wrapping", "shaped", vec![]),
-            epic("demo#23", "VAT inside gross", "idea", vec![]),
-            epic("demo#25", "discount percentage", "idea", vec![]),
+            goal(
+                Some(2),
+                "gift orders",
+                "a gift order is wrapped and priced",
+                vec![epic("demo#21", "gift wrapping", "shaped", vec![])],
+            ),
+            goal(
+                None,
+                "no goal",
+                "",
+                vec![
+                    epic("demo#23", "VAT inside gross", "idea", vec![]),
+                    epic("demo#25", "discount percentage", "idea", vec![]),
+                ],
+            ),
         ],
     }
 }

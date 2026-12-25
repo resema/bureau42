@@ -152,7 +152,8 @@ impl Pane for FeatureApp {
     }
 }
 
-/// The plan pane: j/k move, enter or space fold an epic, `q` quits.
+/// The plan pane: j/k move, enter or space fold, `m` grabs a feature for a goal, `n` makes a goal,
+/// `q` quits.
 impl Pane for PlanApp {
     type Data = PlanView;
     fn draw(&self, area: Rect, buf: &mut Buffer) {
@@ -169,8 +170,11 @@ impl Pane for PlanApp {
             self.message = error;
         }
     }
+    fn editing(&self) -> bool {
+        PlanApp::editing(self)
+    }
     fn letters(&self) -> &'static str {
-        " "
+        " mn"
     }
 }
 
@@ -429,13 +433,16 @@ mod tests {
     }
 
     #[test]
-    fn demo_plan_screen_shows_epics_stories_and_the_roadmap_note() {
+    fn demo_plan_screen_shows_goals_epics_and_stories() {
         for (w, h) in [(80, 30), (50, 30)] {
             let app = crate::plan::PlanApp::new(demo::plan());
             let text = plan_render::frame_text(&app, w, h);
             check_fits(&text, w, h);
             for want in [
-                "plan · 4 epics · 4 stories",
+                "plan · 2 goals · 5 epics · 4 stories",
+                "◎ goal 1  VAT on the invoice",
+                "no goal",
+                "■ demo#12",
                 "▾ ■ demo#20",
                 "S1",
                 "VAT amount per",
@@ -446,8 +453,7 @@ mod tests {
                 "waiting",
                 "◆ demo#21",
                 "○ demo#25",
-                "roadmap after G3",
-                "j/k move · enter fold · q quit",
+                "j/k · enter fold · space mark · m move · n goal",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }
@@ -455,11 +461,13 @@ mod tests {
         let wide = plan_render::frame_text(&crate::plan::PlanApp::new(demo::plan()), 80, 30);
         assert!(wide.contains("planned · 4 stories · 1 shipped"), "{wide}");
         assert!(wide.contains("T1 · needs you"), "{wide}");
+        assert!(wide.contains("open · 1 of 2 accepted"), "{wide}");
     }
 
     #[test]
     fn plan_screen_folds_lights_the_selection_and_says_when_empty() {
         let mut app = crate::plan::PlanApp::new(demo::plan());
+        app.key(crate::model::Key::Down);
         app.key(crate::model::Key::Enter);
         let text = plan_render::frame_text(&app, 80, 30);
         assert!(text.contains("▸ ■ demo#20"), "{text}");
@@ -467,16 +475,85 @@ mod tests {
         let area = ratatui::layout::Rect::new(0, 0, 80, 30);
         let mut buf = ratatui::buffer::Buffer::empty(area);
         ratatui::widgets::Widget::render(plan_render::Screen(&app), area, &mut buf);
-        assert_eq!(buf[(5, 2)].bg, render::SELECTED);
-        assert_ne!(buf[(5, 3)].bg, render::SELECTED);
+        assert_eq!(buf[(7, 3)].bg, render::SELECTED);
+        assert_ne!(buf[(7, 4)].bg, render::SELECTED);
+        assert_ne!(buf[(5, 2)].bg, render::SELECTED, "the goal row is not lit");
         let empty = plan_render::frame_text(&crate::plan::PlanApp::new(Default::default()), 60, 12);
         assert!(empty.contains("no features yet"), "{empty}");
     }
 
     #[test]
+    fn plan_screen_shows_a_grab_a_new_goal_prompt_and_the_footer_of_each() {
+        use crate::model::Key;
+        let mut app = crate::plan::PlanApp::new(demo::plan());
+        app.selected = app
+            .rows()
+            .iter()
+            .position(|r| matches!(*r, crate::plan::Row::Epic(2, 0)))
+            .unwrap();
+        app.key(Key::Char('m'));
+        app.key(Key::Down);
+        let text = plan_render::frame_text(&app, 80, 30);
+        check_fits(&text, 80, 30);
+        assert!(
+            text.contains("move demo#23 to goal 2 gift orders"),
+            "{text}"
+        );
+        assert!(
+            text.contains("j/k choose goal · enter drop · esc cancel"),
+            "{text}"
+        );
+        let area = ratatui::layout::Rect::new(0, 0, 80, 30);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(plan_render::Screen(&app), area, &mut buf);
+        let y = (0..30)
+            .find(|&y| {
+                (0..80)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+                    .contains("goal 2")
+            })
+            .unwrap();
+        assert_eq!(buf[(5, y)].bg, render::SELECTED, "the chosen goal is lit");
+        app.key(Key::Esc);
+        let mut app = crate::plan::PlanApp::new(demo::plan());
+        app.key(Key::Char('n'));
+        for c in "ship it".chars() {
+            app.key(Key::Char(c));
+        }
+        let text = plan_render::frame_text(&app, 80, 30);
+        assert!(text.contains("new goal, name: ship it"), "{text}");
+        assert!(text.contains("enter next · esc cancel"), "{text}");
+        app.key(Key::Enter);
+        let text = plan_render::frame_text(&app, 40, 12);
+        check_fits(&text, 40, 12);
+        assert!(text.contains("what is true"), "{text}");
+    }
+
+    #[test]
+    fn plan_screen_shows_a_mark_the_count_and_a_footer_that_fits_50_columns() {
+        use crate::model::Key;
+        let mut app = crate::plan::PlanApp::new(demo::plan());
+        app.selected = app
+            .rows()
+            .iter()
+            .position(|r| matches!(*r, crate::plan::Row::Epic(2, 0)))
+            .unwrap();
+        app.key(Key::Char(' '));
+        let text = plan_render::frame_text(&app, 50, 30);
+        check_fits(&text, 50, 30);
+        assert!(text.contains("✓    ○ demo#23"), "{text}");
+        assert!(text.contains("1 marked · n makes a goal"), "{text}");
+        assert!(text.contains("space mark"), "{text}");
+        app.key(Key::Char('n'));
+        let text = plan_render::frame_text(&app, 80, 30);
+        assert!(text.contains("new goal with 1 marked, name:"), "{text}");
+    }
+
+    #[test]
     fn a_long_plan_scrolls_to_the_selection() {
         let mut v = demo::plan();
-        v.epics[0].stories = (0..30)
+        v.goals[0].epics[0].stories = (0..30)
             .map(|i| crate::plan::Story {
                 id: format!("S{i}"),
                 title: "t".into(),
@@ -486,7 +563,7 @@ mod tests {
             })
             .collect();
         let mut app = crate::plan::PlanApp::new(v);
-        for _ in 0..30 {
+        for _ in 0..31 {
             app.key(crate::model::Key::Down);
         }
         let text = plan_render::frame_text(&app, 60, 12);

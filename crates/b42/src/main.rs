@@ -282,6 +282,27 @@ fn block_answer(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
+/// The Plan tab's writes: the same calls as `b42 goal add`, `move` and `new`.
+struct GoalWriter(sqlx::PgPool);
+
+impl b42_board::plan::Writer for GoalWriter {
+    fn put_in_goal(&mut self, feature: i64, goal: i64, has_goal: bool) -> anyhow::Result<()> {
+        block(async {
+            if has_goal {
+                b42_feature::goal::move_to(&self.0, goal, feature).await
+            } else {
+                b42_feature::goal::add(&self.0, goal, feature).await
+            }
+        })
+    }
+
+    fn new_goal(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64> {
+        block(b42_feature::goal::create_with(
+            &self.0, name, demo, features,
+        ))
+    }
+}
+
 /// `b42 cost --line`: the cost line of the runs tab. Like `b42 status --line` it never fails:
 /// a database that cannot be read gives a line that says so. `watch` prints it again every 30 s.
 async fn cost_line(demo: bool, watch: bool) -> anyhow::Result<i32> {
@@ -389,7 +410,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 b42_board::tui::run(pane, || Ok(b42_board::demo::plan()))?;
             } else {
                 let pool = b42_store::connect_from_env().await?;
-                let pane = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?);
+                let pane = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
+                    .with_writer(Box::new(GoalWriter(pool.clone())));
                 b42_board::tui::run(pane, || block(b42_board::db::load_plan(&pool)))?;
             }
             Ok(0)

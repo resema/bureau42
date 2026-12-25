@@ -6,7 +6,7 @@ use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, SliceLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{Epic, PlanView, Story};
+use crate::plan::{Epic, GoalNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use b42_store::usage;
@@ -56,11 +56,14 @@ pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
         .collect()
 }
 
-/// The features as epics with their slices as stories, as of now. A dropped
-/// feature is not shown.
+/// The goals, each with its features as epics and their slices as stories, as of now; the
+/// features without a goal come last as the group `no goal`. A dropped feature is not shown.
 pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
+    let goals = sqlx::query("select id, name, demo, state from goals order by id")
+        .fetch_all(pool)
+        .await?;
     let features = sqlx::query(
-        "select f.id, r.name || '#' || f.issue_number as reference, f.title, f.state \
+        "select f.id, f.goal_id, r.name || '#' || f.issue_number as reference, f.title, f.state \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> 'dropped' order by f.issue_number, f.id",
     )
@@ -72,7 +75,23 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     )
     .fetch_all(pool)
     .await?;
-    let mut epics = Vec::new();
+    let mut nodes: Vec<GoalNode> = Vec::new();
+    for g in &goals {
+        nodes.push(GoalNode {
+            id: Some(g.try_get("id")?),
+            name: g.try_get("name")?,
+            demo: g.try_get("demo")?,
+            state: g.try_get("state")?,
+            epics: Vec::new(),
+        });
+    }
+    let mut no_goal = GoalNode {
+        id: None,
+        name: "no goal".into(),
+        demo: String::new(),
+        state: "open".into(),
+        epics: Vec::new(),
+    };
     for f in &features {
         let id: i64 = f.try_get("id")?;
         let mut stories = Vec::new();
@@ -88,14 +107,23 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
                 state: s.try_get("state")?,
             });
         }
-        epics.push(Epic {
+        let epic = Epic {
+            id,
             reference: f.try_get("reference")?,
             title: f.try_get("title")?,
             state: f.try_get("state")?,
             stories,
-        });
+        };
+        let goal: Option<i64> = f.try_get("goal_id")?;
+        match nodes.iter_mut().find(|n| n.id == goal && goal.is_some()) {
+            Some(n) => n.epics.push(epic),
+            None => no_goal.epics.push(epic),
+        }
     }
-    Ok(PlanView { epics })
+    if !no_goal.epics.is_empty() {
+        nodes.push(no_goal);
+    }
+    Ok(PlanView { goals: nodes })
 }
 
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when

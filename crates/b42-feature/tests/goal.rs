@@ -279,3 +279,49 @@ mod pass {
         assert_eq!(state_of(&db, g).await.0, "open");
     }
 }
+
+#[tokio::test]
+async fn g4_b6_a_goal_with_features_is_all_or_nothing() {
+    let db = db_with_features(3).await;
+    goal::create(&db.pool, "Old", "o").await.unwrap();
+    goal::add(&db.pool, 1, 2).await.unwrap();
+
+    // Features with and without a goal go into the new one in one transaction.
+    let id = goal::create_with(&db.pool, "New", "n", &[1, 2])
+        .await
+        .unwrap();
+    assert_eq!(goal_of(&db, 1).await.as_deref(), Some("New"));
+    assert_eq!(goal_of(&db, 2).await.as_deref(), Some("New"), "moved");
+    assert_eq!(goal_of(&db, 3).await, None);
+    assert!(id > 1);
+
+    // A dropped feature, or one that does not exist, refuses everything: not even the goal.
+    sqlx::query("update features set state = 'dropped', goal_id = null where id = 3")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let e = goal::create_with(&db.pool, "Other", "x", &[1, 3])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e == "demo#3 is dropped; it has no goal", "{e}");
+    assert!(
+        goal::create_with(&db.pool, "Other", "x", &[99])
+            .await
+            .is_err()
+    );
+    assert_eq!(goal_of(&db, 1).await.as_deref(), Some("New"), "untouched");
+    let names: Vec<String> = goal::list(&db.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|g| g.name)
+        .collect();
+    assert_eq!(names, ["Old", "New"], "no goal Other was left behind");
+
+    // No features: just the goal.
+    goal::create_with(&db.pool, "Empty", "e", &[])
+        .await
+        .unwrap();
+    db.drop().await;
+}
