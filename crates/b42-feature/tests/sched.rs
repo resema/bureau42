@@ -14,12 +14,17 @@ use b42_feature::store;
 use common::TestDb;
 use sqlx::PgPool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 struct FakeStepper {
     pool: PgPool,
     ticks: Mutex<Vec<String>>,
     /// Plays the runner's guard: every tick fails with `PlanWindowHeld`.
     refuse: bool,
+    /// When set, a tick of a `ready` slice is a run: it takes a while and ends in this state.
+    run_to: Mutex<Option<&'static str>>,
+    /// Runs going on now, and the most there were at once.
+    runs: Mutex<(usize, usize)>,
 }
 
 #[async_trait]
@@ -29,12 +34,32 @@ impl SliceStepper for FakeStepper {
         if self.refuse {
             return Err(PlanWindowHeld("window held".into()).into());
         }
+        let run_to = *self.run_to.lock().unwrap();
+        if run_to.is_some() {
+            let ready: bool = sqlx::query_scalar(
+                "select state = 'ready' from slices where feature_id = $1 and slice_id = $2",
+            )
+            .bind(feature_id)
+            .bind(slice_id)
+            .fetch_one(&self.pool)
+            .await?;
+            if ready {
+                {
+                    let mut runs = self.runs.lock().unwrap();
+                    runs.0 += 1;
+                    runs.1 = runs.1.max(runs.0);
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                self.runs.lock().unwrap().0 -= 1;
+            }
+        }
         let r = sqlx::query(
-            "update slices set state = 'testing' where feature_id = $1 and slice_id = $2 \
+            "update slices set state = $3 where feature_id = $1 and slice_id = $2 \
              and state = 'ready'",
         )
         .bind(feature_id)
         .bind(slice_id)
+        .bind(run_to.unwrap_or("testing"))
         .execute(&self.pool)
         .await?;
         Ok(if r.rows_affected() == 1 {
@@ -93,6 +118,8 @@ async fn world(slices: &[(&str, &[&str])], refuse: bool) -> World {
         pool: db.pool.clone(),
         ticks: Mutex::default(),
         refuse,
+        run_to: Mutex::default(),
+        runs: Mutex::default(),
     });
     let sched = Scheduler::new(
         db.pool.clone(),
@@ -194,6 +221,29 @@ async fn sys37_cap_comes_from_bureau42_toml() {
     w.pass().await;
     let s = w.states().await;
     assert_eq!(s.iter().filter(|(_, x)| x == "testing").count(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_independent_slices_run_at_the_same_time() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &["a", "b"])], false).await;
+    *w.stepper.run_to.lock().unwrap() = Some("testing");
+    w.pass().await;
+    assert_eq!(w.stepper.runs.lock().unwrap().1, 2);
+    assert_eq!(st(&w.states().await, "c"), "waiting");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_the_cap_holds_while_runs_are_going_on() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false).await;
+    w.fake.with(|s| s.config = Some("slice_cap = 2\n".into()));
+    // Each run ends `green`, which frees its place: all four run in one pass, two at once.
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    w.pass().await;
+    assert_eq!(w.stepper.runs.lock().unwrap().1, 2);
+    let s = w.states().await;
+    assert!(s.iter().all(|(_, x)| x == "green"), "{s:?}");
     w.db.drop().await;
 }
 

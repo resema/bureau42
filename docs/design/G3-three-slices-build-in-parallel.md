@@ -281,7 +281,9 @@ Left to the others:
   `shipped`; `ready` slices start while fewer than `slice_cap` slices
   (`bureau42.toml`, default 3, `ASSUMPTION`) are `testing` or `building` in the
   repository (`green` and `queued` do not count, `ASSUMPTION`); no start while
-  the plan window is held; all slices `shipped` and CI green on `main` at the
+  the plan window is held; the slices of one feature are driven at the same
+  time, one task each, and the features of a repository one after the other;
+  all slices `shipped` and CI green on `main` at the
   merge commit of the last shipped slice's PR (`ASSUMPTION`) makes the feature
   `built`; a red `main` there, a cycle or an unknown `after` raises a feature
   exception.

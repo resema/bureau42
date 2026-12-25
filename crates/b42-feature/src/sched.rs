@@ -5,10 +5,14 @@
 //! - a `waiting` slice becomes `ready` when every `after` slice is `shipped` or `satisfied`
 //!   (ASSUMPTION, owner's decision 24 Dec: `satisfied` is a slice whose behaviour was already on
 //!   the default branch; it has no pull request);
-//! - slices in `testing` or `building` are ticked on (their runs and CI waits);
-//! - `ready` slices are started, oldest first, while fewer than the cap (`slice_cap` in
-//!   `bureau42.toml`, default 3, ASSUMPTION) are in `testing` or `building` in the repository,
-//!   and not while the plan window is held (SYS-38; nothing changes, the next pass asks again);
+//! - an `exception` slice is ticked once first, which takes the owner's answer;
+//! - slices in `testing`, `building`, `green` or `queued` are ticked on (their runs and CI
+//!   waits), all of a feature's at once;
+//! - `ready` slices are started alongside them, oldest first, while fewer than the cap
+//!   (`slice_cap` in `bureau42.toml`, default 3, ASSUMPTION) are `testing`, `building` or just
+//!   started in the repository, and not while the plan window is held (SYS-38; nothing changes,
+//!   the next pass asks again). A slice that leaves those states frees its place in the same
+//!   pass;
 //! - when every slice is `shipped` or `satisfied` and CI on the default branch is green, the feature is
 //!   `built` (SYS-41).
 //!
@@ -31,8 +35,9 @@ use b42_bug::policy::Policy;
 use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef};
 use b42_store::usage;
 use sqlx::PgPool;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use tokio::task::JoinSet;
 
 pub const READY: &str = "ready";
 pub const SHIPPED: &str = "shipped";
@@ -240,23 +245,28 @@ impl Scheduler {
             return self.built(&mut f, repo).await;
         }
 
-        // In flight: their runs and waits go on whatever the window says; a step that needs a
-        // new run is refused by the runner's guard (PlanWindowHeld) and tried again next pass.
-        for s in slices.iter().filter(|s| {
-            matches!(
-                s.state.as_str(),
-                "testing" | "building" | "green" | "queued" | "exception"
-            )
-        }) {
-            self.drive(id, &s.id).await;
+        // Exceptions first: this tick runs no agent, it takes the owner's answer. A retry puts
+        // the slice back into a state that is driven (or started, under the cap) below.
+        let mut answered = false;
+        for s in slices.iter().filter(|s| s.state == "exception") {
+            answered |= tick(self.stepper.as_ref(), id, &s.id).await == Some(Outcome::Advanced);
+        }
+        if answered {
+            slices = self.slices(id).await?;
         }
 
-        // Start ready slices within the cap and while the window is open.
-        let ready: Vec<&SliceRow> = slices.iter().filter(|s| s.state == READY).collect();
-        if ready.is_empty() || !self.stepper.enabled() {
-            return Ok(());
+        // Start ready slices while the window is open.
+        let mut ready: VecDeque<&str> = VecDeque::new();
+        if self.stepper.enabled() {
+            ready.extend(
+                slices
+                    .iter()
+                    .filter(|s| s.state == READY)
+                    .map(|s| s.id.as_str()),
+            );
         }
-        if pass.held {
+        if pass.held && !ready.is_empty() {
+            ready.clear();
             if !pass.logged {
                 pass.logged = true;
                 eprintln!(
@@ -264,55 +274,85 @@ impl Scheduler {
                     repo.name
                 );
             }
-            return Ok(());
         }
-        for s in ready {
-            if self.active(repo.id).await? >= pass.cap {
-                break;
-            }
-            sqlx::query(
-                "update slices set started_at = coalesce(started_at, now()) \
-                 where feature_id = $1 and slice_id = $2",
+
+        // In flight: their runs and waits go on whatever the window says; a step that needs a
+        // new run is refused by the runner's guard (PlanWindowHeld) and tried again next pass.
+        // Each slice is driven in its own task, so one slice's run does not hold up another's.
+        let mut running = JoinSet::new();
+        for s in slices.iter().filter(|s| {
+            matches!(
+                s.state.as_str(),
+                "testing" | "building" | "green" | "queued"
             )
-            .bind(id)
-            .bind(&s.id)
-            .execute(&self.pool)
-            .await?;
-            self.drive(id, &s.id).await;
+        }) {
+            running.spawn(drive(self.stepper.clone(), id, s.id.clone()));
+        }
+        // Slices started here still read `ready` while their first run goes on, so the cap
+        // counts them by this list (task, slice), not by their state.
+        let mut starting = Vec::new();
+        loop {
+            while let Some(&slice) = ready.front() {
+                // No `?` in this loop: leaving it early would abort the runs in flight.
+                match self.start(repo.id, id, slice, &starting, pass.cap).await {
+                    Ok(true) => {
+                        ready.pop_front();
+                        let task = running.spawn(drive(self.stepper.clone(), id, slice.to_owned()));
+                        starting.push((task.id(), slice.to_owned()));
+                    }
+                    Ok(false) => break,
+                    Err(e) => {
+                        eprintln!("b42d: scheduler, feature {id}: {e:#}");
+                        ready.clear();
+                    }
+                }
+            }
+            let done = match running.join_next_with_id().await {
+                Some(Ok((task, ()))) => task,
+                Some(Err(e)) => {
+                    eprintln!("b42d: scheduler, feature {id}: a slice task failed: {e}");
+                    e.id()
+                }
+                None => break,
+            };
+            starting.retain(|(task, _)| *task != done);
         }
         Ok(())
     }
 
-    /// Slices of the repository that count against the cap (SYS-37).
-    async fn active(&self, repo_id: i64) -> Result<usize> {
-        let n: i64 = sqlx::query_scalar(
+    /// Mark `slice_id` as started if the cap has room for it (SYS-37). `starting` are the slices
+    /// of this feature already started and still driven.
+    async fn start(
+        &self,
+        repo_id: i64,
+        feature_id: i64,
+        slice_id: &str,
+        starting: &[(tokio::task::Id, String)],
+        cap: usize,
+    ) -> Result<bool> {
+        let ids: Vec<&str> = starting.iter().map(|(_, s)| s.as_str()).collect();
+        let others: i64 = sqlx::query_scalar(
             "select count(*) from slices s join features f on f.id = s.feature_id \
-             where f.repo_id = $1 and s.state in ('testing', 'building')",
+             where f.repo_id = $1 and s.state in ('testing', 'building') \
+             and not (s.feature_id = $2 and s.slice_id = any($3))",
         )
         .bind(repo_id)
+        .bind(feature_id)
+        .bind(&ids)
         .fetch_one(&self.pool)
         .await?;
-        Ok(n as usize)
-    }
-
-    /// Tick one slice until it stops advancing. Errors end the loop and are logged; the slice
-    /// keeps its state (the stepper raises its own exceptions).
-    async fn drive(&self, feature_id: i64, slice_id: &str) {
-        for _ in 0..MAX_TICKS_PER_SLICE {
-            match self.stepper.tick(feature_id, slice_id).await {
-                Ok(Outcome::Advanced) => {}
-                Ok(_) => break,
-                Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
-                    // SYS-38: not a failure; the next pass asks again.
-                    eprintln!("b42d: slice {feature_id}/{slice_id}: waits for the plan window");
-                    break;
-                }
-                Err(e) => {
-                    eprintln!("b42d: slice {feature_id}/{slice_id}: {e:#}");
-                    break;
-                }
-            }
+        if others as usize + ids.len() >= cap {
+            return Ok(false);
         }
+        sqlx::query(
+            "update slices set started_at = coalesce(started_at, now()) \
+             where feature_id = $1 and slice_id = $2",
+        )
+        .bind(feature_id)
+        .bind(slice_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
     }
 
     /// Every slice is shipped or satisfied: `built` once CI on the default branch is green
@@ -403,6 +443,32 @@ impl Scheduler {
         f.detail = text;
         f.transition(State::Exception)?;
         store::save(&self.pool, f).await
+    }
+}
+
+/// One tick of one slice. An error is logged and gives `None`; the slice keeps its state (the
+/// stepper raises its own exceptions).
+async fn tick(stepper: &dyn SliceStepper, feature_id: i64, slice_id: &str) -> Option<Outcome> {
+    match stepper.tick(feature_id, slice_id).await {
+        Ok(o) => Some(o),
+        Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
+            // SYS-38: not a failure; the next pass asks again.
+            eprintln!("b42d: slice {feature_id}/{slice_id}: waits for the plan window");
+            None
+        }
+        Err(e) => {
+            eprintln!("b42d: slice {feature_id}/{slice_id}: {e:#}");
+            None
+        }
+    }
+}
+
+/// Tick one slice until it stops advancing.
+async fn drive(stepper: Arc<dyn SliceStepper>, feature_id: i64, slice_id: String) {
+    for _ in 0..MAX_TICKS_PER_SLICE {
+        if tick(stepper.as_ref(), feature_id, &slice_id).await != Some(Outcome::Advanced) {
+            break;
+        }
     }
 }
 
