@@ -305,7 +305,8 @@ Details:
   is); "at least two slices at once" stays and B7 shows it: a live run with a
   new demo feature whose slices touch different files; seed to built is
   reported as a measured line (1.913 pu in B6) with no bar until B7 gives a
-  second number. Per-slice
+  second number. The per-slice form (item 3) was not chosen (owner,
+  2026-12-25); the bar is per feature.
 - `ASSUMPTION`: Sonnet at medium effort for Test, Build and Resolve (design
   section 2); no high-effort run is planned.
 - Owner decisions on the two missed items are recorded above. Next: build the
