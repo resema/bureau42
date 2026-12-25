@@ -203,8 +203,10 @@ where the text stands and what the sample data says:
   `db · postgres`, as in the drawing.
 - The totals are five columns of 23 cells with three wrapped lines under each
   value (the `CI today` column shows only when the data has CI minutes), the
-  plan window bar is 40 cells wide, the kinds table has a `tokens / min`
-  column and one `fix · reproduce` row, and the containers table has the
+  plan window bar is 40 cells wide, its headline reads
+  `38% used (estimate) · resets 16:00` when the share is estimated and has no
+  tag when it is read from Claude Code's rate limits (owner, 2026-12-25), the
+  kinds table has a `tokens / min` column and one `fix · reproduce` row, and the containers table has the
   drawing's column positions (a long result such as `agent error` wraps).
 - The db pane's first lines read `b42 @ host:port · migration N · size`, the
   watch count ends one cell before the edge, and the tables' columns start
@@ -221,10 +223,10 @@ Measured with the code of this change; the other tabs did not move:
 | board | 18.38 % (19) | 18.39 % | 19 unchanged |
 | runs | 16.27 % (17) | 16.27 % | 17 unchanged |
 | plan | 22.73 % (24) | 22.73 % | 24 unchanged |
-| data | 38.69 % (39) | 11.20 % | 12 (lowered from 39) |
+| data | 38.69 % (39) | 11.38 % | 12 (lowered from 39) |
 | feature | 13.19 % (14) | 13.19 % | 14 unchanged |
 
-Regions of data now: tab bar 0.6, rail 4.4, cost 7.3 (was 46.9), db 19.5 (was
+Regions of data now: tab bar 0.6, rail 4.4, cost 7.6 (was 46.9), db 19.5 (was
 27.8). What is left, and kept on purpose because the code cannot back the
 drawing's words:
 

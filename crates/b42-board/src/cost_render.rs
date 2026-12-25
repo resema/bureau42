@@ -342,8 +342,13 @@ impl Widget for Screen<'_> {
         let win = &v.window;
         let colour = if win.held() { RED } else { GREEN };
         let used = format!(
-            "{:.0}% used{}",
+            "{:.0}% used{}{}",
             win.share() * 100.0,
+            if win.source == Source::Estimate {
+                " (estimate)"
+            } else {
+                ""
+            },
             win.frees_at
                 .as_deref()
                 .map(|t| format!(" · resets {t}"))
@@ -606,7 +611,7 @@ mod tests {
             "of $200 · 20.6 % ·",
             "today $3.80 · $4 per",
             "plan window · 5 h",
-            "38% used · resets 16:00",
+            "38% used (estimate) · resets 16:00",
             "New runs wait above 85 % (red mark)",
             "ASSUMPTION: the share is estimated",
             "today by kind",
@@ -667,7 +672,10 @@ mod tests {
             text.contains("new runs wait (SYS-38) · the window frees at 16:00"),
             "{text}"
         );
-        assert!(text.contains("92% used · resets 16:00"), "{text}");
+        assert!(
+            text.contains("92% used (estimate) · resets 16:00"),
+            "{text}"
+        );
         assert!(!text.contains("(red mark)"), "{text}");
         assert_eq!(cell_fg(&app, 120, 44, "new runs wait (SYS-38)"), RED);
         // The mark of the guard stands at 85 % of the bar.
@@ -737,6 +745,7 @@ mod tests {
         v.window = w;
         let text = frame_text(&CostApp::new(v), 120, 44);
         assert!(text.contains("42% used · resets 16:00"), "{text}");
+        assert!(!text.contains("(estimate) ·"), "{text}");
         assert!(
             text.contains("read from Claude Code's rate limits"),
             "{text}"
