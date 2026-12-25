@@ -341,6 +341,73 @@ waits for the bug, lets the bug lane fix it, and records the goal reopening
 and closing. It counts touches. It then moves one feature between goals in
 the Plan tab. A missed item is reported as missed, with a proposed new bar.
 
+### B8: the run
+
+Built by B7: `b42 milestone report <number>`, `b42 demo seed-milestone`,
+`b42 demo break`, and a `demo reset` that also clears the demo's milestones,
+permission items and answered exceptions. In today's words (ADR-0020) a goal
+is a milestone and a slice a story.
+
+**Before the run.** B3 and B5 are merged, and the bug lane can fix a bug while
+`main` is red. Today it cannot: `check_red_ci`
+(`crates/b42-bug/src/policy.rs`) rejects a reproduce commit whose CI also fails
+tests the commit did not add, and after the break the acceptance test (and any
+story test of the same scenario) is already failing. Without that change the
+monitor's bug ends in an Inbox exception, which is a touch.
+
+**The seeded milestone** holds prepared ideas 2 (split a gross price into net
+and VAT) and 3 (percentage on the discount line): different modules, and each
+demo runs as plain tests (`ASSUMPTION`: this choice).
+
+**The seeded break** (`demo/seeds/break-render.py`) is appended to
+`src/invoice/render.py`: it wraps `render` and takes the percentage off the
+discount line, which the scenario of idea 3 demands. It does not depend on how
+the stories wrote the code. Limits:
+
+- it needs `render` to stay a function in `render.py` that returns the text
+  (else `b42 demo break` refuses, or the break changes nothing);
+- the baseline tests stay green, but story tests of idea 3 that check the same
+  line fail along with its acceptance test;
+- it is pushed to `main` directly, not through the queue as section 5 says: the
+  demo's CI runs `tests/acceptance/` too, so the queue would refuse it. The
+  command notes the push in `queue_entries` (branch `demo/break`, PR 0).
+
+Commands, in order, against bureau42's own database and herdr:
+
+```sh
+b42 migrate
+b42 up --attach
+b42 demo reset --repo resema/bureau42-demo --yes
+b42 demo seed-milestone --repo resema/bureau42-demo   # prints the milestone number <m>
+b42 milestone report <m>      # once it is closed: keep this output
+b42 demo break --repo resema/bureau42-demo --yes
+#   start the monitor's daily run by hand (command: B5)
+b42 milestone report <m>      # after the fix merged and it closed again: keep this output
+#   in the Plan tab (b42 plan): space on one feature, n for a new milestone; or m to move it
+b42 milestone list            # before and after the move
+```
+
+| Watch | With | Expected |
+| --- | --- | --- |
+| Shape, Design, Cut, stories | `b42 feature <n>`, `b42 inbox` | both features reach `built` |
+| Accept | `b42 feature <n>`, the `accept/<n>` pull request | `accepted` within 20 minutes |
+| Milestone | `b42 milestone list` | `closed` within 2 minutes |
+| Monitor | `b42 bug list` | one bug within 15 minutes of the break |
+| Reopen | `b42 milestone list` | `open`, then `closed` after the fix |
+
+**What counts as a touch.** Every Inbox answer and permission prompt, also one
+answered in the run's pane: of a feature from its `built` on, and of a monitor
+bug at any time. Answers before `built` (intent, cut, prompts of the story
+runs) belong to G2 and G3 and are not counted (`ASSUMPTION`: this span; SYS-43
+counts up to `built` for the G3 bar). The commands above are the script of the
+demo, not touches.
+
+Take the first report before the break: a reopening clears `closed_at`, so
+afterwards the time to the first close is "not measured". The move in the Plan
+tab is never measured by the report; check it by hand (one feature's milestone
+changed, no pull request, no commit). Write both outputs and the hand checks to
+`docs/design/G4-results.md`.
+
 ## 6. Requirements and ADRs this adds
 
 Confirmed with the decisions of 2026-12-25 (Q1 to Q13 A); the numbers inside

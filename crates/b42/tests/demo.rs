@@ -828,3 +828,241 @@ fn b7_idea_5_is_prepared_with_three_parts_in_separate_modules() {
         &demo::seed_feature(&forge, REPO, 6).unwrap_err()
     ));
 }
+
+/// A feature of `repo` with an Accept row, a story, a run and a bug with a run; returns the
+/// feature id and the two run ids.
+async fn feature_with_runs(db: &Db, repo: &str, issue: i32) -> (i64, i64, i64) {
+    let feature: i64 = sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title) \
+         select id, $2, 't' from repos where github = $1 returning id",
+    )
+    .bind(repo)
+    .bind(issue)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("insert into accepts (feature_id) values ($1)")
+        .bind(feature)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let run: i64 = sqlx::query_scalar(
+        "insert into step_runs (feature_id, step, input_hash, status) \
+         values ($1, 'accept', 'h', 'succeeded') returning id",
+    )
+    .bind(feature)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let bug_run: i64 = sqlx::query_scalar(
+        "select s.id from step_runs s join bugs b on b.id = s.bug_id \
+         join repos r on r.id = b.repo_id where r.github = $1",
+    )
+    .bind(repo)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    (feature, run, bug_run)
+}
+
+async fn answered_item(db: &Db, kind: &str, subject: &str) {
+    sqlx::query(
+        "insert into inbox_items (kind, subject, title, options, answer, answered_at) \
+         values ($1, $2, 't', '{ok}', 'ok', now())",
+    )
+    .bind(kind)
+    .bind(subject)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn g4_reset_removes_permission_items_and_answered_items_of_the_repo_only() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    let (_, run, bug_run) = feature_with_runs(&db, REPO, 7).await;
+    let (_, other_run, other_bug_run) = feature_with_runs(&db, "other/repo", 8).await;
+    // Number 9 is a feature of both repos: its items cannot be told apart, so they stay.
+    feature_with_runs_only(&db, 9).await;
+    let kept = [
+        ("permission", format!("run {other_run}")),
+        ("permission", format!("run {other_bug_run}")),
+        ("exception", "feature #8".to_string()),
+        ("exception", "feature #8 story a".to_string()),
+        ("exception", "bug #2".to_string()),
+        ("exception", "feature #9".to_string()),
+        ("exception", "feature #70".to_string()),
+        ("question", "feature #7".to_string()),
+    ];
+    let gone = [
+        ("permission", format!("run {run}")),
+        ("permission", format!("run {bug_run}")),
+        ("intent", "feature #7".to_string()),
+        ("exception", "feature #7".to_string()),
+        ("exception", "feature #7 story a".to_string()),
+        ("exception", "feature #7 acceptance".to_string()),
+        ("exception", "bug #1".to_string()),
+    ];
+    for (kind, subject) in kept.iter().chain(&gone) {
+        answered_item(&db, kind, subject).await;
+    }
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    let mut left: Vec<(String, String)> = sqlx::query_as(
+        "select kind, subject from inbox_items where answer is not null order by id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    left.sort();
+    let mut want: Vec<(String, String)> = kept
+        .iter()
+        .map(|(k, s)| (k.to_string(), s.clone()))
+        .collect();
+    want.sort();
+    assert_eq!(left, want);
+    assert_eq!(db.count("accepts").await, 1, "the other repo's one");
+    db.drop().await;
+}
+
+/// Feature `issue` in both repos.
+async fn feature_with_runs_only(db: &Db, issue: i32) {
+    sqlx::query(
+        "insert into features (repo_id, issue_number, title) select id, $1, 't' from repos",
+    )
+    .bind(issue)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn g4_reset_removes_the_milestones_of_the_demo_repo_only() {
+    let fx = Fixture::new(true);
+    fx.push_commit("accept/7", "a.txt");
+    fx.push_commit("story/7/a", "b.txt");
+    let db = Db::new().await;
+    db.populate().await;
+    let (demo_a, ..) = feature_with_runs(&db, REPO, 7).await;
+    let (other, ..) = feature_with_runs(&db, "other/repo", 8).await;
+    let demo_b: i64 = sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title) \
+         select id, 10, 't' from repos where github = $1 returning id",
+    )
+    .bind(REPO)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let demo_c: i64 = sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title) \
+         select id, 11, 't' from repos where github = $1 returning id",
+    )
+    .bind(REPO)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    use b42_feature::milestone::create_with;
+    create_with(&db.pool, "demo only", "d", &[demo_a, demo_b])
+        .await
+        .unwrap();
+    create_with(&db.pool, "mixed", "d", &[demo_c, other])
+        .await
+        .unwrap();
+    create_with(&db.pool, "empty", "d", &[]).await.unwrap();
+    demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
+        .await
+        .unwrap();
+    let left: Vec<String> = sqlx::query_scalar("select name from milestones order by id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["mixed", "empty"]);
+    let in_mixed: Vec<i64> =
+        sqlx::query_scalar("select id from features where milestone_id is not null")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(in_mixed, [other]);
+    assert_eq!(fx.bare(&["branch", "--format=%(refname:short)"]), "main");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn g4_seed_milestone_puts_two_features_in_one_milestone_once() {
+    let db = Db::new().await;
+    db.populate().await;
+    let forge = FakeForge::default();
+    let out = demo::seed_milestone(&forge, &db.pool, REPO).await.unwrap();
+    assert!(out.contains(demo::MILESTONE_NAME), "{out}");
+    assert_eq!(forge.issues().len(), 2);
+    let ms = b42_feature::milestone::list(&db.pool).await.unwrap();
+    assert_eq!((ms.len(), ms[0].features), (1, 2));
+    assert_eq!(db.count("features").await, 2);
+    // The daemon's intake would find them known.
+    let again = demo::seed_milestone(&forge, &db.pool, REPO)
+        .await
+        .unwrap_err();
+    assert!(is_refusal(&again), "{again:#}");
+    assert_eq!(forge.issues().len(), 2);
+    assert!(is_refusal(
+        &demo::seed_milestone(&forge, &db.pool, "no/repo")
+            .await
+            .unwrap_err()
+    ));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn g4_break_needs_the_accepted_feature_and_notes_its_time() {
+    let fx = Fixture::new(true);
+    let db = Db::new().await;
+    db.populate().await;
+    demo::seed_milestone(&FakeForge::default(), &db.pool, REPO)
+        .await
+        .unwrap();
+    let remote = fx.remote();
+    let early = demo::seed_break(&remote, &db.pool, REPO, true)
+        .await
+        .unwrap_err();
+    assert!(is_refusal(&early), "{early:#}");
+    assert_eq!(fx.bare(&["rev-parse", "main"]), fx.baseline);
+    sqlx::query("update features set state = 'accepted'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(is_refusal(
+        &demo::seed_break(&remote, &db.pool, REPO, false)
+            .await
+            .unwrap_err()
+    ));
+    demo::seed_break(&remote, &db.pool, REPO, true)
+        .await
+        .unwrap();
+    assert_eq!(fx.bare(&["rev-parse", "main^"]), fx.baseline);
+    assert_eq!(
+        fx.bare(&["diff", "--name-only", "main^", "main"]),
+        demo::BREAK_FILE
+    );
+    let noted: (String, String, String) =
+        sqlx::query_as("select branch, state, merged_sha from queue_entries where pr_number = 0")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        noted,
+        (
+            demo::BREAK_BRANCH.into(),
+            "merged".into(),
+            fx.bare(&["rev-parse", "main"])
+        )
+    );
+    assert!(is_refusal(
+        &demo::seed_break(&remote, &db.pool, REPO, true)
+            .await
+            .unwrap_err()
+    ));
+    db.drop().await;
+}

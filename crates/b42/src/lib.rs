@@ -4,6 +4,7 @@ pub mod demo;
 pub mod feature;
 pub mod forge;
 pub mod git;
+pub mod milestone_report;
 pub mod report;
 pub mod seeds;
 pub mod status;

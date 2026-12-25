@@ -90,7 +90,7 @@ enum Command {
     /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `b42 feature <n>` shows one (steps, stories, DAG)
     #[command(args_conflicts_with_subcommands = true)]
     Feature(FeatureArgs),
-    /// Milestones: `b42 milestone new "<name>" "<demo>"`, `add`/`move` a feature to a milestone, `rename`, `list`
+    /// Milestones: `b42 milestone new "<name>" "<demo>"`, `add`/`move` a feature to a milestone, `rename`, `list`, `report <n>`
     Milestone {
         #[command(subcommand)]
         command: MilestoneCommand,
@@ -138,6 +138,14 @@ enum DemoCommand {
         #[arg(long)]
         repo: Option<String>,
     },
+    /// File ideas 2 and 3 as features of one new milestone (the G4 bar run)
+    SeedMilestone {
+        /// The demo repository `owner/name`; default: the only registered repository
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// Push the seeded break of the G4 bar run to main
+    Break(Target),
 }
 
 #[derive(Args)]
@@ -206,6 +214,11 @@ enum MilestoneCommand {
         #[arg(value_parser = names::parse_milestone)]
         milestone: i64,
         new: String,
+    },
+    /// The G4 Demo bar for one milestone, measured from Postgres (reads only)
+    Report {
+        /// The milestone's number
+        milestone: i64,
     },
     /// List the milestones
     List {
@@ -566,6 +579,25 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             println!("{}", demo::seed_feature(&GhCli, &repo, n)?);
             Ok(0)
         }
+        Command::Demo {
+            command: DemoCommand::SeedMilestone { repo },
+        } => {
+            let repo = resolve_repo(repo).await?;
+            let pool = b42_store::connect_from_env().await?;
+            println!("{}", demo::seed_milestone(&GhCli, &pool, &repo).await?);
+            Ok(0)
+        }
+        Command::Demo {
+            command: DemoCommand::Break(t),
+        } => {
+            let remote = Remote::new(demo::remote_url(&t.repo));
+            let pool = b42_store::connect_from_env().await?;
+            println!(
+                "{}",
+                demo::seed_break(&remote, &pool, &t.repo, t.yes).await?
+            );
+            Ok(0)
+        }
     }
 }
 
@@ -648,6 +680,9 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
                 names::milestone(g),
                 new.trim()
             );
+        }
+        MilestoneCommand::Report { milestone: m } => {
+            print!("{}", b42::milestone_report::run(&pool, m).await?);
         }
         MilestoneCommand::List { json } => {
             let gs = milestone::list(&pool).await?;
