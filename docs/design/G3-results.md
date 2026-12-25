@@ -249,6 +249,10 @@ queue merges, `main` green at the end, and red commits adding only tests.
    so I created that branch at the same commit"; run 93 says "The working
    directory was on `main` ... I didn't switch branches". The slice still
    shipped, so the daemon copes. Whether it should is open.
+   A Test run's clone is on the default branch; the slice branch exists only as
+   the push target (`HEAD:refs/heads/slice/<n>/<id>`, forced). The local
+   branch name is cosmetic and demo main is never written. Since PR #100, the Test
+   footer tells the agent not to create or switch branches.
 4. **The reason of a rejected Test run is only visible in the next run's
    context file.** Run 92 is `succeeded` in `step_runs` with an empty
    `exit_reason`. The report counts it as a second Test run but cannot say why.
