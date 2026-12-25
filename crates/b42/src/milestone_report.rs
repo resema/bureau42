@@ -1,7 +1,8 @@
 //! `b42 milestone report <number>`: the G4 Demo bar (design section 4), measured from Postgres.
 //!
 //! Reads `milestones`, `features`, `accepts`, `step_runs`, `bugs`, `inbox_items` and the
-//! `queue_entries` row of the seeded break; writes nothing. The numbers of the bar are
+//! `queue_entries` row of the seeded break; writes nothing. A bug the Accept step opened for a red
+//! scenario (`accepts.bug_issues`) counts for touches, not as the monitor's find. The numbers of the bar are
 //! `ASSUMPTION`s of the design, not facts.
 //!
 //! Every item is PASS, FAIL or "not measured"; the bar is never called met while one is not
@@ -42,6 +43,10 @@ struct Feature {
     accept_pu: f64,
     /// Accept runs that are still running or reported no usage.
     accept_unknown: i64,
+    /// The `accepts` row: its state, the red runs that opened bugs and the last round's bugs.
+    accept_state: Option<String>,
+    red_rounds: i32,
+    bug_issues: Vec<i32>,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +57,8 @@ struct Bug {
     updated_s: f64,
     /// The marker line, for the duplicate check.
     marker: String,
+    /// Opened or taken over by the Accept step (`accepts.bug_issues`), so not the monitor's.
+    from_accept: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -128,12 +135,14 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
                 extract(epoch from a.accepted_at)::float8 as accepted_s,
                 count(s.id) as runs,
                 coalesce(sum(s.plan_usage), 0)::float8 as pu,
-                count(s.id) filter (where s.status = 'running' or s.plan_usage is null) as unknown
+                count(s.id) filter (where s.status = 'running' or s.plan_usage is null) as unknown,
+                a.state as accept_state, coalesce(a.red_rounds, 0) as red_rounds,
+                coalesce(a.bug_issues, '{}') as bug_issues
          from features f
          left join accepts a on a.feature_id = f.id
          left join step_runs s on s.feature_id = f.id and s.step = 'accept'
          where f.milestone_id = $1
-         group by f.id, a.accepted_at order by f.id",
+         group by f.id, a.feature_id order by f.id",
     )
     .bind(id)
     .fetch_all(pool)
@@ -151,6 +160,9 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
             accept_runs: r.try_get("runs")?,
             accept_pu: r.try_get("pu")?,
             accept_unknown: r.try_get("unknown")?,
+            accept_state: r.try_get("accept_state")?,
+            red_rounds: r.try_get("red_rounds")?,
+            bug_issues: r.try_get("bug_issues")?,
         });
     }
     let repos: Vec<i64> = features.iter().map(|f| f.repo_id).collect();
@@ -178,21 +190,24 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
     for r in &rows {
         let repo_id: i64 = r.try_get("repo_id")?;
         let body: String = r.try_get("body")?;
-        let line = features
-            .iter()
-            .filter(|f| f.repo_id == repo_id)
-            .find_map(|f| {
-                let start = body.find(&marker(f.issue))?;
-                body[start..].lines().next()
-            });
-        let Some(line) = line else { continue };
+        let issue: i32 = r.try_get("issue_number")?;
+        let own = || features.iter().filter(|f| f.repo_id == repo_id);
+        let line = own().find_map(|f| {
+            let start = body.find(&marker(f.issue))?;
+            body[start..].lines().next()
+        });
+        let from_accept = own().any(|f| f.bug_issues.contains(&issue));
+        if line.is_none() && !from_accept {
+            continue;
+        }
         bug_ids.push(r.try_get("id")?);
         bugs.push(Bug {
-            issue: r.try_get("issue_number")?,
+            issue,
             state: r.try_get("state")?,
             created_s: r.try_get("created_s")?,
             updated_s: r.try_get("updated_s")?,
-            marker: line.trim().to_string(),
+            marker: line.unwrap_or_default().trim().to_string(),
+            from_accept,
         });
     }
 
@@ -400,10 +415,14 @@ fn close_item(r: &Report) -> BarItem {
     item(name, verdict, measured)
 }
 
-/// The bugs bureau42 recorded after the break reached `main`.
+/// The bugs bureau42 recorded after the break reached `main`, without the Accept step's own.
 fn break_bugs(r: &Report) -> Vec<&Bug> {
     match r.break_s {
-        Some(b) => r.bugs.iter().filter(|x| x.created_s >= b).collect(),
+        Some(b) => r
+            .bugs
+            .iter()
+            .filter(|x| x.created_s >= b && !x.from_accept)
+            .collect(),
         None => vec![],
     }
 }
@@ -415,16 +434,12 @@ fn monitor_item(r: &Report) -> BarItem {
     };
     let bugs = break_bugs(r);
     let Some(first) = bugs.first() else {
-        let since = r.now_s - broke;
-        let verdict = if since / 60.0 > BAR_MONITOR_MINUTES {
-            Verdict::Fail
-        } else {
-            Verdict::NotMeasured
-        };
+        // Not a FAIL: nothing on record says the monitor ran (it is G4 B5).
+        let since = mins(r.now_s - broke);
         return item(
             name,
-            verdict,
-            format!("no bug {} after the break", mins(since)),
+            Verdict::NotMeasured,
+            format!("no bug {since} after the break; no monitor run is recorded"),
         );
     };
     let found = first.created_s - broke;
@@ -504,7 +519,10 @@ fn render(r: &Report) -> String {
     let _ = writeln!(w, "milestone {} {}", r.id, r.name);
     let _ = writeln!(w, "state: {}", r.state);
     for f in &r.features {
-        let _ = writeln!(w, "  #{} [{}] {}", f.issue, f.state, f.title);
+        let accept = f.accept_state.as_deref().map_or_else(String::new, |s| {
+            format!(" (accept: {s}, {} red round(s))", f.red_rounds)
+        });
+        let _ = writeln!(w, "  #{} [{}] {}{accept}", f.issue, f.state, f.title);
     }
     for b in &r.bugs {
         let _ = writeln!(w, "  bug #{} [{}] {}", b.issue, b.state, b.marker);

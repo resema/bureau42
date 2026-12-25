@@ -348,7 +348,7 @@ Built by B7: `b42 milestone report <number>`, `b42 demo seed-milestone`,
 permission items and answered exceptions. In today's words (ADR-0020) a goal
 is a milestone and a slice a story.
 
-**Before the run.** B3 and B5 are merged, and the bug lane can fix a bug while
+**Before the run.** B5 is merged, and the bug lane can fix a bug while
 `main` is red. Today it cannot: `check_red_ci`
 (`crates/b42-bug/src/policy.rs`) rejects a reproduce commit whose CI also fails
 tests the commit did not add, and after the break the acceptance test (and any

@@ -841,11 +841,15 @@ async fn feature_with_runs(db: &Db, repo: &str, issue: i32) -> (i64, i64, i64) {
     .fetch_one(&db.pool)
     .await
     .unwrap();
-    sqlx::query("insert into accepts (feature_id) values ($1)")
-        .bind(feature)
-        .execute(&db.pool)
-        .await
-        .unwrap();
+    // As the red path leaves it (G4 B3).
+    sqlx::query(
+        "insert into accepts (feature_id, state, red_rounds, bug_issues) \
+         values ($1, 'fixing', 1, '{1}')",
+    )
+    .bind(feature)
+    .execute(&db.pool)
+    .await
+    .unwrap();
     let run: i64 = sqlx::query_scalar(
         "insert into step_runs (feature_id, step, input_hash, status) \
          values ($1, 'accept', 'h', 'succeeded') returning id",

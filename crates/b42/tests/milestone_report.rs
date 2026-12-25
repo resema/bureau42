@@ -170,6 +170,10 @@ async fn touches_cost_time_and_duplicates_fail() {
     env.accepted().await;
     env.broken_and_fixed().await;
     env.bug(10, 30.0).await;
+    // The Accept step's own bug is not the monitor's find.
+    env.bug(11, 31.0).await;
+    env.exec("update accepts set red_rounds = 1, bug_issues = '{11}' where feature_id = 2")
+        .await;
     // After `built`: a permission prompt of an Accept run, and an answer for the monitor bug.
     env.item("run 1", "permission", 12.0).await;
     env.item("bug #9", "exception", 30.0).await;
@@ -198,6 +202,7 @@ async fn touches_cost_time_and_duplicates_fail() {
         "{t}"
     );
     assert!(line(&t, "milestone open while").starts_with("FAIL"), "{t}");
+    assert!(t.contains("(accept: accepted, 1 red round(s))"), "{t}");
     assert!(t.contains("Demo bar: NOT met"), "{t}");
     env.drop().await;
 }
@@ -216,7 +221,7 @@ async fn unmeasured_cost_and_a_missing_bug() {
     .await;
     let t = env.report();
     assert!(line(&t, "Accept cost").starts_with("not measured"), "{t}");
-    assert!(line(&t, "seeded break").starts_with("FAIL"), "{t}");
+    assert!(line(&t, "seeded break").starts_with("not measured"), "{t}");
     assert!(
         line(&t, "milestone open while").starts_with("not measured"),
         "{t}"
