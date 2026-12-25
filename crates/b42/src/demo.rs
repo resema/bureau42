@@ -99,7 +99,8 @@ pub async fn reset(
 }
 
 /// Remove the repo's step runs, bugs, features (with their stories and Accept rows), queue
-/// entries, inbox items and the milestones only its features are in; keep the repo row.
+/// entries, inbox items, what the monitor recorded and the milestones only its features are in;
+/// keep the repo row.
 /// An Inbox item that cannot be told apart from another repository's stays.
 /// `repo` is `owner/name`, the registered repo's `github`, not its short name.
 pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
@@ -155,6 +156,8 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
          (select b.id from bugs b join repos r on r.id = b.repo_id where r.github = $1)",
         "delete from step_runs where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
+        // `monitor_bugs` rows go with their features (cascade).
+        "delete from monitor where repo_id in (select id from repos where github = $1)",
         "delete from stories where feature_id in \
          (select f.id from features f join repos r on r.id = f.repo_id where r.github = $1)",
         "delete from feature_ids where feature_id in \

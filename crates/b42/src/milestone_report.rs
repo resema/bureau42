@@ -1,22 +1,19 @@
 //! `b42 milestone report <number>`: the G4 Demo bar (design section 4), measured from Postgres.
 //!
-//! Reads `milestones`, `features`, `accepts`, `step_runs`, `bugs`, `inbox_items` and the
-//! `queue_entries` row of the seeded break; writes nothing. A bug the Accept step opened for a red
-//! scenario (`accepts.bug_issues`) counts for touches, not as the monitor's find. The numbers of the bar are
-//! `ASSUMPTION`s of the design, not facts.
+//! Reads `milestones`, `features`, `accepts`, `step_runs`, `bugs`, `monitor`, `monitor_bugs`,
+//! `inbox_items` and the `queue_entries` row of the seeded break; writes nothing. The numbers of
+//! the bar are `ASSUMPTION`s of the design, not facts.
 //!
 //! Every item is PASS, FAIL or "not measured"; the bar is never called met while one is not
 //! measured. What the schema cannot show:
-//! - A reopening clears `milestones.closed_at`, so after one the first close cannot be timed.
 //! - Nothing records that a feature was moved in the Plan tab, so "regroup" is checked by hand.
-//! - A monitor bug is told by the hidden marker `<!-- b42:acceptance feature=<issue> ...` in its
-//!   body; its time is when bureau42 recorded it, not when the issue was opened.
+//! - The monitor's find is its `monitor_bugs` row; a bug is fixed when `bugs` has it `done`.
 //! - The break is the `queue_entries` row that `b42 demo break` writes.
 //!
 //! Touches: SYS-43 counts up to `built`, which is G3's span. The G4 bar is about what comes after
 //! (features "from `built` to `accepted`", the monitor, the reopening "with no touch"), so an item
-//! of a feature counts from that feature's `built` on, and every item of a monitor bug counts.
-//! ASSUMPTION: that span.
+//! of a feature counts from that feature's `built` on, and every item of a monitor or Accept bug
+//! counts. ASSUMPTION: that span.
 
 use crate::demo::BREAK_BRANCH;
 use anyhow::{Context, Result};
@@ -43,22 +40,29 @@ struct Feature {
     accept_pu: f64,
     /// Accept runs that are still running or reported no usage.
     accept_unknown: i64,
-    /// The `accepts` row: its state, the red runs that opened bugs and the last round's bugs.
+    /// The `accepts` row: its state and the red runs that opened bugs.
     accept_state: Option<String>,
     red_rounds: i32,
-    bug_issues: Vec<i32>,
 }
 
+/// A bug of the milestone's features: of the monitor, or of the Accept step's red path.
 #[derive(Debug, Clone)]
 struct Bug {
     issue: i32,
     state: String,
-    created_s: f64,
-    updated_s: f64,
-    /// The marker line, for the duplicate check.
-    marker: String,
-    /// Opened or taken over by the Accept step (`accepts.bug_issues`), so not the monitor's.
-    from_accept: bool,
+}
+
+/// A `monitor_bugs` row opened after the break, with its bug.
+#[derive(Debug, Clone)]
+struct Find {
+    feature_id: i64,
+    issue: i32,
+    test: String,
+    opened_s: f64,
+    /// When the monitor saw the issue no longer open.
+    closed_s: Option<f64>,
+    /// `updated_at` of a `done` bug: when its fix was seen merged.
+    fixed_s: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,11 +82,15 @@ struct Report {
     state: String,
     now_s: f64,
     closed_s: Option<f64>,
+    first_closed_s: Option<f64>,
     reopened_s: Option<f64>,
     features: Vec<Feature>,
     break_s: Option<f64>,
-    /// Monitor and Accept bugs of the milestone's features.
     bugs: Vec<Bug>,
+    /// What the monitor found since the break.
+    finds: Vec<Find>,
+    /// The monitor has a row for a repository of the milestone.
+    monitored: bool,
     touches: Vec<Touch>,
     /// Items of a feature from before it was `built`: G2's and G3's, not counted.
     before_built: usize,
@@ -110,15 +118,11 @@ fn item(name: &'static str, verdict: Verdict, measured: impl Into<String>) -> Ba
     }
 }
 
-/// The marker's start for feature issue `n`; the space keeps `1` from matching `12`.
-fn marker(n: i32) -> String {
-    format!("<!-- b42:acceptance feature={n} ")
-}
-
 async fn load(pool: &PgPool, id: i64) -> Result<Report> {
     let m = sqlx::query(
         "select name, state, extract(epoch from now())::float8 as now_s,
                 extract(epoch from closed_at)::float8 as closed_s,
+                extract(epoch from first_closed_at)::float8 as first_closed_s,
                 extract(epoch from reopened_at)::float8 as reopened_s
          from milestones where id = $1",
     )
@@ -136,8 +140,7 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
                 count(s.id) as runs,
                 coalesce(sum(s.plan_usage), 0)::float8 as pu,
                 count(s.id) filter (where s.status = 'running' or s.plan_usage is null) as unknown,
-                a.state as accept_state, coalesce(a.red_rounds, 0) as red_rounds,
-                coalesce(a.bug_issues, '{}') as bug_issues
+                a.state as accept_state, coalesce(a.red_rounds, 0) as red_rounds
          from features f
          left join accepts a on a.feature_id = f.id
          left join step_runs s on s.feature_id = f.id and s.step = 'accept'
@@ -162,7 +165,6 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
             accept_unknown: r.try_get("unknown")?,
             accept_state: r.try_get("accept_state")?,
             red_rounds: r.try_get("red_rounds")?,
-            bug_issues: r.try_get("bug_issues")?,
         });
     }
     let repos: Vec<i64> = features.iter().map(|f| f.repo_id).collect();
@@ -176,46 +178,69 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
     .fetch_one(pool)
     .await?;
 
+    let ids: Vec<i64> = features.iter().map(|f| f.id).collect();
+    // The monitor's and the Accept step's bugs, by the numbers they wrote down.
     let rows = sqlx::query(
-        "select id, repo_id, issue_number, state, body,
-                extract(epoch from created_at)::float8 as created_s,
-                extract(epoch from updated_at)::float8 as updated_s
-         from bugs where repo_id = any($1) order by created_at, id",
+        "select b.id, b.issue_number, b.state from bugs b
+         where exists (select 1 from monitor_bugs m join features f on f.id = m.feature_id
+                       where f.id = any($1) and f.repo_id = b.repo_id
+                         and m.issue_number = b.issue_number)
+            or exists (select 1 from accepts a join features f on f.id = a.feature_id
+                       where f.id = any($1) and f.repo_id = b.repo_id
+                         and b.issue_number = any(a.bug_issues))
+         order by b.id",
     )
-    .bind(&repos)
+    .bind(&ids)
     .fetch_all(pool)
     .await?;
     let mut bugs = vec![];
     let mut bug_ids: Vec<i64> = vec![];
     for r in &rows {
-        let repo_id: i64 = r.try_get("repo_id")?;
-        let body: String = r.try_get("body")?;
-        let issue: i32 = r.try_get("issue_number")?;
-        let own = || features.iter().filter(|f| f.repo_id == repo_id);
-        let line = own().find_map(|f| {
-            let start = body.find(&marker(f.issue))?;
-            body[start..].lines().next()
-        });
-        let from_accept = own().any(|f| f.bug_issues.contains(&issue));
-        if line.is_none() && !from_accept {
-            continue;
-        }
         bug_ids.push(r.try_get("id")?);
         bugs.push(Bug {
-            issue,
+            issue: r.try_get("issue_number")?,
             state: r.try_get("state")?,
-            created_s: r.try_get("created_s")?,
-            updated_s: r.try_get("updated_s")?,
-            marker: line.unwrap_or_default().trim().to_string(),
-            from_accept,
         });
     }
+
+    let rows = sqlx::query(
+        "select m.feature_id, m.issue_number, m.test,
+                extract(epoch from m.opened_at)::float8 as opened_s,
+                extract(epoch from m.closed_at)::float8 as closed_s,
+                extract(epoch from b.updated_at)::float8 as fixed_s
+         from monitor_bugs m
+         join features f on f.id = m.feature_id
+         left join bugs b on b.repo_id = f.repo_id and b.issue_number = m.issue_number
+              and b.state = 'done'
+         where f.id = any($1) and extract(epoch from m.opened_at)::float8 >= $2
+         order by m.opened_at, m.issue_number",
+    )
+    .bind(&ids)
+    .bind(break_s.unwrap_or(f64::MAX))
+    .fetch_all(pool)
+    .await?;
+    let mut finds = vec![];
+    for r in &rows {
+        finds.push(Find {
+            feature_id: r.try_get("feature_id")?,
+            issue: r.try_get("issue_number")?,
+            test: r.try_get("test")?,
+            opened_s: r.try_get("opened_s")?,
+            closed_s: r.try_get("closed_s")?,
+            fixed_s: r.try_get("fixed_s")?,
+        });
+    }
+    let monitored: bool =
+        sqlx::query_scalar("select exists (select 1 from monitor where repo_id = any($1))")
+            .bind(&repos)
+            .fetch_one(pool)
+            .await?;
 
     let runs: Vec<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
         "select id, feature_id, bug_id from step_runs
          where feature_id = any($1) or bug_id = any($2)",
     )
-    .bind(features.iter().map(|f| f.id).collect::<Vec<_>>())
+    .bind(&ids)
     .bind(&bug_ids)
     .fetch_all(pool)
     .await?;
@@ -276,10 +301,13 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
         state: m.try_get("state")?,
         now_s: m.try_get("now_s")?,
         closed_s: m.try_get("closed_s")?,
+        first_closed_s: m.try_get("first_closed_s")?,
         reopened_s: m.try_get("reopened_s")?,
         features,
         break_s,
         bugs,
+        finds,
+        monitored,
         touches,
         before_built,
     })
@@ -397,34 +425,36 @@ fn close_item(r: &Report) -> BarItem {
     let Some(last) = last else {
         return item(name, Verdict::NotMeasured, "not every feature is accepted");
     };
-    if r.reopened_s.is_some() {
+    if r.first_closed_s.is_none() && r.reopened_s.is_some() {
         return item(
             name,
             Verdict::NotMeasured,
-            "reopened since; the first close time is not stored",
+            "the first close time is not stored",
         );
     }
-    let spent = r.closed_s.unwrap_or(r.now_s) - last;
+    if r.first_closed_s.is_some_and(|c| c < last) {
+        return item(
+            name,
+            Verdict::NotMeasured,
+            "first closed before the last accept: its features changed since",
+        );
+    }
+    let spent = r.first_closed_s.unwrap_or(r.now_s) - last;
     let late = spent / 60.0 > BAR_CLOSE_MINUTES;
-    let (verdict, measured) = match r.closed_s {
+    let (verdict, measured) = match r.first_closed_s {
         Some(_) if late => (Verdict::Fail, mins(spent)),
-        Some(_) => (Verdict::Pass, mins(spent.max(0.0))),
+        Some(_) => (Verdict::Pass, mins(spent)),
         None if late => (Verdict::Fail, format!("still open after {}", mins(spent))),
         None => (Verdict::NotMeasured, "not closed yet".into()),
     };
     item(name, verdict, measured)
 }
 
-/// The bugs bureau42 recorded after the break reached `main`, without the Accept step's own.
-fn break_bugs(r: &Report) -> Vec<&Bug> {
-    match r.break_s {
-        Some(b) => r
-            .bugs
-            .iter()
-            .filter(|x| x.created_s >= b && !x.from_accept)
-            .collect(),
-        None => vec![],
-    }
+fn issues(finds: &[Find]) -> Vec<i32> {
+    let mut v: Vec<i32> = finds.iter().map(|f| f.issue).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 fn monitor_item(r: &Report) -> BarItem {
@@ -432,50 +462,76 @@ fn monitor_item(r: &Report) -> BarItem {
     let Some(broke) = r.break_s else {
         return item(name, Verdict::NotMeasured, "no seeded break recorded");
     };
-    let bugs = break_bugs(r);
-    let Some(first) = bugs.first() else {
-        // Not a FAIL: nothing on record says the monitor ran (it is G4 B5).
-        let since = mins(r.now_s - broke);
+    let Some(first) = r.finds.first() else {
+        let since = r.now_s - broke;
+        let (verdict, why) = if !r.monitored {
+            (Verdict::NotMeasured, "; the monitor has no record")
+        } else if since / 60.0 > BAR_MONITOR_MINUTES {
+            (Verdict::Fail, "")
+        } else {
+            (Verdict::NotMeasured, "")
+        };
         return item(
             name,
-            Verdict::NotMeasured,
-            format!("no bug {since} after the break; no monitor run is recorded"),
+            verdict,
+            format!("no bug {} after the break{why}", mins(since)),
         );
     };
-    let found = first.created_s - broke;
-    let mut markers: Vec<&str> = bugs.iter().map(|b| b.marker.as_str()).collect();
-    markers.sort_unstable();
-    markers.dedup();
-    let pass = bugs.len() == 1 && found / 60.0 <= BAR_MONITOR_MINUTES;
+    let found = first.opened_s - broke;
+    let bugs = issues(&r.finds).len();
+    // A duplicate is a second issue for the same test.
+    let mut tests: Vec<(i64, &str, i32)> = r
+        .finds
+        .iter()
+        .map(|f| (f.feature_id, f.test.as_str(), f.issue))
+        .collect();
+    tests.sort_unstable();
+    tests.dedup();
+    let rows = tests.len();
+    tests.dedup_by_key(|t| (t.0, t.1));
+    let duplicates = rows - tests.len();
+    let pass = bugs == 1 && duplicates == 0 && found / 60.0 <= BAR_MONITOR_MINUTES;
     item(
         name,
         if pass { Verdict::Pass } else { Verdict::Fail },
         format!(
-            "found after {}; {} bug(s), {} duplicate(s)",
-            mins(found),
-            bugs.len(),
-            bugs.len() - markers.len()
+            "found after {}; {bugs} bug(s), {duplicates} duplicate(s)",
+            mins(found)
         ),
     )
 }
 
 fn reopen_item(r: &Report) -> BarItem {
     let name = "milestone open while the bug is open, closed after the fix, no touch";
-    let bugs = break_bugs(r);
-    let (Some(broke), false) = (r.break_s, bugs.is_empty()) else {
-        return item(name, Verdict::NotMeasured, "no bug from a seeded break");
+    let (Some(broke), false) = (r.break_s, r.finds.is_empty()) else {
+        return item(
+            name,
+            Verdict::NotMeasured,
+            "no monitor bug since a seeded break",
+        );
     };
     let Some(reopened) = r.reopened_s.filter(|t| *t >= broke) else {
         return item(name, Verdict::Fail, "the milestone did not reopen");
     };
-    if bugs.iter().any(|b| b.state != "done") {
+    if r.finds.iter().any(|f| f.closed_s.is_none()) {
         return match r.closed_s {
             Some(_) => item(name, Verdict::Fail, "closed while the bug is open"),
             None => item(name, Verdict::NotMeasured, "the bug is not fixed yet"),
         };
     }
-    // `updated_at` of a `done` bug is when its fix was seen merged.
-    let fixed = bugs.iter().map(|b| b.updated_s).fold(broke, f64::max);
+    let Some(fixed) = r
+        .finds
+        .iter()
+        .map(|f| f.fixed_s)
+        .collect::<Option<Vec<_>>>()
+        .map(|v| v.into_iter().fold(broke, f64::max))
+    else {
+        return item(
+            name,
+            Verdict::Fail,
+            "the issue was closed without a fix by the bug lane",
+        );
+    };
     let Some(closed) = r.closed_s else {
         return item(name, Verdict::Fail, "still open after the fix");
     };
@@ -488,7 +544,8 @@ fn reopen_item(r: &Report) -> BarItem {
         Verdict::Pass
     };
     let measured = format!(
-        "reopened {} after the break, closed {} after the fix{}",
+        "{} bug(s) opened and fixed; reopened {} after the break, closed {} after the fix{}",
+        issues(&r.finds).len(),
         mins(reopened - broke),
         mins(closed - fixed),
         if touched { ", with a touch" } else { "" }
@@ -525,7 +582,10 @@ fn render(r: &Report) -> String {
         let _ = writeln!(w, "  #{} [{}] {}{accept}", f.issue, f.state, f.title);
     }
     for b in &r.bugs {
-        let _ = writeln!(w, "  bug #{} [{}] {}", b.issue, b.state, b.marker);
+        let _ = writeln!(w, "  bug #{} [{}]", b.issue, b.state);
+    }
+    for f in &r.finds {
+        let _ = writeln!(w, "  monitor found: bug #{} {}", f.issue, f.test);
     }
     let _ = writeln!(
         w,

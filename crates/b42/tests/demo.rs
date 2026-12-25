@@ -976,6 +976,18 @@ async fn g4_reset_removes_the_milestones_of_the_demo_repo_only() {
         .await
         .unwrap();
     create_with(&db.pool, "empty", "d", &[]).await.unwrap();
+    // What the monitor recorded, for both repos.
+    sqlx::query("insert into monitor (repo_id) select id from repos")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into monitor_bugs (feature_id, issue_number, test) \
+         select id, 90, 't' from features",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
     demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
         .await
         .unwrap();
@@ -990,6 +1002,13 @@ async fn g4_reset_removes_the_milestones_of_the_demo_repo_only() {
             .await
             .unwrap();
     assert_eq!(in_mixed, [other]);
+    let monitored: Vec<String> =
+        sqlx::query_scalar("select r.github from monitor m join repos r on r.id = m.repo_id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(monitored, ["other/repo"]);
+    assert_eq!(db.count("monitor_bugs").await, db.count("features").await);
     assert_eq!(fx.bare(&["branch", "--format=%(refname:short)"]), "main");
     db.drop().await;
 }

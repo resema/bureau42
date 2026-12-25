@@ -51,7 +51,8 @@ impl Env {
         self.exec("insert into repos (name, github) values ('demo', 'o/demo')")
             .await;
         self.exec(&format!(
-            "insert into milestones (name, demo, state, closed_at) values ('m', 'd', 'closed', {})",
+            "insert into milestones (name, demo, state, closed_at, first_closed_at)
+             values ('m', 'd', 'closed', {0}, {0})",
             at(17.0)
         ))
         .await;
@@ -96,12 +97,20 @@ impl Env {
         .await;
     }
 
+    /// The monitor's find at minute `found` and its bug, fixed at minute 40.
     async fn bug(&self, issue: i32, found: f64) {
+        self.exec("insert into monitor (repo_id) values (1) on conflict do nothing")
+            .await;
+        self.exec(&format!(
+            "insert into monitor_bugs (feature_id, issue_number, test, opened_at, closed_at)
+             values (2, {issue}, 'tests/acceptance/4/test_a.py::t', {}, {})",
+            at(found),
+            at(40.0)
+        ))
+        .await;
         self.exec(&format!(
             "insert into bugs (repo_id, issue_number, title, body, state, created_at, updated_at)
-             values (1, {issue}, 't',
-                     E'red\\n<!-- b42:acceptance feature=4 test=tests/acceptance/4/test_a.py::t -->',
-                     'done', {}, {})",
+             values (1, {issue}, 't', 'red', 'done', {}, {})",
             at(found),
             at(40.0)
         ))
@@ -153,13 +162,10 @@ async fn a_full_run_passes_every_measured_item_and_is_not_called_met() {
         "{t}"
     );
     assert!(line(&t, "milestone open while").starts_with("PASS"), "{t}");
-    // The first close time is gone after the reopening.
-    assert!(
-        line(&t, "milestone closed").starts_with("not measured"),
-        "{t}"
-    );
+    // The first close stays on record through the reopening.
+    assert!(line(&t, "milestone closed").starts_with("PASS"), "{t}");
     assert!(line(&t, "Plan tab").starts_with("not measured"), "{t}");
-    assert!(t.contains("Demo bar: not shown (2 not measured)."), "{t}");
+    assert!(t.contains("Demo bar: not shown (1 not measured)."), "{t}");
     assert!(!t.contains("Demo bar: met"), "{t}");
     env.drop().await;
 }
@@ -171,7 +177,8 @@ async fn touches_cost_time_and_duplicates_fail() {
     env.broken_and_fixed().await;
     env.bug(10, 30.0).await;
     // The Accept step's own bug is not the monitor's find.
-    env.bug(11, 31.0).await;
+    env.exec("insert into bugs (repo_id, issue_number, title, state) values (1, 11, 't', 'done')")
+        .await;
     env.exec("update accepts set red_rounds = 1, bug_issues = '{11}' where feature_id = 2")
         .await;
     // After `built`: a permission prompt of an Accept run, and an answer for the monitor bug.
@@ -222,6 +229,10 @@ async fn unmeasured_cost_and_a_missing_bug() {
     let t = env.report();
     assert!(line(&t, "Accept cost").starts_with("not measured"), "{t}");
     assert!(line(&t, "seeded break").starts_with("not measured"), "{t}");
+    // With the monitor on record, no bug after 15 minutes is a miss.
+    env.exec("insert into monitor (repo_id) values (1)").await;
+    let again = env.report();
+    assert!(line(&again, "seeded break").starts_with("FAIL"), "{again}");
     assert!(
         line(&t, "milestone open while").starts_with("not measured"),
         "{t}"

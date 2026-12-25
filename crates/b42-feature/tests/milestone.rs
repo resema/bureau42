@@ -243,6 +243,13 @@ mod pass {
             vec![(g, Change::Closed)]
         );
         assert_eq!(state_of(&db, g).await, ("closed".into(), true, false));
+        let first = "select first_closed_at::text from milestones where id = $1";
+        let first_close: Option<String> = sqlx::query_scalar(first)
+            .bind(g)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert!(first_close.is_some());
         // A second pass changes nothing.
         assert!(milestone::pass(&db.pool, &fake).await.unwrap().is_empty());
 
@@ -282,6 +289,13 @@ mod pass {
         fake.with(|s| s.main_ci = CiStatus::Pending);
         assert!(milestone::pass(&db.pool, &fake).await.unwrap().is_empty());
         assert_eq!(state_of(&db, g).await.0, "closed");
+        // Set once: the reopenings and later closings left it.
+        let now: Option<String> = sqlx::query_scalar(first)
+            .bind(g)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(now, first_close);
     }
 
     #[tokio::test]
