@@ -7,7 +7,11 @@ was not met: two of six items missed. Read [Result](#result) first.
 
 ## The Demo bar
 
-`ASSUMPTION`: the numbers are the design's, not measured (Q7 A).
+The numbers were the design's, not measured (Q7 A, `ASSUMPTION`). The owner
+decided on 2026-12-25 after B6: the plan usage bar is at most 1.0 pu for three
+slices (was 0.6 pu). "At least two slices at once" stays and is to be shown
+by B7. Seed to built is a measured line with no bar until B7 gives a second
+number.
 
 | Item | Bar |
 | --- | --- |
@@ -15,7 +19,7 @@ was not met: two of six items missed. Read [Result](#result) first.
 | At once | at least two slices at once |
 | Touches | zero (every Inbox answer from `planned` on counts, a permission prompt too) |
 | Time | at most 45 minutes from `planned` to `built` |
-| Plan usage | at most 0.6 pu from `planned` to `built` |
+| Plan usage | at most 1.0 pu for three slices, from `planned` to `built` (changed 2026-12-25 by the owner after B6; was 0.6 pu) |
 
 A missed bar is never read as met. If a measured result misses an item, say
 so in the table and propose changing the bar openly to the owner (what it
@@ -262,7 +266,7 @@ queue merges, `main` green at the end, and red commits adding only tests.
 Two items missed. The owner decides. Until then both stay "not met", and this
 run is not rerun until it passes.
 
-`ASSUMPTION`: all proposed values below are mine, not the owner's.
+The values below were my proposal. The owner decided on 2026-12-25 (see Decided).
 
 | Item | Bar | Measured | Proposed | Why |
 | --- | --- | --- | --- | --- |
@@ -295,13 +299,20 @@ Details:
 
 ## Open
 
-- `ASSUMPTION`: the bar's numbers (Q7 A). B6 missed two of them (see above).
+- Decided (owner, 2026-12-25), replacing the ASSUMPTION of Q7 A for these items:
+  plan usage at most 1.0 pu for three slices, planned to built (B6 measured
+  1.058 pu, not met against the old and the new bar; B6 stays reported as it
+  is); "at least two slices at once" stays and B7 shows it: a live run with a
+  new demo feature whose slices touch different files; seed to built is
+  reported as a measured line (1.913 pu in B6) with no bar until B7 gives a
+  second number. Not yet decided: the per-slice form (item 3).
 - `ASSUMPTION`: Sonnet at medium effort for Test, Build and Resolve (design
   section 2); no high-effort run is planned.
-- Owner: accept the two missed items, and choose the proposal for "at once"
-  (new demo feature, scheduler test, or both) and for plan usage.
+- Owner decisions on the two missed items are recorded above. Next: build the
+  B7 demo feature and run B7.
 - T2 (cut) was answered before `planned`, but `inbox_items` holds only Inbox
-  27 for #45. Where did T2 appear, or was it not an Inbox item? Not checked.
+  27 for #45. Where T2 went is being investigated (owner, 2026-12-25: no
+  answer given to the question).
 - Why `terms` Test's commit landed on `main` and not on `slice/45/terms`
   (Found 3).
 - Why check sent design and cut back twice (Found 5).
