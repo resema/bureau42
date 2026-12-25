@@ -296,10 +296,20 @@ start it, with at most 3 stories building at once per repository
 (`ASSUMPTION`: cap 3, set in `bureau42.toml`). THE SYSTEM SHALL schedule
 without an agent. (Owner, 2026-12-24, ADR-0013.)
 
+WHILE a run of a story goes on, THE SYSTEM SHALL handle other work of the
+repository on its next scheduler pass, drive no story twice at once, and hold
+the cap across passes and features. (Owner, 2026-12-25.)
+
 ### SYS-38 Usage guard
 
 WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
 a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
+
+WHILE runs are in flight, THE SYSTEM SHALL start a run only if the usage, the
+usage expected of the runs in flight and that of the new run together stay
+under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
+usage is the 0.75 quantile of its last 20 runs with usage, 0.25 pu when it has
+none; a run still `running` after 120 minutes counts no more.
 
 ### SYS-39 Story paths
 

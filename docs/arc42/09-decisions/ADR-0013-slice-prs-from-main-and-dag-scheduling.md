@@ -56,3 +56,21 @@ exhaust the plan window.
   time (G1 results).
 - Open: the guard may be blind. Compare its estimate with the plan's real
   window.
+
+## Amendment (2026-12-25): runs in flight count, and a pass does not wait
+
+The owner asked to fix both, as open points of the scheduler (PR #108).
+
+1. **The guard counts what is in flight.** A run reports its usage only when
+   it ends, so runs started together could pass 85 %. A new run now starts
+   only if the usage, what is expected of every run going on and of itself
+   stay under 85 %; with nothing in flight the usage alone decides, so one run
+   can always start. `ASSUMPTION`: expected is the 0.75 quantile of the step's
+   last 20 runs with usage, 0.25 pu with none, converted with
+   `B42_PLAN_WINDOW_PU`; a run `running` for 120 minutes is dead. A real
+   reading may already hold part of a running run's usage, which is then
+   counted twice: the guard errs on the careful side.
+2. **A scheduler pass does not wait for its runs.** Tasks outlive the pass and
+   each owns one story (or one feature's Accept step), so decision 3's cap
+   holds across passes and features, and features of a repository may run side
+   by side. A slot that frees is taken by the next pass.
