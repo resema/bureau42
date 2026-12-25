@@ -31,6 +31,21 @@ Read files with the Read and Glob tools, never a shell loop. Edit files with Edi
 never python, sed or a heredoc. Run one simple command per Bash call: no `;`, `&&`, pipes or \
 loops.";
 
+/// Appended to the prompt of a slice's Test step instead (playbooks/test.md): it commits the failing
+/// tests and the handoff, or, when the default branch already covers every acceptance point,
+/// commits nothing and writes the satisfied verdict.
+pub const TEST_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
+Do your work in /work. When you are done, commit exactly one commit in /work with git: the \
+failing tests and the handoff file the prompt names. \
+Exception: if every acceptance point of the slice is already covered by existing tests on the \
+default branch, commit nothing; write `.b42/test.json` with \
+`{\"verdict\": \"satisfied\", \"tests\": [\"path/to/test_file.py::test_name\", ...]}` naming those \
+tests, and write the handoff file without committing it. \
+Do not push. \
+Read files with the Read and Glob tools, never a shell loop. Edit files with Edit or Write, \
+never python, sed or a heredoc. Run one simple command per Bash call: no `;`, `&&`, pipes or \
+loops.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Reproduce,
@@ -140,6 +155,7 @@ impl StepSpec {
     pub fn full_prompt(&self) -> String {
         let footer = match self.step {
             Step::Check => CHECK_FOOTER,
+            Step::Test => TEST_FOOTER,
             _ => PROMPT_FOOTER,
         };
         format!("{}{}", self.prompt, footer)
@@ -161,5 +177,33 @@ impl StepSpec {
         }
         field(base_sha.as_bytes());
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn footer_of(step: Step) -> String {
+        let spec = StepSpec::new(step, 1, "P");
+        spec.full_prompt()["P".len()..].to_string()
+    }
+
+    #[test]
+    fn slice_test_footer_names_the_satisfied_verdict() {
+        let f = footer_of(Step::Test);
+        assert!(f.contains("satisfied"));
+        assert!(f.contains(".b42/test.json"));
+        assert!(f.contains("commit nothing"));
+        assert!(f.contains("commit exactly one commit"));
+        assert!(f.contains("Do not push"));
+    }
+
+    #[test]
+    fn other_steps_keep_their_footer() {
+        assert_eq!(footer_of(Step::Build), PROMPT_FOOTER);
+        assert_eq!(footer_of(Step::Reproduce), PROMPT_FOOTER);
+        assert_eq!(footer_of(Step::Check), CHECK_FOOTER);
+        assert!(!PROMPT_FOOTER.contains("satisfied"));
     }
 }
