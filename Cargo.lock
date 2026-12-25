@@ -137,6 +137,7 @@ dependencies = [
  "b42-queue",
  "b42-runner",
  "b42-store",
+ "b42-testdb",
  "clap",
  "serde_json",
  "sqlx",
@@ -195,6 +196,7 @@ dependencies = [
  "b42-herdr",
  "b42-inbox",
  "b42-store",
+ "b42-testdb",
  "png",
  "ratatui",
  "sqlx",
@@ -209,6 +211,7 @@ dependencies = [
  "async-trait",
  "b42-inbox",
  "b42-store",
+ "b42-testdb",
  "globset",
  "quick-xml",
  "serde",
@@ -227,6 +230,7 @@ dependencies = [
  "b42-inbox",
  "b42-pack",
  "b42-store",
+ "b42-testdb",
  "globset",
  "serde",
  "serde_json",
@@ -251,6 +255,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-store",
+ "b42-testdb",
  "serde_json",
  "sqlx",
  "tokio",
@@ -264,6 +269,7 @@ dependencies = [
  "anyhow",
  "b42-herdr",
  "b42-store",
+ "b42-testdb",
  "clap",
  "ratatui",
  "serde",
@@ -283,6 +289,7 @@ dependencies = [
  "anyhow",
  "b42-gh",
  "b42-store",
+ "b42-testdb",
  "clap",
  "serde_json",
  "sqlx",
@@ -298,6 +305,7 @@ dependencies = [
  "b42-agent-claude",
  "b42-inbox",
  "b42-store",
+ "b42-testdb",
  "clap",
  "serde_json",
  "sha2",
@@ -312,7 +320,16 @@ name = "b42-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-testdb",
  "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
+name = "b42-testdb"
+version = "0.1.0"
+dependencies = [
  "sqlx",
  "tokio",
 ]
@@ -333,6 +350,7 @@ dependencies = [
  "b42-queue",
  "b42-runner",
  "b42-store",
+ "b42-testdb",
  "base64",
  "serde_json",
  "sqlx",
@@ -353,6 +371,7 @@ dependencies = [
  "b42-queue",
  "b42-runner",
  "b42-store",
+ "b42-testdb",
  "b42-wire",
  "clap",
  "ratatui",

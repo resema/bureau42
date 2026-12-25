@@ -11,3 +11,4 @@ sqlx.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+b42-testdb.workspace = true

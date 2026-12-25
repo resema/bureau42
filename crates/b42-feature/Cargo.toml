@@ -20,3 +20,4 @@ toml.workspace = true
 [dev-dependencies]
 b42-inbox.workspace = true
 tokio.workspace = true
+b42-testdb.workspace = true

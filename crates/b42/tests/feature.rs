@@ -1,13 +1,9 @@
 //! SYS-16: `b42 feature` against a fake `gh` binary and a private schema.
 
-use sqlx::{Executor, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::postgres::PgPoolOptions;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
-
-fn base_url() -> String {
-    std::env::var("B42_TEST_DATABASE_URL")
-        .expect("B42_TEST_DATABASE_URL must point at a Postgres test database")
-}
 
 /// A directory holding a fake `gh`: it appends its arguments to `calls`,
 /// answers `label list` with an empty list and `issue create` with a URL.
@@ -73,17 +69,8 @@ fn sys16_b42_feature_with_empty_text_is_refused_without_calling_gh() {
 
 #[tokio::test]
 async fn sys16_b42_feature_list_prints_the_recorded_features() {
-    let schema = format!("t_feat_cli_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base_url())
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
-    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+    let schema = TestSchema::create("feat_cli").await;
+    let url = schema.url.clone();
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .connect(&url)
@@ -108,10 +95,6 @@ async fn sys16_b42_feature_list_prints_the_recorded_features() {
         .args(["feature", "list"])
         .env("B42_DATABASE_URL", &url)
         .output()
-        .unwrap();
-    admin
-        .execute(format!("drop schema {schema} cascade").as_str())
-        .await
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
@@ -158,17 +141,8 @@ fn sys27_seed_feature_with_an_unknown_number_is_refused_without_calling_gh() {
 
 #[tokio::test]
 async fn sys42_b42_feature_with_a_number_is_a_pane_not_an_idea_and_an_unknown_one_is_refused() {
-    let schema = format!("t_feat_pane_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base_url())
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
-    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+    let schema = TestSchema::create("feat_pane").await;
+    let url = schema.url.clone();
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .connect(&url)
@@ -181,10 +155,6 @@ async fn sys42_b42_feature_with_a_number_is_a_pane_not_an_idea_and_an_unknown_on
         .args(["feature", "99"])
         .env("B42_DATABASE_URL", &url)
         .output()
-        .unwrap();
-    admin
-        .execute(format!("drop schema {schema} cascade").as_str())
-        .await
         .unwrap();
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(

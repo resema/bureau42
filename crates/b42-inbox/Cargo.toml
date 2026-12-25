@@ -17,3 +17,4 @@ tokio.workspace = true
 
 [dev-dependencies]
 b42-store.workspace = true
+b42-testdb.workspace = true

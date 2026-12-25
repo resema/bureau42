@@ -1,46 +1,23 @@
 //! `b42 feature report <issue>` through the built binary over fixture rows, one private schema
 //! per test (G3 B6: the Demo bar).
 
-use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::PgPool;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-fn base_url() -> String {
-    std::env::var("B42_TEST_DATABASE_URL")
-        .expect("B42_TEST_DATABASE_URL must point at a Postgres test database")
-}
 
 struct Env {
-    admin: PgPool,
     pool: PgPool,
-    schema: String,
+    schema: TestSchema,
     url: String,
 }
 
 impl Env {
     async fn new() -> Env {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let schema = format!("t_report_{}_{}", std::process::id(), n);
-        let admin = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&base_url())
-            .await
-            .unwrap();
-        admin
-            .execute(format!("create schema {schema}").as_str())
-            .await
-            .unwrap();
-        let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+        let schema = TestSchema::create("report").await;
+        let url = schema.url.clone();
         let pool = b42_store::connect(&url).await.unwrap();
         b42_store::migrate(&pool).await.unwrap();
-        Env {
-            admin,
-            pool,
-            schema,
-            url,
-        }
+        Env { pool, schema, url }
     }
 
     fn report(&self, issue: i32) -> (bool, String) {
@@ -56,10 +33,7 @@ impl Env {
 
     async fn drop(self) {
         self.pool.close().await;
-        self.admin
-            .execute(format!("drop schema {} cascade", self.schema).as_str())
-            .await
-            .unwrap();
+        drop(self.schema);
     }
 
     async fn exec(&self, sql: &str) {

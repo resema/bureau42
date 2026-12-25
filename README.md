@@ -32,7 +32,8 @@ Needs Rust 1.100.1 (`rust-toolchain.toml`) and Docker.
 docker compose up -d db
 export B42_DATABASE_URL=postgres://postgres:b42dev@localhost:5442/postgres
 cargo run -p b42 -- migrate        # prints "migrated"
-export B42_TEST_DATABASE_URL=$B42_DATABASE_URL
+docker compose up -d test-db   # in memory, apart from the live database
+export B42_TEST_DATABASE_URL=postgres://postgres:b42test@localhost:5443/postgres
 cargo test
 ```
 
@@ -54,7 +55,9 @@ b42 down          # stop it
 | `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step |
 | `B42_AGENT_IMAGE` | `b42-agent:dev` | Docker image of the agent |
 
-Each test works in its own schema, so tests run in parallel. Before pushing:
+Each test works in its own schema, so tests run in parallel; the schema is dropped
+when the test ends, also when it fails. Tests refuse a live bureau42 database (the
+URL of `B42_DATABASE_URL`, or bureau42 tables in `public`). Before pushing:
 `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
 
 `b42 demo reset --repo owner/name --yes` forces the demo repository's `main`

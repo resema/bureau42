@@ -18,3 +18,4 @@ tokio.workspace = true
 b42-herdr.workspace = true
 png.workspace = true
 ab_glyph.workspace = true
+b42-testdb.workspace = true

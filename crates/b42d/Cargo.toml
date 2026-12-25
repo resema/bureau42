@@ -19,3 +19,6 @@ clap.workspace = true
 ratatui.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+b42-testdb.workspace = true

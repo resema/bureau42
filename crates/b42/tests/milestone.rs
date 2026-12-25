@@ -1,12 +1,8 @@
 //! SYS-50, SYS-51: `b42 milestone` round trip against a private schema.
 
-use sqlx::{Executor, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::postgres::PgPoolOptions;
 use std::process::{Command, Output};
-
-fn base_url() -> String {
-    std::env::var("B42_TEST_DATABASE_URL")
-        .expect("B42_TEST_DATABASE_URL must point at a Postgres test database")
-}
 
 fn b42(url: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_b42"))
@@ -22,17 +18,8 @@ fn out(o: &Output) -> String {
 
 #[tokio::test]
 async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
-    let schema = format!("t_milestone_cli_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base_url())
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
-    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+    let schema = TestSchema::create("milestone_cli").await;
+    let url = schema.url.clone();
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .connect(&url)
@@ -99,8 +86,4 @@ async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
     assert_eq!(j[1]["features"], 2);
 
     pool.close().await;
-    admin
-        .execute(format!("drop schema {schema} cascade").as_str())
-        .await
-        .unwrap();
 }

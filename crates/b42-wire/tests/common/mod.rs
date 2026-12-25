@@ -2,7 +2,8 @@
 //! Test helpers: a private schema per test, a fake `gh` script that answers
 //! from recorded JSON and logs its calls, and local git repositories.
 
-use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,39 +21,19 @@ pub fn tmp(name: &str) -> PathBuf {
 
 pub struct TestDb {
     pub pool: PgPool,
-    admin: PgPool,
-    schema: String,
+    schema: TestSchema,
 }
 
 impl TestDb {
     pub async fn migrated() -> TestDb {
-        let base = std::env::var("B42_TEST_DATABASE_URL")
-            .expect("B42_TEST_DATABASE_URL must point at a Postgres test database");
-        let schema = format!(
-            "t_wire_{}_{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        );
-        let admin = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&base)
-            .await
-            .unwrap();
-        admin
-            .execute(format!("create schema {schema}").as_str())
-            .await
-            .unwrap();
+        let schema = TestSchema::create("wire").await;
         let pool = PgPoolOptions::new()
             .max_connections(6)
-            .connect(&format!("{base}?options=-csearch_path%3D{schema}"))
+            .connect(&schema.url)
             .await
             .unwrap();
         b42_store::migrate(&pool).await.unwrap();
-        TestDb {
-            pool,
-            admin,
-            schema,
-        }
+        TestDb { pool, schema }
     }
 
     pub async fn repo(&self, name: &str, github: &str) -> i64 {
@@ -66,10 +47,7 @@ impl TestDb {
 
     pub async fn drop(self) {
         self.pool.close().await;
-        self.admin
-            .execute(format!("drop schema {} cascade", self.schema).as_str())
-            .await
-            .unwrap();
+        drop(self.schema);
     }
 }
 

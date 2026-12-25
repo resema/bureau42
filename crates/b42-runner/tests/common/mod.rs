@@ -1,38 +1,22 @@
 #![allow(dead_code)]
 //! Test helpers: a private schema per test, a bare remote with history, fixture lines.
 
-use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
-
-static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 pub struct TestDb {
     pub pool: PgPool,
     pub bug_id: i64,
+    pub schema: TestSchema,
 }
 
 pub async fn test_db() -> TestDb {
-    let base = std::env::var("B42_TEST_DATABASE_URL")
-        .expect("B42_TEST_DATABASE_URL must point at a Postgres test database");
-    let schema = format!(
-        "t_runner_{}_{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::SeqCst)
-    );
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base)
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
+    let schema = TestSchema::create("runner").await;
     let pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(&format!("{base}?options=-csearch_path%3D{schema}"))
+        .connect(&schema.url)
         .await
         .unwrap();
     b42_store::migrate(&pool).await.unwrap();
@@ -50,7 +34,11 @@ pub async fn test_db() -> TestDb {
     .fetch_one(&pool)
     .await
     .unwrap();
-    TestDb { pool, bug_id }
+    TestDb {
+        pool,
+        bug_id,
+        schema,
+    }
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> String {

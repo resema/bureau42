@@ -525,24 +525,14 @@ mod tests {
     /// open exception and a queue entry.
     #[tokio::test]
     async fn the_snapshot_reads_runs_items_and_the_queue() {
-        use sqlx::{Executor, postgres::PgPoolOptions};
-        let Ok(base) = std::env::var("B42_TEST_DATABASE_URL") else {
+        use sqlx::postgres::PgPoolOptions;
+        if std::env::var_os(b42_testdb::URL_ENV).is_none() {
             return;
-        };
-        let schema = format!("t_feed_{}", std::process::id());
-        let admin = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&base)
-            .await
-            .unwrap();
-        admin
-            .execute(format!("create schema {schema}").as_str())
-            .await
-            .unwrap();
-        let url = format!("{base}?options=-csearch_path%3D{schema}");
+        }
+        let schema = b42_testdb::TestSchema::create("feed").await;
         let pool = PgPoolOptions::new()
             .max_connections(2)
-            .connect(&url)
+            .connect(&schema.url)
             .await
             .unwrap();
         b42_store::migrate(&pool).await.unwrap();
@@ -561,9 +551,5 @@ mod tests {
         assert_eq!(s.queue[0].pr, 19);
         assert_eq!(s.at.len(), 8, "{}", s.at);
         pool.close().await;
-        admin
-            .execute(format!("drop schema {schema} cascade").as_str())
-            .await
-            .unwrap();
     }
 }

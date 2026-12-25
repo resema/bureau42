@@ -5,13 +5,12 @@ use b42::Refused;
 use b42::demo::{self, CLOSE_COMMENT};
 use b42::forge::{FakeForge, Forge};
 use b42::git::Remote;
-use sqlx::{Executor, PgPool, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 const REPO: &str = "resema/bureau42-demo";
-static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 const IDENT: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "Test"),
@@ -112,36 +111,19 @@ impl Fixture {
 
 struct Db {
     pool: PgPool,
-    admin: PgPool,
-    schema: String,
+    schema: TestSchema,
 }
 
 impl Db {
     async fn new() -> Db {
-        let base = std::env::var("B42_TEST_DATABASE_URL").expect("B42_TEST_DATABASE_URL");
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let schema = format!("t_demo_{}_{}", std::process::id(), n);
-        let admin = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&base)
-            .await
-            .unwrap();
-        admin
-            .execute(format!("create schema {schema}").as_str())
-            .await
-            .unwrap();
-        let url = format!("{base}?options=-csearch_path%3D{schema}");
+        let schema = TestSchema::create("demo").await;
         let pool = PgPoolOptions::new()
             .max_connections(2)
-            .connect(&url)
+            .connect(&schema.url)
             .await
             .unwrap();
         b42_store::migrate(&pool).await.unwrap();
-        Db {
-            pool,
-            admin,
-            schema,
-        }
+        Db { pool, schema }
     }
 
     async fn count(&self, table: &str) -> i64 {
@@ -153,10 +135,7 @@ impl Db {
 
     async fn drop(self) {
         self.pool.close().await;
-        self.admin
-            .execute(format!("drop schema {} cascade", self.schema).as_str())
-            .await
-            .unwrap();
+        drop(self.schema);
     }
 
     /// Two repos, each with a bug, a step run, a queue entry and an inbox item.

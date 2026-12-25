@@ -1,33 +1,15 @@
-use sqlx::{Executor, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::Executor;
 use std::process::Command;
-
-fn base_url() -> String {
-    std::env::var("B42_TEST_DATABASE_URL")
-        .expect("B42_TEST_DATABASE_URL must point at a Postgres test database")
-}
 
 #[tokio::test]
 async fn sys12_b42_migrate_prints_migrated_and_exits_0() {
-    let schema = format!("t_cli_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base_url())
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
-    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
+    let schema = TestSchema::create("cli").await;
 
     let out = Command::new(env!("CARGO_BIN_EXE_b42"))
         .arg("migrate")
-        .env("B42_DATABASE_URL", &url)
+        .env("B42_DATABASE_URL", &schema.url)
         .output()
-        .unwrap();
-    admin
-        .execute(format!("drop schema {schema} cascade").as_str())
-        .await
         .unwrap();
 
     assert!(out.status.success(), "{out:?}");
@@ -94,20 +76,10 @@ fn sys13_b42_demo_seed_unknown_number_exits_2() {
     assert_eq!(out.status.code(), Some(2));
 }
 
-/// A migrated private schema holding one repo and one bug; returns the URL.
-async fn schema_with_a_bug() -> (sqlx::PgPool, String, String) {
-    let schema = format!("t_bug_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base_url())
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
-    let url = format!("{}?options=-csearch_path%3D{schema}", base_url());
-    let pool = b42_store::connect(&url).await.unwrap();
+/// A migrated private schema holding one repo and one bug; returns its guard.
+async fn schema_with_a_bug() -> TestSchema {
+    let schema = TestSchema::create("bug").await;
+    let pool = b42_store::connect(&schema.url).await.unwrap();
     b42_store::migrate(&pool).await.unwrap();
     pool.execute("insert into repos (name, github) values ('demo', 'o/demo')")
         .await
@@ -118,16 +90,16 @@ async fn schema_with_a_bug() -> (sqlx::PgPool, String, String) {
     )
     .await
     .unwrap();
-    (admin, schema, url)
+    schema
 }
 
 #[tokio::test]
 async fn sys1_b42_bug_list_and_show() {
-    let (admin, schema, url) = schema_with_a_bug().await;
+    let schema = schema_with_a_bug().await;
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_b42"))
             .args(args)
-            .env("B42_DATABASE_URL", &url)
+            .env("B42_DATABASE_URL", &schema.url)
             .output()
             .unwrap()
     };
@@ -135,10 +107,6 @@ async fn sys1_b42_bug_list_and_show() {
     let json = run(&["bug", "list", "--json"]);
     let show = run(&["bug", "show", "1"]);
     let missing = run(&["bug", "show", "99"]);
-    admin
-        .execute(format!("drop schema {schema} cascade").as_str())
-        .await
-        .unwrap();
 
     assert!(list.status.success(), "{list:?}");
     assert_eq!(
