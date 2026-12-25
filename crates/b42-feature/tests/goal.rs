@@ -134,3 +134,148 @@ async fn sys50_dropping_a_feature_clears_its_goal_and_it_cannot_be_added_again()
     );
     db.drop().await;
 }
+
+// G4 B4 (SYS-52): the goal pass closes a goal when Q6 A holds and reopens it when it stops.
+
+mod pass {
+    use super::*;
+    use b42_bug::fakes::{Fake, ci_green, ci_red};
+    use b42_bug::ports::CiStatus;
+    use b42_feature::goal::{self, Change};
+
+    async fn state_of(db: &TestDb, goal: i64) -> (String, bool, bool) {
+        sqlx::query_as(
+            "select state, closed_at is not null, reopened_at is not null from goals \
+             where id = $1",
+        )
+        .bind(goal)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn feature_in(db: &TestDb, goal: i64, issue: i32, state: &str) -> i64 {
+        let (repo,): (i64,) = sqlx::query_as("select id from repos limit 1")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        store::insert_new(&db.pool, repo, issue, "t", "b")
+            .await
+            .unwrap();
+        let (id,): (i64,) = sqlx::query_as("select id from features where issue_number = $1")
+            .bind(issue)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        sqlx::query("update features set state = $2, goal_id = $3 where id = $1")
+            .bind(id)
+            .bind(state)
+            .bind(goal)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn sys52_the_feature_part_of_the_rule() {
+        let cases: &[(&[&str], bool)] = &[
+            (&[], false),
+            (&["accepted"], true),
+            (&["accepted", "accepted"], true),
+            (&["accepted", "built"], false),
+            (&["accepted", "building"], false),
+            (&["accepted", "idea"], false),
+            (&["accepted", "exception"], false),
+            (&["built"], false),
+            // A dropped feature does not count (ADR-0018); all dropped leaves nothing accepted.
+            (&["dropped"], false),
+            (&["accepted", "dropped"], true),
+        ];
+        for (states, want) in cases {
+            assert_eq!(goal::features_reached(states), *want, "{states:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn sys52_a_goal_closes_and_reopens_with_its_features_and_main() {
+        let db = db_with_features(0).await;
+        let fake = Fake::default();
+        let g = goal::create(&db.pool, "G", "It works.").await.unwrap();
+        let open = ("open".to_owned(), false, false);
+
+        // No feature: stays open.
+        assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
+        assert_eq!(state_of(&db, g).await, open);
+
+        // Mixed: one accepted, one built: stays open.
+        feature_in(&db, g, 1, "accepted").await;
+        let b = feature_in(&db, g, 2, "built").await;
+        assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
+        assert_eq!(state_of(&db, g).await, open);
+
+        // All accepted: closes, and the time is stored.
+        sqlx::query("update features set state = 'accepted' where id = $1")
+            .bind(b)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            goal::pass(&db.pool, &fake).await.unwrap(),
+            vec![(g, Change::Closed)]
+        );
+        assert_eq!(state_of(&db, g).await, ("closed".into(), true, false));
+        // A second pass changes nothing.
+        assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
+
+        // A feature is added: reopens, closed_at cleared, reopened_at stored.
+        let c = feature_in(&db, g, 3, "idea").await;
+        assert_eq!(
+            goal::pass(&db.pool, &fake).await.unwrap(),
+            vec![(g, Change::Reopened)]
+        );
+        assert_eq!(state_of(&db, g).await, ("open".into(), false, true));
+
+        // The new feature is dropped (the goal link goes with it): closes again.
+        let f = store::get(&db.pool, c).await.unwrap().unwrap();
+        let mut f = f;
+        f.transition(b42_feature::State::Dropped).unwrap();
+        store::save(&db.pool, &f).await.unwrap();
+        assert_eq!(goal_of(&db, c).await, None);
+        assert_eq!(
+            goal::pass(&db.pool, &fake).await.unwrap(),
+            vec![(g, Change::Closed)]
+        );
+
+        // Main goes red: reopens. Pending: no change either way. Green again: closes.
+        fake.with(|s| s.main_ci = ci_red(vec![]));
+        assert_eq!(
+            goal::pass(&db.pool, &fake).await.unwrap(),
+            vec![(g, Change::Reopened)]
+        );
+        fake.with(|s| s.main_ci = CiStatus::Pending);
+        assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
+        assert_eq!(state_of(&db, g).await.0, "open");
+        fake.with(|s| s.main_ci = ci_green());
+        assert_eq!(
+            goal::pass(&db.pool, &fake).await.unwrap(),
+            vec![(g, Change::Closed)]
+        );
+        fake.with(|s| s.main_ci = CiStatus::Pending);
+        assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
+        assert_eq!(state_of(&db, g).await.0, "closed");
+    }
+
+    #[tokio::test]
+    async fn sys52_a_goal_whose_features_were_all_dropped_stays_open() {
+        let db = db_with_features(0).await;
+        let fake = Fake::default();
+        let g = goal::create(&db.pool, "G", "It works.").await.unwrap();
+        let a = feature_in(&db, g, 1, "built").await;
+        let mut f = store::get(&db.pool, a).await.unwrap().unwrap();
+        f.transition(b42_feature::State::Dropped).unwrap();
+        store::save(&db.pool, &f).await.unwrap();
+        assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
+        assert_eq!(state_of(&db, g).await.0, "open");
+    }
+}

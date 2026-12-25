@@ -13,6 +13,7 @@ struct Cli {}
 const BUG_EVERY: Duration = Duration::from_secs(30);
 const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
+const GOAL_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
 
 /// `b42` next to this binary, else the one on `PATH`.
@@ -175,6 +176,20 @@ async fn run() -> anyhow::Result<()> {
                     eprintln!("b42d: feature loop: {e:#}");
                 }
                 tokio::time::sleep(FEATURE_EVERY).await;
+            }
+        } => {}
+        // SYS-52: the goal pass closes and reopens goals.
+        _ = async {
+            loop {
+                match features.goals_pass().await {
+                    Ok(changes) => {
+                        for (id, c) in changes {
+                            eprintln!("b42d: goal {id}: {c:?}");
+                        }
+                    }
+                    Err(e) => eprintln!("b42d: goal pass: {e:#}"),
+                }
+                tokio::time::sleep(GOAL_EVERY).await;
             }
         } => {}
         // SYS-16: feature intake.

@@ -20,6 +20,7 @@ pub struct FeatureLoop {
     pool: PgPool,
     lane: Arc<FeatureLane>,
     sched: Arc<Scheduler>,
+    code: Arc<dyn b42_bug::ports::CodeHost>,
     in_flight: Arc<Mutex<HashSet<i64>>>,
 }
 
@@ -52,6 +53,7 @@ impl FeatureLoop {
             b42_store::usage::DEFAULT_WINDOW_PU
         });
         let ports = lane.ports();
+        let code = ports.code.clone();
         let sched = Scheduler::new(
             pool.clone(),
             ports.code.clone(),
@@ -63,8 +65,14 @@ impl FeatureLoop {
             pool,
             lane: Arc::new(lane),
             sched: Arc::new(sched),
+            code,
             in_flight: Arc::default(),
         }
+    }
+
+    /// The goal pass (G4 B4, SYS-52): close and reopen goals. Returns the changes made.
+    pub async fn goals_pass(&self) -> Result<Vec<(i64, b42_feature::goal::Change)>> {
+        b42_feature::goal::pass(&self.pool, self.code.as_ref()).await
     }
 
     /// Start a lane run for every registered repository that has none
