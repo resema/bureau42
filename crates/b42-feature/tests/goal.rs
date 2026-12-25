@@ -278,6 +278,7 @@ mod pass {
         assert!(goal::pass(&db.pool, &fake).await.unwrap().is_empty());
         assert_eq!(state_of(&db, g).await.0, "open");
     }
+}
 
 #[tokio::test]
 async fn g4_b6_a_goal_with_features_is_all_or_nothing() {
