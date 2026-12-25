@@ -95,7 +95,7 @@ reads usage limits today.
 
 | Option | Means |
 | --- | --- |
-| **A. Three slices, at least two at once, merged with zero touches; at most 45 minutes and 0.6 pu from `planned` to `built`** | `ASSUMPTION`, from [G2 results](G2-results.md) (Rebase 0.036, a bug's Reproduce and Fix about 0.07 together) and the first measured Check (0.088, 2026-12-24). Per slice about 0.07 (Test) plus 0.09 (Build); three slices 0.5; plus one Rebase or Resolve |
+| **A. Three slices, at least two at once, merged with zero touches; at most 45 minutes and 1.0 pu from `planned` to `built`** (plan usage changed 2026-12-25 by the owner after B6; it was 0.6 pu, see [G3 results](G3-results.md)) | `ASSUMPTION`, from [G2 results](G2-results.md) (Rebase 0.036, a bug's Reproduce and Fix about 0.07 together) and the first measured Check (0.088, 2026-12-24). Per slice about 0.07 (Test) plus 0.09 (Build); three slices 0.5; plus one Rebase or Resolve |
 | B. As A, with a looser budget | If the measured cost misses, propose the new bar openly |
 
 ### Q8 — Slice plan for building G3
