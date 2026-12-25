@@ -378,20 +378,20 @@ Commands, in order, against bureau42's own database and herdr:
 b42 migrate
 b42 up --attach
 b42 demo reset --repo resema/bureau42-demo --yes
-b42 demo seed-milestone --repo resema/bureau42-demo   # prints the milestone number <m>
-b42 milestone report <m>      # once it is closed: keep this output
+b42 demo seed-milestone --repo resema/bureau42-demo   # prints the milestone, M<m>
+b42 milestone report M<m>      # once it is closed: keep this output
 b42 monitor --now             # the daily run by hand, on a clean main
 b42 monitor                   # wait for `main <sha> green`
 b42 demo break --repo resema/bureau42-demo --yes
-b42 milestone report <m>      # after the fix merged and it closed again: keep this output
+b42 milestone report M<m>      # after the fix merged and it closed again: keep this output
 #   in the Plan tab (b42 plan): space on one feature, n for a new milestone; or m to move it
 b42 milestone list            # before and after the move
 ```
 
 | Watch | With | Expected |
 | --- | --- | --- |
-| Shape, Design, Cut, stories | `b42 feature <n>`, `b42 inbox` | both features reach `built` |
-| Accept | `b42 feature <n>`, the `accept/<n>` pull request | `accepted` within 20 minutes |
+| Shape, Design, Cut, stories | `b42 feature F<n>`, `b42 inbox` | both features reach `built` |
+| Accept | `b42 feature F<n>`, the `accept/<n>` pull request | `accepted` within 20 minutes |
 | Milestone | `b42 milestone list` | `closed` within 2 minutes |
 | Monitor | `b42 monitor`, `b42 bug list` | one bug within 15 minutes of the break |
 | Reopen | `b42 milestone list` | `open`, then `closed` after the fix |

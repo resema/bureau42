@@ -17,6 +17,7 @@
 
 use crate::demo::BREAK_BRANCH;
 use anyhow::{Context, Result};
+use b42_feature::names;
 use sqlx::{PgPool, Row};
 use std::fmt::Write;
 
@@ -130,7 +131,7 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
     .fetch_optional(pool)
     .await?;
     let Some(m) = m else {
-        return crate::refuse(format!("no milestone {id}"));
+        return crate::refuse(format!("no milestone {}", names::milestone(id)));
     };
 
     let rows = sqlx::query(
@@ -378,11 +379,20 @@ fn touches_item(r: &Report) -> BarItem {
 fn accept_cost_item(r: &Report) -> BarItem {
     let each = r.features.iter().map(|f| {
         if f.accept_pu > BAR_ACCEPT_PU {
-            (Verdict::Fail, format!("#{} {:.3} pu", f.issue, f.accept_pu))
+            (
+                Verdict::Fail,
+                format!("{} {:.3} pu", names::feature(f.issue), f.accept_pu),
+            )
         } else if f.state != "accepted" || f.accept_runs == 0 || f.accept_unknown > 0 {
-            (Verdict::NotMeasured, format!("#{} not measured", f.issue))
+            (
+                Verdict::NotMeasured,
+                format!("{} not measured", names::feature(f.issue)),
+            )
         } else {
-            (Verdict::Pass, format!("#{} {:.3} pu", f.issue, f.accept_pu))
+            (
+                Verdict::Pass,
+                format!("{} {:.3} pu", names::feature(f.issue), f.accept_pu),
+            )
         }
     });
     let (v, t): (Vec<_>, Vec<_>) = each.unzip();
@@ -396,14 +406,26 @@ fn accept_cost_item(r: &Report) -> BarItem {
 fn accept_time_item(r: &Report) -> BarItem {
     let each = r.features.iter().map(|f| {
         let Some(built) = f.built_s else {
-            return (Verdict::NotMeasured, format!("#{} not built", f.issue));
+            return (
+                Verdict::NotMeasured,
+                format!("{} not built", names::feature(f.issue)),
+            );
         };
         let spent = f.accepted_s.unwrap_or(r.now_s) - built;
         let late = spent / 60.0 > BAR_ACCEPT_MINUTES;
         match f.accepted_s {
-            _ if late => (Verdict::Fail, format!("#{} {}", f.issue, mins(spent))),
-            Some(_) => (Verdict::Pass, format!("#{} {}", f.issue, mins(spent))),
-            None => (Verdict::NotMeasured, format!("#{} not accepted", f.issue)),
+            _ if late => (
+                Verdict::Fail,
+                format!("{} {}", names::feature(f.issue), mins(spent)),
+            ),
+            Some(_) => (
+                Verdict::Pass,
+                format!("{} {}", names::feature(f.issue), mins(spent)),
+            ),
+            None => (
+                Verdict::NotMeasured,
+                format!("{} not accepted", names::feature(f.issue)),
+            ),
         }
     });
     let (v, t): (Vec<_>, Vec<_>) = each.unzip();
@@ -573,13 +595,19 @@ fn bar(r: &Report) -> Vec<BarItem> {
 fn render(r: &Report) -> String {
     let mut o = String::new();
     let w = &mut o;
-    let _ = writeln!(w, "milestone {} {}", r.id, r.name);
+    let _ = writeln!(w, "milestone {} {}", names::milestone(r.id), r.name);
     let _ = writeln!(w, "state: {}", r.state);
     for f in &r.features {
         let accept = f.accept_state.as_deref().map_or_else(String::new, |s| {
             format!(" (accept: {s}, {} red round(s))", f.red_rounds)
         });
-        let _ = writeln!(w, "  #{} [{}] {}{accept}", f.issue, f.state, f.title);
+        let _ = writeln!(
+            w,
+            "  {} [{}] {}{accept}",
+            names::feature(f.issue),
+            f.state,
+            f.title
+        );
     }
     for b in &r.bugs {
         let _ = writeln!(w, "  bug #{} [{}]", b.issue, b.state);
@@ -627,6 +655,6 @@ fn render(r: &Report) -> String {
 pub async fn run(pool: &PgPool, id: i64) -> Result<String> {
     let r = load(pool, id)
         .await
-        .with_context(|| format!("report for milestone {id}"))?;
+        .with_context(|| format!("report for milestone {}", names::milestone(id)))?;
     Ok(render(&r))
 }

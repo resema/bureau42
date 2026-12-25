@@ -32,7 +32,7 @@ impl Env {
 
     fn report(&self) -> String {
         let o = Command::new(env!("CARGO_BIN_EXE_b42"))
-            .args(["milestone", "report", "1"])
+            .args(["milestone", "report", "M1"])
             .env("B42_DATABASE_URL", &self.schema.url)
             .output()
             .unwrap();
@@ -143,6 +143,8 @@ async fn a_full_run_passes_every_measured_item_and_is_not_called_met() {
     // Before the break there is nothing to measure for the monitor.
     assert!(line(&t, "two features").starts_with("PASS"), "{t}");
     assert!(line(&t, "zero touches").starts_with("PASS"), "{t}");
+    assert!(t.starts_with("milestone M1 m\n"), "{t}");
+    assert!(t.contains("  F3 [accepted] f3"), "{t}");
     assert!(line(&t, "Accept cost").starts_with("PASS"), "{t}");
     assert!(line(&t, "Accept takes").starts_with("PASS"), "{t}");
     assert!(line(&t, "milestone closed").starts_with("PASS"), "{t}");

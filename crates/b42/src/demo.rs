@@ -287,8 +287,9 @@ pub async fn seed_milestone(forge: &dyn Forge, pool: &PgPool, repo: &str) -> Res
         && features > 0
     {
         return refuse(format!(
-            "milestone {id} `{MILESTONE_NAME}` exists and has {features} feature(s); \
-             run b42 demo reset"
+            "milestone {} `{MILESTONE_NAME}` exists and has {features} feature(s); \
+             run b42 demo reset",
+            b42_feature::names::milestone(id)
         ));
     }
     // Both ideas are checked before the first issue is filed.
@@ -336,7 +337,10 @@ pub async fn seed_milestone(forge: &dyn Forge, pool: &PgPool, repo: &str) -> Res
                 .await?
         }
     };
-    lines.push(format!("milestone: {milestone} {MILESTONE_NAME}"));
+    lines.push(format!(
+        "milestone: {} {MILESTONE_NAME}",
+        b42_feature::names::milestone(milestone)
+    ));
     Ok(lines.join("\n"))
 }
 

@@ -217,7 +217,8 @@ enum MilestoneCommand {
     },
     /// The G4 Demo bar for one milestone, measured from Postgres (reads only)
     Report {
-        /// The milestone's number
+        /// The milestone's number (`1` or `M1`)
+        #[arg(value_parser = names::parse_milestone)]
         milestone: i64,
     },
     /// List the milestones
