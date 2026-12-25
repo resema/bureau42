@@ -1,4 +1,4 @@
-//! The bug lane (slice S4, core): intake, reproduce, red proof, fix, green
+//! The bug lane (G1.S4, core): intake, reproduce, red proof, fix, green
 //! proof, merge, close. Everything outside the lane sits behind the traits in
 //! [`ports`]; [`fakes`] implements them for tests.
 

@@ -5,6 +5,9 @@
 - Requirements: SYS-50, SYS-51, SYS-52
 - Design: [G4: a goal is reached and closes itself](../../design/G4-a-goal-is-reached-and-closes-itself.md)
 
+Names: see [ADR-0020](ADR-0020-names-levels-and-ids.md)
+(slice is now story, product goal is now milestone).
+
 ## Context
 
 Proposal part 4.1 (1) says a goal is a named outcome with a demo, a tag on

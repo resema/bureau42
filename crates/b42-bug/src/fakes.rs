@@ -55,7 +55,7 @@ impl StepScript {
     }
 
     /// A run without commit that leaves `files` (path, text) in its work dir: the clone's
-    /// existing tests and `.b42/test.json` of a Test run that finds the slice satisfied.
+    /// existing tests and `.b42/test.json` of a Test run that finds the story satisfied.
     pub fn with_work_files(mut self, files: &[(&str, &str)]) -> StepScript {
         self.work_files = files
             .iter()
@@ -152,10 +152,10 @@ pub struct FakeState {
     pub design: VecDeque<StepScript>,
     pub cut: VecDeque<StepScript>,
     pub rebase: VecDeque<StepScript>,
-    /// Scripts of a slice's Test and Build steps.
+    /// Scripts of a story's Test and Build steps.
     pub test: VecDeque<StepScript>,
     pub build: VecDeque<StepScript>,
-    /// Scripts of a slice's Resolve step.
+    /// Scripts of a story's Resolve step.
     pub resolve: VecDeque<StepScript>,
     /// Scripts of a feature.s Accept step.
     pub accept: VecDeque<StepScript>,

@@ -192,7 +192,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Rebase,
                 bug_id: f.id,
-                slice_id: None,
+                story_id: None,
                 prompt: prompt(f, repo, &issue_block, None, &hpath),
                 context_pack: vec![
                     ("00-issue.md".into(), issue_block.clone()),
@@ -270,7 +270,7 @@ mod tests {
             ("docs/features/3/feature.md", &["# F"]),
             ("docs/arc42/05-building-blocks/export.md", &["a"]),
             ("docs/arc42/09-decisions/ADR-0009-x.md", &["a"]),
-            ("docs/features/3/slices.toml", &["a"]),
+            ("docs/features/3/stories.toml", &["a"]),
         ]);
         assert_eq!(check(&c), Ok(()));
     }

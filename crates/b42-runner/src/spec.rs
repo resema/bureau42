@@ -32,14 +32,14 @@ Read files with the Read and Glob tools, never a shell loop. Edit files with Edi
 never python, sed or a heredoc. Run one simple command per Bash call: no `;`, `&&`, pipes or \
 loops.";
 
-/// Appended to the prompt of a slice's Test step instead (playbooks/test.md): it commits the failing
-/// tests and the handoff, or, when the default branch already covers every acceptance point,
-/// commits nothing and writes the satisfied verdict.
+/// Appended to the prompt of a story's Test step instead (playbooks/test.md): it commits the
+/// failing tests and the handoff, or, when the default branch already covers every acceptance
+/// point, commits nothing and writes the satisfied verdict.
 pub const TEST_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
 Do your work in /work. When you are done, commit exactly one commit in /work with git: the \
 failing tests and the handoff file the prompt names. \
-Commit on the current branch; do not create or switch branches (the slice branch is created by the push). \
-Exception: if every acceptance point of the slice is already covered by existing tests on the \
+Commit on the current branch; do not create or switch branches (the story branch is created by the push). \
+Exception: if every acceptance point of the story is already covered by existing tests on the \
 default branch, commit nothing; write `.b42/test.json` with \
 `{\"verdict\": \"satisfied\", \"tests\": [\"path/to/test_file.py::test_name\", ...]}` naming those \
 tests, and write the handoff file without committing it. \
@@ -67,11 +67,11 @@ pub enum Step {
     Cut,
     Rebase,
     Check,
-    /// A slice's Test step: ADR-0012.
+    /// A story's Test step: ADR-0012.
     Test,
-    /// A slice's Build step: ADR-0012.
+    /// A story's Build step: ADR-0012.
     Build,
-    /// A slice's Resolve step: ADR-0014.
+    /// A story's Resolve step: ADR-0014.
     Resolve,
     /// A feature.s Accept step: ADR-0017.
     Accept,
@@ -124,9 +124,9 @@ pub struct StepSpec {
     /// Set for a feature's step (Shape, Design, Cut, Rebase, Check): the run belongs to this feature and
     /// `bug_id` is not used.
     pub feature_id: Option<i64>,
-    /// Set for a slice's step (Test, Build, Resolve): the slice within `feature_id`. Runs of different slices of
-    /// one feature do not share typed text.
-    pub slice_id: Option<String>,
+    /// Set for a story's step (Test, Build, Resolve): the story within `feature_id`. Runs of
+    /// different stories of one feature do not share typed text.
+    pub story_id: Option<String>,
     pub model: String,
     pub effort: String,
     /// Stop the container when input + output + cache read + cache write exceed this.
@@ -147,7 +147,7 @@ impl StepSpec {
             step,
             bug_id,
             feature_id: None,
-            slice_id: None,
+            story_id: None,
             model: DEFAULT_MODEL.into(),
             effort: DEFAULT_EFFORT.into(),
             budget_tokens: DEFAULT_BUDGET_TOKENS,
@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn slice_test_footer_names_the_satisfied_verdict() {
+    fn story_test_footer_names_the_satisfied_verdict() {
         let f = footer_of(Step::Test);
         assert!(f.contains("satisfied"));
         assert!(f.contains(".b42/test.json"));

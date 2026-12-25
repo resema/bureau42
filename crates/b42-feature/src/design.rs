@@ -245,7 +245,7 @@ impl FeatureLane {
                 repo: repo.clone(),
                 step: Step::Design,
                 bug_id: f.id,
-                slice_id: None,
+                story_id: None,
                 prompt: prompt(f, &issue_block, previous.as_deref(), adr, &hpath),
                 context_pack: pack.files(),
                 base_branch: br.clone(),

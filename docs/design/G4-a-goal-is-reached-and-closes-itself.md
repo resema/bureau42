@@ -1,5 +1,8 @@
 # G4 design: a goal is reached and closes itself
 
+Names: see [ADR-0020](../arc42/09-decisions/ADR-0020-names-levels-and-ids.md)
+(slice is now story, product goal is now milestone).
+
 Status: decided, 2026-12-25. The owner took every recommendation ("go with
 recommendations"): Q1 to Q13 are A, and no choice in section 2 was vetoed.
 Numbers marked `ASSUMPTION` (the demo bar) stay assumptions until measured.

@@ -321,7 +321,7 @@ async fn sys13_reset_removes_only_that_repos_live_state() {
 }
 
 #[tokio::test]
-async fn sys13_reset_removes_slice_feature_accept_and_decision_items_of_the_repo_only() {
+async fn sys13_reset_removes_story_feature_accept_and_decision_items_of_the_repo_only() {
     let fx = Fixture::new(true);
     let db = Db::new().await;
     db.populate().await;
@@ -336,7 +336,7 @@ async fn sys13_reset_removes_slice_feature_accept_and_decision_items_of_the_repo
         .await
         .unwrap();
         sqlx::query(
-            "insert into slices (feature_id, slice_id, position, title, paths, spec) \
+            "insert into stories (feature_id, story_id, position, title, paths, spec) \
              values ($1, 'a', 0, 't', '{x}', 's')",
         )
         .bind(feature)
@@ -349,7 +349,7 @@ async fn sys13_reset_removes_slice_feature_accept_and_decision_items_of_the_repo
             .await
             .unwrap();
         // Exceptions have no repo_id; they are linked from their row.
-        for table in ["features", "slices", "accepts"] {
+        for table in ["features", "stories", "accepts"] {
             let key = if table == "features" {
                 "id"
             } else {
@@ -378,7 +378,7 @@ async fn sys13_reset_removes_slice_feature_accept_and_decision_items_of_the_repo
         .await
         .unwrap();
     }
-    // Per repo: question, bug, feature, slice, accept and decision.
+    // Per repo: question, bug, feature, story, accept and decision.
     assert_eq!(db.count("inbox_items").await, 12);
     demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
         .await
@@ -598,9 +598,9 @@ async fn sys27_reset_removes_only_that_repos_feature_rows() {
         .await
         .unwrap();
     }
-    // Each feature has a loaded slice plan (SYS-24): it goes with the feature.
+    // Each feature has a loaded story plan (SYS-24): it goes with the feature.
     sqlx::query(
-        "insert into slices (feature_id, slice_id, position, title, paths, spec) \
+        "insert into stories (feature_id, story_id, position, title, paths, spec) \
          select id, 's1', 0, 't', '{x}', 's' from features",
     )
     .execute(&db.pool)
@@ -618,7 +618,7 @@ async fn sys27_reset_removes_only_that_repos_feature_rows() {
         .await
         .unwrap();
     assert_eq!(db.count("features").await, 1);
-    assert_eq!(db.count("slices").await, 1);
+    assert_eq!(db.count("stories").await, 1);
     assert_eq!(db.count("feature_ids").await, 1);
     let left: String =
         sqlx::query_scalar("select r.github from features f join repos r on r.id = f.repo_id")
@@ -751,11 +751,11 @@ fn b5_idea_4_is_prepared_with_marker_and_refused_twice() {
 }
 
 #[tokio::test]
-async fn b5_reset_deletes_slice_branches_and_closes_slice_prs() {
+async fn b5_reset_deletes_story_branches_and_closes_story_prs() {
     let fx = Fixture::new(true);
-    fx.push_commit("slice/7/a", "a.txt");
-    fx.push_commit("slice/7/b", "b.txt");
-    fx.push_commit("slice/7/c", "c.txt");
+    fx.push_commit("story/7/a", "a.txt");
+    fx.push_commit("story/7/b", "b.txt");
+    fx.push_commit("story/7/c", "c.txt");
     fx.push_commit("feature/7", "d.txt");
     let forge = FakeForge::default();
     let pr_a = forge.add_pr();
@@ -773,9 +773,9 @@ async fn b5_reset_deletes_slice_branches_and_closes_slice_prs() {
 }
 
 #[tokio::test]
-async fn b5_reset_without_yes_leaves_slice_branches_alone() {
+async fn b5_reset_without_yes_leaves_story_branches_alone() {
     let fx = Fixture::new(true);
-    fx.push_commit("slice/7/a", "a.txt");
+    fx.push_commit("story/7/a", "a.txt");
     let db = Db::new().await;
     let err = demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, false)
         .await
@@ -783,13 +783,13 @@ async fn b5_reset_without_yes_leaves_slice_branches_alone() {
     assert!(is_refusal(&err));
     assert!(
         fx.bare(&["branch", "--format=%(refname:short)"])
-            .contains("slice/7/a")
+            .contains("story/7/a")
     );
     db.drop().await;
 }
 
 #[tokio::test]
-async fn b5_reset_clears_slice_rows_of_the_repo_only() {
+async fn b5_reset_clears_story_rows_of_the_repo_only() {
     let fx = Fixture::new(true);
     let db = Db::new().await;
     db.populate().await;
@@ -805,20 +805,20 @@ async fn b5_reset_clears_slice_rows_of_the_repo_only() {
         .unwrap();
     }
     sqlx::query(
-        "insert into slices (feature_id, slice_id, position, title, paths, spec) \
+        "insert into stories (feature_id, story_id, position, title, paths, spec) \
          select id, s, p, 't', '{x}', 's' \
          from features, (values ('a', 0), ('b', 1), ('c', 2)) as v(s, p)",
     )
     .execute(&db.pool)
     .await
     .unwrap();
-    assert_eq!(db.count("slices").await, 6);
+    assert_eq!(db.count("stories").await, 6);
     demo::reset(&fx.remote(), &FakeForge::default(), &db.pool, REPO, true)
         .await
         .unwrap();
-    assert_eq!(db.count("slices").await, 3);
+    assert_eq!(db.count("stories").await, 3);
     let left: Vec<String> = sqlx::query_scalar(
-        "select r.github from slices s join features f on f.id = s.feature_id \
+        "select r.github from stories s join features f on f.id = s.feature_id \
          join repos r on r.id = f.repo_id",
     )
     .fetch_all(&db.pool)

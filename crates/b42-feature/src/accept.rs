@@ -2,12 +2,12 @@
 //! `accept/<n>` pull request through the merge queue, and `built` to `accepted` (SYS-47, SYS-48;
 //! ADR-0017).
 //!
-//! It is the slice lane's loop for a row of `accepts`: the step writes tests only, from the
-//! feature's `## Acceptance demo` and the public interface, without the slice tests in its
+//! It is the story lane's loop for a row of `accepts`: the step writes tests only, from the
+//! feature's `## Acceptance demo` and the public interface, without the story tests in its
 //! context pack (G4 Q1 A). The daemon checks that only `tests/acceptance/<n>/` changed, that no
 //! `never:` path did, that CI on the pushed branch is green and that its JUnit report shows
 //! acceptance tests that ran and passed; the pull request then goes into
-//! the bug lane's merge queue on that proof (ADR-0013 for slices, ADR-0002 for bugs), and when
+//! the bug lane's merge queue on that proof (ADR-0013 for stories, ADR-0002 for bugs), and when
 //! it is merged and `main` is green the feature becomes `accepted`.
 //!
 //! ```text
@@ -28,9 +28,9 @@
 
 use crate::sched::AcceptStepper;
 use crate::shape::{DROP, Outcome, RETRY};
-use crate::slice::{failure_text, test_file_of};
 use crate::state::State;
 use crate::store as feature_store;
+use crate::story::{failure_text, test_file_of};
 use anyhow::{Context, Result};
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -203,7 +203,7 @@ pub fn check_accept_evidence(n: i32, files: &[String], cases: &[TestCase]) -> Re
 }
 
 /// Prompt and pack of the Accept step (`playbooks/accept.md`). The pack holds the acceptance demo
-/// and the test command; it does not hold the slice tests or the slice diffs (SYS-47).
+/// and the test command; it does not hold the story tests or the story diffs (SYS-47).
 pub fn accept_prompt(
     n: i32,
     title: &str,
@@ -320,8 +320,8 @@ async fn set_handoff(pool: &PgPool, feature_id: i64, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// The ports of the Accept lane are the slice lane's.
-pub type Ports = crate::slice::Ports;
+/// The ports of the Accept lane are the story lane's.
+pub type Ports = crate::story::Ports;
 
 pub struct AcceptLane {
     pool: PgPool,
@@ -543,7 +543,7 @@ impl AcceptLane {
                 repo: repo.clone(),
                 step: Step::Accept,
                 bug_id: f.id,
-                slice_id: None,
+                story_id: None,
                 prompt,
                 context_pack: pack,
                 base_branch: repo.default_branch.clone(),
@@ -632,7 +632,7 @@ impl AcceptLane {
                     .collect();
                 if failed.is_empty() || !outside.is_empty() {
                     // CI is red, but not on a scenario: a test file that is not collected, a
-                    // syntax error, or a test of the slices that now fails. A rejected result.
+                    // syntax error, or a test of the stories that now fails. A rejected result.
                     let why = if failed.is_empty() {
                         "CI is red and names no failing test: an acceptance test file does not \
                          run (it is not collected, or fails to import)."
@@ -681,7 +681,7 @@ impl AcceptLane {
         let br = a.branch.clone().context("green without branch")?;
         let top = format!(
             "Acceptance tests of feature #{n} \"{}\", written from its acceptance demo without \
-             the slice tests.\n\n\
+             the story tests.\n\n\
              Proof: {} (CI passes) {}\n\
              Files: {}\n",
             f.title,
@@ -910,10 +910,10 @@ mod tests {
     }
 
     #[test]
-    fn sys47_the_pack_holds_the_demo_and_no_slice_test() {
+    fn sys47_the_pack_holds_the_demo_and_no_story_test() {
         let (p, pack) = accept_prompt(3, "Export", "## Acceptance demo\nGiven a", &policy(), None);
         assert!(p.contains("tests/acceptance/3/") && p.contains("`Accept 3: Export`"));
-        assert!(p.contains("Do not read, copy or reuse the slice tests"));
+        assert!(p.contains("Do not read, copy or reuse the story tests"));
         let names: Vec<&str> = pack.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["00-acceptance-demo.md", "10-test-command.txt"]);
         let (p, pack) = accept_prompt(3, "Export", "d", &policy(), Some("no"));

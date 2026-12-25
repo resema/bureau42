@@ -1,6 +1,6 @@
 //! The feature rail and spec panes of a feature workspace (G3 B4, SYS-42): `b42 feature <n>`
-//! shows the feature's steps, its slices with their state and the `after` DAG; `b42 feature <n>
-//! --spec` shows the spec of the slices that are being built. Both draw one [`FeatureView`].
+//! shows the feature's steps, its stories with their state and the `after` DAG; `b42 feature <n>
+//! --spec` shows the spec of the stories that are being built. Both draw one [`FeatureView`].
 //!
 //! `ASSUMPTION`: `<n>` is the issue number of the feature, as in `docs/features/<n>/`.
 
@@ -8,7 +8,7 @@ use crate::model::Key;
 use crate::render::{BLUE, DIM, GREEN, RED, YELLOW};
 use ratatui::style::Color;
 
-/// One feature with its slices, as of now.
+/// One feature with its stories, as of now.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FeatureView {
     /// `demo#4`.
@@ -18,11 +18,11 @@ pub struct FeatureView {
     pub state: String,
     /// The step of the feature lane it sits at (`building`), see `steps::feature_step`.
     pub step: Option<String>,
-    pub slices: Vec<SliceLine>,
+    pub stories: Vec<StoryLine>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SliceLine {
+pub struct StoryLine {
     pub id: String,
     pub title: String,
     pub after: Vec<String>,
@@ -30,16 +30,16 @@ pub struct SliceLine {
     pub spec: String,
     pub state: String,
     pub pr: Option<i32>,
-    /// What the slice lane notes while it waits or after an exception.
+    /// What the story lane notes while it waits or after an exception.
     pub detail: String,
-    /// `never:` paths that apply to the slice. ASSUMPTION: the policy is not read by the pane;
+    /// `never:` paths that apply to the story. ASSUMPTION: the policy is not read by the pane;
     /// the loader leaves it empty and the pane omits the line.
     pub never: Vec<String>,
-    /// The slice's step runs, oldest first.
+    /// The story's step runs, oldest first.
     pub handoffs: Vec<Handoff>,
 }
 
-/// One step run of a slice, as a line of the spec pane: `build running · run 51`.
+/// One step run of a story, as a line of the spec pane: `build running · run 51`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Handoff {
     pub step: String,
@@ -47,7 +47,7 @@ pub struct Handoff {
     pub run: i64,
 }
 
-impl SliceLine {
+impl StoryLine {
     pub fn color(&self) -> Color {
         match self.state.as_str() {
             "shipped" | "satisfied" => GREEN,
@@ -58,43 +58,43 @@ impl SliceLine {
         }
     }
 
-    /// A slice that is being built now.
+    /// A story that is being built now.
     pub fn is_active(&self) -> bool {
         matches!(self.state.as_str(), "testing" | "building")
     }
 }
 
 impl FeatureView {
-    /// Slices being built now.
+    /// Stories being built now.
     pub fn active(&self) -> usize {
-        self.slices.iter().filter(|s| s.is_active()).count()
+        self.stories.iter().filter(|s| s.is_active()).count()
     }
 
     pub fn shipped(&self) -> usize {
-        self.slices.iter().filter(|s| s.state == "shipped").count()
+        self.stories.iter().filter(|s| s.state == "shipped").count()
     }
 
-    /// Slices whose behaviour was already on the default branch (no pull request).
+    /// Stories whose behaviour was already on the default branch (no pull request).
     pub fn satisfied(&self) -> usize {
-        self.slices
+        self.stories
             .iter()
             .filter(|s| s.state == "satisfied")
             .count()
     }
 
-    /// The slices grouped by depth in the DAG: level 0 has no `after`, a slice sits one level
-    /// below its deepest parent. An unknown parent or a cycle stops at the number of slices, so
+    /// The stories grouped by depth in the DAG: level 0 has no `after`, a story sits one level
+    /// below its deepest parent. An unknown parent or a cycle stops at the number of stories, so
     /// a broken plan still draws.
-    pub fn levels(&self) -> Vec<Vec<&SliceLine>> {
-        let n = self.slices.len();
-        let depth = |s: &SliceLine| -> usize {
+    pub fn levels(&self) -> Vec<Vec<&StoryLine>> {
+        let n = self.stories.len();
+        let depth = |s: &StoryLine| -> usize {
             let mut d = 0;
-            let mut front: Vec<&SliceLine> = vec![s];
+            let mut front: Vec<&StoryLine> = vec![s];
             while d < n {
-                let parents: Vec<&SliceLine> = front
+                let parents: Vec<&StoryLine> = front
                     .iter()
                     .flat_map(|x| x.after.iter())
-                    .filter_map(|a| self.slices.iter().find(|p| &p.id == a))
+                    .filter_map(|a| self.stories.iter().find(|p| &p.id == a))
                     .collect();
                 if parents.is_empty() {
                     break;
@@ -104,8 +104,8 @@ impl FeatureView {
             }
             d
         };
-        let mut out: Vec<Vec<&SliceLine>> = Vec::new();
-        for s in &self.slices {
+        let mut out: Vec<Vec<&StoryLine>> = Vec::new();
+        for s in &self.stories {
             let d = depth(s);
             while out.len() <= d {
                 out.push(Vec::new());
@@ -115,11 +115,11 @@ impl FeatureView {
         out
     }
 
-    /// The slices the spec pane shows: those being built; else the ones ready; else the first
+    /// The stories the spec pane shows: those being built; else the ones ready; else the first
     /// that is not shipped; else, for a finished feature, all of them.
-    pub fn spec_slices(&self) -> Vec<&SliceLine> {
-        let pick = |f: &dyn Fn(&SliceLine) -> bool| -> Vec<&SliceLine> {
-            self.slices.iter().filter(|s| f(s)).collect()
+    pub fn spec_stories(&self) -> Vec<&StoryLine> {
+        let pick = |f: &dyn Fn(&StoryLine) -> bool| -> Vec<&StoryLine> {
+            self.stories.iter().filter(|s| f(s)).collect()
         };
         let active = pick(&|s| s.is_active());
         if !active.is_empty() {
@@ -130,22 +130,22 @@ impl FeatureView {
             return ready;
         }
         match self
-            .slices
+            .stories
             .iter()
             .find(|s| !matches!(s.state.as_str(), "shipped" | "satisfied"))
         {
             Some(s) => vec![s],
-            None => self.slices.iter().collect(),
+            None => self.stories.iter().collect(),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// Steps, slices, DAG.
+    /// Steps, stories, DAG.
     #[default]
     Rail,
-    /// The spec of the slices being built.
+    /// The spec of the stories being built.
     Spec,
 }
 
@@ -218,7 +218,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 /// The feature of the look test's reference (`feature-tab.png`): fee-type and fee-totals are
 /// independent, fee-render needs both.
 pub fn demo() -> FeatureView {
-    let s = |id: &str, title: &str, after: &[&str], state: &str, pr: Option<i32>| SliceLine {
+    let s = |id: &str, title: &str, after: &[&str], state: &str, pr: Option<i32>| StoryLine {
         id: id.into(),
         title: title.into(),
         after: after.iter().map(|a| a.to_string()).collect(),
@@ -260,7 +260,7 @@ pub fn demo() -> FeatureView {
         title: "gift wrapping fee on an invoice".into(),
         state: "building".into(),
         step: Some("building".into()),
-        slices: vec![
+        stories: vec![
             fee_type,
             s(
                 "fee-totals",

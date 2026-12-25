@@ -13,7 +13,7 @@ struct Cli {}
 const BUG_EVERY: Duration = Duration::from_secs(30);
 const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
-const GOAL_EVERY: Duration = Duration::from_secs(30);
+const MILESTONE_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
 
 /// `b42` next to this binary, else the one on `PATH`.
@@ -63,7 +63,7 @@ async fn pane_loop(pool: sqlx::PgPool) {
             }
             Err(_) => {}
         }
-        // G3 B4 (SYS-42): the workspace of every building feature, with its slice runs.
+        // G3 B4 (SYS-42): the workspace of every building feature, with its story runs.
         match b42_herdr::feature_ws::sync(&herdr, &pool, &b42).await {
             Ok(_) => last_ws.clear(),
             Err(e) => {
@@ -178,18 +178,18 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(FEATURE_EVERY).await;
             }
         } => {}
-        // SYS-52: the goal pass closes and reopens goals.
+        // SYS-52: the milestone pass closes and reopens milestones.
         _ = async {
             loop {
-                match features.goals_pass().await {
+                match features.milestones_pass().await {
                     Ok(changes) => {
                         for (id, c) in changes {
-                            eprintln!("b42d: goal {id}: {c:?}");
+                            eprintln!("b42d: milestone {id}: {c:?}");
                         }
                     }
-                    Err(e) => eprintln!("b42d: goal pass: {e:#}"),
+                    Err(e) => eprintln!("b42d: milestone pass: {e:#}"),
                 }
-                tokio::time::sleep(GOAL_EVERY).await;
+                tokio::time::sleep(MILESTONE_EVERY).await;
             }
         } => {}
         // SYS-16: feature intake.

@@ -10,7 +10,7 @@ use b42_bug::ports::{
 use b42_feature::Outcome;
 use b42_feature::accept::{AcceptLane, AcceptRow, Ports, get, state};
 use b42_feature::fakes::FakeDesign;
-use b42_feature::sched::{AcceptStepper, Scheduler, SliceStepper};
+use b42_feature::sched::{AcceptStepper, Scheduler, StoryStepper};
 use b42_feature::store;
 use common::TestDb;
 use std::sync::Arc;
@@ -45,7 +45,8 @@ fn ports(fake: &Arc<Fake>, design: &Arc<FakeDesign>) -> Ports {
     }
 }
 
-/// A feature whose slices are all shipped: `built`, with its acceptance demo on the default branch.
+/// A feature whose stories are all shipped: `built`, with its acceptance demo on the default
+/// branch.
 async fn world() -> World {
     let db = TestDb::migrated().await;
     let fake = Arc::new(Fake::default());
@@ -154,12 +155,12 @@ async fn sys47_sys48_green_gives_accepted() {
     w.good();
     w.ci(vec![ci_green()]);
     assert_eq!(w.drive().await, Outcome::Stopped);
-    // The one run: base is the default branch, no slice, the handoff named, the demo in the pack.
+    // The one run: base is the default branch, no story, the handoff named, the demo in the pack.
     let runs = w.runs();
     assert_eq!(runs.len(), 1);
     let r = &runs[0];
     assert_eq!(r.step, Step::Accept);
-    assert_eq!((r.base_branch.as_str(), r.slice_id.clone()), ("main", None));
+    assert_eq!((r.base_branch.as_str(), r.story_id.clone()), ("main", None));
     assert_eq!(
         r.handoff.as_deref(),
         Some("docs/features/3/handoffs/accept.md")
@@ -328,16 +329,16 @@ async fn sys47_ci_red_outside_a_scenario_is_a_rejected_result_with_one_rerun() {
 #[tokio::test]
 async fn sys47_green_without_an_acceptance_test_that_ran_is_rejected() {
     use TestOutcome::{Failed, Passed, Skipped};
-    let slice = "tests.test_export";
+    let story = "tests.test_export";
     for (cases, why) in [
         (None, "no evidence that a test ran"),
         (Some(vec![]), "no test in tests/acceptance/3/"),
         (
-            Some(vec![case(slice, Passed)]),
+            Some(vec![case(story, Passed)]),
             "no test in tests/acceptance/3/",
         ),
         (
-            Some(vec![case(slice, Passed), case(CLASS, Skipped)]),
+            Some(vec![case(story, Passed), case(CLASS, Skipped)]),
             "no test in tests/acceptance/3/",
         ),
         (
@@ -399,10 +400,10 @@ async fn sys47_a_feature_without_an_acceptance_demo_raises_an_exception() {
     w.db.drop().await;
 }
 
-struct NoSlices;
+struct NoStories;
 
 #[async_trait]
-impl SliceStepper for NoSlices {
+impl StoryStepper for NoStories {
     async fn tick(&self, _f: i64, _s: &str) -> anyhow::Result<Outcome> {
         Ok(Outcome::Stopped)
     }
@@ -417,7 +418,7 @@ async fn the_scheduler_pass_drives_a_built_feature_to_accepted() {
         w.db.pool.clone(),
         w.fake.clone(),
         w.design.clone(),
-        Arc::new(NoSlices),
+        Arc::new(NoStories),
         2.0,
     )
     .with_acceptor(w.lane.clone() as Arc<dyn AcceptStepper>);

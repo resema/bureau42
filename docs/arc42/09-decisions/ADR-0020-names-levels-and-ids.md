@@ -122,5 +122,5 @@ that are already built (the `Reuses:` line in `feature.md`).
 - Bad: finished docs keep the old words, so a reader of G1 to G4 needs the
   table in decision 1.
 - `builds` shows what a story claims, not that its tests prove it.
-- Until the build steps land, the code still says goal and slice, and the
-  requirements describe it in those words.
+- The code, the database and the requirements say milestone, feature and story.
+  `Serves:`, `builds` and the story numbers are not built yet.

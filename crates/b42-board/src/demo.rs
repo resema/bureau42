@@ -5,7 +5,7 @@ use crate::cost::{self, CiToday, CostInput, CostView, ExtraKind, KindInput, RunI
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
-use crate::plan::{Epic, GoalNode, PlanView, Story};
+use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
 use b42_store::usage::PlanWindow;
@@ -176,8 +176,8 @@ pub fn steps() -> steps::StepsView {
     )
 }
 
-/// The plan tab: two goals and the features without one. One planned epic has four stories, the
-/// others are earlier on the way (no slices yet) or accepted.
+/// The plan tab: two milestones and the features without one. One planned feature has four stories,
+/// the others are earlier on the way (no stories yet) or accepted.
 pub fn plan() -> PlanView {
     let story = |id: &str, title: &str, after: &[&str], paths: usize, state: &str| Story {
         id: id.into(),
@@ -186,7 +186,7 @@ pub fn plan() -> PlanView {
         paths,
         state: state.into(),
     };
-    let epic = |r: &str, title: &str, state: &str, stories: Vec<Story>| Epic {
+    let feature = |r: &str, title: &str, state: &str, stories: Vec<Story>| Feature {
         id: r
             .rsplit('#')
             .next()
@@ -197,14 +197,15 @@ pub fn plan() -> PlanView {
         state: state.into(),
         stories,
     };
-    let goal = |id: Option<i64>, name: &str, demo: &str, epics: Vec<Epic>| GoalNode {
-        id,
-        name: name.into(),
-        demo: demo.into(),
-        state: "open".into(),
-        epics,
-    };
-    let planned = epic(
+    let milestone =
+        |id: Option<i64>, name: &str, demo: &str, features: Vec<Feature>| MilestoneNode {
+            id,
+            name: name.into(),
+            demo: demo.into(),
+            state: "open".into(),
+            features,
+        };
+    let planned = feature(
         "demo#20",
         "VAT lines on the invoice",
         "planned",
@@ -234,29 +235,29 @@ pub fn plan() -> PlanView {
         ],
     );
     PlanView {
-        goals: vec![
-            goal(
+        milestones: vec![
+            milestone(
                 Some(1),
                 "VAT on the invoice",
                 "an invoice shows VAT per rate",
                 vec![
                     planned,
-                    epic("demo#12", "invoice total", "accepted", vec![]),
+                    feature("demo#12", "invoice total", "accepted", vec![]),
                 ],
             ),
-            goal(
+            milestone(
                 Some(2),
                 "gift orders",
                 "a gift order is wrapped and priced",
-                vec![epic("demo#21", "gift wrapping", "shaped", vec![])],
+                vec![feature("demo#21", "gift wrapping", "shaped", vec![])],
             ),
-            goal(
+            milestone(
                 None,
-                "no goal",
+                "no milestone",
                 "",
                 vec![
-                    epic("demo#23", "VAT inside gross", "idea", vec![]),
-                    epic("demo#25", "discount percentage", "idea", vec![]),
+                    feature("demo#23", "VAT inside gross", "idea", vec![]),
+                    feature("demo#25", "discount percentage", "idea", vec![]),
                 ],
             ),
         ],
@@ -391,7 +392,7 @@ pub fn cost_input() -> CostInput {
             Some(143.0),
             "succeeded",
             None,
-            "Cut wrote docs/features/30/slices.toml: 2 slices.",
+            "Cut wrote docs/features/30/stories.toml: 2 stories.",
         ),
         (
             34,
@@ -596,7 +597,7 @@ pub fn db() -> DbView {
             table("step_runs", 15, "ok 12 · failed 3"),
             table("inbox_items", 11, "open 0 · intent 8"),
             table("queue_entries", 5, "merged 4 · failed 1"),
-            table("slices", 10, "planned 10"),
+            table("stories", 10, "planned 10"),
             table("feature_ids", 12, "reserved blocks"),
             table("decision_items", 0, "bureau42 not registered"),
             table("repos", 1, "demo"),

@@ -1,9 +1,9 @@
 //! Draws the feature rail and spec panes (G3 B4). The layout is the owner's drawing, the
 //! `feature-tab.png` of the look test: sections with a dim heading, the steps with the current
-//! one lit, the slices with their level, the order they build in; on the spec pane the
+//! one lit, the stories with their level, the order they build in; on the spec pane the
 //! acceptance lines and the handoffs. The panes have no frame of their own: herdr draws it.
 
-use crate::feature::{FeatureApp, FeatureView, Mode, SliceLine, wrap};
+use crate::feature::{FeatureApp, FeatureView, Mode, StoryLine, wrap};
 use crate::render::{BLUE, DIM, SELECTED, TEXT, buffer_text, clip, put};
 use crate::steps::FEATURE_STEPS;
 use ratatui::{
@@ -72,15 +72,15 @@ fn steps(v: &FeatureView) -> Vec<Row> {
         .collect()
 }
 
-fn state_color(s: &SliceLine) -> ratatui::style::Color {
+fn state_color(s: &StoryLine) -> ratatui::style::Color {
     s.color()
 }
 
-fn slices(v: &FeatureView, width: usize) -> Vec<Row> {
+fn stories(v: &FeatureView, width: usize) -> Vec<Row> {
     let repo = v.reference.split('#').next().unwrap_or("");
     let levels = v.levels();
     let mut rows = vec![plain(Line::styled(
-        "    slice       state     PR · after",
+        "    story       state     PR · after",
         dim(),
     ))];
     for (n, level) in levels.iter().enumerate() {
@@ -115,7 +115,7 @@ fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
                 "{} · {} of {} shipped{} · {} running",
                 v.state,
                 v.shipped(),
-                v.slices.len(),
+                v.stories.len(),
                 match v.satisfied() {
                     0 => String::new(),
                     n => format!(" · {n} satisfied"),
@@ -129,11 +129,11 @@ fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
     ];
     rows.extend(steps(v));
     rows.push(blank());
-    rows.push(heading("slices"));
-    if v.slices.is_empty() {
-        rows.push(plain(Line::styled(" no slices yet", dim())));
+    rows.push(heading("stories"));
+    if v.stories.is_empty() {
+        rows.push(plain(Line::styled(" no stories yet", dim())));
     } else {
-        rows.extend(slices(v, width));
+        rows.extend(stories(v, width));
         rows.push(blank());
         rows.push(heading("order"));
         for (n, level) in v.levels().iter().enumerate() {
@@ -149,7 +149,7 @@ fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
 
 fn spec_rows(v: &FeatureView, width: usize) -> Vec<Row> {
     let mut rows = Vec::new();
-    for (i, s) in v.spec_slices().into_iter().enumerate() {
+    for (i, s) in v.spec_stories().into_iter().enumerate() {
         if i > 0 {
             rows.push(blank());
         }
@@ -184,7 +184,7 @@ fn spec_rows(v: &FeatureView, width: usize) -> Vec<Row> {
         }
     }
     if rows.is_empty() {
-        rows.push(plain(Line::styled("no slices yet", dim())));
+        rows.push(plain(Line::styled("no stories yet", dim())));
     }
     rows
 }
@@ -232,7 +232,7 @@ mod tests {
     use crate::model::Key;
 
     #[test]
-    fn sys42_the_rail_shows_steps_slices_with_state_and_the_order() {
+    fn sys42_the_rail_shows_steps_stories_with_state_and_the_order() {
         let app = FeatureApp::new(demo(), Mode::Rail);
         let text = frame_text(&app, 52, 26);
         let want = "\
@@ -250,8 +250,8 @@ steps
  building   ●
  built
 
-slices
-    slice       state     PR · after
+stories
+    story       state     PR · after
  1  fee-type    building  –
  1  fee-totals  shipped   demo#36
  2  fee-render  waiting   after fee-type, fee-tot…
@@ -274,12 +274,12 @@ order
             .collect();
         assert_eq!(lv, vec![vec!["fee-type", "fee-totals"], vec!["fee-render"]]);
         let mut cyc = demo();
-        cyc.slices[0].after = vec!["fee-render".into()];
+        cyc.stories[0].after = vec!["fee-render".into()];
         assert_eq!(cyc.levels().iter().map(Vec::len).sum::<usize>(), 3);
     }
 
     #[test]
-    fn sys42_the_spec_pane_shows_the_slices_being_built() {
+    fn sys42_the_spec_pane_shows_the_stories_being_built() {
         let app = FeatureApp::new(demo(), Mode::Spec);
         let text = frame_text(&app, 60, 16);
         let want = "\
@@ -298,29 +298,32 @@ build running · run 51";
         for (got, want) in text.lines().zip(want.lines()) {
             assert_eq!(got.trim_end(), want, "in\n{text}");
         }
-        assert!(!text.contains("fee-render"), "waiting slices are not shown");
+        assert!(
+            !text.contains("fee-render"),
+            "waiting stories are not shown"
+        );
     }
 
     #[test]
-    fn spec_slices_fall_back_to_ready_then_first_open_then_all() {
+    fn spec_stories_fall_back_to_ready_then_first_open_then_all() {
         let mut v = demo();
-        v.slices[0].state = "ready".into();
-        assert_eq!(v.spec_slices()[0].id, "fee-type");
-        v.slices[0].state = "waiting".into();
-        assert_eq!(v.spec_slices()[0].id, "fee-type");
-        for s in &mut v.slices {
+        v.stories[0].state = "ready".into();
+        assert_eq!(v.spec_stories()[0].id, "fee-type");
+        v.stories[0].state = "waiting".into();
+        assert_eq!(v.spec_stories()[0].id, "fee-type");
+        for s in &mut v.stories {
             s.state = "shipped".into();
         }
-        assert_eq!(v.spec_slices().len(), 3);
+        assert_eq!(v.spec_stories().len(), 3);
     }
 
     #[test]
-    fn a_satisfied_slice_is_green_and_counted() {
+    fn a_satisfied_story_is_green_and_counted() {
         let mut v = demo();
-        v.slices[0].state = "satisfied".into();
-        assert_eq!(v.slices[0].color(), crate::render::GREEN);
+        v.stories[0].state = "satisfied".into();
+        assert_eq!(v.stories[0].color(), crate::render::GREEN);
         assert_eq!(v.satisfied(), 1);
-        assert_ne!(v.spec_slices()[0].id, "fee-type", "not an open slice");
+        assert_ne!(v.spec_stories()[0].id, "fee-type", "not an open story");
         let text = frame_text(&FeatureApp::new(v, Mode::Rail), 100, 30);
         assert!(text.contains("1 satisfied"), "{text}");
     }
@@ -339,9 +342,9 @@ build running · run 51";
     #[test]
     fn an_empty_feature_draws_and_wrap_breaks_long_words() {
         let app = FeatureApp::new(FeatureView::default(), Mode::Rail);
-        assert!(frame_text(&app, 40, 24).contains("no slices yet"));
+        assert!(frame_text(&app, 40, 24).contains("no stories yet"));
         let app = FeatureApp::new(FeatureView::default(), Mode::Spec);
-        assert!(frame_text(&app, 40, 12).contains("no slices yet"));
+        assert!(frame_text(&app, 40, 12).contains("no stories yet"));
         assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
         assert_eq!(wrap("a b\n\nc", 10), vec!["a b", "", "c"]);
     }

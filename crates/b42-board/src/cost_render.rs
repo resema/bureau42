@@ -644,7 +644,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("Cut wrote docs/features/30/slices.toml: 2 slices."),
+            text.contains("Cut wrote docs/features/30/stories.toml: 2 stories."),
             "{text}"
         );
         assert!(

@@ -18,8 +18,8 @@ const FEATURE_TEXT: &str = "# Export as CSV\n## Acceptance demo\nGiven a\nWhen b
     The export may write to the daemon's database.\n";
 const ADR: &str = "docs/arc42/09-decisions/ADR-0002-live-state.md";
 const ADR_TEXT: &str = "# ADR-0002: Live state\n\nLive state never goes into git files.\n";
-const PLAN_PATH: &str = "docs/features/3/slices.toml";
-const PLAN: &str = "[[slice]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
+const PLAN_PATH: &str = "docs/features/3/stories.toml";
+const PLAN: &str = "[[story]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
     paths = [\"src/export/**\"]\nspec = \"Write rows as CSV.\"\n";
 
 struct World {
@@ -158,7 +158,7 @@ fn shape_again() -> StepScript {
 fn cut_again() -> StepScript {
     StepScript::ok(vec![commit(
         "Cut #3: Export as CSV",
-        &[(PLAN_PATH, &["[[slice]]"])],
+        &[(PLAN_PATH, &["[[story]]"])],
     )])
     .with_plan()
 }
@@ -479,7 +479,7 @@ async fn sys31_t2_passes_on_its_own_when_check_found_nothing() {
 fn plan_finding() -> String {
     finding(
         "cut",
-        "The writer slice shares a path with another feature.",
+        "The writer story shares a path with another feature.",
         PLAN_PATH,
         "paths = [\\\"src/export/**\\\"]",
     )
@@ -507,7 +507,7 @@ async fn sys31_open_findings_block_the_auto_pass_of_t2_and_are_shown_in_its_item
         "{body}"
     );
     assert!(body.contains("Check found, not fixed:"));
-    assert!(body.contains("The writer slice shares a path with another feature."));
+    assert!(body.contains("The writer story shares a path with another feature."));
     assert!(body.contains("> paths = [\"src/export/**\"]"), "{body}");
     b42_inbox::assert_self_contained(&body);
     assert_eq!(w.runs_of(Step::Check).len(), 2);
@@ -552,9 +552,9 @@ async fn sys31_t2_with_a_failed_check_is_raised_not_passed_and_says_so() {
 }
 
 #[tokio::test]
-async fn sys31_the_upcoming_work_names_other_features_their_ids_files_and_slices() {
+async fn sys31_the_upcoming_work_names_other_features_their_ids_files_and_stories() {
     let w = world("shaped").await;
-    // Another feature in flight with a reserved block, a PR and a planned slice.
+    // Another feature in flight with a reserved block, a PR and a planned story.
     let (repo_id,): (i64,) = sqlx::query_as("select id from repos")
         .fetch_one(&w.db.pool)
         .await
@@ -579,7 +579,7 @@ async fn sys31_the_upcoming_work_names_other_features_their_ids_files_and_slices
     .await
     .unwrap();
     sqlx::query(
-        "insert into slices (feature_id, slice_id, position, title, paths, spec) \
+        "insert into stories (feature_id, story_id, position, title, paths, spec) \
          values ($1, 'reader', 0, 'CSV reader', '{src/import/**}', 'Read rows.')",
     )
     .bind(other)

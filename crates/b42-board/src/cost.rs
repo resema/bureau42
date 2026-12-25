@@ -80,7 +80,7 @@ pub fn tokens(parts: [Option<i64>; 4]) -> Option<i64> {
 pub const KINDS: [(&str, &str); 7] = [
     ("shape", "intent, StR, SYS, acceptance demo"),
     ("design", "arc42 sections and ADRs"),
-    ("cut", "slices.toml"),
+    ("cut", "stories.toml"),
     ("check", "reviews before T1 and T2 (ADR-0011)"),
     ("rebase", "merges main into a design PR"),
     ("reproduce", "bug lane: failing test"),

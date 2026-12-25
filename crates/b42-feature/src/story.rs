@@ -1,19 +1,19 @@
-//! The slice lane of G3 (slices B2 and B3): the Test and Build steps of one slice, the red
-//! and green proofs, the paths check, the slice's pull request, its queueing and the Resolve step
+//! The story lane of G3 (G3.B2 and G3.B3): the Test and Build steps of one story, the red
+//! and green proofs, the paths check, the story's pull request, its queueing and the Resolve step
 //! (SYS-35, SYS-36, SYS-39, SYS-40; ADR-0012, ADR-0013, ADR-0014).
 //!
-//! It is the bug lane's loop (`b42_bug::lane`) for a row of `slices`, and it reuses the bug
+//! It is the bug lane's loop (`b42_bug::lane`) for a row of `stories`, and it reuses the bug
 //! lane's checks instead of writing them again: [`b42_bug::policy::check_reproduce`] and
 //! [`check_red_ci`] are the red proof, [`check_fix`] is the green proof's file rule, the
-//! bug lane's ports are the ports. What differs: the branch is `slice/<n>/<id>`, every changed
-//! file must lie inside the slice's `paths` (SYS-39), a `never:` path is rerun once like any
+//! bug lane's ports are the ports. What differs: the branch is `story/<n>/<id>`, every changed
+//! file must lie inside the story's `paths` (SYS-39), a `never:` path is rerun once like any
 //! other violation (design §2), and the green pull request goes into the bug lane's merge queue.
 //!
-//! One entry point, [`SliceLane::tick`]: B1's scheduler sets a slice `ready` and ticks it until
+//! One entry point, [`StoryLane::tick`]: B1's scheduler sets a story `ready` and ticks it until
 //! it comes to rest. A tick does at most one unit of work and never blocks on CI: a wait is a
 //! poll.
 //!
-//! The states the lane uses in `slices.state`:
+//! The states the lane uses in `stories.state`:
 //!
 //! ```text
 //! ready ──Test──► testing ──red CI ok──► building ──Build──► (green_sha set)
@@ -36,7 +36,7 @@
 //! When the queue fails the entry (a conflict, or CI red after that merge) the Resolve step runs
 //! once with the queue's text, and the pull request is queued again; the queue's checks are the
 //! second look at the result. A second failure, or a failed Resolve, is an Inbox exception with
-//! `retry` and `drop`. A merged entry makes the slice `shipped`, with `shipped_at`, `merge_sha`
+//! `retry` and `drop`. A merged entry makes the story `shipped`, with `shipped_at`, `merge_sha`
 //! and `pr_number` for the scheduler's `built` check.
 
 use crate::ports::{DesignHost, FeatureInbox};
@@ -62,7 +62,7 @@ pub const TEST: &str = include_str!("../../../playbooks/test.md");
 pub const BUILD: &str = include_str!("../../../playbooks/build.md");
 pub const RESOLVE: &str = include_str!("../../../playbooks/resolve.md");
 
-/// The slice states of this lane (see the module doc).
+/// The story states of this lane (see the module doc).
 pub mod state {
     pub const WAITING: &str = "waiting";
     pub const READY: &str = "ready";
@@ -73,7 +73,7 @@ pub mod state {
     pub const QUEUED: &str = "queued";
     pub const SHIPPED: &str = "shipped";
     /// ASSUMPTION (owner's decision, 24 Dec; no ID yet): terminal. The Test step found the
-    /// slice's behaviour already on the default branch, covered by existing tests; no branch,
+    /// story's behaviour already on the default branch, covered by existing tests; no branch,
     /// no pull request.
     pub const SATISFIED: &str = "satisfied";
     pub const EXCEPTION: &str = "exception";
@@ -82,14 +82,14 @@ pub mod state {
 
 const MAX_LOG_LINES: usize = 200;
 
-/// The branch of slice `id` of feature issue `n` (SYS-36).
+/// The branch of story `id` of feature issue `n` (SYS-36).
 pub fn branch(n: i32, id: &str) -> String {
-    format!("slice/{n}/{id}")
+    format!("story/{n}/{id}")
 }
 
-/// Where a slice's step writes its handoff (SYS-32). ASSUMPTION: the owner named the feature's
-/// folder, `docs/features/<n>/handoffs/`; the file name `<slice>-test.md` / `<slice>-build.md`
-/// keeps two slices of one feature apart in that folder.
+/// Where a story's step writes its handoff (SYS-32). ASSUMPTION: the owner named the feature's
+/// folder, `docs/features/<n>/handoffs/`; the file name `<story>-test.md` / `<story>-build.md`
+/// keeps two stories of one feature apart in that folder.
 pub fn handoff_path(n: i32, id: &str, step: Step) -> String {
     format!(
         "{}/{id}-{}.md",
@@ -98,16 +98,16 @@ pub fn handoff_path(n: i32, id: &str, step: Step) -> String {
     )
 }
 
-/// One row of `slices`, with what the lane keeps between ticks.
+/// One row of `stories`, with what the lane keeps between ticks.
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub struct SliceRow {
+pub struct StoryRow {
     pub feature_id: i64,
-    pub slice_id: String,
+    pub story_id: String,
     pub title: String,
     pub after: Vec<String>,
     pub paths: Vec<String>,
     pub spec: String,
-    /// The existing tests the slice plan says this slice changes (`slices.toml`).
+    /// The existing tests the story plan says this story changes (`stories.toml`).
     pub changes_tests: Vec<String>,
     pub state: String,
     pub branch: Option<String>,
@@ -129,42 +129,42 @@ pub struct SliceRow {
     pub merge_sha: Option<String>,
 }
 
-const SELECT: &str = "select feature_id, slice_id, title, after, paths, spec, state, branch, \
+const SELECT: &str = "select feature_id, story_id, title, after, paths, spec, state, branch, \
     pr_number, red_sha, green_sha, red_ci_url, green_ci_url, inbox_item_id, retries, input, \
     resume_state, test_files, test_ids, failing_tests, detail, queue_entry_id, resolves, merge_sha, \
-    changes_tests from slices";
+    changes_tests from stories";
 
-pub async fn get(pool: &PgPool, feature_id: i64, slice_id: &str) -> Result<Option<SliceRow>> {
+pub async fn get(pool: &PgPool, feature_id: i64, story_id: &str) -> Result<Option<StoryRow>> {
     Ok(
-        sqlx::query_as::<_, SliceRow>(&format!("{SELECT} where feature_id = $1 and slice_id = $2"))
+        sqlx::query_as::<_, StoryRow>(&format!("{SELECT} where feature_id = $1 and story_id = $2"))
             .bind(feature_id)
-            .bind(slice_id)
+            .bind(story_id)
             .fetch_optional(pool)
             .await?,
     )
 }
 
-/// The slices of a feature in plan order.
-pub async fn list(pool: &PgPool, feature_id: i64) -> Result<Vec<SliceRow>> {
+/// The stories of a feature in plan order.
+pub async fn list(pool: &PgPool, feature_id: i64) -> Result<Vec<StoryRow>> {
     Ok(
-        sqlx::query_as::<_, SliceRow>(&format!("{SELECT} where feature_id = $1 order by position"))
+        sqlx::query_as::<_, StoryRow>(&format!("{SELECT} where feature_id = $1 order by position"))
             .bind(feature_id)
             .fetch_all(pool)
             .await?,
     )
 }
 
-async fn save(pool: &PgPool, s: &SliceRow) -> Result<()> {
+async fn save(pool: &PgPool, s: &StoryRow) -> Result<()> {
     sqlx::query(
-        "update slices set state=$3, branch=$4, pr_number=$5, red_sha=$6, green_sha=$7, \
+        "update stories set state=$3, branch=$4, pr_number=$5, red_sha=$6, green_sha=$7, \
          red_ci_url=$8, green_ci_url=$9, inbox_item_id=$10, retries=$11, input=$12, \
          resume_state=$13, test_files=$14, test_ids=$15, failing_tests=$16, detail=$17, \
          queue_entry_id=$18, resolves=$19, merge_sha=$20, \
          shipped_at = case when $3 in ('shipped', 'satisfied') then coalesce(shipped_at, now()) else shipped_at end \
-         where feature_id=$1 and slice_id=$2",
+         where feature_id=$1 and story_id=$2",
     )
     .bind(s.feature_id)
-    .bind(&s.slice_id)
+    .bind(&s.story_id)
     .bind(&s.state)
     .bind(&s.branch)
     .bind(s.pr_number)
@@ -185,17 +185,17 @@ async fn save(pool: &PgPool, s: &SliceRow) -> Result<()> {
     .bind(&s.merge_sha)
     .execute(pool)
     .await
-    .context("cannot save slice")?;
+    .context("cannot save story")?;
     Ok(())
 }
 
-/// SYS-9 on the handoff: keep the newest handoff of the slice's branch for the board.
-async fn set_handoff(pool: &PgPool, s: &SliceRow, step: Step, text: &str) -> Result<()> {
+/// SYS-9 on the handoff: keep the newest handoff of the story's branch for the board.
+async fn set_handoff(pool: &PgPool, s: &StoryRow, step: Step, text: &str) -> Result<()> {
     sqlx::query(
-        "update slices set handoff = $3, handoff_step = $4 where feature_id = $1 and slice_id = $2",
+        "update stories set handoff = $3, handoff_step = $4 where feature_id = $1 and story_id = $2",
     )
     .bind(s.feature_id)
-    .bind(&s.slice_id)
+    .bind(&s.story_id)
     .bind(text)
     .bind(step.as_str())
     .execute(pool)
@@ -207,15 +207,15 @@ async fn set_handoff(pool: &PgPool, s: &SliceRow, step: Step, text: &str) -> Res
 fn globset(patterns: &[String]) -> Result<GlobSet, String> {
     let mut b = GlobSetBuilder::new();
     for p in patterns {
-        b.add(Glob::new(p).map_err(|e| format!("slice path {p:?} is not a glob: {e}"))?);
+        b.add(Glob::new(p).map_err(|e| format!("story path {p:?} is not a glob: {e}"))?);
     }
     b.build().map_err(|e| e.to_string())
 }
 
-/// SYS-39: every file the commits touch lies inside the slice's `paths` and on no `never:`
+/// SYS-39: every file the commits touch lies inside the story's `paths` and on no `never:`
 /// path. `Err` is the reason fed back as new input. The handoff is not in `commits` (strip it
 /// first).
-pub fn check_slice_paths(
+pub fn check_story_paths(
     policy: &Policy,
     paths: &[String],
     commits: &[CommitInfo],
@@ -246,7 +246,7 @@ pub fn check_slice_paths(
     }
     if !outside.is_empty() {
         reasons.push(format!(
-            "The commit touches files outside the slice's paths ({}): {}.",
+            "The commit touches files outside the story's paths ({}): {}.",
             paths.join(", "),
             outside.join(", ")
         ));
@@ -258,12 +258,12 @@ pub fn check_slice_paths(
     }
 }
 
-/// The bug lane's messages say "reproduce"; for a slice it is the Test step.
+/// The bug lane's messages say "reproduce"; for a story it is the Test step.
 fn as_test_step(m: String) -> String {
     m.replace("reproduce", "Test")
 }
 
-/// Where a Test run that finds the slice already satisfied writes its verdict, relative to the
+/// Where a Test run that finds the story already satisfied writes its verdict, relative to the
 /// work directory (ASSUMPTION: the owner named a "small machine-readable verdict", not a path;
 /// it mirrors Check's `.b42/check.json`).
 pub const TEST_VERDICT_PATH: &str = ".b42/test.json";
@@ -316,7 +316,7 @@ fn holds_tests(text: &str) -> bool {
     })
 }
 
-/// The files of the slice's named tests.
+/// The files of the story's named tests.
 fn named_files(changes_tests: &[String]) -> Vec<String> {
     let mut files: Vec<String> = changes_tests
         .iter()
@@ -357,7 +357,7 @@ fn check_changed_tests(
     if !unnamed.is_empty() {
         return Err(format!(
             "The Test commit removes or changes lines in existing test files that hold no test \
-             the slice plan names: {}. In such a file only add lines; leave every line that is \
+             the story plan names: {}. In such a file only add lines; leave every line that is \
              there as it is.",
             unnamed.join(", ")
         ));
@@ -373,7 +373,7 @@ fn check_changed_tests(
         .collect();
     if !gone.is_empty() {
         return Err(format!(
-            "The Test commit deletes or renames tests the slice plan names: {}. Change what they \
+            "The Test commit deletes or renames tests the story plan names: {}. Change what they \
              assert, keep their file and name.",
             gone.join(", ")
         ));
@@ -462,7 +462,7 @@ pub fn check_satisfied(dir: &std::path::Path, text: &str) -> Result<Vec<String>,
     }
 }
 
-fn slice_block(n: i32, s: &SliceRow) -> String {
+fn story_block(n: i32, s: &StoryRow) -> String {
     let after = if s.after.is_empty() {
         "none".to_owned()
     } else {
@@ -472,13 +472,13 @@ fn slice_block(n: i32, s: &SliceRow) -> String {
         String::new()
     } else {
         format!(
-            "\nExisting tests this slice changes: {}",
+            "\nExisting tests this story changes: {}",
             s.changes_tests.join(", ")
         )
     };
     format!(
-        "Slice {} of feature #{n}: {}\n\nAfter: {after}\nPaths: {}{changes}\n\nSpec:\n{}",
-        s.slice_id,
+        "Story {} of feature #{n}: {}\n\nAfter: {after}\nPaths: {}{changes}\n\nSpec:\n{}",
+        s.story_id,
         s.title,
         s.paths.join(", "),
         s.spec.trim()
@@ -497,8 +497,8 @@ pub(crate) fn failure_text(failed: &[FailedTest], log: &str) -> String {
         .join("\n")
 }
 
-/// First words of the note on red tests that this slice neither wrote nor may fix (SYS-35).
-const OUTSIDE_NOTE: &str = "These tests were not written by this slice and lie outside its paths;";
+/// First words of the note on red tests that this story neither wrote nor may fix (SYS-35).
+const OUTSIDE_NOTE: &str = "These tests were not written by this story and lie outside its paths;";
 
 /// The test file a JUnit `classname` names. For pytest it is the dotted module path, maybe
 /// followed by a class (ASSUMPTION: a component that starts with an upper-case letter is a class).
@@ -510,16 +510,16 @@ pub(crate) fn test_file_of(classname: &str) -> String {
     format!("{}.py", parts.join("/"))
 }
 
-/// The test files that are the slice's own: its Test commit's and those of its named tests.
-fn own_test_files(s: &SliceRow) -> Vec<String> {
+/// The test files that are the story's own: its Test commit's and those of its named tests.
+fn own_test_files(s: &StoryRow) -> Vec<String> {
     let mut files = s.test_files.clone();
     files.extend(named_files(&s.changes_tests));
     files
 }
 
-/// SYS-35: failing tests in files that are neither this slice's own Test commit (`test_files`)
+/// SYS-35: failing tests in files that are neither this story's own Test commit (`test_files`)
 /// nor inside its `paths`. Build may not change test files, so it cannot fix these: they most
-/// likely pin behaviour the slice is meant to change. `None` when there are none.
+/// likely pin behaviour the story is meant to change. `None` when there are none.
 fn outside_tests_note(
     failed: &[FailedTest],
     test_files: &[String],
@@ -539,9 +539,9 @@ fn outside_tests_note(
     }
     Some(format!(
         "{OUTSIDE_NOTE} Build may not change tests (SYS-35). \
-         They likely pin behaviour this slice is meant to change. \
+         They likely pin behaviour this story is meant to change. \
          Options: drop, or have the owner fix that test on the default branch / widen the plan.\n\
-         Failing tests outside the slice:\n{}",
+         Failing tests outside the story:\n{}",
         lines.join("\n")
     ))
 }
@@ -557,28 +557,28 @@ fn outside_note_in(input: Option<&str>) -> Option<&str> {
 /// document (its acceptance demo), when the default branch has it.
 pub fn test_prompt(
     n: i32,
-    s: &SliceRow,
+    s: &StoryRow,
     policy: &Policy,
     feature_md: Option<&str>,
     input: Option<&str>,
     handoff: &str,
 ) -> (String, Vec<(String, String)>) {
-    let block = slice_block(n, s);
+    let block = story_block(n, s);
     let test_paths = policy.test_paths.join(", ");
-    let slice_paths = s.paths.join(", ");
+    let story_paths = s.paths.join(", ");
     let n = n.to_string();
     let prev = input.map(tail);
     let mut vars = vec![
-        ("slice", block.as_str()),
+        ("story", block.as_str()),
         ("test", policy.test_command.as_str()),
         ("test_paths", test_paths.as_str()),
-        ("slice_paths", slice_paths.as_str()),
-        ("id", s.slice_id.as_str()),
+        ("story_paths", story_paths.as_str()),
+        ("id", s.story_id.as_str()),
         ("n", n.as_str()),
         ("title", s.title.as_str()),
         ("handoff", handoff),
     ];
-    let mut pack = vec![("00-slice.md".to_string(), block.clone())];
+    let mut pack = vec![("00-story.md".to_string(), block.clone())];
     if let Some(t) = feature_md {
         pack.push(("10-feature.md".into(), t.to_owned()));
     }
@@ -607,27 +607,27 @@ pub fn test_prompt(
 /// or the reason the last attempt was rejected.
 pub fn build_prompt(
     n: i32,
-    s: &SliceRow,
+    s: &StoryRow,
     policy: &Policy,
     output: &str,
     handoff: &str,
 ) -> (String, Vec<(String, String)>) {
-    let block = slice_block(n, s);
+    let block = story_block(n, s);
     let ids = s.failing_tests.join("\n");
     let out = tail(output);
-    let slice_paths = s.paths.join(", ");
+    let story_paths = s.paths.join(", ");
     let max = MAX_LOG_LINES.to_string();
     let n = n.to_string();
     let p = playbook::render(
         playbook::section(BUILD, "prompt").expect("build playbook"),
         &[
-            ("slice", &block),
+            ("story", &block),
             ("test", &policy.test_command),
-            ("slice_paths", &slice_paths),
+            ("story_paths", &story_paths),
             ("failing_tests", &ids),
             ("max_lines", &max),
             ("ci_output", &out),
-            ("id", &s.slice_id),
+            ("id", &s.story_id),
             ("n", &n),
             ("title", &s.title),
             ("handoff", handoff),
@@ -635,35 +635,35 @@ pub fn build_prompt(
     )
     .expect("build playbook renders");
     let pack = vec![
-        ("00-slice.md".to_string(), block),
+        ("00-story.md".to_string(), block),
         ("failing-tests.txt".to_string(), ids),
         ("ci-output.txt".to_string(), out),
     ];
     (p, pack)
 }
 
-/// Prompt and pack of the Resolve step (`playbooks/resolve.md`, ADR-0014): this slice's spec, the
-/// specs of the slices already on the default branch, the queue's failure text and the files the
+/// Prompt and pack of the Resolve step (`playbooks/resolve.md`, ADR-0014): this story's spec, the
+/// specs of the stories already on the default branch, the queue's failure text and the files the
 /// pull request changes. The two diffs the agent reads itself, in its clone. `failure` is the
 /// queue's text, the reason the last result was rejected or the owner's note.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_prompt(
     n: i32,
-    s: &SliceRow,
-    shipped: &[SliceRow],
+    s: &StoryRow,
+    shipped: &[StoryRow],
     pr_files: &[String],
     policy: &Policy,
     repo: &RepoRef,
     failure: &str,
     handoff: &str,
 ) -> (String, Vec<(String, String)>) {
-    let block = slice_block(n, s);
+    let block = story_block(n, s);
     let others = if shipped.is_empty() {
         "(none)".to_owned()
     } else {
         shipped
             .iter()
-            .map(|o| slice_block(n, o))
+            .map(|o| story_block(n, o))
             .collect::<Vec<_>>()
             .join("\n\n---\n\n")
     };
@@ -677,17 +677,17 @@ pub fn resolve_prompt(
             .join("\n")
     );
     let out = tail(failure);
-    let slice_paths = s.paths.join(", ");
+    let story_paths = s.paths.join(", ");
     let max = MAX_LOG_LINES.to_string();
     let n = n.to_string();
     let vars = [
-        ("slice", block.as_str()),
-        ("other_slices", others.as_str()),
+        ("story", block.as_str()),
+        ("other_stories", others.as_str()),
         ("test", policy.test_command.as_str()),
-        ("slice_paths", slice_paths.as_str()),
+        ("story_paths", story_paths.as_str()),
         ("max_lines", max.as_str()),
         ("failure", out.as_str()),
-        ("id", s.slice_id.as_str()),
+        ("id", s.story_id.as_str()),
         ("n", n.as_str()),
         ("default_branch", repo.default_branch.as_str()),
         ("handoff", handoff),
@@ -708,8 +708,8 @@ pub fn resolve_prompt(
         );
     }
     let pack = vec![
-        ("00-slice.md".to_string(), block),
-        ("10-shipped-slices.md".to_string(), others),
+        ("00-story.md".to_string(), block),
+        ("10-shipped-stories.md".to_string(), others),
         ("20-failure.txt".to_string(), out),
         ("30-pr-files.md".to_string(), listing),
     ];
@@ -719,7 +719,7 @@ pub fn resolve_prompt(
 /// Check what Resolve committed (SYS-40): exactly one commit, a merge commit on top of `base_sha`
 /// whose second parent is `merge_head` (the default branch's head the runner fetched); no
 /// conflict marker; and, as `files` of a merge commit are against its second parent, every file
-/// the pull request now changes lies inside the slice's `paths` and on no `never:` path (SYS-39).
+/// the pull request now changes lies inside the story's `paths` and on no `never:` path (SYS-39).
 /// `Err` is the reason fed back as new input. The handoff is not in `commits` (strip it first).
 pub fn check_resolve(
     policy: &Policy,
@@ -751,13 +751,13 @@ pub fn check_resolve(
     if c.parents[1] != merge_head {
         return Err(format!(
             "The second parent of the merge is {}, not the default branch's head {merge_head}. \
-             Merge origin/<default branch> into the slice branch, not the other way round.",
+             Merge origin/<default branch> into the story branch, not the other way round.",
             c.parents[1]
         ));
     }
     if c.parents[0] != base_sha {
         return Err(format!(
-            "The first parent of the merge is {}, not the slice branch's head {base_sha}.",
+            "The first parent of the merge is {}, not the story branch's head {base_sha}.",
             c.parents[0]
         ));
     }
@@ -773,18 +773,18 @@ pub fn check_resolve(
             marked.join(", ")
         ));
     }
-    check_slice_paths(policy, paths, commits)
+    check_story_paths(policy, paths, commits)
 }
 
-/// B1's scheduler drives the lane through this: a thin adapter over [`SliceLane::tick`].
+/// B1's scheduler drives the lane through this: a thin adapter over [`StoryLane::tick`].
 #[async_trait::async_trait]
-impl crate::sched::SliceStepper for SliceLane {
-    async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
-        SliceLane::tick(self, feature_id, slice_id).await
+impl crate::sched::StoryStepper for StoryLane {
+    async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
+        StoryLane::tick(self, feature_id, story_id).await
     }
 }
 
-/// The ports of the slice lane: the bug lane's code host, runner and merge queue, and the
+/// The ports of the story lane: the bug lane's code host, runner and merge queue, and the
 /// feature lane's Inbox.
 #[derive(Clone)]
 pub struct Ports {
@@ -792,23 +792,23 @@ pub struct Ports {
     pub runner: Arc<dyn StepRunner>,
     pub queue: Arc<dyn Queue>,
     pub inbox: Arc<dyn FeatureInbox>,
-    /// Closes the pull request and deletes the branch of a dropped slice.
+    /// Closes the pull request and deletes the branch of a dropped story.
     pub host: Arc<dyn DesignHost>,
 }
 
-pub struct SliceLane {
+pub struct StoryLane {
     pool: PgPool,
     ports: Ports,
     /// Time source; tests replace it to drive the CI timeout.
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
-    /// When each (feature, slice, commit) was first seen waiting for CI. Lost on a restart,
+    /// When each (feature, story, commit) was first seen waiting for CI. Lost on a restart,
     /// which only restarts the wait.
     ci_waits: Mutex<HashMap<(i64, String, String), Instant>>,
 }
 
-impl SliceLane {
-    pub fn new(pool: PgPool, ports: Ports) -> SliceLane {
-        SliceLane {
+impl StoryLane {
+    pub fn new(pool: PgPool, ports: Ports) -> StoryLane {
+        StoryLane {
             pool,
             ports,
             now: Arc::new(Instant::now),
@@ -817,18 +817,18 @@ impl SliceLane {
     }
 
     /// Replace the time source (tests).
-    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Instant + Send + Sync>) -> SliceLane {
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Instant + Send + Sync>) -> StoryLane {
         self.now = now;
         self
     }
 
-    /// Do the next unit of work for slice `slice_id` of feature `feature_id`: the one call B1's
+    /// Do the next unit of work for story `story_id` of feature `feature_id`: the one call B1's
     /// scheduler makes. `Advanced`: tick again. `Waiting`: CI or the owner's answer is not in
     /// yet. `Stopped`: nothing more happens in this lane (`shipped`, `satisfied`, `dropped`).
-    pub async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome> {
-        let mut s = get(&self.pool, feature_id, slice_id)
+    pub async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
+        let mut s = get(&self.pool, feature_id, story_id)
             .await?
-            .with_context(|| format!("no slice {slice_id} in feature {feature_id}"))?;
+            .with_context(|| format!("no story {story_id} in feature {feature_id}"))?;
         let f = feature_store::get(&self.pool, feature_id)
             .await?
             .with_context(|| format!("no feature {feature_id}"))?;
@@ -850,7 +850,7 @@ impl SliceLane {
             state::SHIPPED | state::SATISFIED | state::DROPPED => Outcome::Stopped,
             // The scheduler turns `waiting` into `ready` (B1).
             state::WAITING => Outcome::Waiting,
-            other => anyhow::bail!("unknown slice state {other:?}"),
+            other => anyhow::bail!("unknown story state {other:?}"),
         };
         save(&self.pool, &s).await?;
         Ok(out)
@@ -880,15 +880,15 @@ impl SliceLane {
         Policy::from_toml(toml.as_deref())
     }
 
-    fn subject(n: i32, s: &SliceRow) -> String {
-        format!("feature #{n} slice {}", s.slice_id)
+    fn subject(n: i32, s: &StoryRow) -> String {
+        format!("feature #{n} story {}", s.story_id)
     }
 
-    /// Stop the slice and raise an Inbox exception. `resume` is where `retry` goes back to;
+    /// Stop the story and raise an Inbox exception. `resume` is where `retry` goes back to;
     /// `text` becomes that run's new input.
     async fn raise(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         n: i32,
         resume: &str,
         title: &str,
@@ -900,13 +900,13 @@ impl SliceLane {
             ""
         };
         let body = format!(
-            "Slice {} of feature #{n} \"{}\" stopped.\n\n\
+            "Story {} of feature #{n} \"{}\" stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
              What each option does:\n\
              - {RETRY}: run the step again with the error text above (and your note) as new input\n\
-             - {DROP}: leave the slice stopped, nothing more runs; independent slices go on\n",
-            s.slice_id, s.title
+             - {DROP}: leave the story stopped, nothing more runs; independent stories go on\n",
+            s.story_id, s.title
         );
         let id = self
             .ports
@@ -914,7 +914,7 @@ impl SliceLane {
             .raise(
                 "exception",
                 &Self::subject(n, s),
-                &format!("Feature #{n} slice {}: {title}", s.slice_id),
+                &format!("Feature #{n} story {}: {title}", s.story_id),
                 &body,
                 &[RETRY, DROP],
             )
@@ -929,7 +929,7 @@ impl SliceLane {
     /// One automatic rerun with `text` as new input, then an exception (SYS-9, SYS-39).
     async fn retry_or_raise(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         n: i32,
         resume: &str,
         title: &str,
@@ -950,7 +950,7 @@ impl SliceLane {
 
     async fn step_failed(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         n: i32,
         resume: &str,
         step: Step,
@@ -972,14 +972,14 @@ impl SliceLane {
 
     /// Has the wait for CI on `sha` run past the policy's `ci_timeout`? The first look starts
     /// the clock.
-    async fn ci_wait_expired(&self, s: &SliceRow, repo: &RepoRef, sha: &str) -> Result<bool> {
+    async fn ci_wait_expired(&self, s: &StoryRow, repo: &RepoRef, sha: &str) -> Result<bool> {
         let timeout = self.policy(repo).await?.ci_timeout;
         let now = (self.now)();
-        let key = (s.feature_id, s.slice_id.clone(), sha.to_owned());
+        let key = (s.feature_id, s.story_id.clone(), sha.to_owned());
         let first = {
             let mut waits = self.ci_waits.lock().unwrap();
-            // An older commit of this slice is no longer waited on.
-            waits.retain(|(f, id, c), _| (*f, id) != (s.feature_id, &s.slice_id) || c == sha);
+            // An older commit of this story is no longer waited on.
+            waits.retain(|(f, id, c), _| (*f, id) != (s.feature_id, &s.story_id) || c == sha);
             *waits.entry(key.clone()).or_insert(now)
         };
         if now.saturating_duration_since(first) < timeout {
@@ -991,7 +991,7 @@ impl SliceLane {
 
     async fn ci_pending(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         sha: &str,
@@ -1008,13 +1008,13 @@ impl SliceLane {
     // ready: run Test, check the commit (SYS-35, SYS-39), push the branch.
     async fn test(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_id: i64,
     ) -> Result<Outcome> {
         let policy = self.policy(repo).await?;
-        let hpath = handoff_path(n, &s.slice_id, Step::Test);
+        let hpath = handoff_path(n, &s.story_id, Step::Test);
         let feature_md = self
             .ports
             .code
@@ -1039,7 +1039,7 @@ impl SliceLane {
                 repo: repo.clone(),
                 step: Step::Test,
                 bug_id: feature_id,
-                slice_id: Some(s.slice_id.clone()),
+                story_id: Some(s.story_id.clone()),
                 prompt,
                 context_pack: pack,
                 base_branch: repo.default_branch.clone(),
@@ -1060,9 +1060,9 @@ impl SliceLane {
         }
         // The handoff is the step's own output (SYS-32), not part of the red commit.
         let commits = handoff::strip(&res.commits, &hpath);
-        if let Err(m) = check_slice_paths(&policy, &s.paths, &commits) {
+        if let Err(m) = check_story_paths(&policy, &s.paths, &commits) {
             return self
-                .retry_or_raise(s, n, state::READY, "slice paths violated", m)
+                .retry_or_raise(s, n, state::READY, "story paths violated", m)
                 .await;
         }
         let red = match policy::check_test_commit(&policy, &commits) {
@@ -1071,7 +1071,7 @@ impl SliceLane {
                 let mut m = as_test_step(m);
                 if commits.is_empty() {
                     m.push_str(&format!(
-                        " If the slice's behaviour is already on the default branch, commit \
+                        " If the story's behaviour is already on the default branch, commit \
                          nothing and write {TEST_VERDICT_PATH} instead (see the prompt)."
                     ));
                 }
@@ -1124,7 +1124,7 @@ impl SliceLane {
             }
         };
         set_handoff(&self.pool, s, Step::Test, &brief).await?;
-        let br = branch(n, &s.slice_id);
+        let br = branch(n, &s.story_id);
         // The branch may hold an earlier Test attempt: replace it.
         let sha = self
             .ports
@@ -1144,7 +1144,7 @@ impl SliceLane {
     /// else reject it like any Test run (one rerun with the reason, then an exception).
     async fn satisfied(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         n: i32,
         dir: &std::path::Path,
         hpath: &str,
@@ -1175,7 +1175,7 @@ impl SliceLane {
     }
 
     // testing: wait for CI on the Test commit (red proof, SYS-35).
-    async fn check_red(&self, s: &mut SliceRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
+    async fn check_red(&self, s: &mut StoryRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let sha = s.red_sha.clone().context("testing without red_sha")?;
         match self.ports.code.ci_status(repo, &sha).await? {
             CiStatus::Pending => {
@@ -1223,14 +1223,14 @@ impl SliceLane {
     // building, no green_sha yet: run Build, check the files, push (SYS-35, SYS-39).
     async fn build(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_id: i64,
     ) -> Result<Outcome> {
         let policy = self.policy(repo).await?;
         let br = s.branch.clone().context("building without branch")?;
-        let hpath = handoff_path(n, &s.slice_id, Step::Build);
+        let hpath = handoff_path(n, &s.story_id, Step::Build);
         let (prompt, pack) = build_prompt(n, s, &policy, s.input.as_deref().unwrap_or(""), &hpath);
         let res = self
             .ports
@@ -1239,7 +1239,7 @@ impl SliceLane {
                 repo: repo.clone(),
                 step: Step::Build,
                 bug_id: feature_id,
-                slice_id: Some(s.slice_id.clone()),
+                story_id: Some(s.story_id.clone()),
                 prompt,
                 context_pack: pack,
                 base_branch: br.clone(),
@@ -1253,9 +1253,9 @@ impl SliceLane {
                 .await;
         }
         let commits = handoff::strip(&res.commits, &hpath);
-        if let Err(m) = check_slice_paths(&policy, &s.paths, &commits) {
+        if let Err(m) = check_story_paths(&policy, &s.paths, &commits) {
             return self
-                .retry_or_raise(s, n, state::BUILDING, "slice paths violated", m)
+                .retry_or_raise(s, n, state::BUILDING, "story paths violated", m)
                 .await;
         }
         // Green proof, file rules: no change to a test file (SYS-35). `never` is already
@@ -1296,7 +1296,7 @@ impl SliceLane {
     // building, green_sha set: wait for CI on the Build head (green proof), then open the PR.
     async fn check_green(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_title: &str,
@@ -1326,11 +1326,11 @@ impl SliceLane {
     }
 
     /// SYS-32: the pull request description: the proofs, the run line, the commits and the handoffs
-    /// of this slice's steps (not the feature's earlier ones, which are already on the default
+    /// of this story's steps (not the feature's earlier ones, which are already on the default
     /// branch). `step` is the step that just pushed; `resolved` the sha of a Resolve merge.
     async fn brief(
         &self,
-        s: &SliceRow,
+        s: &StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_title: &str,
@@ -1339,10 +1339,10 @@ impl SliceLane {
     ) -> Result<String> {
         let br = s.branch.clone().context("pull request without branch")?;
         let mut top = format!(
-            "Slice `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
+            "Story `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
              Red proof: {} (CI fails only on the {} tests: {}) {}\n\
              Green proof: {} (CI passes) {}\n",
-            s.slice_id,
+            s.story_id,
             s.title,
             s.red_sha.as_deref().unwrap_or("?"),
             if s.changes_tests.is_empty() {
@@ -1363,7 +1363,7 @@ impl SliceLane {
         }
         let mut handoffs = Vec::new();
         for step in [Step::Test, Step::Build, Step::Resolve] {
-            let p = handoff_path(n, &s.slice_id, step);
+            let p = handoff_path(n, &s.story_id, step);
             if let Some(t) = self.ports.code.read_file(repo, &br, &p).await? {
                 handoffs.push((p, t));
             }
@@ -1373,16 +1373,16 @@ impl SliceLane {
         Ok(match self.ports.code.branch_commits(repo, &br).await {
             Ok(commits) => handoff::pr_body(&top, &line, &commits, &handoffs),
             Err(e) => {
-                eprintln!("b42: brief of slice {}: {e:#}", s.slice_id);
+                eprintln!("b42: brief of story {}: {e:#}", s.story_id);
                 top
             }
         })
     }
 
-    /// SYS-36: one pull request per slice, from `slice/<n>/<id>` into the default branch.
+    /// SYS-36: one pull request per story, from `story/<n>/<id>` into the default branch.
     async fn open_pr(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_title: &str,
@@ -1400,7 +1400,7 @@ impl SliceLane {
             .open_pr(
                 repo,
                 &br,
-                &format!("Slice {n}/{}: {}", s.slice_id, s.title),
+                &format!("Story {n}/{}: {}", s.story_id, s.title),
                 &body,
             )
             .await?;
@@ -1412,7 +1412,7 @@ impl SliceLane {
 
     // green: put the pull request into the merge queue (SYS-36). The queue's own update of the
     // branch with the default branch is this lane's Rebase (ADR-0014).
-    async fn enqueue(&self, s: &mut SliceRow, repo: &RepoRef) -> Result<Outcome> {
+    async fn enqueue(&self, s: &mut StoryRow, repo: &RepoRef) -> Result<Outcome> {
         let pr = s.pr_number.context("green without a pull request")?;
         let br = s.branch.clone().context("green without branch")?;
         s.queue_entry_id = Some(self.ports.queue.enqueue(repo, pr, &br).await?);
@@ -1427,7 +1427,7 @@ impl SliceLane {
     // queued: wait for the queue; shipped when merged; Resolve once when it failed (SYS-40).
     async fn queued(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_id: i64,
@@ -1454,7 +1454,7 @@ impl SliceLane {
                 };
                 // `save` stamps `shipped_at`; the scheduler's `built` check reads it and
                 // `pr_number` (SYS-41).
-                // `queue_entry_id` stays: it links the slice to its last queue entry (queue wait).
+                // `queue_entry_id` stays: it links the story to its last queue entry (queue wait).
                 s.merge_sha = Some(sha);
                 s.state = state::SHIPPED.into();
                 Ok(Outcome::Stopped)
@@ -1486,7 +1486,7 @@ impl SliceLane {
     // pull request again, and the queue's CI is the result's second look (ADR-0014).
     async fn resolve(
         &self,
-        s: &mut SliceRow,
+        s: &mut StoryRow,
         repo: &RepoRef,
         n: i32,
         feature_id: i64,
@@ -1495,11 +1495,11 @@ impl SliceLane {
         let policy = self.policy(repo).await?;
         let br = s.branch.clone().context("queued without branch")?;
         let pr = s.pr_number.context("queued without a pull request")?;
-        let hpath = handoff_path(n, &s.slice_id, Step::Resolve);
-        let others: Vec<SliceRow> = list(&self.pool, feature_id)
+        let hpath = handoff_path(n, &s.story_id, Step::Resolve);
+        let others: Vec<StoryRow> = list(&self.pool, feature_id)
             .await?
             .into_iter()
-            .filter(|o| o.slice_id != s.slice_id && o.state == state::SHIPPED)
+            .filter(|o| o.story_id != s.story_id && o.state == state::SHIPPED)
             .collect();
         let mut files = self.ports.code.pr_files(repo, pr).await?;
         files.sort();
@@ -1520,7 +1520,7 @@ impl SliceLane {
                 repo: repo.clone(),
                 step: Step::Resolve,
                 bug_id: feature_id,
-                slice_id: Some(s.slice_id.clone()),
+                story_id: Some(s.story_id.clone()),
                 prompt,
                 context_pack: pack,
                 base_branch: br.clone(),
@@ -1534,11 +1534,11 @@ impl SliceLane {
                 .await;
         }
         // The merge commit's files are its diff against the default branch, so they hold the
-        // whole slice, its Test and Build handoffs too: strip every handoff of the slice.
+        // whole story, its Test and Build handoffs too: strip every handoff of the story.
         let commits = [Step::Test, Step::Build]
             .into_iter()
             .fold(handoff::strip(&res.commits, &hpath), |c, step| {
-                handoff::strip(&c, &handoff_path(n, &s.slice_id, step))
+                handoff::strip(&c, &handoff_path(n, &s.story_id, step))
             });
         if let Err(m) = check_resolve(
             &policy,
@@ -1574,18 +1574,18 @@ impl SliceLane {
         {
             Ok(body) => {
                 if let Err(e) = self.ports.code.edit_pr_body(repo, pr, &body).await {
-                    eprintln!("b42: brief of slice {}: {e:#}", s.slice_id);
+                    eprintln!("b42: brief of story {}: {e:#}", s.story_id);
                 }
             }
-            Err(e) => eprintln!("b42: brief of slice {}: {e:#}", s.slice_id),
+            Err(e) => eprintln!("b42: brief of story {}: {e:#}", s.story_id),
         }
         s.retries = 0;
         s.input = None;
         Ok(Outcome::Advanced)
     }
 
-    /// A dropped slice closes its pull request and deletes its branch, as `b42 demo reset` does.
-    async fn close_dropped(&self, s: &SliceRow, repo: &RepoRef) -> Result<()> {
+    /// A dropped story closes its pull request and deletes its branch, as `b42 demo reset` does.
+    async fn close_dropped(&self, s: &StoryRow, repo: &RepoRef) -> Result<()> {
         if let Some(pr) = s.pr_number {
             self.ports
                 .host
@@ -1599,7 +1599,7 @@ impl SliceLane {
     }
 
     // exception: wait for the owner's answer.
-    async fn exception(&self, s: &mut SliceRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
+    async fn exception(&self, s: &mut StoryRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let item = s.inbox_item_id.context("exception without inbox item")?;
         let Some(a) = self.ports.inbox.answer(item).await? else {
             return Ok(Outcome::Waiting);
@@ -1633,8 +1633,8 @@ impl SliceLane {
                 Ok(Outcome::Stopped)
             }
             other => anyhow::bail!(
-                "unknown answer {other:?} to the exception of slice {} of feature #{n}",
-                s.slice_id
+                "unknown answer {other:?} to the exception of story {} of feature #{n}",
+                s.story_id
             ),
         }
     }
@@ -1654,7 +1654,7 @@ mod tests {
     }
 
     #[test]
-    fn sys39_paths_inside_the_slice_pass() {
+    fn sys39_paths_inside_the_story_pass() {
         let c = commit(
             "m",
             &[
@@ -1662,7 +1662,7 @@ mod tests {
                 ("tests/test_export.py", &["x"]),
             ],
         );
-        assert!(check_slice_paths(&policy(), &paths(), &[c]).is_ok());
+        assert!(check_story_paths(&policy(), &paths(), &[c]).is_ok());
     }
 
     #[test]
@@ -1674,31 +1674,31 @@ mod tests {
                 (".github/workflows/ci.yml", &["x"]),
             ],
         );
-        let e = check_slice_paths(&policy(), &paths(), &[c]).unwrap_err();
+        let e = check_story_paths(&policy(), &paths(), &[c]).unwrap_err();
         assert!(
             e.contains("never to change: .github/workflows/ci.yml"),
             "{e}"
         );
         assert!(
-            e.contains("outside the slice's paths") && e.contains("src/other.py"),
+            e.contains("outside the story's paths") && e.contains("src/other.py"),
             "{e}"
         );
         assert!(
-            !e.contains("outside the slice's paths (src/export/**, tests/test_export.py): .github")
+            !e.contains("outside the story's paths (src/export/**, tests/test_export.py): .github")
         );
     }
 
     #[test]
-    fn sys32_the_slice_handoff_names_the_slice() {
+    fn sys32_the_story_handoff_names_the_story() {
         assert_eq!(
             handoff_path(3, "csv-writer", Step::Test),
             "docs/features/3/handoffs/csv-writer-test.md"
         );
-        assert_eq!(branch(3, "csv-writer"), "slice/3/csv-writer");
+        assert_eq!(branch(3, "csv-writer"), "story/3/csv-writer");
     }
 
     #[test]
-    fn a_named_test_file_counts_as_the_slices_own_in_the_outside_note() {
+    fn a_named_test_file_counts_as_the_stories_own_in_the_outside_note() {
         let failed = [b42_bug::fakes::failed_test(
             "tests.test_render",
             "test_empty",
@@ -1719,9 +1719,9 @@ mod tests {
 
     #[test]
     fn the_embedded_playbooks_render() {
-        let s = SliceRow {
+        let s = StoryRow {
             feature_id: 1,
-            slice_id: "a".into(),
+            story_id: "a".into(),
             title: "A".into(),
             after: vec![],
             paths: paths(),

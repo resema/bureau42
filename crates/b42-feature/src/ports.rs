@@ -40,6 +40,6 @@ pub trait FeatureInbox: Send + Sync {
 pub trait DesignHost: Send + Sync {
     /// Comment on the pull request, then close it without merging.
     async fn close_pr(&self, repo: &RepoRef, pr: i32, comment: &str) -> Result<()>;
-    /// Delete the remote branch `branch` (a dropped slice; best effort: absent is no error).
+    /// Delete the remote branch `branch` (a dropped story; best effort: absent is no error).
     async fn delete_branch(&self, repo: &RepoRef, branch: &str) -> Result<()>;
 }

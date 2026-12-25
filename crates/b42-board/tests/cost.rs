@@ -370,7 +370,7 @@ async fn sys45_the_db_pane_reports_migration_size_tables_and_what_to_watch() {
         "inbox_items",
         "queue_entries",
         "repos",
-        "slices",
+        "stories",
         "step_runs",
     ] {
         assert!(names.contains(&t), "{t} in {names:?}");

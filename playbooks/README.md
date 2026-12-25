@@ -8,17 +8,17 @@ between the steps is the playbook: a step type is a playbook.
 - `shape.md` drafts the vision, requirements and acceptance demo of a feature.
 - `design.md` adds the arc42 sections and ADRs of a feature to its design
   pull request.
-- `cut.md` cuts a designed feature into slices and writes its `slices.toml`.
+- `cut.md` cuts a designed feature into stories and writes its `stories.toml`.
 - `rebase.md` merges the default branch into a feature's design pull request
   when the merge queue finds a conflict, keeping both sides.
-- `test.md` writes the tests of one slice (SYS-35); it changes nothing else.
-- `build.md` writes the code of one slice so that those tests pass, without
+- `test.md` writes the tests of one story (SYS-35); it changes nothing else.
+- `build.md` writes the code of one story so that those tests pass, without
   changing them.
-- `resolve.md` merges the default branch into a slice branch that the merge
+- `resolve.md` merges the default branch into a story branch that the merge
   queue could not merge (a conflict, or CI red after the merge) and fixes it
   once (SYS-40).
 - `accept.md` writes the acceptance tests of a built feature from its acceptance
-  demo, without the slice tests, under `tests/acceptance/<n>/` (SYS-47).
+  demo, without the story tests, under `tests/acceptance/<n>/` (SYS-47).
 - `check.md` reviews a feature's design pull request against the ADRs, the
   requirements, the code and the upcoming work before T1 and T2, and writes
   its findings to `.b42/check.json` without a commit.

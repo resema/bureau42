@@ -5,8 +5,8 @@
 use crate::daemon::with_lane_lock;
 use anyhow::Result;
 use b42_feature::accept::AcceptLane;
-use b42_feature::sched::{Scheduler, SliceStepper};
-use b42_feature::slice::SliceLane;
+use b42_feature::sched::{Scheduler, StoryStepper};
+use b42_feature::story::StoryLane;
 use b42_feature::{FeatureLane, Outcome};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -37,17 +37,17 @@ impl Drop for Flight {
 }
 
 impl FeatureLoop {
-    /// The slice stepper is B2's slice lane, on the same code host, runner and Inbox as the
+    /// The story stepper is B2's story lane, on the same code host, runner and Inbox as the
     /// feature lane.
     pub fn new(pool: PgPool, lane: FeatureLane) -> FeatureLoop {
-        let stepper = Arc::new(SliceLane::new(pool.clone(), lane.ports().slice_ports()));
+        let stepper = Arc::new(StoryLane::new(pool.clone(), lane.ports().story_ports()));
         FeatureLoop::with_stepper(pool, lane, stepper)
     }
 
     pub fn with_stepper(
         pool: PgPool,
         lane: FeatureLane,
-        stepper: Arc<dyn SliceStepper>,
+        stepper: Arc<dyn StoryStepper>,
     ) -> FeatureLoop {
         let window_pu = b42_store::usage::window_pu_from_env().unwrap_or_else(|e| {
             eprintln!("b42d: {e:#}; using the default plan window");
@@ -62,7 +62,7 @@ impl FeatureLoop {
             stepper,
             window_pu,
         )
-        .with_acceptor(Arc::new(AcceptLane::new(pool.clone(), ports.slice_ports())));
+        .with_acceptor(Arc::new(AcceptLane::new(pool.clone(), ports.story_ports())));
         FeatureLoop {
             pool,
             lane: Arc::new(lane),
@@ -72,9 +72,9 @@ impl FeatureLoop {
         }
     }
 
-    /// The goal pass (G4 B4, SYS-52): close and reopen goals. Returns the changes made.
-    pub async fn goals_pass(&self) -> Result<Vec<(i64, b42_feature::goal::Change)>> {
-        b42_feature::goal::pass(&self.pool, self.code.as_ref()).await
+    /// The milestone pass (G4 B4, SYS-52): close and reopen milestones. Returns the changes made.
+    pub async fn milestones_pass(&self) -> Result<Vec<(i64, b42_feature::milestone::Change)>> {
+        b42_feature::milestone::pass(&self.pool, self.code.as_ref()).await
     }
 
     /// Start a lane run for every registered repository that has none
@@ -104,7 +104,7 @@ impl FeatureLoop {
     }
 }
 
-/// The lane, then the slice scheduler (G3 B1), under the repository's feature lane lock.
+/// The lane, then the story scheduler (G3 B1), under the repository's feature lane lock.
 pub async fn run_lane_and_schedule(
     pool: &PgPool,
     lane: &FeatureLane,

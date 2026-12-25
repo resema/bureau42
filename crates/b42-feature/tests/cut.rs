@@ -2,7 +2,7 @@ mod common;
 
 use b42_bug::fakes::{Fake, StepScript, commit};
 use b42_bug::ports::{FailReason, QueueEntryState, QueueState, Step, StepRequest};
-use b42_feature::cut::load_slices;
+use b42_feature::cut::load_stories;
 use b42_feature::fakes::FakeDesign;
 use b42_feature::state::State;
 use b42_feature::store::{self, Feature};
@@ -11,13 +11,13 @@ use common::TestDb;
 use std::sync::Arc;
 
 const ISSUE: i32 = 3;
-const PLAN_PATH: &str = "docs/features/3/slices.toml";
+const PLAN_PATH: &str = "docs/features/3/stories.toml";
 const ADR: &str = "docs/arc42/09-decisions/ADR-0009-csv-export.md";
 const ARC42: &str = "docs/arc42/05-building-blocks/export.md";
 
-const PLAN: &str = "[[slice]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
+const PLAN: &str = "[[story]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
     paths = [\"src/export/**\"]\nspec = \"Write rows as CSV.\"\n\n\
-    [[slice]]\nid = \"cli\"\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
+    [[story]]\nid = \"cli\"\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
     paths = [\"src/cli.py\", \"tests/test_export.py\"]\nspec = \"Add the command.\"\n";
 
 struct World {
@@ -137,8 +137,8 @@ impl World {
         })
     }
 
-    async fn slice_count(&self) -> i64 {
-        sqlx::query_scalar("select count(*) from slices")
+    async fn story_count(&self) -> i64 {
+        sqlx::query_scalar("select count(*) from stories")
             .fetch_one(&self.db.pool)
             .await
             .unwrap()
@@ -227,7 +227,7 @@ async fn sys22_a_bad_plan_is_rejected_and_rerun_once_with_the_reason() {
         (unknown, "nope"),
         (duplicate, "used twice"),
         (String::new(), "missing or empty"),
-        ("[[slice]]\nid = 1\n".to_string(), "not valid"),
+        ("[[story]]\nid = 1\n".to_string(), "not valid"),
     ] {
         let w = world().await;
         w.script(plan_commit(&bad));
@@ -246,7 +246,7 @@ async fn sys22_a_bad_plan_is_rejected_and_rerun_once_with_the_reason() {
 }
 
 #[tokio::test]
-async fn sys22_a_file_outside_slices_toml_is_rejected_then_an_exception() {
+async fn sys22_a_file_outside_stories_toml_is_rejected_then_an_exception() {
     let w = world().await;
     for _ in 0..2 {
         let mut c = good();
@@ -346,7 +346,7 @@ async fn sys23_an_added_adr_raises_one_cut_item() {
 }
 
 #[tokio::test]
-async fn sys23_a_slice_path_on_a_never_path_raises_one_cut_item() {
+async fn sys23_a_story_path_on_a_never_path_raises_one_cut_item() {
     for never in ["src/export/**", "src/**", "tests/test_export.py"] {
         let w = world().await;
         w.fake
@@ -445,7 +445,7 @@ async fn sys23_drop_closes_the_pr_and_the_issue() {
     w.db.drop().await;
 }
 
-/// slice_id, position, title, after, paths, spec, state
+/// story_id, position, title, after, paths, spec, state
 type Row = (
     String,
     i32,
@@ -481,12 +481,12 @@ async fn sys24_cut_ok_queues_the_design_pr_once() {
     assert_eq!(w.feature().await.queue_entry_id, Some(1));
     w.fake
         .with(|s| assert_eq!(s.enqueued, [(101, "feature/3".to_string())]));
-    assert_eq!(w.slice_count().await, 0);
+    assert_eq!(w.story_count().await, 0);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys24_a_merged_pr_loads_the_slices_and_plans_the_feature() {
+async fn sys24_a_merged_pr_loads_the_stories_and_plans_the_feature() {
     let w = world().await;
     w.script(good());
     assert_eq!(w.drive().await, Outcome::Stopped);
@@ -495,7 +495,7 @@ async fn sys24_a_merged_pr_loads_the_slices_and_plans_the_feature() {
     assert_eq!(f.input, None);
 
     let rows: Vec<Row> = sqlx::query_as(
-        "select slice_id, position, title, after, paths, spec, state from slices \
+        "select story_id, position, title, after, paths, spec, state from stories \
              where feature_id = $1 order by position",
     )
     .bind(w.id)
@@ -512,23 +512,23 @@ async fn sys24_a_merged_pr_loads_the_slices_and_plans_the_feature() {
     w.fake.with(|s| assert_eq!(s.enqueued.len(), 1));
     // Planned is final: further ticks do nothing.
     assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Stopped);
-    assert_eq!(w.slice_count().await, 2);
+    assert_eq!(w.story_count().await, 2);
     w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys24_loading_twice_adds_nothing_and_keeps_slice_state() {
+async fn sys24_loading_twice_adds_nothing_and_keeps_story_state() {
     let w = world().await;
     w.script(good());
     w.drive().await;
-    sqlx::query("update slices set state = 'shipped' where slice_id = 'writer'")
+    sqlx::query("update stories set state = 'shipped' where story_id = 'writer'")
         .execute(&w.db.pool)
         .await
         .unwrap();
     let plan = b42_feature::cut::parse_plan(PLAN).unwrap();
-    load_slices(&w.db.pool, w.id, &plan).await.unwrap();
-    assert_eq!(w.slice_count().await, 2);
-    let s: String = sqlx::query_scalar("select state from slices where slice_id = 'writer'")
+    load_stories(&w.db.pool, w.id, &plan).await.unwrap();
+    assert_eq!(w.story_count().await, 2);
+    let s: String = sqlx::query_scalar("select state from stories where story_id = 'writer'")
         .fetch_one(&w.db.pool)
         .await
         .unwrap();
@@ -551,7 +551,7 @@ async fn sys24_a_failed_queue_entry_raises_an_exception_and_retry_queues_again()
     assert_eq!(w.drive().await, Outcome::Stopped);
     assert_eq!(w.state().await, State::Planned);
     w.fake.with(|s| assert_eq!(s.enqueued.len(), 2));
-    assert_eq!(w.slice_count().await, 2);
+    assert_eq!(w.story_count().await, 2);
     w.db.drop().await;
 }
 
