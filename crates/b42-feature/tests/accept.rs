@@ -431,3 +431,24 @@ async fn the_scheduler_pass_drives_a_built_feature_to_accepted() {
     assert_eq!(w.feature_state().await, "accepted");
     w.db.drop().await;
 }
+
+/// Owner decision 2026-12-25: `retry` after a red `main` reads CI at the merge commit again; the
+/// pull request is merged, so it is not queued a second time.
+#[tokio::test]
+async fn sys48_retry_after_a_red_main_rechecks_ci_and_does_not_enqueue_again() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    w.fake.with(|f| {
+        f.main_ci = ci_red(vec![failed_test("tests.test_x", "test_y")]);
+    });
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let item = w.design.of_kind("exception")[0];
+    w.fake.with(|f| f.main_ci = ci_green());
+    w.design.answer(item, "retry", None);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 1);
+    assert_eq!(w.runs().len(), 1);
+    assert_eq!(w.feature_state().await, "accepted");
+    w.db.drop().await;
+}
