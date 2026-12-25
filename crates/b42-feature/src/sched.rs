@@ -54,11 +54,20 @@ pub trait SliceStepper: Send + Sync {
     async fn tick(&self, feature_id: i64, slice_id: &str) -> Result<Outcome>;
 }
 
+/// Does one unit of work of the Accept lane for one `built` feature (G4 B2, `AcceptLane::tick`).
+/// Returns [`PlanWindowHeld`] (as an error) when it needed a run and the usage guard refused.
+#[async_trait]
+pub trait AcceptStepper: Send + Sync {
+    async fn tick(&self, feature_id: i64) -> Result<Outcome>;
+}
+
 pub struct Scheduler {
     pool: PgPool,
     code: Arc<dyn CodeHost>,
     inbox: Arc<dyn FeatureInbox>,
     stepper: Arc<dyn SliceStepper>,
+    /// The Accept lane, when the daemon runs one (G4 B2).
+    acceptor: Option<Arc<dyn AcceptStepper>>,
     window_pu: f64,
 }
 
@@ -81,12 +90,56 @@ impl Scheduler {
             code,
             inbox,
             stepper,
+            acceptor: None,
             window_pu,
         }
     }
 
-    /// One pass over the features of `repo_id` that are `planned` or `building`.
+    /// Also drive the Accept step of `built` features (G4 B2).
+    pub fn with_acceptor(mut self, acceptor: Arc<dyn AcceptStepper>) -> Scheduler {
+        self.acceptor = Some(acceptor);
+        self
+    }
+
+    /// One pass over the features of `repo_id`: the slices of those that are `planned` or
+    /// `building`, then the Accept step of those that are `built`.
     pub async fn run_repo(&self, repo_id: i64) -> Result<()> {
+        let slices = self.run_slices(repo_id).await;
+        let accepts = self.run_accepts(repo_id).await;
+        slices.and(accepts)
+    }
+
+    /// Tick the Accept lane of every `built` feature of `repo_id` until it stops advancing.
+    async fn run_accepts(&self, repo_id: i64) -> Result<()> {
+        let Some(acceptor) = &self.acceptor else {
+            return Ok(());
+        };
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "select id from features where repo_id = $1 and state = 'built' order by id",
+        )
+        .bind(repo_id)
+        .fetch_all(&self.pool)
+        .await?;
+        for id in ids {
+            for _ in 0..MAX_TICKS_PER_SLICE {
+                match acceptor.tick(id).await {
+                    Ok(Outcome::Advanced) => {}
+                    Ok(_) => break,
+                    Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
+                        eprintln!("b42d: accept {id}: waits for the plan window");
+                        break;
+                    }
+                    Err(e) => {
+                        eprintln!("b42d: accept {id}: {e:#}");
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_slices(&self, repo_id: i64) -> Result<()> {
         let ids: Vec<i64> = sqlx::query_scalar(
             "select id from features where repo_id = $1 and state in ('planned', 'building') \
              order by id",

@@ -368,8 +368,34 @@ columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
 ## G4: a goal is reached and closes itself
 
 From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
-decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-47 to SYS-49 and
+decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-49 and
 SYS-52 to SYS-56 are added by the build step that implements them.
+
+### SYS-47 Accept step
+
+WHEN a feature is `built`, THE SYSTEM SHALL run an Accept step that writes
+acceptance tests from the feature's `## Acceptance demo` and the public
+interface of the code, with no slice test or slice diff in its context pack, one
+test per scenario, and only under `tests/acceptance/<n>/`. THE SYSTEM SHALL
+reject a result that changes any other file (the handoff excepted) or a `never:`
+path, or that leaves no test. THE SYSTEM SHALL also reject a green CI run
+whose JUnit report does not show at least one acceptance test that ran and
+passed in every test file of the step, or is missing or unreadable; a skipped
+test did not run. A rejected result reruns the step once with the reason as new
+input; a second rejection is an Inbox exception. That each scenario has its own
+test is not checked. A feature with no `## Acceptance demo` is an Inbox
+exception. The tests go through `accept/<n>` and a pull request into the merge
+queue on their CI proof, with no owner approval (demo project only). The step
+runs with the runner's default model, budget and timeout; a cap for Accept is
+set after the first real runs are measured. The acceptance scenarios must be
+runnable as plain tests. (G4 Q1 A, section 2; owner decision 2026-12-25.)
+
+### SYS-48 Accepted feature
+
+WHEN the acceptance tests are merged and CI on the default branch is green at
+the merge commit, THE SYSTEM SHALL set the feature `accepted`. The feature
+stays `built` until then, also while an Accept exception waits for the owner.
+(G4 Q1 A and Q3 A.)
 
 ### SYS-50 Goals in Postgres
 

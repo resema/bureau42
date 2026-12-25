@@ -48,6 +48,16 @@ Read files with the Read and Glob tools, never a shell loop. Edit files with Edi
 never python, sed or a heredoc. Run one simple command per Bash call: no `;`, `&&`, pipes or \
 loops.";
 
+/// Appended to the prompt of a feature's Accept step instead (playbooks/accept.md): one commit with the
+/// acceptance tests and the handoff, nothing else.
+pub const ACCEPT_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
+Do your work in /work. When you are done, commit exactly one commit in /work with git: the \
+acceptance tests and the handoff file the prompt names, and no other file. \
+Do not push. \
+Read files with the Read and Glob tools, never a shell loop. Edit files with Edit or Write, \
+never python, sed or a heredoc. Run one simple command per Bash call: no `;`, `&&`, pipes or \
+loops.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Reproduce,
@@ -63,6 +73,8 @@ pub enum Step {
     Build,
     /// A slice's Resolve step: ADR-0014.
     Resolve,
+    /// A feature.s Accept step: ADR-0017.
+    Accept,
 }
 
 impl Step {
@@ -78,6 +90,7 @@ impl Step {
             Step::Test => "test",
             Step::Build => "build",
             Step::Resolve => "resolve",
+            Step::Accept => "accept",
         }
     }
 }
@@ -96,8 +109,9 @@ impl std::str::FromStr for Step {
             "test" => Ok(Step::Test),
             "build" => Ok(Step::Build),
             "resolve" => Ok(Step::Resolve),
+            "accept" => Ok(Step::Accept),
             other => Err(format!(
-                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check|test|build|resolve)"
+                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check|test|build|resolve|accept)"
             )),
         }
     }
@@ -158,6 +172,7 @@ impl StepSpec {
         let footer = match self.step {
             Step::Check => CHECK_FOOTER,
             Step::Test => TEST_FOOTER,
+            Step::Accept => ACCEPT_FOOTER,
             _ => PROMPT_FOOTER,
         };
         format!("{}{}", self.prompt, footer)
@@ -199,6 +214,16 @@ mod tests {
         assert!(f.contains("commit nothing"));
         assert!(f.contains("commit exactly one commit"));
         assert!(f.contains("Do not push"));
+    }
+
+    #[test]
+    fn accept_footer_asks_for_one_commit_of_tests_and_handoff() {
+        let f = footer_of(Step::Accept);
+        assert_eq!(f, ACCEPT_FOOTER);
+        assert!(f.contains("commit exactly one commit"));
+        assert!(f.contains("no other file"));
+        assert!(f.contains("Do not push"));
+        assert_eq!("accept".parse::<Step>().unwrap(), Step::Accept);
     }
 
     #[test]

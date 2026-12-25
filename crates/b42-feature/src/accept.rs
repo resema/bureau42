@@ -1,0 +1,925 @@
+//! The Accept lane of G4 (B2): the Accept step of one `built` feature, its paths check, the
+//! `accept/<n>` pull request through the merge queue, and `built` to `accepted` (SYS-47, SYS-48;
+//! ADR-0017).
+//!
+//! It is the slice lane's loop for a row of `accepts`: the step writes tests only, from the
+//! feature's `## Acceptance demo` and the public interface, without the slice tests in its
+//! context pack (G4 Q1 A). The daemon checks that only `tests/acceptance/<n>/` changed, that no
+//! `never:` path did, that CI on the pushed branch is green and that its JUnit report shows
+//! acceptance tests that ran and passed; the pull request then goes into
+//! the bug lane's merge queue on that proof (ADR-0013 for slices, ADR-0002 for bugs), and when
+//! it is merged and `main` is green the feature becomes `accepted`.
+//!
+//! ```text
+//! built ─► ready ──Accept──► testing ──CI green──► green ──queue──► queued ──merged, main green──► accepted
+//!            ▲                  │ CI red or not collected: rerun, then exception
+//!            └── retry ─── exception ◄───────────────────────────────┘
+//! ```
+//!
+//! The feature stays `built` while the lane runs: `built` goes to `accepted` or `dropped`, never
+//! to `exception` (SYS-51), so the lane's own state, retries and Inbox item are in `accepts`.
+//!
+//! A skipped test did not run. No report, or one that cannot be read, is a rejected result
+//! (owner decision 2026-12-25). Which scenario a test covers is not checked: nothing records it in
+//! a form the daemon can read.
+//!
+//! What B2 leaves to B3 (SYS-49): an acceptance test that is red on its own scenario is a finding
+//! that opens a `bug` issue. Until then the lane raises an Inbox exception for it.
+
+use crate::sched::AcceptStepper;
+use crate::shape::{DROP, Outcome, RETRY};
+use crate::slice::{failure_text, test_file_of};
+use crate::state::State;
+use crate::store as feature_store;
+use anyhow::{Context, Result};
+use b42_bug::handoff::{self, Work};
+use b42_bug::playbook;
+use b42_bug::policy::Policy;
+use b42_bug::ports::{
+    CiStatus, CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus, TestCase,
+    TestOutcome,
+};
+use b42_bug::prompts::tail;
+use globset::{Glob, GlobSetBuilder};
+use sqlx::PgPool;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+pub const ACCEPT: &str = include_str!("../../../playbooks/accept.md");
+
+/// The states of `accepts.state` (see the module doc).
+pub mod state {
+    pub const READY: &str = "ready";
+    pub const TESTING: &str = "testing";
+    pub const GREEN: &str = "green";
+    pub const QUEUED: &str = "queued";
+    pub const ACCEPTED: &str = "accepted";
+    pub const EXCEPTION: &str = "exception";
+    pub const DROPPED: &str = "dropped";
+}
+
+/// The branch of feature issue `n`'s acceptance tests.
+pub fn branch(n: i32) -> String {
+    format!("accept/{n}")
+}
+
+/// The only folder the Accept step may write in (SYS-47).
+pub fn dir(n: i32) -> String {
+    format!("tests/acceptance/{n}/")
+}
+
+/// Where the Accept step writes its handoff (SYS-32).
+pub fn handoff_path(n: i32) -> String {
+    format!(
+        "{}/{}.md",
+        handoff::dir(Work::Feature, n),
+        Step::Accept.as_str()
+    )
+}
+
+/// The `## Acceptance demo` section of a feature's `feature.md`: from its heading to the next
+/// heading of the same or a higher level. `None` when there is none or it is empty.
+pub fn acceptance_demo(feature_md: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in feature_md.lines() {
+        let t = line.trim_end();
+        if inside {
+            if t.starts_with("# ") || t.starts_with("## ") {
+                break;
+            }
+            out.push(t);
+        } else if t.eq_ignore_ascii_case("## acceptance demo") {
+            inside = true;
+            out.push(t);
+        }
+    }
+    let text = out.join("\n");
+    text.lines()
+        .skip(1)
+        .any(|l| !l.trim().is_empty())
+        .then(|| text.trim_end().to_owned())
+}
+
+/// SYS-47: every file the commits touch lies in `tests/acceptance/<n>/` and on no `never:` path,
+/// and there is at least one. `Err` is the reason fed back as new input. The handoff is not in
+/// `commits` (strip it first).
+pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Result<(), String> {
+    let mut files: Vec<&str> = commits
+        .iter()
+        .flat_map(|c| c.files.iter().map(String::as_str))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    if files.is_empty() {
+        return Err(format!(
+            "The Accept step left no acceptance test. Commit the tests, in {}, and the handoff.",
+            dir(n)
+        ));
+    }
+    let set = GlobSetBuilder::new()
+        .add(Glob::new(&format!("{}**", dir(n))).map_err(|e| e.to_string())?)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let never: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| policy.is_never_path(f))
+        .collect();
+    let outside: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| !set.is_match(f) && !never.contains(f))
+        .collect();
+    let mut reasons = Vec::new();
+    if !never.is_empty() {
+        reasons.push(format!(
+            "The commit touches paths that are never to change: {}.",
+            never.join(", ")
+        ));
+    }
+    if !outside.is_empty() {
+        reasons.push(format!(
+            "The commit touches files outside the acceptance folder ({}): {}. The Accept step \
+             writes acceptance tests there and nothing else.",
+            dir(n),
+            outside.join(", ")
+        ));
+    }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(reasons.join(" "))
+    }
+}
+
+/// SYS-47: a green run proves nothing unless its report shows that acceptance tests of `n` ran
+/// and passed: at least one, and one in every test file of `files` (pytest's `test_*.py` and
+/// `*_test.py`). `Err` is the reason fed back as new input.
+pub fn check_accept_evidence(n: i32, files: &[String], cases: &[TestCase]) -> Result<(), String> {
+    let prefix = dir(n);
+    let mut passed: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for c in cases {
+        let file = test_file_of(&c.classname);
+        if !file.starts_with(&prefix) {
+            continue;
+        }
+        match c.outcome {
+            TestOutcome::Passed => passed.push(file),
+            TestOutcome::Failed => failed.push(format!("{file}::{}", c.name)),
+            TestOutcome::Skipped => {}
+        }
+    }
+    if !failed.is_empty() {
+        return Err(format!(
+            "CI is green, but its report names failing acceptance tests: {}.",
+            failed.join(", ")
+        ));
+    }
+    if passed.is_empty() {
+        return Err(format!(
+            "CI is green, but its report shows no test in {prefix} that ran and passed (a \
+             skipped test did not run)."
+        ));
+    }
+    let empty: Vec<&str> = files
+        .iter()
+        .filter(|f| {
+            let name = f.rsplit('/').next().unwrap_or_default();
+            name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
+        })
+        .filter(|f| !passed.contains(f))
+        .map(String::as_str)
+        .collect();
+    if !empty.is_empty() {
+        return Err(format!(
+            "CI is green, but its report shows no test that ran and passed in: {}.",
+            empty.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// Prompt and pack of the Accept step (`playbooks/accept.md`). The pack holds the acceptance demo
+/// and the test command; it does not hold the slice tests or the slice diffs (SYS-47).
+pub fn accept_prompt(
+    n: i32,
+    title: &str,
+    demo: &str,
+    policy: &Policy,
+    input: Option<&str>,
+) -> (String, Vec<(String, String)>) {
+    let accept_dir = dir(n);
+    let hpath = handoff_path(n);
+    let nn = n.to_string();
+    let prev = input.map(tail);
+    let mut vars = vec![
+        ("demo", demo),
+        ("test", policy.test_command.as_str()),
+        ("accept_dir", accept_dir.as_str()),
+        ("n", nn.as_str()),
+        ("title", title),
+        ("handoff", hpath.as_str()),
+    ];
+    let mut pack = vec![
+        ("00-acceptance-demo.md".to_string(), demo.to_owned()),
+        (
+            "10-test-command.txt".to_string(),
+            policy.test_command.clone(),
+        ),
+    ];
+    if let Some(t) = &prev {
+        vars.push(("previous_attempt", t.as_str()));
+        pack.push(("20-previous-attempt.txt".into(), t.clone()));
+    }
+    let mut p = playbook::render(
+        playbook::section(ACCEPT, "prompt").expect("accept playbook"),
+        &vars,
+    )
+    .expect("accept playbook renders");
+    if prev.is_some() {
+        p.push_str(
+            &playbook::render(
+                playbook::section(ACCEPT, "retry").expect("accept playbook"),
+                &vars,
+            )
+            .expect("accept playbook renders"),
+        );
+    }
+    (p, pack)
+}
+
+/// One row of `accepts`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AcceptRow {
+    pub feature_id: i64,
+    pub state: String,
+    pub branch: Option<String>,
+    pub pr_number: Option<i32>,
+    pub head_sha: Option<String>,
+    pub ci_url: Option<String>,
+    pub test_files: Vec<String>,
+    pub inbox_item_id: Option<i64>,
+    pub retries: i32,
+    pub input: Option<String>,
+    pub resume_state: Option<String>,
+    pub detail: String,
+    pub queue_entry_id: Option<i64>,
+    pub merge_sha: Option<String>,
+}
+
+const SELECT: &str = "select feature_id, state, branch, pr_number, head_sha, ci_url, test_files, \
+    inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha from accepts";
+
+pub async fn get(pool: &PgPool, feature_id: i64) -> Result<Option<AcceptRow>> {
+    Ok(
+        sqlx::query_as::<_, AcceptRow>(&format!("{SELECT} where feature_id = $1"))
+            .bind(feature_id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
+    sqlx::query(
+        "update accepts set state=$2, branch=$3, pr_number=$4, head_sha=$5, ci_url=$6, \
+         test_files=$7, inbox_item_id=$8, retries=$9, input=$10, resume_state=$11, detail=$12, \
+         queue_entry_id=$13, merge_sha=$14, \
+         accepted_at = case when $2 = 'accepted' then coalesce(accepted_at, now()) else accepted_at end \
+         where feature_id=$1",
+    )
+    .bind(a.feature_id)
+    .bind(&a.state)
+    .bind(&a.branch)
+    .bind(a.pr_number)
+    .bind(&a.head_sha)
+    .bind(&a.ci_url)
+    .bind(&a.test_files)
+    .bind(a.inbox_item_id)
+    .bind(a.retries)
+    .bind(&a.input)
+    .bind(&a.resume_state)
+    .bind(&a.detail)
+    .bind(a.queue_entry_id)
+    .bind(&a.merge_sha)
+    .execute(pool)
+    .await
+    .context("cannot save accept")?;
+    Ok(())
+}
+
+async fn set_handoff(pool: &PgPool, feature_id: i64, text: &str) -> Result<()> {
+    sqlx::query("update accepts set handoff = $2 where feature_id = $1")
+        .bind(feature_id)
+        .bind(text)
+        .execute(pool)
+        .await
+        .context("cannot save the handoff")?;
+    Ok(())
+}
+
+/// The ports of the Accept lane are the slice lane's.
+pub type Ports = crate::slice::Ports;
+
+pub struct AcceptLane {
+    pool: PgPool,
+    ports: Ports,
+    now: Arc<dyn Fn() -> Instant + Send + Sync>,
+    /// When each (feature, commit) was first seen waiting for CI. Lost on a restart, which only
+    /// restarts the wait.
+    ci_waits: Mutex<HashMap<(i64, String), Instant>>,
+}
+
+#[async_trait::async_trait]
+impl AcceptStepper for AcceptLane {
+    async fn tick(&self, feature_id: i64) -> Result<Outcome> {
+        AcceptLane::tick(self, feature_id).await
+    }
+}
+
+impl AcceptLane {
+    pub fn new(pool: PgPool, ports: Ports) -> AcceptLane {
+        AcceptLane {
+            pool,
+            ports,
+            now: Arc::new(Instant::now),
+            ci_waits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Replace the time source (tests).
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Instant + Send + Sync>) -> AcceptLane {
+        self.now = now;
+        self
+    }
+
+    /// Do the next unit of work for `feature_id`, a `built` feature. `Advanced`: tick again.
+    /// `Waiting`: CI, the queue or the owner's answer is not in yet. `Stopped`: nothing more
+    /// happens (`accepted`, `dropped`, or a feature that is not `built`).
+    pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
+        let mut f = feature_store::get(&self.pool, feature_id)
+            .await?
+            .with_context(|| format!("no feature {feature_id}"))?;
+        if f.state()? != State::Built {
+            return Ok(Outcome::Stopped);
+        }
+        sqlx::query("insert into accepts (feature_id) values ($1) on conflict do nothing")
+            .bind(feature_id)
+            .execute(&self.pool)
+            .await?;
+        let mut a = get(&self.pool, feature_id)
+            .await?
+            .context("accept row vanished")?;
+        let repo = self.repo(f.repo_id).await?;
+        let n = f.issue_number;
+        let out = match a.state.as_str() {
+            state::READY => self.accept(&mut a, &repo, &f).await?,
+            state::TESTING => self.check_ci(&mut a, &repo, &f).await?,
+            state::GREEN => self.enqueue(&mut a, &repo).await?,
+            state::QUEUED => self.queued(&mut a, &repo, &mut f).await?,
+            state::EXCEPTION => self.exception(&mut a, &repo, n).await?,
+            state::ACCEPTED | state::DROPPED => Outcome::Stopped,
+            other => anyhow::bail!("unknown accept state {other:?}"),
+        };
+        save(&self.pool, &a).await?;
+        Ok(out)
+    }
+
+    async fn repo(&self, id: i64) -> Result<RepoRef> {
+        let (id, name, github, default_branch): (i64, String, String, String) =
+            sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .context("unknown repo")?;
+        Ok(RepoRef {
+            id,
+            name,
+            github,
+            default_branch,
+        })
+    }
+
+    async fn policy(&self, repo: &RepoRef) -> Result<Policy> {
+        let toml = self
+            .ports
+            .code
+            .read_file(repo, &repo.default_branch, "bureau42.toml")
+            .await?;
+        Policy::from_toml(toml.as_deref())
+    }
+
+    /// Stop the lane and raise an Inbox exception. `resume` is where `retry` goes back to; `text`
+    /// becomes that run's new input.
+    async fn raise(
+        &self,
+        a: &mut AcceptRow,
+        n: i32,
+        resume: &str,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
+        let rerun = if a.retries > 0 {
+            " after one automatic rerun"
+        } else {
+            ""
+        };
+        let body = format!(
+            "The acceptance of feature #{n} stopped.\n\n\
+             What happened: {title}.\n\n\
+             What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
+             What each option does:\n\
+             - {RETRY}: run the step again with the error text above (and your note) as new input\n\
+             - {DROP}: leave the feature `built`, nothing more runs for its acceptance\n"
+        );
+        let id = self
+            .ports
+            .inbox
+            .raise(
+                "exception",
+                &format!("feature #{n} acceptance"),
+                &format!("Feature #{n} acceptance: {title}"),
+                &body,
+                &[RETRY, DROP],
+            )
+            .await?;
+        a.inbox_item_id = Some(id);
+        a.resume_state = Some(resume.into());
+        a.detail = text;
+        a.state = state::EXCEPTION.into();
+        Ok(Outcome::Advanced)
+    }
+
+    /// One automatic rerun with `text` as new input, then an exception (SYS-9, SYS-47).
+    async fn retry_or_raise(
+        &self,
+        a: &mut AcceptRow,
+        n: i32,
+        resume: &str,
+        title: &str,
+        text: String,
+    ) -> Result<Outcome> {
+        if a.retries < 1 {
+            a.retries += 1;
+            a.input = Some(text);
+            a.state = resume.into();
+            Ok(Outcome::Advanced)
+        } else {
+            self.raise(a, n, resume, title, text).await
+        }
+    }
+
+    async fn step_failed(
+        &self,
+        a: &mut AcceptRow,
+        n: i32,
+        reason: FailReason,
+        detail: String,
+    ) -> Result<Outcome> {
+        let title = match reason {
+            FailReason::Budget => "accept step over budget",
+            FailReason::Timeout => "accept step timed out",
+            FailReason::SameInput => "accept step refused: same input",
+            FailReason::AgentError => "accept step failed",
+        };
+        match reason {
+            FailReason::AgentError => self.retry_or_raise(a, n, state::READY, title, detail).await,
+            _ => self.raise(a, n, state::READY, title, detail).await,
+        }
+    }
+
+    async fn ci_wait_expired(&self, a: &AcceptRow, repo: &RepoRef, sha: &str) -> Result<bool> {
+        let timeout = self.policy(repo).await?.ci_timeout;
+        let now = (self.now)();
+        let key = (a.feature_id, sha.to_owned());
+        let first = {
+            let mut waits = self.ci_waits.lock().unwrap();
+            waits.retain(|(f, c), _| *f != a.feature_id || c == sha);
+            *waits.entry(key.clone()).or_insert(now)
+        };
+        if now.saturating_duration_since(first) < timeout {
+            return Ok(false);
+        }
+        self.ci_waits.lock().unwrap().remove(&key);
+        Ok(true)
+    }
+
+    // ready: run Accept, check the commit (SYS-47), push `accept/<n>`.
+    async fn accept(
+        &self,
+        a: &mut AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+    ) -> Result<Outcome> {
+        let n = f.issue_number;
+        let policy = self.policy(repo).await?;
+        let hpath = handoff_path(n);
+        let feature_md = self
+            .ports
+            .code
+            .read_file(
+                repo,
+                &repo.default_branch,
+                &format!("docs/features/{n}/feature.md"),
+            )
+            .await?;
+        let Some(demo) = feature_md.as_deref().and_then(acceptance_demo) else {
+            let text = format!(
+                "docs/features/{n}/feature.md on {} has no `## Acceptance demo` section with \
+                 scenarios; the Accept step has nothing to write tests from.",
+                repo.default_branch
+            );
+            return self
+                .raise(a, n, state::READY, "no acceptance demo", text)
+                .await;
+        };
+        let (prompt, pack) = accept_prompt(n, &f.title, &demo, &policy, a.input.as_deref());
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Accept,
+                bug_id: f.id,
+                slice_id: None,
+                prompt,
+                context_pack: pack,
+                base_branch: repo.default_branch.clone(),
+                merge_branch: None,
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self.step_failed(a, n, reason, detail).await;
+        }
+        let commits = handoff::strip(&res.commits, &hpath);
+        if let Err(m) = check_accept_paths(&policy, n, &commits) {
+            return self
+                .retry_or_raise(a, n, state::READY, "Accept rejected", m)
+                .await;
+        }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => {
+                return self
+                    .retry_or_raise(a, n, state::READY, "Accept rejected", m)
+                    .await;
+            }
+        };
+        set_handoff(&self.pool, f.id, &brief).await?;
+        let br = branch(n);
+        // The branch may hold an earlier attempt: replace it.
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &br, true)
+            .await?;
+        let mut files: Vec<String> = commits.iter().flat_map(|c| c.files.clone()).collect();
+        files.sort();
+        files.dedup();
+        a.test_files = files;
+        a.branch = Some(br);
+        a.head_sha = Some(sha);
+        a.input = None;
+        a.state = state::TESTING.into();
+        Ok(Outcome::Advanced)
+    }
+
+    // testing: wait for CI on the pushed branch; green opens the pull request.
+    async fn check_ci(
+        &self,
+        a: &mut AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+    ) -> Result<Outcome> {
+        let n = f.issue_number;
+        let sha = a.head_sha.clone().context("testing without head_sha")?;
+        match self.ports.code.ci_status(repo, &sha).await? {
+            CiStatus::Pending => {
+                if !self.ci_wait_expired(a, repo, &sha).await? {
+                    return Ok(Outcome::Waiting);
+                }
+                let text = format!("timed out waiting for CI on the Accept commit {sha}");
+                self.raise(a, n, state::READY, "CI did not finish", text)
+                    .await
+            }
+            CiStatus::Success { url } => {
+                let evidence = match self.ports.code.ci_tests(repo, &sha).await? {
+                    Ok(cases) => check_accept_evidence(n, &a.test_files, &cases),
+                    Err(why) => Err(format!(
+                        "CI is green, but there is no evidence that a test ran: {why}."
+                    )),
+                };
+                if let Err(why) = evidence {
+                    return self
+                        .retry_or_raise(a, n, state::READY, "Accept rejected", why)
+                        .await;
+                }
+                a.ci_url = Some(url);
+                self.open_pr(a, repo, f).await?;
+                a.state = state::GREEN.into();
+                Ok(Outcome::Advanced)
+            }
+            CiStatus::Failure { url, failed, log } => {
+                let text = failure_text(&failed, &log);
+                let prefix = dir(n);
+                let outside: Vec<String> = failed
+                    .iter()
+                    .map(|t| format!("{}::{}", test_file_of(&t.classname), t.name))
+                    .filter(|id| !id.starts_with(&prefix))
+                    .collect();
+                if failed.is_empty() || !outside.is_empty() {
+                    // CI is red, but not on a scenario: a test file that is not collected, a
+                    // syntax error, or a test of the slices that now fails. A rejected result.
+                    let why = if failed.is_empty() {
+                        "CI is red and names no failing test: an acceptance test file does not \
+                         run (it is not collected, or fails to import)."
+                            .to_owned()
+                    } else {
+                        format!(
+                            "CI is red on tests outside {prefix}: {}.",
+                            outside.join(", ")
+                        )
+                    };
+                    return self
+                        .retry_or_raise(
+                            a,
+                            n,
+                            state::READY,
+                            "Accept rejected",
+                            format!("{why}\n\n{text}"),
+                        )
+                        .await;
+                }
+                // A red scenario is a finding (G4 Q2), which B3 turns into a `bug` issue (SYS-49).
+                // Until then B2 stops for the owner; `retry` runs Accept again (owner decision
+                // 2026-12-25).
+                a.ci_url = Some(url);
+                let text = format!(
+                    "The acceptance tests are red on the default branch's code. Opening a bug \
+                     issue for them is G4 B3; until then this is yours.\n\n{text}"
+                );
+                self.raise(a, n, state::READY, "an acceptance test is red", text)
+                    .await
+            }
+        }
+    }
+
+    /// The pull request of `accept/<n>` into the default branch.
+    async fn open_pr(
+        &self,
+        a: &mut AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+    ) -> Result<()> {
+        if a.pr_number.is_some() {
+            return Ok(());
+        }
+        let n = f.issue_number;
+        let br = a.branch.clone().context("green without branch")?;
+        let top = format!(
+            "Acceptance tests of feature #{n} \"{}\", written from its acceptance demo without \
+             the slice tests.\n\n\
+             Proof: {} (CI passes) {}\n\
+             Files: {}\n",
+            f.title,
+            a.head_sha.as_deref().unwrap_or("?"),
+            a.ci_url.as_deref().unwrap_or(""),
+            a.test_files.join(", ")
+        );
+        let hp = handoff_path(n);
+        let handoffs: Vec<(String, String)> = self
+            .ports
+            .code
+            .read_file(repo, &br, &hp)
+            .await?
+            .map(|t| (hp.clone(), t))
+            .into_iter()
+            .collect();
+        let run = handoff::last_run(&self.pool, Work::Feature, a.feature_id, Step::Accept).await;
+        let line = handoff::run_line(Step::Accept, run);
+        let body = match self.ports.code.branch_commits(repo, &br).await {
+            Ok(commits) => handoff::pr_body(&top, &line, &commits, &handoffs),
+            Err(e) => {
+                eprintln!("b42: brief of accept {n}: {e:#}");
+                top
+            }
+        };
+        let pr = self
+            .ports
+            .code
+            .open_pr(repo, &br, &format!("Accept {n}: {}", f.title), &body)
+            .await?;
+        // Persist at once: a crash after this must not open a second PR.
+        a.pr_number = Some(pr);
+        save(&self.pool, a).await?;
+        Ok(())
+    }
+
+    // green: put the pull request into the merge queue.
+    async fn enqueue(&self, a: &mut AcceptRow, repo: &RepoRef) -> Result<Outcome> {
+        let pr = a.pr_number.context("green without a pull request")?;
+        let br = a.branch.clone().context("green without branch")?;
+        a.queue_entry_id = Some(self.ports.queue.enqueue(repo, pr, &br).await?);
+        a.retries = 0;
+        a.input = None;
+        a.state = state::QUEUED.into();
+        // Persist at once: a crash after this must not queue a second entry.
+        save(&self.pool, a).await?;
+        Ok(Outcome::Advanced)
+    }
+
+    // queued: wait for the queue; when merged and `main` is green the feature is `accepted`
+    // (SYS-48).
+    async fn queued(
+        &self,
+        a: &mut AcceptRow,
+        repo: &RepoRef,
+        f: &mut feature_store::Feature,
+    ) -> Result<Outcome> {
+        let n = f.issue_number;
+        let Some(id) = a.queue_entry_id else {
+            return self.enqueue(a, repo).await;
+        };
+        let e = self.ports.queue.entry(id).await?;
+        match e.state {
+            QueueState::Queued | QueueState::Updating | QueueState::Checking => {
+                Ok(Outcome::Waiting)
+            }
+            QueueState::Merged => {
+                let pr = a.pr_number.context("queued without a pull request")?;
+                let Some(sha) = self.ports.code.pr_merge_sha(repo, pr).await? else {
+                    return Ok(Outcome::Waiting);
+                };
+                match self.ports.code.main_ci_status(repo, &sha).await? {
+                    CiStatus::Pending => Ok(Outcome::Waiting),
+                    CiStatus::Success { .. } => {
+                        a.merge_sha = Some(sha);
+                        a.state = state::ACCEPTED.into();
+                        f.detail.clear();
+                        f.transition(State::Accepted)?;
+                        feature_store::save(&self.pool, f).await?;
+                        Ok(Outcome::Stopped)
+                    }
+                    other => {
+                        // ASSUMPTION: as in the scheduler's `built` check, a red `main` is an
+                        // exception for the owner; B3 owns the red path.
+                        let text = format!(
+                            "CI on {} at {sha} is not green after the acceptance tests merged: \
+                             {other:?}",
+                            repo.default_branch
+                        );
+                        a.merge_sha = Some(sha);
+                        self.raise(a, n, state::QUEUED, "CI on main is red", text)
+                            .await
+                    }
+                }
+            }
+            QueueState::Failed | QueueState::Cancelled => {
+                let text = format!("The merge queue ended {:?}: {}", e.state, e.detail);
+                a.queue_entry_id = None;
+                self.raise(a, n, state::QUEUED, "Merge queue failed", text)
+                    .await
+            }
+        }
+    }
+
+    // exception: wait for the owner's answer.
+    async fn exception(&self, a: &mut AcceptRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
+        let item = a.inbox_item_id.context("exception without inbox item")?;
+        let Some(ans) = self.ports.inbox.answer(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match ans.option.as_str() {
+            RETRY => {
+                let resume = a.resume_state.take().unwrap_or_else(|| state::READY.into());
+                let detail = std::mem::take(&mut a.detail);
+                let text = match ans.note.filter(|t| !t.trim().is_empty()) {
+                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
+                    None => detail,
+                };
+                // Only the step reads the text; the queue state needs none.
+                a.input = (resume == state::READY).then_some(text);
+                a.retries = 0;
+                a.inbox_item_id = None;
+                if resume == state::QUEUED {
+                    a.queue_entry_id = None;
+                }
+                a.state = resume;
+                Ok(Outcome::Advanced)
+            }
+            DROP => {
+                if let Some(pr) = a.pr_number {
+                    self.ports
+                        .host
+                        .close_pr(repo, pr, "Dropped by the owner.")
+                        .await?;
+                }
+                if let Some(br) = &a.branch {
+                    self.ports.host.delete_branch(repo, br).await?;
+                }
+                a.resume_state = None;
+                a.inbox_item_id = None;
+                a.state = state::DROPPED.into();
+                Ok(Outcome::Stopped)
+            }
+            other => anyhow::bail!("unknown answer {other:?} to the acceptance exception of #{n}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use b42_bug::fakes::commit;
+
+    fn policy() -> Policy {
+        Policy::from_toml(Some("never = [\"tests/acceptance/3/secret/**\"]")).unwrap()
+    }
+
+    #[test]
+    fn sys47_only_the_acceptance_folder_passes() {
+        let c = commit("m", &[("tests/acceptance/3/test_csv.py", &["x"])]);
+        assert!(check_accept_paths(&policy(), 3, &[c]).is_ok());
+        let c = commit(
+            "m",
+            &[
+                ("tests/acceptance/3/test_csv.py", &["x"]),
+                ("src/export/csv.py", &["x"]),
+                ("tests/acceptance/4/test_x.py", &["x"]),
+                ("tests/acceptance/3/secret/k.py", &["x"]),
+            ],
+        );
+        let e = check_accept_paths(&policy(), 3, &[c]).unwrap_err();
+        assert!(
+            e.contains("never to change: tests/acceptance/3/secret/k.py"),
+            "{e}"
+        );
+        assert!(
+            e.contains("src/export/csv.py, tests/acceptance/4/test_x.py"),
+            "{e}"
+        );
+        let e = check_accept_paths(&policy(), 3, &[commit("m", &[])]).unwrap_err();
+        assert!(e.contains("no acceptance test"), "{e}");
+    }
+
+    #[test]
+    fn sys47_evidence_is_a_passed_test_in_every_test_file_of_the_folder() {
+        let case = |classname: &str, outcome| TestCase {
+            classname: classname.into(),
+            name: "test_a".into(),
+            outcome,
+        };
+        let files: Vec<String> = [
+            "tests/acceptance/3/conftest.py",
+            "tests/acceptance/3/test_a.py",
+            "tests/acceptance/3/b_test.py",
+        ]
+        .map(String::from)
+        .into();
+        // A class in the file and a skipped sibling of a passed test are fine; a helper file
+        // needs no test.
+        let mut cases = vec![
+            case("tests.acceptance.3.test_a.TestX", TestOutcome::Passed),
+            case("tests.acceptance.3.test_a", TestOutcome::Skipped),
+            case("tests.acceptance.3.b_test", TestOutcome::Passed),
+        ];
+        assert_eq!(check_accept_evidence(3, &files, &cases), Ok(()));
+        cases.pop();
+        let e = check_accept_evidence(3, &files, &cases).unwrap_err();
+        assert!(
+            e.ends_with("passed in: tests/acceptance/3/b_test.py."),
+            "{e}"
+        );
+        // Another feature's acceptance tests are no evidence.
+        let other = [case("tests.acceptance.33.test_a", TestOutcome::Passed)];
+        assert!(check_accept_evidence(3, &[], &other).is_err());
+    }
+
+    #[test]
+    fn the_demo_is_the_section_of_the_feature_document() {
+        let md = "# F\n## Vision\nv\n## Acceptance demo\nGiven a\nWhen b\nThen c\n\n## Notes\nn\n";
+        assert_eq!(
+            acceptance_demo(md).unwrap(),
+            "## Acceptance demo\nGiven a\nWhen b\nThen c"
+        );
+        assert!(acceptance_demo("# F\n## Acceptance demo\n\n## Notes\nn").is_none());
+        assert!(acceptance_demo("# F\n").is_none());
+    }
+
+    #[test]
+    fn sys47_the_pack_holds_the_demo_and_no_slice_test() {
+        let (p, pack) = accept_prompt(3, "Export", "## Acceptance demo\nGiven a", &policy(), None);
+        assert!(p.contains("tests/acceptance/3/") && p.contains("`Accept 3: Export`"));
+        assert!(p.contains("Do not read, copy or reuse the slice tests"));
+        let names: Vec<&str> = pack.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["00-acceptance-demo.md", "10-test-command.txt"]);
+        let (p, pack) = accept_prompt(3, "Export", "d", &policy(), Some("no"));
+        assert!(p.contains("Your previous attempt was rejected"));
+        assert_eq!(pack.len(), 3);
+        assert_eq!(handoff_path(3), "docs/features/3/handoffs/accept.md");
+        assert_eq!(branch(3), "accept/3");
+    }
+}

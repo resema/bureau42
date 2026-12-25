@@ -27,6 +27,7 @@ async fn sys12_migrations_create_all_tables() {
     assert_eq!(
         names,
         [
+            "accepts",
             "bugs",
             "daemon_heartbeat",
             "decision_items",

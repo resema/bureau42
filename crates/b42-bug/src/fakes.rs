@@ -156,6 +156,8 @@ pub struct FakeState {
     pub build: VecDeque<StepScript>,
     /// Scripts of a slice's Resolve step.
     pub resolve: VecDeque<StepScript>,
+    /// Scripts of a feature.s Accept step.
+    pub accept: VecDeque<StepScript>,
     /// Scripts of the Check step; with none left the fake reports "pass" with no finding.
     pub check: VecDeque<StepScript>,
     /// Files by path on the default branch, when it differs from `files` (read with the ref
@@ -175,6 +177,8 @@ pub struct FakeState {
     pub ci_for_pushes: VecDeque<CiStatus>,
     pub ci: HashMap<String, CiStatus>,
     pub main_ci: CiStatus,
+    /// The JUnit cases of every green run; `None`: there is no report.
+    pub ci_cases: Option<Vec<TestCase>>,
     /// (branch, sha, force)
     pub pushes: Vec<(String, String, bool)>,
     /// (title, body)
@@ -216,6 +220,7 @@ impl Default for Fake {
                 test: VecDeque::new(),
                 build: VecDeque::new(),
                 resolve: VecDeque::new(),
+                accept: VecDeque::new(),
                 check: VecDeque::new(),
                 main_files: HashMap::new(),
                 pr_head: "base0".into(),
@@ -226,6 +231,7 @@ impl Default for Fake {
                 ci_for_pushes: VecDeque::new(),
                 ci: HashMap::new(),
                 main_ci: ci_green(),
+                ci_cases: None,
                 pushes: vec![],
                 prs: vec![],
                 pr_edits: vec![],
@@ -329,6 +335,14 @@ impl CodeHost for Fake {
         Ok(self.with(|s| s.ci.get(sha).cloned().unwrap_or(CiStatus::Pending)))
     }
 
+    async fn ci_tests(&self, _repo: &RepoRef, _sha: &str) -> Result<Result<Vec<TestCase>, String>> {
+        Ok(self.with(|s| {
+            s.ci_cases
+                .clone()
+                .ok_or_else(|| "fake: no junit report".to_string())
+        }))
+    }
+
     async fn open_pr(
         &self,
         _repo: &RepoRef,
@@ -379,6 +393,7 @@ impl StepRunner for Fake {
                     Step::Test => s.test.pop_front(),
                     Step::Build => s.build.pop_front(),
                     Step::Resolve => s.resolve.pop_front(),
+                    Step::Accept => s.accept.pop_front(),
                     Step::Check => Some(s.check.pop_front().unwrap_or_else(|| {
                         StepScript::check(r#"{"verdict":"pass","findings":[]}"#)
                     })),

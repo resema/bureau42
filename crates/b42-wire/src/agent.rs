@@ -69,6 +69,7 @@ pub(crate) fn spec_step(s: p::Step) -> b42_runner::Step {
         p::Step::Test => b42_runner::Step::Test,
         p::Step::Build => b42_runner::Step::Build,
         p::Step::Resolve => b42_runner::Step::Resolve,
+        p::Step::Accept => b42_runner::Step::Accept,
     }
 }
 
@@ -189,7 +190,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         model: Option<&str>,
         effort: Option<&str>,
     ) -> Result<p::StepResult> {
-        // Shape, Design, Cut, Rebase, Check, Test, Build and Resolve are a feature's steps: `bug_id` of the request is the
+        // Shape, Design, Cut, Rebase, Check, Test, Build, Resolve and Accept are a feature's steps: `bug_id` of the request is the
         // feature id.
         let mut spec = if matches!(
             req.step,
@@ -201,6 +202,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                 | p::Step::Test
                 | p::Step::Build
                 | p::Step::Resolve
+                | p::Step::Accept
         ) {
             StepSpec::for_feature(spec_step(req.step), req.bug_id, req.prompt.clone())
         } else {

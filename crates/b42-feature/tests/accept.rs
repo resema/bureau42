@@ -1,0 +1,431 @@
+//! G4 B2 (SYS-47, SYS-48): the Accept lane against the G3 fakes.
+
+mod common;
+
+use async_trait::async_trait;
+use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
+use b42_bug::ports::{
+    CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest, TestCase, TestOutcome,
+};
+use b42_feature::Outcome;
+use b42_feature::accept::{AcceptLane, AcceptRow, Ports, get, state};
+use b42_feature::fakes::FakeDesign;
+use b42_feature::sched::{AcceptStepper, Scheduler, SliceStepper};
+use b42_feature::store;
+use common::TestDb;
+use std::sync::Arc;
+
+const ISSUE: i32 = 3;
+const TEST_FILE: &str = "tests/acceptance/3/test_export.py";
+const CLASS: &str = "tests.acceptance.3.test_export";
+
+fn case(classname: &str, outcome: TestOutcome) -> TestCase {
+    TestCase {
+        classname: classname.into(),
+        name: "test_two_lines".into(),
+        outcome,
+    }
+}
+
+struct World {
+    db: TestDb,
+    fake: Arc<Fake>,
+    design: Arc<FakeDesign>,
+    lane: Arc<AcceptLane>,
+    feature_id: i64,
+}
+
+fn ports(fake: &Arc<Fake>, design: &Arc<FakeDesign>) -> Ports {
+    Ports {
+        code: fake.clone(),
+        runner: fake.clone(),
+        queue: fake.clone(),
+        inbox: design.clone(),
+        host: design.clone(),
+    }
+}
+
+/// A feature whose slices are all shipped: `built`, with its acceptance demo on the default branch.
+async fn world() -> World {
+    let db = TestDb::migrated().await;
+    let fake = Arc::new(Fake::default());
+    let design = Arc::new(FakeDesign::default());
+    let (repo_id,): (i64,) = sqlx::query_as(
+        "insert into repos (name, github) values ('demo', 'resema/bureau42-demo') returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    store::insert_new(
+        &db.pool,
+        repo_id,
+        ISSUE,
+        "Export as CSV",
+        "Users want a CSV.",
+    )
+    .await
+    .unwrap();
+    let feature_id = store::list(&db.pool).await.unwrap()[0].id;
+    sqlx::query("update features set state = 'built' where id = $1")
+        .bind(feature_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    fake.with(|s| {
+        s.ci_cases = Some(vec![case(CLASS, TestOutcome::Passed)]);
+        s.config = Some("never = [\"tests/acceptance/3/secret/**\"]\n".into());
+        s.files.insert(
+            "docs/features/3/feature.md".into(),
+            "# Export as CSV\n## Acceptance demo\nGiven rows a and b\nWhen exported\nThen the CSV has two lines\n"
+                .into(),
+        );
+    });
+    let lane = Arc::new(AcceptLane::new(db.pool.clone(), ports(&fake, &design)));
+    World {
+        db,
+        fake,
+        design,
+        lane,
+        feature_id,
+    }
+}
+
+impl World {
+    async fn row(&self) -> AcceptRow {
+        get(&self.db.pool, self.feature_id).await.unwrap().unwrap()
+    }
+
+    async fn feature_state(&self) -> String {
+        store::get(&self.db.pool, self.feature_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state
+    }
+
+    async fn tick(&self) -> Outcome {
+        self.lane.tick(self.feature_id).await.unwrap()
+    }
+
+    async fn drive(&self) -> Outcome {
+        for _ in 0..20 {
+            let o = self.tick().await;
+            if o != Outcome::Advanced {
+                return o;
+            }
+        }
+        panic!("accept does not come to rest");
+    }
+
+    fn runs(&self) -> Vec<StepRequest> {
+        self.fake.with(|f| f.runs.clone())
+    }
+
+    fn script(&self, files: &[(&str, &[&str])]) {
+        self.fake.with(|f| {
+            f.accept.push_back(StepScript::ok(vec![commit(
+                "Accept 3: Export as CSV",
+                files,
+            )]))
+        });
+    }
+
+    fn good(&self) {
+        self.script(&[(TEST_FILE, &["def test_two_lines():", "    assert True"])]);
+    }
+
+    fn ci(&self, results: Vec<CiStatus>) {
+        self.fake.with(|f| f.ci_for_pushes.extend(results));
+    }
+
+    fn hold_queue(&self) {
+        self.fake.with(|f| {
+            f.queue_outcomes.push_back(QueueEntryState {
+                state: QueueState::Queued,
+                detail: String::new(),
+            })
+        });
+    }
+}
+
+#[tokio::test]
+async fn sys47_sys48_green_gives_accepted() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    // The one run: base is the default branch, no slice, the handoff named, the demo in the pack.
+    let runs = w.runs();
+    assert_eq!(runs.len(), 1);
+    let r = &runs[0];
+    assert_eq!(r.step, Step::Accept);
+    assert_eq!((r.base_branch.as_str(), r.slice_id.clone()), ("main", None));
+    assert_eq!(
+        r.handoff.as_deref(),
+        Some("docs/features/3/handoffs/accept.md")
+    );
+    let names: Vec<&str> = r.context_pack.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["00-acceptance-demo.md", "10-test-command.txt"]);
+    assert!(r.context_pack[0].1.contains("Then the CSV has two lines"));
+    assert!(r.prompt.contains("tests/acceptance/3/"));
+    // One push, one pull request, one queue entry; the feature is `accepted`.
+    assert_eq!(
+        w.fake.with(|f| f.pushes.clone()),
+        [("accept/3".to_string(), "sha1".to_string(), true)]
+    );
+    assert_eq!(
+        w.fake
+            .with(|f| f.prs.iter().map(|p| p.0.clone()).collect::<Vec<_>>()),
+        ["Accept 3: Export as CSV"]
+    );
+    assert_eq!(
+        w.fake.with(|f| f.enqueued.clone()),
+        [(101, "accept/3".to_string())]
+    );
+    let a = w.row().await;
+    assert_eq!(a.state, state::ACCEPTED);
+    assert_eq!(a.test_files, [TEST_FILE]);
+    assert_eq!(a.merge_sha.as_deref(), Some("mergesha"));
+    assert_eq!(w.feature_state().await, "accepted");
+    // Nothing more happens once accepted.
+    assert_eq!(w.tick().await, Outcome::Stopped);
+    assert_eq!(w.runs().len(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys48_the_feature_stays_built_until_the_queue_merged_and_main_is_green() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    w.hold_queue();
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.row().await.state, state::QUEUED);
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+
+    // Merged, but `main` is red at the merge commit: an exception, still `built`.
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    w.fake.with(|f| {
+        f.main_ci = ci_red(vec![failed_test("tests.test_x", "test_y")]);
+    });
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.row().await.state, state::EXCEPTION);
+    assert_eq!(w.feature_state().await, "built");
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys47_a_write_outside_the_acceptance_folder_is_rejected_once_then_an_exception() {
+    let w = world().await;
+    let bad = [
+        (TEST_FILE, &["def test_two_lines(): pass"][..]),
+        ("src/export/csv.py", &["def write(): ..."][..]),
+    ];
+    w.script(&bad);
+    w.script(&bad);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let runs = w.runs();
+    assert_eq!(runs.len(), 2);
+    assert!(!runs[0].prompt.contains("previous attempt"));
+    // The rerun gets the reason as new input (a different prompt, so the runner accepts it).
+    assert!(
+        runs[1]
+            .prompt
+            .contains("Your previous attempt was rejected")
+    );
+    assert!(runs[1].prompt.contains("outside the acceptance folder"));
+    assert!(runs[1].prompt.contains("src/export/csv.py"));
+    assert_ne!(runs[0].prompt, runs[1].prompt);
+    let a = w.row().await;
+    assert_eq!(a.state, state::EXCEPTION);
+    assert!(a.detail.contains("src/export/csv.py"), "{}", a.detail);
+    assert!(w.fake.with(|f| f.pushes.is_empty()));
+    assert_eq!(w.feature_state().await, "built");
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+
+    // `retry` runs the step again with the text and the note; `drop` leaves the feature `built`.
+    let item = w.design.of_kind("exception")[0];
+    w.design.answer(item, "drop", None);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.row().await.state, state::DROPPED);
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys47_a_never_path_and_an_empty_result_are_rejected() {
+    let w = world().await;
+    w.script(&[("tests/acceptance/3/secret/k.py", &["x"])]);
+    w.good();
+    w.ci(vec![ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert!(w.runs()[1].prompt.contains("never to change"));
+    w.db.drop().await;
+
+    let w = world().await;
+    w.script(&[]);
+    w.good();
+    w.ci(vec![ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert!(w.runs()[1].prompt.contains("no acceptance test"));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys9_an_identical_rerun_is_refused_and_raises_an_exception() {
+    let w = world().await;
+    w.fake.with(|f| {
+        f.accept.push_back(StepScript::failed(
+            FailReason::SameInput,
+            "same input as run 4",
+        ))
+    });
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let a = w.row().await;
+    assert_eq!(a.state, state::EXCEPTION);
+    assert!(a.detail.contains("same input"));
+    // Refused: no second run, no rerun on its own.
+    assert_eq!(w.runs().len(), 1);
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    assert_eq!(w.runs().len(), 1);
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys47_a_failed_agent_run_is_rerun_once() {
+    let w = world().await;
+    w.fake.with(|f| {
+        f.accept
+            .push_back(StepScript::failed(FailReason::AgentError, "agent crashed"))
+    });
+    w.good();
+    w.ci(vec![ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert!(w.runs()[1].prompt.contains("agent crashed"));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys47_ci_red_outside_a_scenario_is_a_rejected_result_with_one_rerun() {
+    let w = world().await;
+    w.good();
+    w.good();
+    // The file does not run: red with no failing test named, then green after the rerun.
+    w.ci(vec![ci_red(vec![]), ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert!(w.runs()[1].prompt.contains("does not run"));
+    assert_eq!(w.feature_state().await, "accepted");
+    w.db.drop().await;
+}
+
+/// Owner decision 2026-12-25: green with no evidence of a test that ran is rejected, rerun once,
+/// then an exception; no pull request.
+#[tokio::test]
+async fn sys47_green_without_an_acceptance_test_that_ran_is_rejected() {
+    use TestOutcome::{Failed, Passed, Skipped};
+    let slice = "tests.test_export";
+    for (cases, why) in [
+        (None, "no evidence that a test ran"),
+        (Some(vec![]), "no test in tests/acceptance/3/"),
+        (
+            Some(vec![case(slice, Passed)]),
+            "no test in tests/acceptance/3/",
+        ),
+        (
+            Some(vec![case(slice, Passed), case(CLASS, Skipped)]),
+            "no test in tests/acceptance/3/",
+        ),
+        (
+            Some(vec![case("tests.acceptance.3.test_other", Passed)]),
+            "passed in: tests/acceptance/3/test_export.py",
+        ),
+        (
+            Some(vec![case(CLASS, Passed), case(CLASS, Failed)]),
+            "names failing acceptance tests",
+        ),
+    ] {
+        let w = world().await;
+        w.good();
+        w.good();
+        w.ci(vec![ci_green(), ci_green()]);
+        w.fake.with(|s| s.ci_cases = cases.clone());
+        assert_eq!(w.drive().await, Outcome::Waiting, "{cases:?}");
+        let a = w.row().await;
+        assert_eq!(a.state, state::EXCEPTION, "{cases:?}");
+        assert!(a.detail.contains(why), "{}", a.detail);
+        let runs = w.runs();
+        assert_eq!(runs.len(), 2);
+        assert!(runs[1].prompt.contains(why), "{}", runs[1].prompt);
+        assert!(w.fake.with(|f| f.prs.is_empty() && f.enqueued.is_empty()));
+        assert_eq!(w.feature_state().await, "built");
+        w.db.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn sys47_a_red_scenario_is_a_finding_that_stops_for_the_owner_until_b3() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_red(vec![failed_test(
+        "tests.acceptance.3.test_export",
+        "test_two_lines",
+    )])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let a = w.row().await;
+    assert_eq!(a.state, state::EXCEPTION);
+    assert!(a.detail.contains("acceptance tests are red"));
+    // Not rejected and not rerun: one run, no pull request.
+    assert_eq!(w.runs().len(), 1);
+    assert!(w.fake.with(|f| f.prs.is_empty()));
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys47_a_feature_without_an_acceptance_demo_raises_an_exception() {
+    let w = world().await;
+    w.fake.with(|f| {
+        f.files
+            .insert("docs/features/3/feature.md".into(), "# F\n".into());
+    });
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    assert_eq!(w.row().await.state, state::EXCEPTION);
+    assert!(w.runs().is_empty());
+    w.db.drop().await;
+}
+
+struct NoSlices;
+
+#[async_trait]
+impl SliceStepper for NoSlices {
+    async fn tick(&self, _f: i64, _s: &str) -> anyhow::Result<Outcome> {
+        Ok(Outcome::Stopped)
+    }
+}
+
+#[tokio::test]
+async fn the_scheduler_pass_drives_a_built_feature_to_accepted() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    let sched = Scheduler::new(
+        w.db.pool.clone(),
+        w.fake.clone(),
+        w.design.clone(),
+        Arc::new(NoSlices),
+        2.0,
+    )
+    .with_acceptor(w.lane.clone() as Arc<dyn AcceptStepper>);
+    let repo_id: i64 = sqlx::query_scalar("select id from repos")
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    sched.run_repo(repo_id).await.unwrap();
+    assert_eq!(w.feature_state().await, "accepted");
+    w.db.drop().await;
+}

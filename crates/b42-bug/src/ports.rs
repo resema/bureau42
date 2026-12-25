@@ -35,6 +35,23 @@ pub struct FailedTest {
     pub details: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestOutcome {
+    Passed,
+    /// A `failure` or an `error`.
+    Failed,
+    Skipped,
+}
+
+/// One test case of a CI run's JUnit report, whatever its outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestCase {
+    /// As in [`FailedTest`].
+    pub classname: String,
+    pub name: String,
+    pub outcome: TestOutcome,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CiStatus {
     Pending,
@@ -80,6 +97,8 @@ pub enum Step {
     Build,
     /// A slice's Resolve step (ADR-0014): merges the default branch into the slice branch.
     Resolve,
+    /// A feature.s Accept step (ADR-0017): acceptance tests from the acceptance demo.
+    Accept,
 }
 
 impl Step {
@@ -95,6 +114,7 @@ impl Step {
             Step::Test => "test",
             Step::Build => "build",
             Step::Resolve => "resolve",
+            Step::Accept => "accept",
         }
     }
 }
@@ -203,6 +223,9 @@ pub trait CodeHost: Send + Sync {
     async fn pr_head_sha(&self, repo: &RepoRef, pr: i32) -> Result<String>;
     /// CI of the commit `sha` (pull request or branch run).
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
+    /// The test cases in the JUnit report of the successful CI runs of `sha`. The inner `Err`
+    /// says why there is no readable report; the outer one is a call to try again later.
+    async fn ci_tests(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>>;
     /// Open a pull request from `branch` into the default branch.
     async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32>;
     /// Replace the description of the pull request (SYS-32: the brief is rebuilt after a step).

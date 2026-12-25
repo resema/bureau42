@@ -68,6 +68,7 @@ fn why(step: &str) -> &'static str {
         "test" => "writing the slice tests",
         "build" => "building the slice",
         "resolve" => "resolving a conflict",
+        "accept" => "writing the acceptance tests",
         _ => "working",
     }
 }

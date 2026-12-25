@@ -3,7 +3,7 @@
 use crate::gh::{Gh, enc};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
-use b42_bug::junit::parse_junit;
+use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::ports::*;
 use b42_bug::prompts::tail;
 use b42_queue::gh::{parse_check_runs, parse_pr};
@@ -126,6 +126,82 @@ impl GitHub {
         }
     }
 
+    /// Download the JUnit artifact of the workflow run `id` into `into`; its XML files.
+    async fn junit(&self, github: &str, id: &str, into: &Path) -> Result<Vec<PathBuf>> {
+        let dir = into.display().to_string();
+        self.gh
+            .run(&[
+                "run",
+                "download",
+                id,
+                "-R",
+                github,
+                "-n",
+                JUNIT_ARTIFACT,
+                "-D",
+                &dir,
+            ])
+            .await
+            .map_err(|e| anyhow!(e))?;
+        let mut files = Vec::new();
+        all_xml(into, &mut files);
+        files.sort();
+        Ok(files)
+    }
+
+    /// The test cases of the JUnit reports of the successful workflow runs of `sha`. One report
+    /// that cannot be read spoils the whole answer.
+    async fn report(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>> {
+        let g = &repo.github;
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/actions/runs?head_sha={sha}&per_page=20"),
+                &[],
+            )
+            .await?;
+        let mut cases = Vec::new();
+        let mut reports = 0;
+        for run in v["workflow_runs"].as_array().into_iter().flatten() {
+            if run["conclusion"].as_str() != Some("success") {
+                continue;
+            }
+            let id = run["id"]
+                .as_i64()
+                .context("workflow run without id")?
+                .to_string();
+            let tmp = tempfile::tempdir()?;
+            let files = match self.junit(g, &id, tmp.path()).await {
+                Ok(f) => f,
+                // A workflow that runs no tests uploads none.
+                Err(e) => {
+                    eprintln!("b42d: no junit artifact for run {id}: {e:#}");
+                    continue;
+                }
+            };
+            for f in files {
+                let parsed = std::fs::read_to_string(&f)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|x| parse_junit_cases(&x));
+                match parsed {
+                    Ok(mut c) => cases.append(&mut c),
+                    Err(e) => {
+                        return Ok(Err(format!(
+                            "the JUnit report of run {id} is unreadable: {e:#}"
+                        )));
+                    }
+                }
+                reports += 1;
+            }
+        }
+        if reports == 0 {
+            return Ok(Err(format!(
+                "no successful CI run of {sha} has a `{JUNIT_ARTIFACT}` artifact with a report"
+            )));
+        }
+        Ok(Ok(cases))
+    }
+
     async fn failure(&self, repo: &RepoRef, sha: &str, names: &[String]) -> Result<CiStatus> {
         let g = &repo.github;
         let v = self
@@ -155,26 +231,8 @@ impl GitHub {
 
         let mut failed = Vec::new();
         let tmp = tempfile::tempdir()?;
-        let dir = tmp.path().display().to_string();
-        match self
-            .gh
-            .run(&[
-                "run",
-                "download",
-                &id,
-                "-R",
-                g,
-                "-n",
-                JUNIT_ARTIFACT,
-                "-D",
-                &dir,
-            ])
-            .await
-        {
-            Ok(_) => {
-                let mut files = Vec::new();
-                all_xml(tmp.path(), &mut files);
-                files.sort();
+        match self.junit(g, &id, tmp.path()).await {
+            Ok(files) => {
                 for f in files {
                     match std::fs::read_to_string(&f).map(|x| parse_junit(&x)) {
                         Ok(Ok(mut t)) => failed.append(&mut t),
@@ -184,7 +242,7 @@ impl GitHub {
                 }
             }
             // A run without the artifact (it died before the tests) has none.
-            Err(e) => eprintln!("b42d: no junit artifact for run {id}: {e}"),
+            Err(e) => eprintln!("b42d: no junit artifact for run {id}: {e:#}"),
         }
         let log = match self
             .gh
@@ -339,6 +397,10 @@ impl CodeHost for GitHub {
 
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         self.ci(repo, sha).await
+    }
+
+    async fn ci_tests(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>> {
+        self.report(repo, sha).await
     }
 
     async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32> {

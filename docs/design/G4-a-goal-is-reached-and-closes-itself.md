@@ -175,7 +175,7 @@ owner's own herdr through the session's environment; nothing changed.
 | --- | --- |
 | The Accept PR merges through the queue on its CI proof, no owner approval, demo project only | As slices (ADR-0013) and bugs (ADR-0002) |
 | Accept runs on a feature as soon as it is `built`, no waiting for other features | Features stay independent |
-| Accept uses Sonnet at medium effort, the runner's budget and timeout | As Test and Build (`ASSUMPTION`: not measured) |
+| Accept uses the runner's default model, budget and timeout, with no Accept cap; a cap is set after the first real runs are measured (owner decision 2026-12-25) | As Test and Build |
 | The acceptance step may write only under `tests/acceptance/<n>/`; the daemon rejects anything else, one rerun, then an exception | As SYS-39 for slices |
 | A rerun needs new input; identical reruns are refused | Principle 7, SYS-9 |
 | Monitor bugs carry the label `bug` and a marker line `monitor:<feature>:<test>` for the dedupe | The issue is the only record the bug lane reads |
@@ -211,12 +211,19 @@ line, under `tests/acceptance/<n>/`.
 
 The daemon then checks, as for slices: only that path changed, no `never:`
 path, the test command passes on the updated branch. A test that is red on
-`main` is not a failed Accept: it is a finding (Q2). A test file that does
-not run, or runs no scenario, is a rejected result and gets one rerun.
+`main` is not a failed Accept: it is a finding (Q2); until B3 it raises an
+Inbox exception (owner decision 2026-12-25). A test file that does not run,
+or runs no scenario, is a rejected result and gets one rerun. So a green run
+counts only when its JUnit report shows acceptance tests that ran and passed,
+at least one in every test file; skipped tests do not count, and a missing or
+unreadable report is rejected. That each scenario has its own test is not
+checked. Keeping the slice tests out of the agent's input is a playbook rule,
+and a feature with no `## Acceptance demo` raises an Inbox exception (owner
+decision 2026-12-25).
 
-`ASSUMPTION`: the demo's scenarios are runnable as plain tests, because
-Shape already writes them as one-line Given/When/Then with concrete values
-(see feature 4 in `demo/seeds/features/`).
+The demo's scenarios must be runnable as plain tests (owner decision
+2026-12-25): Shape already writes them as one-line Given/When/Then with
+concrete values (see feature 4 in `demo/seeds/features/`).
 
 ### Goals
 
