@@ -525,8 +525,8 @@ story `F54.2 <slug>` in the Plan tab, `b42 feature`, `b42 feature list`, `b42
 feature report`, `b42 milestone`, the feature workspace, the titles and texts of
 the Inbox items about a feature or story, and the title of a story's pull
 request (`F54.2 csv-export: <title>`). The Plan tab SHALL print each story's
-level in the build order. A story's exception item and pull request SHALL show
-the story with its levels above it (`M1 › F54 › F54.2 csv-export`, or without
+level in the build order. A story's exception item SHALL show the
+story with its levels above it (`M1 › F54 › F54.2 csv-export`, or without
 `M1`). `b42` SHALL accept `54` or `F54`, and `1` or `M1`. Stored Inbox subjects,
 branch names, bugs and pull request numbers keep their forms. (ADR-0020
 decision 3; `ASSUMPTION`: a list that can hold several repositories keeps the

@@ -707,7 +707,7 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
         (None, Some(text)) => {
             let repo = resolve_repo(args.repo).await?;
             let issue = b42::feature::open(&GhCli, &repo, &text)?;
-            println!("feature: issue #{} {}", issue.number, issue.url);
+            println!("feature: F{} {}", issue.number, issue.url);
             Ok(0)
         }
         (None, None) => b42::refuse("give the feature text, or `list`"),
