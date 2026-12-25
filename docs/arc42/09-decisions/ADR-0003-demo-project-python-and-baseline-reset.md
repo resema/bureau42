@@ -28,3 +28,6 @@ README only, so no test can fail, and it carries v1 rail files (`increments/`,
   needs uv, which it has from the spike.
 - A reset destroys the demo's history after `baseline`; issue and pull
   request numbers keep counting up.
+- The `StR` and `SYS` numbers of the demo start again after a reset and get new
+  meanings. This is the one exception to "IDs are stable" (owner, 2026-12-25,
+  [ADR-0020](ADR-0020-names-levels-and-ids.md)).

@@ -18,7 +18,12 @@ Rules for AI agents working in this repository.
 - Change through a branch and a pull request. Never push to `main` directly.
 - The owner approves every merge to `main`. No script or agent merges on its
   own until a merge policy that the owner approved says otherwise.
-- IDs are stable. Never renumber; deprecate instead.
+- IDs are stable. Never renumber; deprecate instead. One exception: `b42 demo
+  reset` restarts the `StR` and `SYS` numbers of the demo repository (owner,
+  2026-12-25, ADR-0020).
+- Cite a plan block or question with its milestone: `G4.B2`, `G4.Q6`, never
+  `B2` alone. New design docs use only `B` for build blocks (owner, 2026-12-25,
+  ADR-0020).
 - Anything the owner has not confirmed is marked `ASSUMPTION`. Never promote it
   to fact.
 - When code and docs disagree, the code is the fact; raise the disagreement, do
