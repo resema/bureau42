@@ -1,7 +1,7 @@
 # ADR-0020: Names, levels and IDs
 
-- Status: decisions 1 to 5 accepted (owner, 2026-12-25); questions Q1 to Q5
-  open, their answers are proposals (`ASSUMPTION`) until the owner confirms
+- Status: accepted (owner, 2026-12-25): decisions 1 to 5, and questions Q1 to
+  Q5 answered as recommended (A)
 - Requirements: none yet; the build steps add them, next free ID SYS-57
 - Amends when built: ADR-0007 (story fields), ADR-0018 (goal is renamed)
 - Number: ADR-0019 stays reserved for the monitor (G4 design, section 6)
@@ -66,9 +66,9 @@ A build block or question is always cited with its milestone: `G4.B2`,
 `SYS` numbers in the demo repository start again and get new meanings. This is
 the one exception to "IDs are stable" (AGENTS.md). It needs no code.
 
-## Open: the owner decides
+## Questions, answered by the owner
 
-The **bold** option is recommended. Nothing here is built before the answer.
+The **bold** option was recommended and chosen (owner, 2026-12-25).
 
 ### Q1 - How deep does the rename go?
 
