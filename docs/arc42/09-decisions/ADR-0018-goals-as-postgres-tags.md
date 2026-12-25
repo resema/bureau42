@@ -30,7 +30,7 @@ Decision 2 keeps live state out of git.
   only views.
 - Good: a dropped idea cannot block a goal; the goal pass (B4) needs no
   special case for it.
-- Open: a goal whose features were all dropped has none left and stays open
+- Owner decision 2026-12-25: a goal whose features were all dropped stays open
   (B4 closes only a goal with at least one `accepted` feature).
 
 ## As built (G4 B4)
