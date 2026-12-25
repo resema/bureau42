@@ -258,7 +258,24 @@ The existing pane (UI design section 6) keeps its keys. G4 changes:
 - `m` grabs the feature under the cursor; `j`/`k` move to a goal; `enter`
   writes `goal_id`; `esc` cancels. The write is a single update, and the
   pane reloads on its 2 s pass.
-- `n` makes a goal (name, demo sentence) in a prompt on the last line.
+- `space` marks or unmarks the feature under the cursor (a `✓` on its row). Any
+  number of features can be marked, from any group, also features that already
+  have a goal. `space` on a goal or slice row does nothing. `enter` still folds.
+- `n` makes a goal (name, demo sentence) in a prompt on the last line and puts
+  every marked feature in it; with nothing marked it makes an empty goal.
+  `esc` in the prompt writes nothing and keeps the marks; success clears them.
+  The goal and the `goal_id` of the marked features are written in one database
+  transaction (`goal::create_with`, which applies the rules of `b42 goal add`
+  and `move`): if one feature may not move (a dropped one, one that is gone),
+  nothing is written, not even the goal, and the pane says why. The marks of a
+  feature that vanishes on a refresh are dropped. `--demo` stays read-only.
+- Owner decisions of 2026-12-25: the group `no goal` stays, last, shown only
+  while it has a feature; keyboard only (no mouse); the footer is short (it fits
+  in 50 columns: ` j/k · enter fold · space mark · m move · n goal`, `q` and
+  `esc` still quit); the plan drawing is brought to the goal tree (goal, epics,
+  stories, `no goal` last) in the same pull request.
+- `ASSUMPTION`: the pane has no way to take a feature out of its goal (the CLI
+  has none either); the owner has not confirmed it.
 - No chat pane change.
 
 Why not a drawn graph with arrows: a terminal pane cannot draw arrows
@@ -296,7 +313,7 @@ in parallel after it where noted.
 | B3 | Red path: a failing scenario opens a `bug` issue with the scenario and output; Accept re-runs after the fix; a second red round is an exception | Fake forge: red opens one issue; a second pass opens none; the second red round raises one Inbox item |
 | B4 | Goal pass: close when Q6 A holds, reopen when it stops; times stored | Table-driven test over feature states (none, mixed, all accepted, dropped, a feature added) |
 | B5 | Monitor pass: CI per merge, daily acceptance run, dedupe marker, bug issue, goal reopen | Fake forge and clock: red after merge opens one bug; same red a day later opens none; green again closes the bug path |
-| B6 | Plan tab: goals level, `m` move, `n` new goal; spike note on mouse events in herdr | Render snapshot; a move writes `goal_id`; cancel writes nothing. The spike result goes in section 8 |
+| B6 | Plan tab: goals level, `m` move, `space` mark, `n` new goal (with the marked features, one transaction); spike note on mouse events in herdr | Render snapshot; a move writes `goal_id`; cancel writes nothing; a goal with marked features is all or nothing. The spike result goes in section 8 |
 | B7 | `b42 goal report`; demo seed of a goal with two features; `b42 demo reset` clears goals and `accept/<n>` branches | Report test on seeded rows; reset test |
 | B8 | The live bar run (below) | The bar in section 4 |
 

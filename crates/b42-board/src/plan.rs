@@ -6,14 +6,17 @@
 //! `ASSUMPTION`: a slice has no stored size (`slices.toml` and the `slices`
 //! table have none), so a story shows how many paths it touches instead.
 //!
-//! `ASSUMPTION` (G4 B6): features without a goal sit in a last group `no goal`, shown only while
-//! it has a feature. A move only goes to a goal that exists: the pane does not take a feature
-//! out of its goal (the CLI has no such command either, `b42 goal` has `add` and `move`).
+//! Owner decision 2026-12-25 (G4 B6): features without a goal sit in a last group `no goal`, shown
+//! only while it has a feature. `space` marks features; `n` makes a goal with the marked ones, in
+//! one transaction.
+//!
+//! `ASSUMPTION` (G4 B6): a move only goes to a goal that exists, and the pane does not take a
+//! feature out of its goal (the CLI has no such command either, `b42 goal` has `add` and `move`).
 
 use crate::model::Key;
 use crate::render::{BLUE, DIM, GREEN, RED, YELLOW};
 use ratatui::style::Color;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Every goal, in number order, then the features without one.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -131,8 +134,9 @@ pub enum Row {
 pub trait Writer {
     /// Put `feature` in `goal`: `add` when it has none, `move` when it has one.
     fn put_in_goal(&mut self, feature: i64, goal: i64, has_goal: bool) -> anyhow::Result<()>;
-    /// Make a goal; returns its number.
-    fn new_goal(&mut self, name: &str, demo: &str) -> anyhow::Result<i64>;
+    /// Make a goal and put `features` in it, all or nothing; returns its number. Only the goal
+    /// is made when `features` is empty.
+    fn new_goal(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64>;
 }
 
 /// A feature grabbed with `m`, and the goal `j`/`k` have chosen for it.
@@ -163,6 +167,8 @@ pub struct PlanApp {
     pub message: Option<String>,
     pub grab: Option<Grab>,
     pub prompt: Option<NewGoal>,
+    /// The features marked with `space` (ids), which `n` puts in the new goal.
+    pub marked: BTreeSet<i64>,
     writer: Option<Box<dyn Writer>>,
 }
 
@@ -209,6 +215,9 @@ impl PlanApp {
     pub fn set_data(&mut self, view: PlanView) {
         self.view = view;
         self.message = None;
+        // A mark of a feature that is gone ends.
+        let ids: HashSet<i64> = self.view.epics().map(|e| e.id).collect();
+        self.marked.retain(|id| ids.contains(id));
         // A grab follows its feature across a reload; if the feature or the goal is gone it ends.
         if let Some(grab) = self.grab.take() {
             let at =
@@ -269,7 +278,8 @@ impl PlanApp {
                 self.clamp();
             }
             Key::Up => self.selected = self.selected.saturating_sub(1),
-            Key::Enter | Key::Char(' ') => self.fold(),
+            Key::Enter => self.fold(),
+            Key::Char(' ') => self.toggle_mark(),
             Key::Char('m') => self.grab_selected(),
             Key::Char('n') => {
                 self.prompt = Some(NewGoal {
@@ -280,6 +290,17 @@ impl PlanApp {
             _ => {}
         }
         false
+    }
+
+    /// `space`: mark or unmark the feature under the cursor. A goal or a slice row does nothing.
+    fn toggle_mark(&mut self) {
+        let Some(&Row::Epic(g, i)) = self.rows().get(self.selected) else {
+            return;
+        };
+        let id = self.view.goals[g].epics[i].id;
+        if !self.marked.remove(&id) {
+            self.marked.insert(id);
+        }
     }
 
     /// `m`: grab the feature under the cursor (or the feature the cursor is in).
@@ -415,13 +436,27 @@ impl PlanApp {
     }
 
     fn create_goal(&mut self, name: &str, demo: &str) {
+        let features: Vec<i64> = self.marked.iter().copied().collect();
         let result = match self.writer.as_mut() {
-            Some(w) => w.new_goal(name, demo),
+            Some(w) => w.new_goal(name, demo, &features),
             None => Err(anyhow::anyhow!("this pane is read-only (--demo)")),
         };
         self.message = Some(match result {
             Ok(id) => {
-                // The new goal has no feature yet: show it before the reload.
+                // Show it before the reload: the marked features leave their groups for it.
+                let mut epics = Vec::new();
+                for goal in &mut self.view.goals {
+                    let (moved, kept) = std::mem::take(&mut goal.epics)
+                        .into_iter()
+                        .partition(|e| self.marked.contains(&e.id));
+                    goal.epics = kept;
+                    epics.extend(moved);
+                }
+                epics.sort_by_key(|e| e.id);
+                self.marked.clear();
+                self.view
+                    .goals
+                    .retain(|g| g.id.is_some() || !g.epics.is_empty());
                 let at = self
                     .view
                     .goals
@@ -435,12 +470,14 @@ impl PlanApp {
                         name: name.to_owned(),
                         demo: demo.to_owned(),
                         state: "open".into(),
-                        epics: vec![],
+                        epics,
                     },
                 );
+                self.clamp();
                 format!("goal {id} {name} made")
             }
-            Err(e) => format!("no goal made: {e:#}"),
+            // Nothing was written and the marks stay, so the owner can fix it and try again.
+            Err(e) => format!("no goal made, nothing written: {e:#}"),
         });
     }
 
@@ -475,8 +512,10 @@ mod tests {
     #[derive(Default)]
     struct Log {
         puts: Vec<(i64, i64, bool)>,
-        goals: Vec<(String, String)>,
+        goals: Vec<(String, String, Vec<i64>)>,
         fail: bool,
+        /// A feature that may not move: the whole call is refused.
+        stuck: Option<i64>,
     }
     struct Fake(Rc<RefCell<Log>>);
     impl Writer for Fake {
@@ -488,12 +527,15 @@ mod tests {
             l.puts.push((f, g, has));
             Ok(())
         }
-        fn new_goal(&mut self, name: &str, demo: &str) -> anyhow::Result<i64> {
+        fn new_goal(&mut self, name: &str, demo: &str, fs: &[i64]) -> anyhow::Result<i64> {
             let mut l = self.0.borrow_mut();
             if l.fail {
                 anyhow::bail!("a goal named {name:?} exists");
             }
-            l.goals.push((name.into(), demo.into()));
+            if let Some(f) = l.stuck.filter(|f| fs.contains(f)) {
+                anyhow::bail!("feature {f} is dropped; it has no goal");
+            }
+            l.goals.push((name.into(), demo.into(), fs.to_vec()));
             Ok(9)
         }
     }
@@ -544,7 +586,7 @@ mod tests {
         app.key(Key::Enter);
         assert_eq!(app.rows().len(), all - 4, "demo#20 is folded");
         assert_eq!(app.rows()[app.selected], Row::Epic(0, 0));
-        app.key(Key::Char(' '));
+        app.key(Key::Enter);
         assert_eq!(app.rows().len(), all, "and unfolded again");
         app.selected = 0;
         app.key(Key::Enter);
@@ -687,7 +729,7 @@ mod tests {
         assert!(!app.editing());
         assert_eq!(
             log.borrow().goals,
-            [("ship VA".to_owned(), "invoices show VAT".to_owned())]
+            [("ship VA".to_owned(), "invoices show VAT".to_owned(), vec![])]
         );
         assert!(app.view.goals.iter().any(|g| g.id == Some(9)));
         app.key(Key::Char('n'));
@@ -712,5 +754,134 @@ mod tests {
         app.key(Key::Enter);
         assert!(app.message.as_deref().unwrap().starts_with("no goal made"));
         assert_eq!(app.view, before);
+    }
+
+    fn goal_of(app: &PlanApp, feature: i64) -> Option<i64> {
+        app.view
+            .goals
+            .iter()
+            .find(|g| g.epics.iter().any(|e| e.id == feature))
+            .and_then(|g| g.id)
+    }
+
+    fn make_goal(app: &mut PlanApp) {
+        app.key(Key::Char('n'));
+        type_text(app, "ship it");
+        app.key(Key::Enter);
+        type_text(app, "it ships");
+        app.key(Key::Enter);
+    }
+
+    #[test]
+    fn space_marks_and_unmarks_a_feature_and_ignores_goal_and_slice_rows() {
+        let (mut app, _) = app();
+        app.selected = 0;
+        app.key(Key::Char(' '));
+        assert!(app.marked.is_empty(), "a goal row");
+        app.selected = 2;
+        assert!(matches!(app.rows()[2], Row::Story(..)));
+        app.key(Key::Char(' '));
+        assert!(app.marked.is_empty(), "a slice row");
+        select(&mut app, "demo#20");
+        app.key(Key::Char(' '));
+        select(&mut app, "demo#23");
+        app.key(Key::Char(' '));
+        assert_eq!(app.marked.iter().copied().collect::<Vec<_>>(), [20, 23]);
+        app.key(Key::Char(' '));
+        assert_eq!(app.marked.iter().copied().collect::<Vec<_>>(), [20]);
+        select(&mut app, "demo#20");
+        let rows = app.rows().len();
+        app.key(Key::Enter);
+        assert!(app.rows().len() < rows, "enter still folds");
+    }
+
+    #[test]
+    fn n_with_marked_features_makes_the_goal_with_them_and_clears_the_marks() {
+        let (mut app, log) = app();
+        select(&mut app, "demo#20");
+        app.key(Key::Char(' '));
+        select(&mut app, "demo#23");
+        app.key(Key::Char(' '));
+        make_goal(&mut app);
+        assert_eq!(
+            log.borrow().goals,
+            [("ship it".to_owned(), "it ships".to_owned(), vec![20, 23])]
+        );
+        assert!(app.marked.is_empty());
+        assert_eq!(goal_of(&app, 20), Some(9));
+        assert_eq!(goal_of(&app, 23), Some(9));
+    }
+
+    #[test]
+    fn n_with_nothing_marked_makes_an_empty_goal() {
+        let (mut app, log) = app();
+        make_goal(&mut app);
+        assert_eq!(
+            log.borrow().goals,
+            [("ship it".to_owned(), "it ships".to_owned(), vec![])]
+        );
+        let g = app.view.goals.iter().find(|g| g.id == Some(9)).unwrap();
+        assert!(g.epics.is_empty());
+    }
+
+    #[test]
+    fn cancelling_the_prompt_writes_nothing_and_keeps_the_marks() {
+        let (mut app, log) = app();
+        select(&mut app, "demo#23");
+        app.key(Key::Char(' '));
+        let before = app.view.clone();
+        app.key(Key::Char('n'));
+        type_text(&mut app, "ship it");
+        app.key(Key::Enter);
+        app.key(Key::Esc);
+        assert!(!app.editing());
+        assert!(log.borrow().goals.is_empty());
+        assert_eq!(app.marked.iter().copied().collect::<Vec<_>>(), [23]);
+        assert_eq!(app.view, before);
+    }
+
+    #[test]
+    fn one_feature_that_cannot_move_stops_everything_and_the_pane_says_why() {
+        let (mut app, log) = app();
+        log.borrow_mut().stuck = Some(23);
+        select(&mut app, "demo#20");
+        app.key(Key::Char(' '));
+        select(&mut app, "demo#23");
+        app.key(Key::Char(' '));
+        let before = app.view.clone();
+        make_goal(&mut app);
+        let m = app.message.as_deref().unwrap();
+        assert!(
+            m.contains("nothing written") && m.contains("feature 23 is dropped"),
+            "{m}"
+        );
+        assert!(log.borrow().goals.is_empty());
+        assert_eq!(app.view, before, "no goal appears in the view");
+        assert_eq!(app.marked.len(), 2, "the marks stay");
+    }
+
+    #[test]
+    fn marks_of_features_that_vanish_on_refresh_are_dropped() {
+        let (mut app, _) = app();
+        select(&mut app, "demo#20");
+        app.key(Key::Char(' '));
+        select(&mut app, "demo#23");
+        app.key(Key::Char(' '));
+        let mut view = demo::plan();
+        for g in &mut view.goals {
+            g.epics.retain(|e| e.id != 23);
+        }
+        app.set_data(view);
+        assert_eq!(app.marked.iter().copied().collect::<Vec<_>>(), [20]);
+    }
+
+    #[test]
+    fn the_read_only_pane_keeps_the_marks_when_a_goal_is_refused() {
+        let mut ro = PlanApp::new(demo::plan());
+        select(&mut ro, "demo#23");
+        ro.key(Key::Char(' '));
+        make_goal(&mut ro);
+        assert!(ro.message.as_deref().unwrap().contains("read-only"));
+        assert_eq!(ro.marked.len(), 1);
     }
 }

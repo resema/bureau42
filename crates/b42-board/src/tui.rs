@@ -453,7 +453,7 @@ mod tests {
                 "waiting",
                 "◆ demo#21",
                 "○ demo#25",
-                "j/k · enter fold · m move · n goal · q quit",
+                "j/k · enter fold · space mark · m move · n goal",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }
@@ -528,6 +528,26 @@ mod tests {
         let text = plan_render::frame_text(&app, 40, 12);
         check_fits(&text, 40, 12);
         assert!(text.contains("what is true"), "{text}");
+    }
+
+    #[test]
+    fn plan_screen_shows_a_mark_the_count_and_a_footer_that_fits_50_columns() {
+        use crate::model::Key;
+        let mut app = crate::plan::PlanApp::new(demo::plan());
+        app.selected = app
+            .rows()
+            .iter()
+            .position(|r| matches!(*r, crate::plan::Row::Epic(2, 0)))
+            .unwrap();
+        app.key(Key::Char(' '));
+        let text = plan_render::frame_text(&app, 50, 30);
+        check_fits(&text, 50, 30);
+        assert!(text.contains("✓    ○ demo#23"), "{text}");
+        assert!(text.contains("1 marked · n makes a goal"), "{text}");
+        assert!(text.contains("space mark"), "{text}");
+        app.key(Key::Char('n'));
+        let text = plan_render::frame_text(&app, 80, 30);
+        assert!(text.contains("new goal with 1 marked, name:"), "{text}");
     }
 
     #[test]

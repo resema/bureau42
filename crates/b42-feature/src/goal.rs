@@ -6,7 +6,7 @@
 use anyhow::{Result, bail};
 use b42_bug::ports::{CiStatus, CodeHost, RepoRef};
 use serde::Serialize;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct Goal {
@@ -25,10 +25,10 @@ fn trimmed<'a>(what: &str, s: &'a str) -> Result<&'a str> {
     Ok(s)
 }
 
-async fn check_goal(pool: &PgPool, goal: i64) -> Result<()> {
+async fn check_goal(conn: &mut PgConnection, goal: i64) -> Result<()> {
     let found: Option<i64> = sqlx::query_scalar("select id from goals where id = $1")
         .bind(goal)
-        .fetch_optional(pool)
+        .fetch_optional(conn)
         .await?;
     found
         .map(|_| ())
@@ -38,6 +38,10 @@ async fn check_goal(pool: &PgPool, goal: i64) -> Result<()> {
 /// Create an open goal; returns its id. A name already taken is an error (and draws no id, as
 /// `store::insert_new`).
 pub async fn create(pool: &PgPool, name: &str, demo: &str) -> Result<i64> {
+    create_in(&mut *pool.acquire().await?, name, demo).await
+}
+
+async fn create_in(conn: &mut PgConnection, name: &str, demo: &str) -> Result<i64> {
     let (name, demo) = (trimmed("name", name)?, trimmed("demo sentence", demo)?);
     let id = sqlx::query_scalar(
         "insert into goals (name, demo) select $1, $2 \
@@ -46,53 +50,82 @@ pub async fn create(pool: &PgPool, name: &str, demo: &str) -> Result<i64> {
     )
     .bind(name)
     .bind(demo)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?;
     id.ok_or_else(|| anyhow::anyhow!("a goal named {name:?} exists"))
+}
+
+/// Create an open goal and put every feature of `features` in it, in one transaction: if one
+/// feature may not move (the rules of [`add`] and [`move_to`]) nothing is written, not even the
+/// goal. A feature without a goal is added, one with a goal is moved.
+pub async fn create_with(pool: &PgPool, name: &str, demo: &str, features: &[i64]) -> Result<i64> {
+    let mut tx = pool.begin().await?;
+    let goal = create_in(&mut tx, name, demo).await?;
+    for &feature in features {
+        let has: Option<Option<i64>> =
+            sqlx::query_scalar("select goal_id from features where id = $1")
+                .bind(feature)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match has {
+            Some(Some(_)) => move_in(&mut tx, goal, feature).await?,
+            _ => add_in(&mut tx, goal, feature).await?,
+        }
+    }
+    tx.commit().await?;
+    Ok(goal)
 }
 
 /// Give a feature without a goal its goal. A feature that has one is refused: use [`move_to`].
 /// A dropped feature is refused: it has no goal (owner, 2026-12-25; `store::save` clears the link
 /// when a feature is dropped, and the column check keeps it clear).
 pub async fn add(pool: &PgPool, goal: i64, feature: i64) -> Result<()> {
-    check_goal(pool, goal).await?;
+    add_in(&mut *pool.acquire().await?, goal, feature).await
+}
+
+async fn add_in(conn: &mut PgConnection, goal: i64, feature: i64) -> Result<()> {
+    check_goal(&mut *conn, goal).await?;
     let r = sqlx::query(
         "update features set goal_id = $1, updated_at = now() \
          where id = $2 and goal_id is null and state <> 'dropped'",
     )
     .bind(goal)
     .bind(feature)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     if r.rows_affected() == 1 {
         return Ok(());
     }
-    refusal(pool, feature, "add").await
+    refusal(conn, feature, "add").await
 }
 
 /// Move a feature that has a goal to another goal.
 pub async fn move_to(pool: &PgPool, goal: i64, feature: i64) -> Result<()> {
-    check_goal(pool, goal).await?;
+    move_in(&mut *pool.acquire().await?, goal, feature).await
+}
+
+async fn move_in(conn: &mut PgConnection, goal: i64, feature: i64) -> Result<()> {
+    check_goal(&mut *conn, goal).await?;
     let r = sqlx::query(
         "update features set goal_id = $1, updated_at = now() \
          where id = $2 and goal_id is not null and goal_id <> $1 and state <> 'dropped'",
     )
     .bind(goal)
     .bind(feature)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     if r.rows_affected() == 1 {
         return Ok(());
     }
-    refusal(pool, feature, "move").await
+    refusal(conn, feature, "move").await
 }
 
 /// Why an `add` or `move` changed no row.
-async fn refusal(pool: &PgPool, feature: i64, verb: &str) -> Result<()> {
+async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()> {
     let row: Option<(String, Option<i64>)> =
         sqlx::query_as("select state, goal_id from features where id = $1")
             .bind(feature)
-            .fetch_optional(pool)
+            .fetch_optional(conn)
             .await?;
     match row {
         None => bail!("no feature {feature}"),
@@ -107,7 +140,7 @@ async fn refusal(pool: &PgPool, feature: i64, verb: &str) -> Result<()> {
 
 pub async fn rename(pool: &PgPool, goal: i64, new: &str) -> Result<()> {
     let new = trimmed("name", new)?;
-    check_goal(pool, goal).await?;
+    check_goal(&mut *pool.acquire().await?, goal).await?;
     let r = sqlx::query("update goals set name = $2 where id = $1 and name <> $2")
         .bind(goal)
         .bind(new)

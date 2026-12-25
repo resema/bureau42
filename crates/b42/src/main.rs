@@ -296,8 +296,10 @@ impl b42_board::plan::Writer for GoalWriter {
         })
     }
 
-    fn new_goal(&mut self, name: &str, demo: &str) -> anyhow::Result<i64> {
-        block(b42_feature::goal::create(&self.0, name, demo))
+    fn new_goal(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64> {
+        block(b42_feature::goal::create_with(
+            &self.0, name, demo, features,
+        ))
     }
 }
 

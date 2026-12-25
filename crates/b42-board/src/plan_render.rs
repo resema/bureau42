@@ -21,8 +21,9 @@ fn dim() -> Style {
     Style::default().fg(DIM)
 }
 
-fn epic_line(e: &Epic, folded: bool, width: usize) -> Line<'static> {
-    const INDENT: &str = "  ";
+fn epic_line(e: &Epic, folded: bool, marked: bool, width: usize) -> Line<'static> {
+    // A marked feature shows `✓` in the first column of its indent.
+    let indent = if marked { "✓ " } else { "  " };
     let (mark, color) = e.mark();
     let fold = if e.stories.is_empty() {
         " "
@@ -41,7 +42,7 @@ fn epic_line(e: &Epic, folded: bool, width: usize) -> Line<'static> {
             e.shipped()
         )
     };
-    let head = format!("{INDENT} {fold} {mark} {}  ", e.reference);
+    let head = format!("{indent} {fold} {mark} {}  ", e.reference);
     let room = width.saturating_sub(head.chars().count());
     // The stage goes after the title when there is room, else the title is cut.
     let title_room = room.saturating_sub(sub.chars().count() + 3);
@@ -51,7 +52,14 @@ fn epic_line(e: &Epic, folded: bool, width: usize) -> Line<'static> {
         clip(&e.title, room)
     };
     let mut spans = vec![
-        Span::styled(format!("{INDENT} {fold} "), dim()),
+        Span::styled(
+            format!("{indent} {fold} "),
+            if marked {
+                Style::default().fg(GREEN)
+            } else {
+                dim()
+            },
+        ),
         Span::styled(
             format!("{mark} {}", e.reference),
             Style::default().fg(color),
@@ -184,7 +192,12 @@ impl Widget for Screen<'_> {
                 }
                 Row::Epic(g, e) => {
                     let e = &app.view.goals[g].epics[e];
-                    epic_line(e, app.is_folded(&e.reference), w)
+                    epic_line(
+                        e,
+                        app.is_folded(&e.reference),
+                        app.marked.contains(&e.id),
+                        w,
+                    )
                 }
                 Row::Story(g, e, s) => story_line(&app.view.goals[g].epics[e].stories[s], w),
             };
@@ -216,10 +229,14 @@ impl Widget for Screen<'_> {
 /// The line above the footer: a prompt, a move in progress, or the last message.
 fn status_line(app: &PlanApp, w: usize) -> Line<'static> {
     if let Some(p) = &app.prompt {
+        let with = match app.marked.len() {
+            0 => String::new(),
+            n => format!(" with {n} marked"),
+        };
         let ask = if p.name.is_none() {
-            "new goal, name: "
+            format!("new goal{with}, name: ")
         } else {
-            "new goal, what is true when it is reached: "
+            format!("new goal{with}, what is true when it is reached: ")
         };
         let text = format!(" {ask}{}▏", p.draft);
         // Keep the end of the text, where the cursor is.
@@ -241,6 +258,13 @@ fn status_line(app: &PlanApp, w: usize) -> Line<'static> {
     }
     match &app.message {
         Some(m) => Line::styled(format!(" {}", clip(m, w.saturating_sub(1))), dim()),
+        None if !app.marked.is_empty() => Line::styled(
+            clip(
+                &format!(" {} marked · n makes a goal with them", app.marked.len()),
+                w,
+            ),
+            dim(),
+        ),
         None => Line::styled("", dim()),
     }
 }
@@ -251,7 +275,7 @@ fn footer(app: &PlanApp) -> &'static str {
     } else if app.grab.is_some() {
         " j/k choose goal · enter drop · esc cancel"
     } else {
-        " j/k · enter fold · m move · n goal · q quit"
+        " j/k · enter fold · space mark · m move · n goal"
     }
 }
 

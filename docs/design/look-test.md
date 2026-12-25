@@ -375,3 +375,16 @@ roadmap. The demo plan has 2 goals and 5 epics. Plan 22.73 to 23.96 % (plan
 pane 33.6 to 35.7 %), so the ratchet stays at 24, now 0.04 below it: the next
 plan change that adds a row must raise it or bring the drawing up to date. The
 drawing of the plan tab is not changed (needs the owner's canvas).
+
+G4 B6, owner decisions of 2026-12-25: the group `no goal` stays (last, hidden
+when empty); the Plan tab is keyboard only, with a short footer (` j/k · enter
+fold · space mark · m move · n goal`, 48 columns); `space` marks features, `n`
+makes a goal with them (a `✓` on the row, `1 marked` in the status line). Plan
+re-measured with this: 23.93 % (plan pane 35.6 %, was 23.96 / 35.7 %), ratchet
+stays 24. The drawing of the plan tab (`plan-tab.png`) is still the old epics
+and roadmap drawing. By decision the drawing becomes the goal tree (goal, epics,
+stories, `no goal` last) in the same pull request, and the plan ratchet is then
+lowered, never raised. This could not be done by the code change: `plan-tab.png`
+is an export of the owner's design canvas, and `Herdr.dc.html` renders only
+inside that canvas (see `prototypes/board/README.md`). It needs the owner to
+redraw the tab and export it again; until then the plan ratchet stays at 24.
