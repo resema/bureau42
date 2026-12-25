@@ -73,12 +73,23 @@ pub(crate) fn spec_step(s: p::Step) -> b42_runner::Step {
     }
 }
 
-/// The files and the added lines of `git show --format= --unified=0`.
-pub fn parse_show(text: &str) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
+/// The files, the added lines and the removed lines.
+type Shown = (
+    Vec<String>,
+    BTreeMap<String, Vec<String>>,
+    BTreeMap<String, Vec<String>>,
+);
+
+/// The files, the added and the removed lines of `git show --format= --unified=0` (see
+/// `CommitInfo`). A last line that only gains its missing newline is not removed.
+pub fn parse_show(text: &str) -> Shown {
     let mut files = Vec::new();
     let mut added: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut removed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut cur: Option<String> = None;
     let mut in_hunk = false;
+    // The removed line that had no newline at the end of the file.
+    let mut unterminated: Option<String> = None;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             // `a/<path> b/<path>`
@@ -87,16 +98,32 @@ pub fn parse_show(text: &str) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
             added.entry(path.clone()).or_default();
             cur = Some(path);
             in_hunk = false;
+            unterminated = None;
         } else if line.starts_with("@@") {
             in_hunk = true;
-        } else if in_hunk
-            && let Some(l) = line.strip_prefix('+')
-            && let Some(f) = &cur
-        {
-            added.entry(f.clone()).or_default().push(l.to_owned());
+        } else if !in_hunk {
+            if let Some(old) = line.strip_prefix("rename from ") {
+                removed.entry(old.to_owned()).or_default();
+            }
+        } else if let Some(f) = &cur {
+            if let Some(l) = line.strip_prefix('+') {
+                added.entry(f.clone()).or_default().push(l.to_owned());
+                if unterminated.take_if(|u| u == l).is_some()
+                    && let Some(r) = removed.get_mut(f)
+                {
+                    r.pop();
+                    if r.is_empty() {
+                        removed.remove(f);
+                    }
+                }
+            } else if let Some(l) = line.strip_prefix('-') {
+                removed.entry(f.clone()).or_default().push(l.to_owned());
+            } else if line.starts_with('\\') {
+                unterminated = removed.get(f).and_then(|r| r.last().cloned());
+            }
         }
     }
-    (files, added)
+    (files, added, removed)
 }
 
 fn git_show(dir: &Path, sha: &str) -> Result<String> {
@@ -153,7 +180,7 @@ fn git_diff(dir: &Path, from: &str, to: &str) -> Result<String> {
 /// The runner's commits (newest first) as the lane wants them (oldest first).
 ///
 /// For a merge commit `git show` would give only the combined diff (what differs from every
-/// parent), which is empty for a clean merge. There `files` and `added` are the diff against
+/// parent), which is empty for a clean merge. There `files`, `added` and `removed` are the diff against
 /// the second parent, the branch that was merged in: what the merge leaves different from it.
 pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p::CommitInfo>> {
     commits
@@ -165,12 +192,13 @@ pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p:
                 Some(second) => git_diff(dir, second, &c.sha)?,
                 None => git_show(dir, &c.sha)?,
             };
-            let (files, added) = parse_show(&text);
+            let (files, added, removed) = parse_show(&text);
             Ok(p::CommitInfo {
                 sha: c.sha.clone(),
                 message: c.subject.clone(),
                 files,
                 added,
+                removed,
                 parents,
             })
         })

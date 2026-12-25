@@ -15,6 +15,7 @@
 use crate::check::{Gate, Note, Stage};
 use crate::rebase::QUEUE_CONFLICT;
 use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
+use crate::slice::{has_word, named_test};
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::{Context, Result, bail};
@@ -72,6 +73,12 @@ pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
             s.paths.join(", "),
             s.spec.trim()
         ));
+        if !s.changes_tests.is_empty() {
+            out.push_str(&format!(
+                "  Changes existing tests: {}\n",
+                s.changes_tests.join(", ")
+            ));
+        }
     }
     out.push_str(&facts.check.section());
     out.push_str(&format!(
@@ -93,6 +100,11 @@ pub struct Slice {
     pub after: Vec<String>,
     pub paths: Vec<String>,
     pub spec: String,
+    /// Existing tests on the default branch that pin behaviour this slice changes, as
+    /// `path::name` (owner's decision, 25 Dec; no ID). Test changes them and they must fail
+    /// until Build.
+    #[serde(default)]
+    pub changes_tests: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,7 +124,7 @@ pub fn parse_plan(text: &str) -> Result<Vec<Slice>, String> {
     let plan: RawPlan = toml::from_str(text).map_err(|e| {
         format!(
             "slices.toml is not valid: {}. It needs one [[slice]] table per slice with the \
-             keys id, title, after, paths and spec.",
+             keys id, title, after, paths and spec (changes_tests is optional).",
             e.message()
         )
     })?;
@@ -231,6 +243,51 @@ pub fn check_cut(
         return Err(format!("{path} is missing or empty."));
     }
     parse_plan(&text)
+}
+
+/// Check every `changes_tests` entry of the plan. `on_main` holds the default branch's text of
+/// the files the entries name (a missing file has no entry). The test must exist as
+/// [`check_satisfied`](crate::slice::check_satisfied) judges it: the file is there and the
+/// function name is found in it.
+///
+/// ASSUMPTION: the file must also lie under the policy's test paths and inside the slice's
+/// `paths`; else the Test step could not edit it (SYS-39).
+pub fn check_changes_tests(
+    policy: &Policy,
+    slices: &[Slice],
+    on_main: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut errs: Vec<String> = Vec::new();
+    for s in slices {
+        let mut set = globset::GlobSetBuilder::new();
+        for p in &s.paths {
+            set.add(Glob::new(p).map_err(|e| e.to_string())?);
+        }
+        let set = set.build().map_err(|e| e.to_string())?;
+        for id in &s.changes_tests {
+            let why = match named_test(id) {
+                None => Some("is not `path/to/test_file.py::test_name`"),
+                Some((file, name)) if !on_main.get(file).is_some_and(|c| has_word(c, name)) => {
+                    Some("does not exist on the default branch")
+                }
+                Some((file, _)) if !policy.is_test_path(file) => {
+                    Some("is not under the test paths")
+                }
+                Some((file, _)) if !set.is_match(file) => {
+                    Some("is in a file outside the slice's paths")
+                }
+                Some(_) => None,
+            };
+            if let Some(why) = why {
+                errs.push(format!("slice {:?}: changes_tests {id:?} {why}", s.id));
+            }
+        }
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("slices.toml is rejected: {}.", errs.join("; ")))
+    }
 }
 
 /// The text before the first wildcard of a glob.
@@ -409,8 +466,25 @@ impl FeatureLane {
         let file = std::fs::read_to_string(res.repo_dir.join(slices_toml(n))).ok();
         // The handoff is the step's own output (SYS-32), not part of what Cut may touch.
         let commits = handoff::strip(&res.commits, &hpath);
-        if let Err(m) = check_cut(n, &commits, file) {
-            return self.retry_or_raise(f, "Cut", "Cut rejected", m).await;
+        let slices = match check_cut(n, &commits, file) {
+            Ok(s) => s,
+            Err(m) => return self.retry_or_raise(f, "Cut", "Cut rejected", m).await,
+        };
+        let mut on_main = BTreeMap::new();
+        for (path, _) in slices
+            .iter()
+            .flat_map(|s| &s.changes_tests)
+            .filter_map(|id| named_test(id))
+        {
+            if let Some(t) = code.read_file(repo, &repo.default_branch, path).await? {
+                on_main.insert(path.to_owned(), t);
+            }
+        }
+        if slices.iter().any(|s| !s.changes_tests.is_empty()) {
+            let policy = self.policy(repo).await?;
+            if let Err(m) = check_changes_tests(&policy, &slices, &on_main) {
+                return self.retry_or_raise(f, "Cut", "Cut rejected", m).await;
+            }
         }
         let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
             Ok(t) => t,
@@ -658,8 +732,8 @@ pub async fn load_slices(pool: &sqlx::PgPool, feature_id: i64, slices: &[Slice])
     let mut tx = pool.begin().await?;
     for (i, s) in slices.iter().enumerate() {
         sqlx::query(
-            "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8) \
+            "insert into slices (feature_id, slice_id, position, title, after, paths, spec, state, \
+             changes_tests) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
              on conflict (feature_id, slice_id) do nothing",
         )
         .bind(feature_id)
@@ -670,6 +744,7 @@ pub async fn load_slices(pool: &sqlx::PgPool, feature_id: i64, slices: &[Slice])
         .bind(&s.paths)
         .bind(&s.spec)
         .bind(SLICE_WAITING)
+        .bind(&s.changes_tests)
         .execute(&mut *tx)
         .await
         .context("cannot load slice")?;
@@ -744,6 +819,39 @@ mod tests {
         assert!(check_cut(3, &other, Some(PLAN.into())).is_err());
         assert!(check_cut(3, &[], None).is_err());
         assert!(check_cut(3, &ok, Some(" \n".into())).is_err());
+    }
+
+    #[test]
+    fn sys22_changes_tests_is_optional_in_the_plan() {
+        assert!(parse_plan(&one("")).unwrap()[0].changes_tests.is_empty());
+        let p = parse_plan(&one("changes_tests = [\"tests/test_a.py::test_x\"]")).unwrap();
+        assert_eq!(p[0].changes_tests, ["tests/test_a.py::test_x"]);
+    }
+
+    #[test]
+    fn sys22_a_changes_test_must_exist_on_the_default_branch_inside_the_slice() {
+        let policy = Policy::from_toml(None).unwrap();
+        let on_main = BTreeMap::from([
+            ("tests/test_a.py".to_string(), "def test_x():\n".to_string()),
+            ("tests/test_b.py".to_string(), "def test_x():\n".to_string()),
+        ]);
+        let check = |id: &str| {
+            let toml = one(&format!("changes_tests = [{id:?}]"))
+                .replace("[\"x\"]", "[\"tests/test_a.py\"]");
+            check_changes_tests(&policy, &parse_plan(&toml).unwrap(), &on_main)
+        };
+        assert!(check("tests/test_a.py::test_x").is_ok());
+        assert!(check("tests/test_a.py::TestC::test_x[1]").is_ok());
+        for bad in [
+            "tests/test_a.py::test_gone",
+            "tests/test_c.py::test_x",
+            "tests/test_a.py",
+            "../test_a.py::test_x",
+        ] {
+            assert!(check(bad).unwrap_err().contains(bad), "{bad}");
+        }
+        let e = check("tests/test_b.py::test_x").unwrap_err();
+        assert!(e.contains("outside the slice's paths"), "{e}");
     }
 
     #[test]

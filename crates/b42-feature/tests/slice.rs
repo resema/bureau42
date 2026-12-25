@@ -31,6 +31,7 @@ fn plan() -> Vec<Slice> {
         after: vec![],
         paths: vec!["src/export/**".into(), TEST_FILE.into()],
         spec: "Write rows as CSV.".into(),
+        changes_tests: vec![],
     }]
 }
 
@@ -989,6 +990,7 @@ async fn sys40_two_slices_the_second_conflicts_after_the_first_ships_and_resolve
         after: vec![],
         paths: vec!["src/export/**".into(), "tests/test_header.py".into()],
         spec: "Write a header row.".into(),
+        changes_tests: vec![],
     }];
     load_slices(&w.db.pool, w.feature_id, &more).await.unwrap();
     sqlx::query("update slices set state = 'ready' where feature_id = $1 and slice_id = 'second'")
@@ -1176,4 +1178,149 @@ async fn slice_satisfied_check_rejects_other_verdicts_empty_lists_and_paths_outs
         assert!(check_satisfied(&dir, bad).is_err(), "{bad}");
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+const OLD_FILE: &str = "tests/test_render.py";
+const OLD_TESTS: &str =
+    "def test_empty():\n    assert True\n\ndef test_other():\n    assert True\n";
+
+/// `writer` changes `test_empty`, which is on the default branch in `tests/test_render.py`.
+async fn changing_world() -> World {
+    let w = world().await;
+    sqlx::query(
+        "update slices set changes_tests = array['tests/test_render.py::test_empty'], \
+         paths = paths || 'tests/test_render.py'::text where feature_id = $1",
+    )
+    .bind(w.feature_id)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    w.fake.with(|f| {
+        f.main_files.insert(OLD_FILE.into(), OLD_TESTS.into());
+    });
+    w
+}
+
+impl World {
+    /// A Test run that adds `test_writes_rows` and edits `tests/test_render.py`, which is
+    /// `after` in the clone afterwards.
+    fn changing_test(&self, after: &str) {
+        let c = commit(
+            "Test 3/writer: CSV writer",
+            &[
+                (TEST_FILE, &["def test_writes_rows():", "    assert False"]),
+                (OLD_FILE, &["    assert render() == 'header'"]),
+            ],
+        );
+        self.fake.with(|f| {
+            f.test.push_back(StepScript {
+                work_files: vec![(OLD_FILE.into(), after.into())],
+                ..StepScript::ok(vec![c])
+            })
+        });
+    }
+}
+
+fn red_with_named() -> CiStatus {
+    ci_red(vec![
+        failed_test("tests.test_export", "test_writes_rows"),
+        failed_test("tests.test_render", "test_empty"),
+    ])
+}
+
+#[tokio::test]
+async fn a_named_changed_test_is_part_of_the_red_proof() {
+    let w = changing_world().await;
+    w.changing_test(OLD_TESTS);
+    w.good_build();
+    w.ci(vec![red_with_named(), ci_green()]);
+    w.hold_queue();
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::QUEUED, "{}", s.detail);
+    assert_eq!(
+        s.test_ids,
+        [
+            format!("{TEST_FILE}::test_writes_rows"),
+            format!("{OLD_FILE}::test_empty")
+        ]
+    );
+    assert!(w.runs()[0].prompt.contains("test_render.py::test_empty"));
+    w.db.drop().await;
+}
+
+/// The reason the second Test run of a rejected first one got.
+async fn rejection(w: &World) -> String {
+    w.tick().await;
+    if w.slice().await.state == state::TESTING {
+        w.tick().await;
+    }
+    let s = w.slice().await;
+    assert_eq!((s.state.as_str(), s.retries), (state::READY, 1));
+    s.input.unwrap()
+}
+
+#[tokio::test]
+async fn a_named_test_that_still_passes_rejects_the_test_commit() {
+    let w = changing_world().await;
+    w.changing_test(OLD_TESTS);
+    w.ci(vec![red_ok()]);
+    let e = rejection(&w).await;
+    assert!(
+        e.contains("do not: tests/test_render.py::test_empty"),
+        "{e}"
+    );
+    w.db.drop().await;
+}
+
+/// `changing_world` where `TEST_FILE` is on the default branch too and the Test commit
+/// removes `removed` from `file`.
+async fn removing_world(file: &str) -> World {
+    let w = changing_world().await;
+    w.fake.with(|f| {
+        f.main_files.insert(TEST_FILE.into(), OLD_TESTS.into());
+    });
+    w.changing_test(OLD_TESTS);
+    w.fake.with(|f| {
+        let c = &mut f.test[0].commits[0];
+        c.removed
+            .insert(file.into(), vec!["    assert True".into()]);
+    });
+    w
+}
+
+#[tokio::test]
+async fn removing_a_line_of_an_existing_test_file_without_a_named_test_rejects_the_test_commit() {
+    let w = removing_world(TEST_FILE).await;
+    let e = rejection(&w).await;
+    assert!(
+        e.contains("hold no test the slice plan names: tests/test_export.py"),
+        "{e}"
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn adding_lines_to_an_unnamed_file_and_changing_a_named_one_are_accepted() {
+    // `TEST_FILE` only gets added lines; a line of the named test's file is changed.
+    let w = removing_world(OLD_FILE).await;
+    w.good_build();
+    w.ci(vec![red_with_named(), ci_green()]);
+    w.hold_queue();
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.slice().await;
+    assert_eq!(s.state, state::QUEUED, "{}", s.detail);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn deleting_or_renaming_a_named_test_rejects_the_test_commit() {
+    let w = changing_world().await;
+    w.changing_test("def test_empty_renamed():\n    assert False\n");
+    let e = rejection(&w).await;
+    assert!(
+        e.contains("deletes or renames") && e.contains("test_render.py::test_empty"),
+        "{e}"
+    );
+    w.db.drop().await;
 }

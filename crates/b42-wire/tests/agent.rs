@@ -229,13 +229,44 @@ deleted file mode 100644
 diff --git a/img.png b/img.png
 Binary files differ
 ";
-    let (files, added) = parse_show(text);
+    let (files, added, removed) = parse_show(text);
     assert_eq!(files, ["tests/t.py", "old.txt", "img.png"]);
     assert_eq!(
         added["tests/t.py"],
         ["def test():", "+ looks like a header", "    assert False"]
     );
     assert!(added["old.txt"].is_empty() && added["img.png"].is_empty());
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed["old.txt"], ["gone"]);
+}
+
+#[test]
+fn parse_show_reads_removed_lines_and_renamed_paths() {
+    let text = "\
+diff --git a/t.py b/t.py
+--- a/t.py
++++ b/t.py
+@@ -2 +2,2 @@
+-    assert True
+\\ No newline at end of file
++    assert True
++    pass
+diff --git a/u.py b/u.py
+--- a/u.py
++++ b/u.py
+@@ -1 +1 @@
+--- a comment
++x
+diff --git a/a.py b/b.py
+similarity index 100%
+rename from a.py
+rename to b.py
+";
+    let (files, _, removed) = parse_show(text);
+    assert_eq!(files, ["t.py", "u.py", "b.py"]);
+    assert_eq!(removed.keys().collect::<Vec<_>>(), ["a.py", "u.py"]);
+    assert_eq!(removed["u.py"], ["-- a comment"]);
+    assert!(removed["a.py"].is_empty());
 }
 
 #[tokio::test]
