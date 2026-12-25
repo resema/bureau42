@@ -1008,3 +1008,31 @@ async fn sys38_a_held_plan_window_leaves_the_bug_unchanged_for_the_next_pass() {
     assert_eq!(w.bug(id).await.state, "reproducing");
     w.db.drop().await;
 }
+
+// ---- SYS-54: a bug for a red acceptance test
+
+#[tokio::test]
+async fn sys54_the_marked_acceptance_test_counts_as_red_in_the_proof() {
+    let w = world().await;
+    let marker =
+        b42_bug::policy::acceptance_marker(3, "tests/acceptance/3/test_export.py::test_two_lines");
+    w.fake
+        .with(|s| s.issues[0].body = format!("The test is red.\n\n{marker}\n"));
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_fix(fix());
+    w.script_ci(ci_red(vec![
+        failed_test("tests.test_model", "test_zero_discount"),
+        failed_test("tests.acceptance.3.test_export", "test_two_lines"),
+    ]));
+    w.script_ci(ci_green());
+    w.drive(id).await;
+    let b = w.bug(id).await;
+    assert_eq!(b.state, "done", "{b:?}");
+    assert!(
+        b.failing_tests
+            .contains(&"tests/acceptance/3/test_export.py::test_two_lines".to_owned()),
+        "{b:?}"
+    );
+    w.db.drop().await;
+}

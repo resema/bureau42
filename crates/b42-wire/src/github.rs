@@ -260,6 +260,80 @@ impl GitHub {
 }
 
 #[async_trait]
+impl b42_feature::monitor::MainWatch for GitHub {
+    async fn head_sha(&self, repo: &RepoRef) -> Result<String> {
+        let v = self
+            .api(
+                "GET",
+                &format!(
+                    "repos/{}/commits/{}",
+                    repo.github,
+                    enc(&repo.default_branch)
+                ),
+                &[],
+            )
+            .await?;
+        Ok(v["sha"]
+            .as_str()
+            .context("commit answer without sha")?
+            .to_owned())
+    }
+
+    /// Re-runs the workflow runs `sha` has on the default branch: no change to the repository's
+    /// workflows is needed. GitHub refuses a run older than 30 days.
+    async fn rerun_ci(&self, repo: &RepoRef, sha: &str) -> Result<Result<(), String>> {
+        let g = &repo.github;
+        let v = self
+            .api(
+                "GET",
+                &format!(
+                    "repos/{g}/actions/runs?head_sha={sha}&branch={}&per_page=20",
+                    enc(&repo.default_branch)
+                ),
+                &[],
+            )
+            .await?;
+        let runs = v["workflow_runs"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if runs.is_empty() {
+            return Ok(Err(format!(
+                "no CI run of {sha} on {} to run again",
+                repo.default_branch
+            )));
+        }
+        // A run still going on is the daily run already.
+        for run in runs.iter().filter(|r| r["status"] == "completed") {
+            let id = run["id"].as_i64().context("workflow run without id")?;
+            let path = format!("repos/{g}/actions/runs/{id}/rerun");
+            match self.gh.api("POST", &path, &[]).await {
+                Ok(_) => {}
+                // 403: too old, too many attempts, or no right to; asking again will not help.
+                Err(e) if matches!(e.http, Some(403 | 422)) => {
+                    return Ok(Err(e.to_string()));
+                }
+                Err(e) => return Err(anyhow!(e)),
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
+        let v = self
+            .api(
+                "POST",
+                &format!("repos/{}/issues", repo.github),
+                &[("title", title), ("body", body), ("labels[]", "bug")],
+            )
+            .await?;
+        Ok(i32::try_from(
+            v["number"].as_i64().context("issue without number")?,
+        )?)
+    }
+}
+
+#[async_trait]
 impl IssueForge for GitHub {
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
         self.open_issues(repo, "bug").await

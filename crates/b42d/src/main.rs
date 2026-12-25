@@ -15,6 +15,7 @@ const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
 const MILESTONE_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
+const MONITOR_EVERY: Duration = Duration::from_secs(60);
 
 /// `b42` next to this binary, else the one on `PATH`.
 fn b42_path() -> PathBuf {
@@ -190,6 +191,22 @@ async fn run() -> anyhow::Result<()> {
                     Err(e) => eprintln!("b42d: milestone pass: {e:#}"),
                 }
                 tokio::time::sleep(MILESTONE_EVERY).await;
+            }
+        } => {}
+        // SYS-53, SYS-54: the monitor watches the default branches.
+        _ = async {
+            let hub = Arc::new(b42_wire::github::GitHub::default());
+            let monitor = b42_feature::monitor::Monitor::new(pool.clone(), hub.clone(), hub.clone(), hub);
+            loop {
+                match b42_wire::features::monitor_pass(&pool, &monitor).await {
+                    Ok(lines) => {
+                        for line in lines {
+                            eprintln!("b42d: monitor: {line}");
+                        }
+                    }
+                    Err(e) => eprintln!("b42d: monitor: {e:#}"),
+                }
+                tokio::time::sleep(MONITOR_EVERY).await;
             }
         } => {}
         // SYS-16: feature intake.

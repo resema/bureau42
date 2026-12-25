@@ -16,6 +16,7 @@ pub mod fakes;
 pub mod ids;
 pub mod intake;
 pub mod milestone;
+pub mod monitor;
 pub mod ports;
 pub mod rebase;
 pub mod sched;

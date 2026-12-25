@@ -188,6 +188,19 @@ fn matches(f: &FailedTest, t: &AddedTest) -> bool {
     base_name(&f.name) == t.name && (f.classname == m || f.classname.starts_with(&format!("{m}.")))
 }
 
+/// The hidden marker in the body of a `bug` issue for a red acceptance test (`test` is
+/// `<path>::<name>`); no second issue while an open one has it (SYS-54).
+pub fn acceptance_marker(feature_issue: i32, test: &str) -> String {
+    format!("<!-- b42:acceptance feature={feature_issue} test={test} -->")
+}
+
+/// The test an issue body's [`acceptance_marker`] names.
+pub fn marked_test(body: &str) -> Option<String> {
+    let (_, rest) = body.split_once("<!-- b42:acceptance feature=")?;
+    let (_, rest) = rest.split_once(" test=")?;
+    rest.split_once(" -->").map(|(test, _)| test.to_owned())
+}
+
 /// Red proof on CI (SYS-3): CI failed, and every failing test is one the
 /// commit added. `added` are stored ids (`file::name`). Returns the failing
 /// test ids (`file::name`, parametrization suffix kept).
