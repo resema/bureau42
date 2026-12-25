@@ -44,12 +44,24 @@ async fn feature_run(
     usage: Option<f64>,
     ago: &str,
 ) {
+    // A run under a day old that is not running never starts before the start of today in the host's zone (as the
+    // board counts it), so "today" fixtures hold at any time of day, also just after midnight.
+    let zone = b42_store::heartbeat::local_zone().replace('\'', "");
+    let started = if ago.contains("day") || status == "running" {
+        format!("now() - interval '{ago}'")
+    } else {
+        format!(
+            "greatest(now() - interval '{ago}', \
+             (date_trunc('day', now() at time zone '{zone}') at time zone '{zone}') \
+             + interval '1 second')"
+        )
+    };
     db.exec(&format!(
         "insert into step_runs (feature_id, step, input_hash, status, exit_reason, model, \
                 tokens_in, tokens_out, cache_read, cache_write, plan_usage, wall_s, \
                 transcript_path, started_at) \
          select id, '{step}', '{hash}', '{status}', {reason}, 'claude-sonnet-5-5', \
-                {tokens}, {usage}, '/x/runs/1/transcript.jsonl', now() - interval '{ago}' \
+                {tokens}, {usage}, '/x/runs/1/transcript.jsonl', {started} \
          from features where issue_number = {issue}",
         reason = reason.map_or("null".to_owned(), |r| format!("'{r}'")),
         tokens = if usage.is_some() {
@@ -291,19 +303,21 @@ async fn sys45_the_db_pane_reports_migration_size_tables_and_what_to_watch() {
     db.exec("update features set updated_at = now() where issue_number = 31")
         .await
         .unwrap();
-    // A run running for two hours, an inbox item open for two days, a failed queue entry today.
-    feature_run(&db, 31, "shape", "a", "running", None, None, "2 hours").await;
-    feature_run(
-        &db,
-        31,
-        "shape",
-        "b",
-        "succeeded",
-        None,
-        Some(0.1),
-        "1 minute",
-    )
-    .await;
+    // A run running for two hours (a cut, so both shape runs below still fall today), an inbox item open for two days, a failed queue entry today.
+    feature_run(&db, 31, "cut", "a", "running", None, None, "2 hours").await;
+    for hash in ["b", "c"] {
+        feature_run(
+            &db,
+            31,
+            "shape",
+            hash,
+            "succeeded",
+            None,
+            Some(0.1),
+            "1 minute",
+        )
+        .await;
+    }
     db.exec(
         "insert into inbox_items (kind, subject, title, options, created_at) \
          values ('intent', 'demo#30', 't', array['approve'], now() - interval '2 days')",
@@ -365,7 +379,7 @@ async fn sys45_the_db_pane_reports_migration_size_tables_and_what_to_watch() {
     let t = |n: &str| v.tables.iter().find(|t| t.name == n).unwrap();
     assert_eq!(t("features").rows, 2);
     assert_eq!(t("features").detail, "shaped 2");
-    assert_eq!(t("step_runs").detail, "running 1 · succeeded 1");
+    assert_eq!(t("step_runs").detail, "succeeded 2 · running 1");
     assert_eq!(t("inbox_items").detail, "open 1 · answered 0");
     assert_eq!(t("repos").detail, "demo");
     assert_eq!(t("queue_entries").detail, "failed 1");
