@@ -226,6 +226,8 @@ pub trait CodeHost: Send + Sync {
     async fn pr_files(&self, repo: &RepoRef, pr: i32) -> Result<Vec<String>>;
     /// The head commit of the pull request (what a check of the pull request is keyed by).
     async fn pr_head_sha(&self, repo: &RepoRef, pr: i32) -> Result<String>;
+    /// The head commit of the default branch.
+    async fn main_head(&self, repo: &RepoRef) -> Result<String>;
     /// CI of the commit `sha` (pull request or branch run).
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
     /// The test cases in the JUnit report of the successful CI runs of `sha`. The inner `Err`

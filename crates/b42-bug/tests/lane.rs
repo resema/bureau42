@@ -1036,3 +1036,259 @@ async fn sys54_the_marked_acceptance_test_counts_as_red_in_the_proof() {
     );
     w.db.drop().await;
 }
+
+// ---- SYS-54: the marked test is green already
+
+const ACCEPT_TEST: &str = "tests/acceptance/3/test_export.py::test_two_lines";
+
+fn case(outcome: TestOutcome) -> TestCase {
+    TestCase {
+        classname: "tests.acceptance.3.test_export".into(),
+        name: "test_two_lines".into(),
+        outcome,
+    }
+}
+
+/// A world whose one bug is marked with `ACCEPT_TEST`, and CI at the head of main.
+async fn marked_world(main_ci: CiStatus, cases: Option<Vec<TestCase>>) -> World {
+    let w = world().await;
+    w.fake.with(|s| {
+        s.issues[0].body = format!("Red. <!-- b42:acceptance feature=3 test={ACCEPT_TEST} -->");
+        // Only the head is green or not; a sha taken from elsewhere reads as pending.
+        s.main_ci = CiStatus::Pending;
+        s.main_ci_at.insert("main0".into(), main_ci);
+        s.ci_cases = cases;
+    });
+    w
+}
+
+/// The head of main turns green and its report shows the marked test as passed.
+fn turn_green(w: &World) {
+    w.fake.with(|s| {
+        s.main_ci_at.insert("main0".into(), ci_green());
+        s.ci_cases = Some(vec![case(TestOutcome::Passed)]);
+    });
+}
+
+fn assert_closed_as_green(w: &World, b: &Bug) {
+    assert_eq!(b.state, "done");
+    w.fake.with(|f| {
+        assert_eq!(f.closed.len(), 1);
+        let (n, comment) = &f.closed[0];
+        assert_eq!(*n, ISSUE);
+        assert!(
+            comment.contains("already green on `main` at main0"),
+            "{comment}"
+        );
+        assert!(comment.contains(ACCEPT_TEST), "{comment}");
+        assert!(f.inbox.is_empty());
+    });
+}
+
+#[tokio::test]
+async fn sys54_a_bug_whose_test_is_green_already_is_closed_without_a_run() {
+    let w = marked_world(ci_green(), Some(vec![case(TestOutcome::Passed)])).await;
+    let id = w.bug_id().await;
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_closed_as_green(&w, &w.bug(id).await);
+    w.fake
+        .with(|f| assert!(f.runs.is_empty() && f.pushes.is_empty()));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys54_absent_skipped_failed_pending_red_or_unreadable_is_not_green() {
+    let passed = Some(vec![case(TestOutcome::Passed)]);
+    let other = TestCase {
+        name: "test_other".into(),
+        ..case(TestOutcome::Passed)
+    };
+    let not_green = [
+        // Absent: an Accept bug, whose test is on the unmerged branch.
+        (ci_green(), Some(vec![other])),
+        (ci_green(), Some(vec![case(TestOutcome::Skipped)])),
+        (ci_green(), Some(vec![case(TestOutcome::Failed)])),
+        (ci_green(), None),
+        (CiStatus::Pending, passed.clone()),
+        (red_on_new_test(), passed),
+    ];
+    for (main_ci, cases) in not_green {
+        let w = marked_world(main_ci.clone(), cases.clone()).await;
+        let id = w.bug_id().await;
+        w.script_repro(repro());
+        w.lane.tick(id).await.unwrap();
+        let state = w.bug(id).await.state;
+        assert_eq!(state, "reproducing", "{main_ci:?} {cases:?}");
+        w.fake.with(|f| assert!(f.closed.is_empty()));
+        w.db.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn sys54_a_bug_without_the_marker_is_not_closed_by_a_green_main() {
+    let w = world().await;
+    w.fake
+        .with(|s| s.ci_cases = Some(vec![case(TestOutcome::Passed)]));
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.bug(id).await.state, "reproducing");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys54_cannot_reproduce_closes_the_bug_when_its_test_turned_green() {
+    let w = marked_world(CiStatus::Pending, None).await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    // The reproduce test passes: the cause is fixed already.
+    w.script_ci(ci_green());
+    w.lane.tick(id).await.unwrap();
+    turn_green(&w);
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_closed_as_green(&w, &w.bug(id).await);
+    w.fake.with(|f| assert_eq!(f.runs.len(), 1));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys54_a_red_bug_is_closed_before_its_first_fix_run() {
+    let w = marked_world(CiStatus::Pending, None).await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_ci(red_on_new_test());
+    w.lane.tick(id).await.unwrap();
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.bug(id).await.state, "red");
+    turn_green(&w);
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_closed_as_green(&w, &w.bug(id).await);
+    w.fake.with(|f| assert_eq!(f.runs.len(), 1));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys54_a_bug_with_a_pushed_fix_is_not_pulled_away() {
+    let w = marked_world(CiStatus::Pending, None).await;
+    w.fake.with(|s| {
+        s.queue_outcomes.push_back(QueueEntryState {
+            state: QueueState::Failed,
+            detail: "conflict".into(),
+        })
+    });
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_ci(red_on_new_test());
+    w.script_fix(fix());
+    w.script_ci(ci_green());
+    w.lane.tick(id).await.unwrap();
+    w.lane.tick(id).await.unwrap();
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.bug(id).await.state, "fixing");
+    turn_green(&w);
+    // fixing, green, queued, and back to red after the queue failed: the fix step runs again.
+    for state in ["green", "queued", "red"] {
+        w.lane.tick(id).await.unwrap();
+        assert_eq!(w.bug(id).await.state, state);
+    }
+    w.script_fix(fix());
+    w.lane.tick(id).await.unwrap();
+    w.fake.with(|f| {
+        assert_eq!(f.runs.len(), 3);
+        assert!(f.closed.is_empty());
+    });
+    w.db.drop().await;
+}
+
+/// An accepted feature broke: its acceptance test and two story tests are red on main.
+fn broken() -> Vec<FailedTest> {
+    vec![
+        failed_test("tests.acceptance.3.test_export", "test_two_lines"),
+        failed_test("tests.test_story", "test_a"),
+        failed_test("tests.test_story", "test_b"),
+    ]
+}
+
+/// A marked bug whose reproduce run has been pushed; CI at its base `base0` is `base`.
+async fn broken_world(base: CiStatus, branch_red: Vec<FailedTest>) -> (World, i64) {
+    let w = marked_world(ci_red(broken()), None).await;
+    w.fake.with(|s| {
+        s.main_ci_at.insert("base0".into(), base);
+    });
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_ci(ci_red(branch_red));
+    w.lane.tick(id).await.unwrap();
+    (w, id)
+}
+
+#[tokio::test]
+async fn sys54_a_break_that_turns_story_tests_red_too_goes_to_a_merged_fix() {
+    let mut branch_red = broken();
+    branch_red.push(failed_test("tests.test_model", "test_zero_discount"));
+    let (w, id) = broken_world(ci_red(broken()), branch_red).await;
+    w.script_fix(fix());
+    w.script_ci(ci_green());
+    w.fake.with(|s| {
+        s.main_ci_at.insert("mergesha".into(), ci_green());
+    });
+
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+
+    let b = w.bug(id).await;
+    assert_eq!(b.state, "done");
+    assert_eq!(b.merge_sha.as_deref(), Some("mergesha"));
+    w.fake.with(|f| {
+        assert!(f.inbox.is_empty());
+        assert_eq!(f.runs.len(), 2);
+        // The fix step is told of every red test.
+        for t in ["test_two_lines", "test_story::test_a", "test_story::test_b"] {
+            assert!(f.runs[1].prompt.contains(t), "{t}: {}", f.runs[1].prompt);
+        }
+    });
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys54_a_test_green_at_the_base_and_a_run_without_proof_still_reject() {
+    let mut new_red = broken();
+    new_red.push(failed_test("tests.test_other", "test_c"));
+    // Story tests only: neither the added nor the marked test is red.
+    let foreign = broken().split_off(1);
+    for branch_red in [new_red, foreign] {
+        let (w, id) = broken_world(ci_red(broken()), branch_red).await;
+        w.lane.tick(id).await.unwrap();
+        let b = w.bug(id).await;
+        assert_eq!((b.state.as_str(), b.retries), ("recorded", 1));
+        w.db.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn sys54_a_base_without_a_readable_report_tolerates_nothing() {
+    for base in [ci_green(), ci_red(vec![])] {
+        let (w, id) = broken_world(base, broken()).await;
+        w.lane.tick(id).await.unwrap();
+        assert_eq!(w.bug(id).await.state, "recorded");
+        w.db.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn sys54_a_pending_base_is_waited_for_then_nothing_is_tolerated() {
+    let (w, id) = broken_world(CiStatus::Pending, broken()).await;
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+    w.fake.with(|s| {
+        s.main_ci_at.insert("base0".into(), ci_red(broken()));
+    });
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.bug(id).await.state, "red");
+    w.db.drop().await;
+
+    let (w, id) = broken_world(CiStatus::Pending, broken()).await;
+    w.lane.tick(id).await.unwrap();
+    w.advance(Duration::from_secs(31 * 60));
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.bug(id).await.state, "recorded");
+    w.db.drop().await;
+}

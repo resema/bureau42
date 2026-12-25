@@ -47,9 +47,12 @@ dependency, the clock). The demo project has no running product to probe.
 - The marker is `<!-- b42:acceptance feature=<issue> test=<path>::<name> -->`,
   the same for Accept and the monitor, instead of the `monitor:<feature>:<test>`
   line of the design's section 2.
-- The bug lane's red proof (SYS-3) accepts, for a bug with this marker, a red
-  run of the acceptance tests that the unfinished bugs of the repository mark:
-  they are red on `main` already. The fix still has to turn every test green.
+- The bug lane's red proof (SYS-3) accepts, for a bug with this marker, the
+  acceptance tests that the unfinished bugs of the repository mark, and every
+  test that CI shows red at the commit the reproduce branch started from: a
+  break often turns story tests red too. One test the reproduce commit added, or
+  the marked test, must be red. The fix still has to turn every test green, and
+  the fix step is told of all of them.
 - Owner decision 2026-12-25: a red head with no red acceptance test (another
   test, a broken build, no readable report) opens no bug and no Inbox item. The
   status line says it: the daemon logs each change of it and `b42 monitor`
@@ -61,9 +64,14 @@ dependency, the clock). The demo project has no running product to probe.
 
 - Good: no LLM and no plan usage; the cost is CI minutes.
 - Good: one signal per cause; the issue is the record the bug lane reads.
-- Bad: two acceptance tests broken by one cause give two bugs. One fix turns
-  both green, and the second bug then cannot be reproduced: it ends in an
-  exception.
+- Two acceptance tests broken by one cause give two bugs. Once one fix has
+  turned both green on `main`, the bug lane closes the other with a comment
+  (SYS-54; owner, 2026-12-25), also when a flaky red passed on a later run.
+- Bad: that does not reach a second bug whose fix is already pushed, or one that
+  Accept opened: its test is on the unmerged `accept/<n>`, so `main` cannot show
+  it green, and it can still end in an exception.
+- Bad: with two unrelated breaks on `main`, each bug's fix has to turn both
+  green, or it ends in an exception.
 - Bad: a `built` feature alone gets no daily run; if its monitor bug is closed
   without a fix, it waits for the next merge.
 - Bad: a repository's open bugs are read 100 at a time; a monitor bug past the
