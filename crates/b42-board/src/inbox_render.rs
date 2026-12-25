@@ -90,7 +90,17 @@ impl Widget for Screen<'_> {
             Line::from(vec![
                 Span::styled(kind_label(&item.kind), fg(kind_color(&item.kind))),
                 Span::styled(
-                    format!(" {} · {}", age(item.age_secs), item.reference),
+                    // `#<id> · <reference>`; no reference, no dangling separator.
+                    if item.reference.is_empty() {
+                        format!(" {} · #{}", age(item.age_secs), item.id)
+                    } else {
+                        format!(
+                            " {} · #{} · {}",
+                            age(item.age_secs),
+                            item.id,
+                            item.reference
+                        )
+                    },
                     fg(DIM),
                 ),
             ]),
@@ -244,7 +254,7 @@ mod tests {
             let text = frame_text(&pane(demo::inbox()), w, h);
             check_fits(&text, w, h);
             for want in [
-                "T1 intent 4m · demo#21",
+                "T1 intent 4m · #21 · demo#21",
                 "Gift wrapping",
                 "Shape (run 32) wrote the intent:",
                 "[a] approve  [s] send back  [d] drop",
@@ -325,15 +335,25 @@ mod tests {
     }
 
     #[test]
-    fn the_header_of_the_open_item_shows_its_reference_and_the_last_answer_says_answered() {
+    fn the_header_of_the_open_item_shows_its_id_and_reference_and_the_last_answer_says_answered() {
         let mut p = pane(demo::inbox());
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("T1 intent 4m · demo#21"), "{text}");
+        assert!(text.contains("T1 intent 4m · #21 · demo#21"), "{text}");
         p.key(Key::Char('a'));
-        // The next item is open now: its id is in the header, the answered one in the message.
+        // The next item is open now: its id and reference are in the header, the answered one in the message.
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("exception 12m · demo#16"), "{text}");
+        assert!(text.contains("exception 12m · #16 · demo#16"), "{text}");
         assert!(text.contains("answered #21: approve"), "{text}");
+    }
+
+    #[test]
+    fn an_item_without_a_reference_shows_just_its_id_in_the_header() {
+        let mut items = demo::inbox();
+        items[0].id = 29;
+        items[0].reference = String::new();
+        let text = frame_text(&pane(items), 60, 30);
+        let first = text.lines().next().unwrap().trim_end();
+        assert_eq!(first, "T1 intent 4m · #29", "{text}");
     }
 
     #[test]
