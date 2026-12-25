@@ -343,13 +343,13 @@ mod tests {
     #[test]
     fn sys45_stuck_features_old_items_and_failed_entries_warn_with_their_lines() {
         let mut i = DbInput::default();
-        i.stuck = vec![("demo#21".into(), "shaped".into(), 5400.0)];
-        i.old_items = vec![(7, "intent".into(), "demo#21".into(), 90_000.0)];
+        i.stuck = vec![("demo F21".into(), "shaped".into(), 5400.0)];
+        i.old_items = vec![(7, "intent".into(), "demo F21".into(), 90_000.0)];
         i.failed = vec![(31, "conflict with main".into())];
         let v = build(i);
         for (label, line) in [
-            ("features", "demo#21 · shaped · 1 h"),
-            ("inbox", "item 7 · intent · demo#21 · 1 d"),
+            ("features", "demo F21 · shaped · 1 h"),
+            ("inbox", "item 7 · intent · demo F21 · 1 d"),
             ("queue", "PR #31 · conflict with main"),
         ] {
             let w = watch(&v, label);
@@ -362,13 +362,13 @@ mod tests {
     fn sys45_reruns_count_the_runs_after_the_first_of_each_owner_and_step() {
         let mut i = DbInput::default();
         i.reruns = vec![
-            ("demo#28".into(), "shape".into(), 3),
-            ("demo#30".into(), "cut".into(), 2),
+            ("demo F28".into(), "shape".into(), 3),
+            ("demo F30".into(), "cut".into(), 2),
         ];
         let v = build(i);
         let w = watch(&v, "reruns");
         assert_eq!((w.count, w.level), (3, Level::Warn));
-        assert_eq!(w.holds[0], "demo#28 · shape ran 3x");
+        assert_eq!(w.holds[0], "demo F28 · shape ran 3x");
     }
 
     #[test]

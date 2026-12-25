@@ -18,7 +18,7 @@ own parts, styled on the owner's herdr.
 | Part | What it shows | herdr mechanism |
 | --- | --- | --- |
 | Sidebar, spaces | `bureau`: "2 need you", daemon state; `demo`: what runs | `workspace report-metadata` tokens in `[ui.sidebar.spaces] rows` |
-| Sidebar, agents | One row per run (`run-35` working, shape demo#23); an `inbox` row | named run panes, `pane report-metadata`; `agent_panel_sort = "priority"` |
+| Sidebar, agents | One row per run (`run-35` working, shape demo F23); an `inbox` row | named run panes, `pane report-metadata`; `agent_panel_sort = "priority"` |
 | Sidebar, collapsed | Status dots only, by default | `sidebar_collapsed_mode = "compact"`, `prefix+b` (prefix is `ctrl+space` here) |
 | Tab bar | Tabs `1 board`, `2 runs`, `3 plan`, `4 data`; on the right: daemon, need-you count, shipped, cost | `tab_bar_right` command entry: `b42 status --line` |
 | board: bureau42 panel | Three views: needs you, running, shipped | a pane running `b42 board` |
@@ -45,7 +45,7 @@ every pass, so a restart loses them for one pass only.
 │ ●                  │ (needs/running/    │                     │ features …   │
 │ ─                  │  shipped)          │                     │ bugs …       │
 │ ●                  ├────────────────────┤                     ├──────────────┤
-│ ○                  │ inbox · demo#21    │                     │ prs · 4 open │
+│ ○                  │ inbox · demo F21   │                     │ prs · 4 open │
 └────────────────────┴────────────────────┴─────────────────────┴──────────────┘
 ```
 
@@ -68,7 +68,7 @@ command, the data tab and the status line use the cost data. `b42 up` closes a
 │ ◆                  │ runs · step runs open below this line (a few rows)             │
 │ ●                  ├─────────────────────┬─────────────────────┬───────────────────┤
 │ ─                  │ run-35 · shape      │ run-36 · fix        │ run-37 · check    │
-│ ●                  │ demo#23             │ demo#21             │ demo#24           │
+│ ●                  │ demo F23            │ demo F21            │ demo F24          │
 │ ○                  │ (a 4th run splits   │                     │                   │
 │                    │  the largest down)  │                     │                   │
 │                    ├─────────────────────┴──────────┬──────────┴────────────────────┤
@@ -99,7 +99,7 @@ columns stand 67 | 33; the 67 % is chosen so that a third run makes even thirds.
 
 Owner decision (2026-12-24, drawn on the design canvas). The pane is what
 `b42d` writes to its terminal. Row 1 is a `now` line in amber (`#E0AF68`) that
-b42d redraws on every look (5 s): `now  run 35 working: shape demo#23`,
+b42d redraws on every look (5 s): `now  run 35 working: shape demo F23`,
 `now  waiting for CI on main before PR #19 merges (queue)` or
 `now  idle, next pass 18:30:10`. A running step comes first, then the merge
 queue, else idle. Under it the log scrolls with plain words, `HH:MM:SS` then
@@ -112,8 +112,8 @@ what happened and why:
 18:28:40 queue: PR #19 waits for CI on main
 18:29:10 run 34 started: fix demo#17, making the red test pass
 18:29:40 pass: nothing else to start, 2 runs busy
-18:29:41 run 35 started: shape demo#23, drafting the intent
-18:29:41 asked you: T1 for demo#21 (Inbox)
+18:29:41 run 35 started: shape demo F23, drafting the intent
+18:29:41 asked you: T1 for demo F21 (Inbox)
 18:29:41 inbox: 3 need you
 ```
 

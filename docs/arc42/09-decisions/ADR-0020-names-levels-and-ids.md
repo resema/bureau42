@@ -134,5 +134,7 @@ that are already built (the `Reuses:` line in `feature.md`).
 - Stories loaded before the migration take their position as number and build
   nothing. A plan in flight without `n` or `builds` still loads.
 - `ASSUMPTION`: `demo F54` where several repositories can appear.
-- `ASSUMPTION`: the `board`, `steps`, `prs`, `runs` and `inbox` panes keep
-  `demo#54` as their reference column.
+- The panes' reference column is `demo F54`, or `demo F54.2` for a story; bugs
+  and pull requests keep `#n` (owner, 2026-12-25). The queries build it from
+  `b42_store::refs`, the SQL counterpart of the names module. Stored Inbox
+  subjects do not change.

@@ -12,7 +12,7 @@ use common::TestDb;
 async fn seed(db: &TestDb) {
     db.exec(
         "insert into inbox_items (kind, subject, title, body, options) values \
-         ('intent', 'demo#21', 'gift wrapping', 'the intent', '{approve,\"send back\",drop}'), \
+         ('intent', 'demo F21', 'gift wrapping', 'the intent', '{approve,\"send back\",drop}'), \
          ('exception', 'demo#16', 'CI red', 'red', '{retry,drop}'), \
          ('question', 'loose', 'a question', 'why', '{yes,no}')",
     )
@@ -47,7 +47,7 @@ async fn u6_a_key_stores_the_answer_and_the_item_leaves_the_pane() {
     assert_eq!(p.items.len(), 3);
     p.key(Key::Char('a'));
     assert_eq!(
-        answer_of(&db, "demo#21").await,
+        answer_of(&db, "demo F21").await,
         (Some("approve".into()), None)
     );
     assert_eq!(p.current().unwrap().reference, "demo#16");
@@ -61,7 +61,7 @@ async fn u6_send_back_needs_the_note_and_stores_it() {
     seed(&db).await;
     let mut p = pane(&db).await;
     p.key(Key::Char('s'));
-    assert_eq!(answer_of(&db, "demo#21").await, (None, None));
+    assert_eq!(answer_of(&db, "demo F21").await, (None, None));
     assert!(p.message.as_deref().unwrap().contains("needs a note"));
     p.key(Key::Char('n'));
     for c in "round per line".chars() {
@@ -70,7 +70,7 @@ async fn u6_send_back_needs_the_note_and_stores_it() {
     p.key(Key::Enter);
     p.key(Key::Char('s'));
     assert_eq!(
-        answer_of(&db, "demo#21").await,
+        answer_of(&db, "demo F21").await,
         (Some("send back".into()), Some("round per line".into()))
     );
 }
@@ -84,7 +84,7 @@ async fn u6_an_item_answered_elsewhere_says_so_and_a_missing_option_changes_noth
     store::answer(&db.pool, 1, "drop", None).await.unwrap();
     p.key(Key::Char('a'));
     assert_eq!(p.message.as_deref(), Some("#1 was already answered"));
-    assert_eq!(answer_of(&db, "demo#21").await.0.as_deref(), Some("drop"));
+    assert_eq!(answer_of(&db, "demo F21").await.0.as_deref(), Some("drop"));
     // The exception has no approve.
     p.set_data(load_inbox(&db.pool).await.unwrap());
     p.key(Key::Char('a'));
@@ -117,7 +117,7 @@ async fn u6_load_inbox_carries_body_options_and_skips_answered() {
             .iter()
             .map(|i| i.reference.as_str())
             .collect::<Vec<_>>(),
-        ["demo#21", "loose"]
+        ["demo F21", "loose"]
     );
     assert_eq!(items[0].body, "the intent");
     assert_eq!(items[0].options, ["approve", "send back", "drop"]);

@@ -6,6 +6,7 @@
 //! never acts. On a terminal the first row is kept out of the scrolling region; piped, it prints
 //! plain lines and a `now  ...` line when that text changes.
 
+use b42_store::refs;
 use sqlx::{PgPool, Row};
 use std::collections::{HashMap, HashSet};
 use std::io::{IsTerminal, Write};
@@ -219,34 +220,23 @@ pub async fn snapshot(pool: &PgPool) -> anyhow::Result<Snapshot> {
         .fetch_one(pool)
         .await?;
     let runs = sqlx::query(&format!(
-        "select s.id, s.step, s.status, s.exit_reason, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, \
-                         '') as reference, \
-                {} as started, {} as ended \
+        "select s.id, s.step, s.status, s.exit_reason, coalesce({reference}, '') as reference, \
+                {started} as started, {ended} as ended \
          from step_runs s \
-         left join bugs b on b.id = s.bug_id \
-         left join repos rb on rb.id = b.repo_id \
-         left join features f on f.id = s.feature_id \
-         left join repos rf on rf.id = f.repo_id \
          where s.status = 'running' or s.ended_at > now() - interval '10 minutes' \
          order by s.id",
-        at("s.started_at"),
-        at("s.ended_at"),
+        reference = refs::of_run("s"),
+        started = at("s.started_at"),
+        ended = at("s.ended_at"),
     ))
     .bind(&zone)
     .fetch_all(pool)
     .await?;
     let items = sqlx::query(&format!(
-        "select i.id, i.kind, i.title, \
-                coalesce(rb.name || '#' || b.issue_number, rf.name || '#' || f.issue_number, \
-                         i.subject) as reference, {} as created \
-         from inbox_items i \
-         left join bugs b on b.inbox_item_id = i.id \
-         left join repos rb on rb.id = b.repo_id \
-         left join features f on f.inbox_item_id = i.id \
-         left join repos rf on rf.id = f.repo_id \
-         where i.answer is null order by i.id",
-        at("i.created_at"),
+        "select i.id, i.kind, i.title, {reference} as reference, {created} as created \
+         from inbox_items i where i.answer is null order by i.id",
+        reference = refs::of_item("i"),
+        created = at("i.created_at"),
     ))
     .bind(&zone)
     .fetch_all(pool)
@@ -412,10 +402,10 @@ mod tests {
 
     #[test]
     fn the_now_line_says_what_runs_then_the_queue_then_idle() {
-        let mut s = snap(vec![run(35, "shape", "demo#23", "running")]);
-        assert_eq!(now(&s), "run 35 working: shape demo#23");
+        let mut s = snap(vec![run(35, "shape", "demo F23", "running")]);
+        assert_eq!(now(&s), "run 35 working: shape demo F23");
         s.runs.push(run(34, "fix", "demo#17", "running"));
-        assert_eq!(now(&s), "run 35 working: shape demo#23 (+1 more run)");
+        assert_eq!(now(&s), "run 35 working: shape demo F23 (+1 more run)");
         s.runs.clear();
         s.queue.push(queue("checking"));
         assert_eq!(
@@ -438,13 +428,16 @@ mod tests {
     fn a_run_that_starts_and_ends_is_told_in_plain_words() {
         let mut f = Feed::default();
         f.observe(&snap(vec![]), false);
-        let lines = f.observe(&snap(vec![run(35, "shape", "demo#23", "running")]), false);
+        let lines = f.observe(&snap(vec![run(35, "shape", "demo F23", "running")]), false);
         assert_eq!(
             lines,
-            ["18:29:41 run 35 started: shape demo#23, drafting the intent"]
+            ["18:29:41 run 35 started: shape demo F23, drafting the intent"]
         );
-        let lines = f.observe(&snap(vec![run(35, "shape", "demo#23", "succeeded")]), false);
-        assert_eq!(lines, ["18:25:00 run 35 done: shape demo#23 ok"]);
+        let lines = f.observe(
+            &snap(vec![run(35, "shape", "demo F23", "succeeded")]),
+            false,
+        );
+        assert_eq!(lines, ["18:25:00 run 35 done: shape demo F23 ok"]);
         let mut bad = run(36, "fix", "demo#16", "failed");
         bad.exit_reason = Some("lost".into());
         let lines = f.observe(&snap(vec![bad]), false);
@@ -462,7 +455,7 @@ mod tests {
         let busy = || {
             snap(vec![
                 run(34, "fix", "demo#17", "running"),
-                run(35, "shape", "demo#23", "running"),
+                run(35, "shape", "demo F23", "running"),
             ])
         };
         let lines = f.observe(&busy(), true);
@@ -488,13 +481,14 @@ mod tests {
             title: title.into(),
             created: "18:29:41".into(),
         };
-        s.items.push(item(21, "intent", "demo#21", "Gift wrapping"));
+        s.items
+            .push(item(21, "intent", "demo F21", "Gift wrapping"));
         s.items
             .push(item(16, "exception", "demo#16", "Build rejected"));
         assert_eq!(
             f.observe(&s, false),
             [
-                "18:29:41 asked you: T1 for demo#21 (Inbox)",
+                "18:29:41 asked you: T1 for demo F21 (Inbox)",
                 "18:29:41 demo#16 stopped: Build rejected, asked you (Inbox)",
                 "18:29:40 inbox: 2 need you",
             ]

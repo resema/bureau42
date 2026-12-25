@@ -2,7 +2,7 @@
 
 mod common;
 
-use b42_board::db::{load_board, load_plan, load_prs, load_steps};
+use b42_board::db::{load_board, load_cost, load_inbox, load_plan, load_prs, load_steps};
 use b42_board::steps::StepLine;
 use common::TestDb;
 
@@ -86,7 +86,7 @@ async fn u4_needs_you_lists_open_items_with_the_holder_reference_and_skips_answe
     assert_eq!(
         got,
         [
-            ("demo#21", "intent"),
+            ("demo F21", "intent"),
             ("demo#16", "exception"),
             ("loose", "question")
         ]
@@ -149,7 +149,7 @@ async fn u4_running_has_runs_then_ci_waits_then_queue_entries() {
         got,
         [
             ("demo#17", "fix", true),
-            ("demo#23", "shape", true),
+            ("demo F23", "shape", true),
             ("demo#18", "waiting for CI", false),
             ("queue", "PR #19", false),
         ],
@@ -287,11 +287,11 @@ async fn u5_steps_place_features_and_bugs_and_light_open_inbox_items() {
     bug(&db, 10, "done").await;
 
     let v = load_steps(&db.pool).await.unwrap();
-    assert_eq!(refs(line(&v.features, "idea")), ["demo#25"]);
-    assert_eq!(refs(line(&v.features, "shape")), ["demo#23"]);
-    assert_eq!(refs(line(&v.features, "T1")), ["demo#21"]);
+    assert_eq!(refs(line(&v.features, "idea")), ["demo F25"]);
+    assert_eq!(refs(line(&v.features, "shape")), ["demo F23"]);
+    assert_eq!(refs(line(&v.features, "T1")), ["demo F21"]);
     assert!(line(&v.features, "T1").needs_you());
-    assert_eq!(refs(line(&v.features, "planned")), ["demo#20"]);
+    assert_eq!(refs(line(&v.features, "planned")), ["demo F20"]);
     assert!(!line(&v.features, "planned").needs_you());
     assert_eq!(refs(line(&v.bugs, "intake")), ["demo#14"]);
     assert_eq!(refs(line(&v.bugs, "fix")), ["demo#16", "demo#17"]);
@@ -522,7 +522,7 @@ async fn sys33_the_prs_pane_lists_open_pull_requests_from_postgres_with_their_ha
     assert_eq!(
         got,
         [
-            (22, "demo#21", "T1", Wait::Owner("T1"), Ci::None),
+            (22, "demo F21", "T1", Wait::Owner("T1"), Ci::None),
             (30, "demo#17", "fix", Wait::Step, Ci::None),
             (31, "demo#19", "queue", Wait::Queue, Ci::Green),
         ]
@@ -607,8 +607,42 @@ async fn sys42_the_board_has_one_line_per_building_feature_and_none_per_story_ru
     let r = &b.running[0];
     assert_eq!(
         (r.reference.as_str(), r.step.as_str(), r.run_id),
-        ("demo#4", "building", None)
+        ("demo F4", "building", None)
     );
     assert_eq!(r.note, "1 of 3 shipped, 2 running");
+
+    // SYS-60: a story's run and exception item name the story, an acceptance the feature.
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) values \
+         ('exception', 'feature #4 story b', 't', array['retry']), \
+         ('exception', 'feature #4 acceptance', 't', array['retry'])",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "update stories set inbox_item_id = (select id from inbox_items \
+         where subject = 'feature #4 story b') where story_id = 'b'",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into accepts (feature_id, inbox_item_id) select f.id, i.id from features f, \
+         inbox_items i where f.issue_number = 4 and i.subject = 'feature #4 acceptance'",
+    )
+    .await
+    .unwrap();
+    let refs: Vec<_> = load_inbox(&db.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|i| i.reference)
+        .collect();
+    assert_eq!(refs, ["demo F4.2", "demo F4"]);
+    let cost = load_cost(&db.pool).await.unwrap();
+    assert!(
+        cost.runs[0].task.starts_with("demo F4.2 "),
+        "{:?}",
+        cost.runs[0]
+    );
     db.drop().await;
 }

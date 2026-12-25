@@ -48,7 +48,7 @@ fn u3_token_texts() {
     assert_eq!(tokens::needs_text(0), "");
     assert_eq!(tokens::needs_text(2), "2 need you");
     assert_eq!(tokens::state_text("22:31"), "daemon ● 22:31");
-    assert_eq!(tokens::run_text("shape", "demo#23"), "shape demo#23");
+    assert_eq!(tokens::run_text("shape", "demo F23"), "shape demo F23");
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn u3_a_pass_reports_workspace_tokens_and_the_token_of_each_run_pane() {
     let f = fake(&root, WORKSPACES, PANES, true);
     let failures = report(
         &f.herdr,
-        &snap(2, &[(7, "shape", "demo#23"), (8, "fix", "x#1")]),
+        &snap(2, &[(7, "shape", "demo F23"), (8, "fix", "x#1")]),
     );
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(
@@ -68,7 +68,7 @@ fn u3_a_pass_reports_workspace_tokens_and_the_token_of_each_run_pane() {
             "workspace report-metadata w2 --source b42 --token b42_state=daemon ● 22:31",
             "pane list --workspace w2",
             // run-8 has no pane (the pane loop opens it): nothing to report.
-            "pane report-metadata w2:p2 --source b42 --token b42_run=shape demo#23",
+            "pane report-metadata w2:p2 --source b42 --token b42_run=shape demo F23",
         ]
     );
 }

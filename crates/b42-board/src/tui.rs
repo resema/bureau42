@@ -293,7 +293,7 @@ mod tests {
                 "running 4",
                 "shipped 3",
                 "needs you · 3",
-                "◆ demo#21",
+                "◆ demo F21",
                 "gift wrapping",
                 "approve the intent? · 4m",
                 "demo#16",
@@ -403,14 +403,14 @@ mod tests {
                 "design",
                 "◆ T2",
                 "planned",
-                "demo#21",
+                "demo F21",
                 "intake",
                 "reproduce",
                 "CI",
                 "queue",
                 "shipped",
                 "demo#17 demo#16",
-                "demo#20",
+                "demo F20",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }

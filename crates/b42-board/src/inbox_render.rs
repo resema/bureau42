@@ -254,7 +254,7 @@ mod tests {
             let text = frame_text(&pane(demo::inbox()), w, h);
             check_fits(&text, w, h);
             for want in [
-                "T1 intent 4m · #21 · demo#21",
+                "T1 intent 4m · #21 · demo F21",
                 "Gift wrapping",
                 "Shape (run 32) wrote the intent:",
                 "[a] approve  [s] send back  [d] drop",
@@ -338,7 +338,7 @@ mod tests {
     fn the_header_of_the_open_item_shows_its_id_and_reference_and_the_last_answer_says_answered() {
         let mut p = pane(demo::inbox());
         let text = frame_text(&p, 60, 30);
-        assert!(text.contains("T1 intent 4m · #21 · demo#21"), "{text}");
+        assert!(text.contains("T1 intent 4m · #21 · demo F21"), "{text}");
         p.key(Key::Char('a'));
         // The next item is open now: its id and reference are in the header, the answered one in the message.
         let text = frame_text(&p, 60, 30);

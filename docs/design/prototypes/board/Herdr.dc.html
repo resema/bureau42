@@ -209,7 +209,7 @@ textarea{font:inherit;line-height:inherit;padding:0;margin:0;height:var(--r);dis
 <div style="color: #A9B1D6">› b42 status --line</div>
 <div style="color: #7A82A8">bureau42 ● daemon ok · 3 need you · 3 shipped</div>
 <div style="color: #A9B1D6">› b42 inbox list</div>
-<div style="color: #7A82A8">#18 T1 demo#21 · #19 exception demo#16</div>
+<div style="color: #7A82A8">#18 T1 demo F21 · #19 exception demo#16</div>
 <div style="color: #C0CAF5">› ▌</div>
 </div>
 </div>
@@ -325,7 +325,7 @@ class Component extends DCLogic {
   renderVals() {
     const s = this.state, Y = '#E0AF68', R = '#F7768E', G = '#9ECE6A', B = '#7AA2F7', D = '#7A82A8';
     const needs = [
-      { ref: 'demo#21', kind: 'T1 intent', color: Y, title: 'gift wrapping', sub: 'approve the intent? · 4m', age: '4m',
+      { ref: 'demo F21', kind: 'T1 intent', color: Y, title: 'gift wrapping', sub: 'approve the intent? · 4m', age: '4m',
         question: 'Gift wrapping: is this what you meant?', link: 'PR #22',
         detail: 'Shape (run 32) wrote the intent:\nAdd a gift-wrapping option at checkout. It adds a fixed fee of 14.28 to the gross total.\n\nAcceptance demo:\n  given a basket of 100.00\n  when gift wrapping is chosen\n  then the total is 114.28',
         options: ['approve', 'send back', 'drop'] },
@@ -340,7 +340,7 @@ class Component extends DCLogic {
     const lists = {
       needs: needs.map((n) => ({ icon: '◆', dot: n.color, ref: n.ref, fg: n.color, title: n.title, sub: n.sub })),
       running: [
-        { icon: '●', dot: Y, ref: 'demo#23', fg: '#C0CAF5', title: 'Shape · run 35', sub: 'VAT inside gross · 1:35 · 0.05 pu' },
+        { icon: '●', dot: Y, ref: 'demo F23', fg: '#C0CAF5', title: 'Shape · run 35', sub: 'VAT inside gross · 1:35 · 0.05 pu' },
         { icon: '●', dot: Y, ref: 'demo#17', fg: '#C0CAF5', title: 'fix · run 34', sub: '0:41 · 0.02 pu' },
         { icon: '○', dot: D, ref: 'demo#18', fg: '#C0CAF5', title: 'waiting for CI', sub: 'on 5b6f9a5 · 3m' },
         { icon: '○', dot: D, ref: 'queue', fg: '#C0CAF5', title: 'PR #19', sub: 'CI on main · 1m' }],
@@ -356,11 +356,11 @@ class Component extends DCLogic {
     const it = (ref, note, color, mark) => ({ ref, note, color, mark });
     const lanes = [
       { name: 'features', steps: [
-        step('idea', [it('demo#25', 'discount %', D, '○')]),
-        step('shape', [it('demo#23', 'run 35 · 1:35', B, '●')]),
-        step('◆ T1', [it('demo#21', 'needs you · 4m', Y, '◆')], { touch: true }),
+        step('idea', [it('demo F25', 'discount %', D, '○')]),
+        step('shape', [it('demo F23', 'run 35 · 1:35', B, '●')]),
+        step('◆ T1', [it('demo F21', 'needs you · 4m', Y, '◆')], { touch: true }),
         step('design', []), step('cut', []),
-        step('◆ T2', [], { touch: true }), step('planned', [it('demo#20', '4 stories', G, '■')]),
+        step('◆ T2', [], { touch: true }), step('planned', [it('demo F20', '4 stories', G, '■')]),
         step('building', []), step('built', []) ] },
       { name: 'bugs', steps: [
         step('intake', []),
@@ -400,10 +400,10 @@ class Component extends DCLogic {
     const road = [
       { ref: 'milestone', title: 'G2 · Shape → Cut', color: '#BB9AF7', segs: [seg(0, 7, 'F1–F6 merged · F4 in review · F5 Cut · F7 end to end', 'milestone'), seg(7, 1, '◆ G2', 'milestoneEnd')] },
       { ref: 'milestone', title: 'G3 · build a feature', color: '#BB9AF7', segs: [seg(8, 2, 'starts after G2 →', 'milestoneEst')] },
-      { ref: 'demo#20', title: 'VAT lines on invoice', color: G, segs: [seg(0, 1, 'shape·design·cut', 'done'), seg(1, 2, 'S1 S2 build', 'run'), seg(3, 2, 'S3 S4', 'est')] },
-      { ref: 'demo#21', title: 'gift wrapping', color: Y, segs: [seg(1, 1, 'shape', 'done'), seg(2, 1, '◆ T1', 'you'), seg(3, 1, 'design·cut', 'est'), seg(4, 3, 'build', 'est')] },
-      { ref: 'demo#23', title: 'VAT inside gross', color: B, segs: [seg(2, 1, 'shape', 'run'), seg(3, 1, '◆ T1', 'est'), seg(5, 4, 'design · cut · build', 'est')] },
-      { ref: 'demo#25', title: 'discount percentage', color: D, segs: [seg(6, 4, 'idea · not started', 'est')] }
+      { ref: 'demo F20', title: 'VAT lines on invoice', color: G, segs: [seg(0, 1, 'shape·design·cut', 'done'), seg(1, 2, 'S1 S2 build', 'run'), seg(3, 2, 'S3 S4', 'est')] },
+      { ref: 'demo F21', title: 'gift wrapping', color: Y, segs: [seg(1, 1, 'shape', 'done'), seg(2, 1, '◆ T1', 'you'), seg(3, 1, 'design·cut', 'est'), seg(4, 3, 'build', 'est')] },
+      { ref: 'demo F23', title: 'VAT inside gross', color: B, segs: [seg(2, 1, 'shape', 'run'), seg(3, 1, '◆ T1', 'est'), seg(5, 4, 'design · cut · build', 'est')] },
+      { ref: 'demo F25', title: 'discount percentage', color: D, segs: [seg(6, 4, 'idea · not started', 'est')] }
     ];
     const brief = (state, assumed, answers, next) => [
       { label: 'state', text: state, color: D }, { label: 'assumed', text: assumed, color: D },
@@ -422,21 +422,21 @@ class Component extends DCLogic {
     ];
 
     const costRuns = [
-      { time: '12:41', id: 'run 35', step: 'cut', task: '#30 percent discount line: cut', tokens: '1.4k', pu: '0.073', wall: '2:23', result: 'ok', color: G,
+      { time: '12:41', id: 'run 35', step: 'cut', task: 'F30 percent discount line: cut', tokens: '1.4k', pu: '0.073', wall: '2:23', result: 'ok', color: G,
         about: 'Cut wrote docs/features/30/stories.toml: 2 stories.', how: 'Sonnet · medium · container b42-run-35 · transcript runs/35' },
-      { time: '12:30', id: 'run 34', step: 'design', task: '#30 percent discount line: arc42, ADRs', tokens: '1.7k', pu: '0.082', wall: '11:01', result: 'ok', color: G,
+      { time: '12:30', id: 'run 34', step: 'design', task: 'F30 percent discount line: arc42, ADRs', tokens: '1.7k', pu: '0.082', wall: '11:01', result: 'ok', color: G,
         about: 'Design added its commit to the design PR. It waited at a permission prompt that you answered in the pane.', how: 'Sonnet · medium · container b42-run-34 · transcript runs/34' },
-      { time: '12:26', id: 'run 33', step: 'shape', task: '#30 percent discount line: shape', tokens: '2.6k', pu: '0.192', wall: '2:46', result: 'ok', color: G,
+      { time: '12:26', id: 'run 33', step: 'shape', task: 'F30 percent discount line: shape', tokens: '2.6k', pu: '0.192', wall: '2:46', result: 'ok', color: G,
         about: 'Shape drafted the intent, the requirements and the acceptance demo. The first interactive run.', how: 'Sonnet · medium · container b42-run-33 · transcript runs/33' },
-      { time: '12:21', id: 'run 32', step: 'cut', task: '#28 gift wrapping fee: cut', tokens: '0.5k', pu: '0.057', wall: '0:16', result: 'ok', color: G,
+      { time: '12:21', id: 'run 32', step: 'cut', task: 'F28 gift wrapping fee: cut', tokens: '0.5k', pu: '0.057', wall: '0:16', result: 'ok', color: G,
         about: 'Cut wrote docs/features/28/stories.toml: 3 stories.', how: 'Sonnet · medium · container b42-run-32 · transcript runs/32' },
-      { time: '12:20', id: 'run 31', step: 'design', task: '#28 gift wrapping fee: arc42, ADRs', tokens: '0.6k', pu: '0.071', wall: '0:25', result: 'ok', color: G,
+      { time: '12:20', id: 'run 31', step: 'design', task: 'F28 gift wrapping fee: arc42, ADRs', tokens: '0.6k', pu: '0.071', wall: '0:25', result: 'ok', color: G,
         about: 'Design added its commit to the design PR.', how: 'Sonnet · medium · container b42-run-31 · transcript runs/31' },
-      { time: '12:19', id: 'run 30', step: 'shape', task: '#28 gift wrapping fee: shape', tokens: '0.6k', pu: '0.062', wall: '0:18', result: 'ok', color: G,
+      { time: '12:19', id: 'run 30', step: 'shape', task: 'F28 gift wrapping fee: shape', tokens: '0.6k', pu: '0.062', wall: '0:18', result: 'ok', color: G,
         about: 'Shape drafted the intent, the requirements and the acceptance demo.', how: 'Sonnet · medium · container b42-run-30 · transcript runs/30' },
-      { time: '12:11', id: 'run 28', step: 'shape', task: '#28 gift wrapping fee: shape', tokens: '–', pu: '–', wall: '–', result: 'lost', color: R,
+      { time: '12:11', id: 'run 28', step: 'shape', task: 'F28 gift wrapping fee: shape', tokens: '–', pu: '–', wall: '–', result: 'lost', color: R,
         about: 'The container was gone when b42d restarted; marked lost (ADR-0010). No tokens recorded.', how: 'no transcript' },
-      { time: '12:09', id: 'run 27', step: 'shape', task: '#28 gift wrapping fee: shape', tokens: '0', pu: '0.000', wall: '1:41', result: 'agent error', color: R,
+      { time: '12:09', id: 'run 27', step: 'shape', task: 'F28 gift wrapping fee: shape', tokens: '0', pu: '0.000', wall: '1:41', result: 'agent error', color: R,
         about: 'The session ended without a commit; Shape ran again as run 28.', how: 'Sonnet · medium · transcript runs/27' }
     ];
     const kinds = [
@@ -536,13 +536,13 @@ class Component extends DCLogic {
       qsum: 'merged 4 · failed 1',
       qshort: 'today 4 ✓ 1 ✗',
       qrows: [
-        { pos: '1', pr: '#44', what: 'story 28/A gift wrapping fee: totals', state: 'checking CI', color: '#E0AF68', wait: '3m' },
-        { pos: '2', pr: '#45', what: 'story 28/B gift wrapping fee: invoice line', state: 'waiting', color: '#C0CAF5', wait: '5m' },
-        { pos: '3', pr: '#46', what: 'story 28/C acceptance demo', state: 'waiting', color: '#C0CAF5', wait: '1m' }
+        { pos: '1', pr: '#44', what: 'F28.1 gift wrapping fee: totals', state: 'checking CI', color: '#E0AF68', wait: '3m' },
+        { pos: '2', pr: '#45', what: 'F28.2 gift wrapping fee: invoice line', state: 'waiting', color: '#C0CAF5', wait: '5m' },
+        { pos: '3', pr: '#46', what: 'F28.3 acceptance demo', state: 'waiting', color: '#C0CAF5', wait: '1m' }
       ],
       qnow: 'Now: #44, main merged into the branch, CI job rust running 3:12 (median 3:00). Next merge in about 1 min if green. A conflict goes to Rebase, then Resolve, then the inbox.',
       qdone: [
-        { time: '12:24', pr: '#29', result: 'merged', color: '#9ECE6A', why: 'design #28, CI green 2:58' },
+        { time: '12:24', pr: '#29', result: 'merged', color: '#9ECE6A', why: 'design F28, CI green 2:58' },
         { time: '12:21', pr: '#27', result: 'merged', color: '#9ECE6A', why: 'after Rebase, CI green 3:05' },
         { time: '12:18', pr: '#27', result: 'failed', color: '#F7768E', why: 'conflict with main → Rebase (0.036 pu) → requeued' },
         { time: '11:52', pr: '#26', result: 'merged', color: '#9ECE6A', why: 'bug #16 fix, CI green 2:40' }
@@ -574,17 +574,17 @@ class Component extends DCLogic {
       note: s.note, setNote: (e) => this.setState({ note: e.target.value }), answered: s.answered,
       agents: [
         { icon: '◆', dot: Y, name: 'inbox', kind: 'b42', state: '3 need you', stateColor: Y, where: 'bureau' },
-        { icon: '●', dot: Y, name: 'run-35', kind: 'claude', state: 'working', stateColor: Y, where: 'shape demo#23' },
+        { icon: '●', dot: Y, name: 'run-35', kind: 'claude', state: 'working', stateColor: Y, where: 'shape demo F23' },
         { icon: '●', dot: Y, name: 'run-34', kind: 'claude', state: 'working', stateColor: Y, where: 'fix demo#17' },
         { icon: '○', dot: D, name: 'run-33', kind: 'claude', state: 'done', stateColor: G, where: 'fix demo#14' },
         { icon: '○', dot: D, name: 'b42d', kind: 'daemon', state: 'idle', stateColor: G, where: 'bureau' }
       ],
-      log: ['18:29:41 run 35 started: shape demo#23, drafting the intent', '18:29:41 asked you: T1 for demo#21 (Inbox)', '18:29:41 toast sent: 3 need you',
+      log: ['18:29:41 run 35 started: shape demo F23, drafting the intent', '18:29:41 asked you: T1 for demo F21 (Inbox)', '18:29:41 toast sent: 3 need you',
         '18:29:40 pass: nothing else to start, 2 runs busy', '18:29:10 run 34 started: fix demo#17, making the red test pass',
         '18:28:40 queue: PR #19 waits for CI on main', '18:27:30 pass: nothing new to start',
         '18:26:55 demo#16 stopped: Build rejected, asked you (Inbox)', '18:25:00 run 33 done: shape demo#14 ok'],
       runPanes: [
-        { name: 'run-35 · shape demo#23', agent: 'run-35', mode: 'interactive claude in the container · working',  border: B, head: 'Sonnet · high effort · container b42-run-35',  lines: ['== session started (container b42-run-35)', '-> Read /context/10-issue.md', '-> Read /context/20-system.md', '> Writing docs/features/23/feature.md', '> Acceptance demo: gross 119.00 = net 100.00 + VAT 19.00'] },
+        { name: 'run-35 · shape demo F23', agent: 'run-35', mode: 'interactive claude in the container · working',  border: B, head: 'Sonnet · high effort · container b42-run-35',  lines: ['== session started (container b42-run-35)', '-> Read /context/10-issue.md', '-> Read /context/20-system.md', '> Writing docs/features/23/feature.md', '> Acceptance demo: gross 119.00 = net 100.00 + VAT 19.00'] },
         { name: 'run-34 · fix demo#17', agent: 'run-34', mode: 'interactive claude in the container · working',  border: '#3B4261', head: 'Sonnet · container b42-run-34',  lines: ['== session started (container b42-run-34)', '-> Bash  cat /context/*.md', '-> Bash  sed -n 60,80p model.py', '> round_money rounds half up', '-> Bash  pytest -q'] },
         { name: 'run-33 · fix demo#14 · done, closes in 4m', agent: 'run-33', mode: 'done · a message reopens it as a new run',  border: '#3B4261', head: 'Sonnet · ended ok',  lines: ['== session ended: ok', 'transcript: runs/33'] }
       ],

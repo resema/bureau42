@@ -17,7 +17,7 @@ pub struct BoardView {
 pub struct NeedsYou {
     /// The inbox item id (`b42 inbox answer <id> ...`).
     pub id: i64,
-    /// What it is about, e.g. `demo#21`.
+    /// What it is about, e.g. `demo F21`.
     pub reference: String,
     /// The Inbox kind: `intent`, `cut`, `question`, `exception`.
     pub kind: String,
@@ -432,7 +432,7 @@ mod tests {
     fn needs_rows_carry_kind_tone_and_age() {
         let rows = demo::board().rows(View::Needs);
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].reference, "demo#21");
+        assert_eq!(rows[0].reference, "demo F21");
         assert_eq!(rows[0].kind.as_deref(), Some("T1 intent"));
         assert_eq!(rows[0].tone, Tone::Touch);
         assert_eq!(rows[0].sub, "4m");

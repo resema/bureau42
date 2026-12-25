@@ -199,12 +199,12 @@ fn rail(buf: &mut Buffer) {
 fn title(label: &str) -> &str {
     match label {
         "board" => "bureau42",
-        "inbox" => "inbox · demo#21",
+        "inbox" => "inbox · demo F21",
         "chat" => "chat · demo#16",
         "steps" => "steps",
         "prs" => "open PRs · 5",
         "daemon" => "daemon · b42d",
-        "run panes" => "run-35 · shape demo#23",
+        "run panes" => "run-35 · shape demo F23",
         "plan-chat" => "chat · plan",
         "rail" => "rail · b42 feature 28",
         "spec" => "spec · fee-type",

@@ -245,7 +245,7 @@ fn every_tab_looks_like_the_dummy() {
     );
     let painter = pixels::Painter::new();
 
-    // The feature workspace is a tab of another workspace: its own tab bar (`demo#28`), not in
+    // The feature workspace is a tab of another workspace: its own tab bar (`demo F28`), not in
     // `tabs()` and not in the bureau tab bar.
     let feature = b42_herdr::layout::feature_layout();
     let mut failures = vec![];
@@ -258,7 +258,7 @@ fn every_tab_looks_like_the_dummy() {
             continue;
         }
         let bar: &[&str] = if layout.tab == feature.tab {
-            &["demo#28"]
+            &["demo F28"]
         } else {
             &names
         };

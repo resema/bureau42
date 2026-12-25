@@ -419,3 +419,12 @@ ADR-0020 numbers (2026-12-25): the plan and feature drawings got the names `M1`,
 each story's level, so the one deliberate difference above is gone. Exported the
 same way. Plan 3.06 to 3.03 % (ratchet 4), feature 13.19 to 13.33 % (ratchet 14);
 board, runs and data did not change.
+
+Feature names in the reference column (2026-12-25): the board, runs and data
+drawings say `demo F21` (`F30` in the containers list) where they said
+`demo#21`; bugs and pull requests keep `#n`. The board and data references were
+rendered as in "The plan tab redrawn". The runs reference was not: the canvas's
+daemon log was redrawn after the last runs export, so only the pixels of the
+renamed words were patched into the committed image. Measured: board 5.90 to
+5.93 % (ratchet 6), runs 14.23 % (15), data 11.28 % (12), plan 3.03 % (4),
+feature 13.25 % (14). No ratchet changed.
