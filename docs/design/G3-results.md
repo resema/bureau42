@@ -182,7 +182,8 @@ All times UTC (CET is one hour later).
   23:11:35 (design PR merged).
 - Touches (what, when, why): none counted, none after `planned`. Before
   `planned` the owner answered T1 (Inbox 27). T2 (cut) was not answered: the
-  daemon passed it on its own, so it left no Inbox row (see Open). No hand edits, no deploys during the run.
+  daemon passed it on its own, so it left no Inbox row (see Open).
+  No hand edits, no deploys during the run.
 - Reruns, exceptions, path rejections: no exceptions, no path rejections.
   One Test rerun: slice `terms`, run 92 then run 93 (Found 2). The feature
   lane re-ran design and cut once each and check three times (runs 85 to 91).
