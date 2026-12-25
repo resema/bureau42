@@ -171,7 +171,8 @@ enum GoalCommand {
     New { name: String, demo: String },
     /// Put a feature without a goal into a goal
     Add {
-        goal: String,
+        /// The goal's number (see `b42 goal list`)
+        goal: i64,
         /// The feature's issue number
         issue: i32,
         /// The repository `owner/name` or its name, if several have a feature <issue>
@@ -180,14 +181,19 @@ enum GoalCommand {
     },
     /// Move a feature from its goal to another goal
     Move {
-        goal: String,
+        /// The goal's number
+        goal: i64,
         /// The feature's issue number
         issue: i32,
         #[arg(long)]
         repo: Option<String>,
     },
     /// Give a goal a new name
-    Rename { old: String, new: String },
+    Rename {
+        /// The goal's number
+        goal: i64,
+        new: String,
+    },
     /// List the goals
     List {
         #[arg(long)]
@@ -555,8 +561,8 @@ async fn goal(command: GoalCommand) -> anyhow::Result<i32> {
     let pool = b42_store::connect_from_env().await?;
     match command {
         GoalCommand::New { name, demo } => {
-            goal::create(&pool, &name, &demo).await?;
-            println!("goal: {} (open)", name.trim());
+            let id = goal::create(&pool, &name, &demo).await?;
+            println!("goal: {id} {} (open)", name.trim());
         }
         GoalCommand::Add {
             goal: g,
@@ -564,8 +570,8 @@ async fn goal(command: GoalCommand) -> anyhow::Result<i32> {
             repo,
         } => {
             let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
-            goal::add(&pool, &g, id).await?;
-            println!("goal: feature #{issue} added to {}", g.trim());
+            goal::add(&pool, g, id).await?;
+            println!("goal: feature #{issue} added to goal {g}");
         }
         GoalCommand::Move {
             goal: g,
@@ -573,12 +579,12 @@ async fn goal(command: GoalCommand) -> anyhow::Result<i32> {
             repo,
         } => {
             let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
-            goal::move_to(&pool, &g, id).await?;
-            println!("goal: feature #{issue} moved to {}", g.trim());
+            goal::move_to(&pool, g, id).await?;
+            println!("goal: feature #{issue} moved to goal {g}");
         }
-        GoalCommand::Rename { old, new } => {
-            goal::rename(&pool, &old, &new).await?;
-            println!("goal: {} renamed to {}", old.trim(), new.trim());
+        GoalCommand::Rename { goal: g, new } => {
+            goal::rename(&pool, g, &new).await?;
+            println!("goal: goal {g} renamed to {}", new.trim());
         }
         GoalCommand::List { json } => {
             let gs = goal::list(&pool).await?;

@@ -76,7 +76,7 @@ impl State {
         })
     }
 
-    /// `accepted` and `dropped` are final (G4 B1: `built` no longer is; it only goes to `accepted`).
+    /// `accepted` and `dropped` are final (G4 B1: `built` no longer is; it goes to `accepted` or `dropped`).
     pub fn is_final(self) -> bool {
         matches!(self, State::Accepted | State::Dropped)
     }
@@ -95,15 +95,14 @@ impl State {
 ///   back;
 /// - from any state that is not final, to `exception` or `dropped`;
 /// - from `exception`, back to `resume` or to `dropped`;
-/// - `built` goes only to `accepted` (G4 Q3 A; ASSUMPTION: a built feature raises no exception and
-///   is not dropped);
+/// - `built` goes to `accepted` or `dropped`, not to `exception` (G4 Q3 A; owner, 2026-12-25);
 /// - nothing leaves `accepted` or `dropped`.
 pub fn allowed(from: State, to: State, resume: Option<State>) -> bool {
     if from.is_final() {
         return false;
     }
     if from == State::Built {
-        return to == State::Accepted;
+        return matches!(to, State::Accepted | State::Dropped);
     }
     match (from, to) {
         (State::Exception, State::Dropped) => true,
@@ -177,9 +176,13 @@ mod tests {
     }
 
     #[test]
-    fn sys48_built_goes_only_to_accepted() {
+    fn sys48_built_goes_to_accepted_or_dropped_not_exception() {
         assert!(allowed(Built, Accepted, None));
-        for to in State::ALL.into_iter().filter(|s| *s != Accepted) {
+        assert!(allowed(Built, Dropped, None));
+        for to in State::ALL
+            .into_iter()
+            .filter(|s| !matches!(s, Accepted | Dropped))
+        {
             assert!(!allowed(Built, to, Some(to)), "built -> {to:?}");
         }
         assert!(!allowed(Building, Accepted, None));

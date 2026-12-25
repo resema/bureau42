@@ -56,7 +56,7 @@ async fn sys51_b42_goal_new_add_move_rename_list_round_trip() {
         &["goal", "new", "Invoices", "Invoices can carry a fee."],
     );
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(out(&o), "goal: Invoices (open)");
+    assert_eq!(out(&o), "goal: 1 Invoices (open)");
     assert!(b42(&url, &["goal", "new", "Invoices", "x"]).status.code() != Some(0));
     assert!(
         b42(&url, &["goal", "new", "Reports", "Reports export."])
@@ -64,24 +64,24 @@ async fn sys51_b42_goal_new_add_move_rename_list_round_trip() {
             .success()
     );
 
-    let o = b42(&url, &["goal", "add", "Invoices", "3"]);
+    let o = b42(&url, &["goal", "add", "1", "3"]);
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(out(&o), "goal: feature #3 added to Invoices");
-    let again = b42(&url, &["goal", "add", "Reports", "3"]);
+    assert_eq!(out(&o), "goal: feature #3 added to goal 1");
+    let again = b42(&url, &["goal", "add", "2", "3"]);
     assert!(!again.status.success(), "a second goal is refused");
     assert!(
         String::from_utf8_lossy(&again.stderr).contains("already in goal"),
         "{again:?}"
     );
 
-    let o = b42(&url, &["goal", "move", "Reports", "3", "--repo", "o/r"]);
+    let o = b42(&url, &["goal", "move", "2", "3", "--repo", "o/r"]);
     assert!(o.status.success(), "{o:?}");
     assert!(
-        b42(&url, &["goal", "rename", "Reports", "Exports"])
+        b42(&url, &["goal", "rename", "2", "Exports"])
             .status
             .success()
     );
-    assert!(b42(&url, &["goal", "add", "Exports", "4"]).status.success());
+    assert!(b42(&url, &["goal", "add", "2", "4"]).status.success());
 
     let o = b42(&url, &["goal", "list"]);
     assert_eq!(
