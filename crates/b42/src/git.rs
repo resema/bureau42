@@ -169,4 +169,53 @@ impl Remote {
             .trim()
             .to_string())
     }
+
+    /// Append `block` to `file` on `main`, commit it as `message` and push (fast-forward).
+    /// Refused when the file does not hold `needle` or already ends in `block`. Returns the
+    /// new commit.
+    pub fn append_to_main(
+        &self,
+        file: &str,
+        needle: &str,
+        block: &str,
+        message: &str,
+    ) -> Result<String> {
+        let dir = tempfile::tempdir().context("cannot create a temporary directory")?;
+        let path = dir.path().join("clone");
+        let p = path.to_str().context("temporary path is not UTF-8")?;
+        self.run(
+            None,
+            &["clone", "--quiet", "--branch", "main", &self.url, p],
+            None,
+        )?;
+        let target = path.join(file);
+        let text =
+            std::fs::read_to_string(&target).with_context(|| format!("no {file} on main"))?;
+        if !text.contains(needle) {
+            return crate::refuse(format!("{file} on main has no `{needle}`"));
+        }
+        if text.ends_with(block) {
+            return crate::refuse(format!("{file} on main already has the change"));
+        }
+        std::fs::write(&target, text + block)?;
+        let d = Some(path.as_path());
+        self.run(d, &["add", "--", file], None)?;
+        self.run(
+            d,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "-m",
+                message,
+            ],
+            None,
+        )?;
+        self.run(d, &["push", "--quiet", "origin", "main"], None)?;
+        Ok(self
+            .run(d, &["rev-parse", "HEAD"], None)?
+            .trim()
+            .to_string())
+    }
 }

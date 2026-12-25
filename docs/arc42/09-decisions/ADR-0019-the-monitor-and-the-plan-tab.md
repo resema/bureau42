@@ -50,10 +50,10 @@ dependency, the clock). The demo project has no running product to probe.
 - The bug lane's red proof (SYS-3) accepts, for a bug with this marker, a red
   run of the acceptance tests that the unfinished bugs of the repository mark:
   they are red on `main` already. The fix still has to turn every test green.
-- `ASSUMPTION`: a red head with no red acceptance test (another test, a broken
-  build, no readable report) opens no bug and no Inbox item. The status line
-  says it: the daemon logs each change of it and `b42 monitor` prints it. The
-  milestone is open anyway while `main` is red (SYS-52).
+- Owner decision 2026-12-25: a red head with no red acceptance test (another
+  test, a broken build, no readable report) opens no bug and no Inbox item. The
+  status line says it: the daemon logs each change of it and `b42 monitor`
+  prints it. The milestone is open anyway while `main` is red (SYS-52).
 - `ASSUMPTION`: a flaky red is not run a second time before the bug is opened;
   the marker limits it to one open issue per test.
 

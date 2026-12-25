@@ -252,7 +252,8 @@ async fn settle(
     let r = match (state, holds) {
         ("open", true) => {
             sqlx::query(
-                "update milestones set state = 'closed', closed_at = now() \
+                "update milestones set state = 'closed', closed_at = now(), \
+                 first_closed_at = coalesce(first_closed_at, now()) \
                  where id = $1 and state = 'open'",
             )
             .bind(id)
