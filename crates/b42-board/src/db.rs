@@ -64,15 +64,16 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         .fetch_all(pool)
         .await?;
     let features = sqlx::query(
-        "select f.id, f.milestone_id, r.name || '#' || f.issue_number as reference, f.title, f.state \
+        "select f.id, f.milestone_id, r.name || ' F' || f.issue_number as reference, \
+                f.issue_number, f.title, f.state \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> 'dropped' order by f.issue_number, f.id",
     )
     .fetch_all(pool)
     .await?;
     let story_rows = sqlx::query(
-        "select feature_id, story_id, title, after, cardinality(paths) as paths, state \
-         from stories order by feature_id, position",
+        "select feature_id, story_id, coalesce(n, position + 1) as n, title, after, \
+         cardinality(paths) as paths, state from stories order by feature_id, position",
     )
     .fetch_all(pool)
     .await?;
@@ -102,6 +103,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         {
             stories.push(Story {
                 id: s.try_get("story_id")?,
+                n: s.try_get("n")?,
                 title: s.try_get("title")?,
                 after: s.try_get("after")?,
                 paths: s.try_get::<i32, _>("paths")?.max(0) as usize,
@@ -110,6 +112,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         }
         let feature = Feature {
             id,
+            issue: f.try_get("issue_number")?,
             reference: f.try_get("reference")?,
             title: f.try_get("title")?,
             state: f.try_get("state")?,
@@ -155,8 +158,8 @@ pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> a
 /// One feature with its stories, as of now (G3 B4).
 pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView> {
     let f = sqlx::query(
-        "select r.name || '#' || f.issue_number as reference, f.title, f.state, f.resume_state \
-         from features f join repos r on r.id = f.repo_id where f.id = $1",
+        "select r.name || ' F' || f.issue_number as reference, f.issue_number, f.title, f.state, \
+         f.resume_state from features f join repos r on r.id = f.repo_id where f.id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -174,7 +177,8 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         )
     });
     let rows = sqlx::query(
-        "select story_id, title, after, paths, spec, state, pr_number, detail \
+        "select story_id, coalesce(n, position + 1) as n, title, after, paths, spec, state, \
+         pr_number, detail \
          from stories where feature_id = $1 order by position",
     )
     .bind(id)
@@ -204,6 +208,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
             }
             Ok(StoryLine {
                 id: story,
+                n: s.try_get("n")?,
                 title: s.try_get("title")?,
                 after: s.try_get("after")?,
                 paths: s.try_get("paths")?,
@@ -218,6 +223,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
     Ok(FeatureView {
         reference: f.try_get("reference")?,
+        issue: f.try_get("issue_number")?,
         title: f.try_get("title")?,
         state,
         step: step.map(str::to_owned),

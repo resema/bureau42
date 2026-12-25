@@ -413,3 +413,9 @@ pixels.
 
 Regions of plan: tab bar 0.6, rail 4.4, plan 0.3, plan-chat 7.2 (the chat's
 text is Claude's, framed only).
+
+ADR-0020 numbers (2026-12-25): the plan and feature drawings got the names `M1`,
+`demo F20`, `F20.1 S1` (`demo F28`, `F28.1 fee-type`), and the pane now prints
+each story's level, so the one deliberate difference above is gone. Exported the
+same way. Plan 3.06 to 3.03 % (ratchet 4), feature 13.19 to 13.33 % (ratchet 14);
+board, runs and data did not change.

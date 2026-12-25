@@ -32,7 +32,7 @@ async fn check_milestone(conn: &mut PgConnection, milestone: i64) -> Result<()> 
         .await?;
     found
         .map(|_| ())
-        .ok_or_else(|| anyhow::anyhow!("no milestone {milestone}"))
+        .ok_or_else(|| anyhow::anyhow!("no milestone M{milestone}"))
 }
 
 /// Create an open milestone; returns its id. A name already taken is an error (and draws no id, as
@@ -120,11 +120,11 @@ async fn move_in(conn: &mut PgConnection, milestone: i64, feature: i64) -> Resul
     refusal(conn, feature, "move").await
 }
 
-/// Why an `add` or `move` changed no row. A feature is named by its reference (`demo#23`), as
+/// Why an `add` or `move` changed no row. A feature is named by its reference (`demo F23`), as
 /// the board shows it; one that does not exist has none, so its id stays.
 async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()> {
     let row: Option<(String, String, Option<i64>)> = sqlx::query_as(
-        "select r.name || '#' || f.issue_number, f.state, f.milestone_id \
+        "select r.name || ' F' || f.issue_number, f.state, f.milestone_id \
          from features f join repos r on r.id = f.repo_id where f.id = $1",
     )
     .bind(feature)
@@ -134,10 +134,10 @@ async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()
         None => bail!("no feature {feature}"),
         Some((r, s, _)) if s == "dropped" => bail!("{r} is dropped; it has no milestone"),
         Some((r, _, Some(g))) if verb == "add" => {
-            bail!("{r} is already in milestone {g}; use `milestone move`")
+            bail!("{r} is already in milestone M{g}; use `milestone move`")
         }
         Some((r, _, None)) => bail!("{r} has no milestone; use `milestone add`"),
-        Some((r, _, Some(g))) => bail!("{r} is already in milestone {g}"),
+        Some((r, _, Some(g))) => bail!("{r} is already in milestone M{g}"),
     }
 }
 

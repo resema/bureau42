@@ -43,7 +43,7 @@ async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
         &["milestone", "new", "Invoices", "Invoices can carry a fee."],
     );
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(out(&o), "milestone: 1 Invoices (open)");
+    assert_eq!(out(&o), "milestone: M1 Invoices (open)");
     assert!(
         b42(&url, &["milestone", "new", "Invoices", "x"])
             .status
@@ -58,7 +58,7 @@ async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
 
     let o = b42(&url, &["milestone", "add", "1", "3"]);
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(out(&o), "milestone: feature #3 added to milestone 1");
+    assert_eq!(out(&o), "milestone: F3 added to M1");
     let again = b42(&url, &["milestone", "add", "2", "3"]);
     assert!(!again.status.success(), "a second milestone is refused");
     assert!(
@@ -78,7 +78,7 @@ async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
     let o = b42(&url, &["milestone", "list"]);
     assert_eq!(
         out(&o),
-        "1\tInvoices\topen\t0\tInvoices can carry a fee.\n2\tExports\topen\t2\tReports export."
+        "M1\tInvoices\topen\t0\tInvoices can carry a fee.\nM2\tExports\topen\t2\tReports export."
     );
     let j: serde_json::Value =
         serde_json::from_slice(&b42(&url, &["milestone", "list", "--json"]).stdout).unwrap();

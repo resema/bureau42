@@ -6,6 +6,7 @@
 use crate::feature::{FeatureApp, FeatureView, Mode, StoryLine, wrap};
 use crate::render::{BLUE, DIM, SELECTED, TEXT, buffer_text, clip, put};
 use crate::steps::FEATURE_STEPS;
+use b42_feature::names;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -77,10 +78,19 @@ fn state_color(s: &StoryLine) -> ratatui::style::Color {
 }
 
 fn stories(v: &FeatureView, width: usize) -> Vec<Row> {
-    let repo = v.reference.split('#').next().unwrap_or("");
+    let repo = v.reference.split(' ').next().unwrap_or("");
     let levels = v.levels();
+    // Wide enough for the longest `F4.2 slug`, but never past half of the pane.
+    let name = |s: &StoryLine| names::story(v.issue, s.n, &s.id);
+    let col = v
+        .stories
+        .iter()
+        .map(|s| name(s).chars().count() + 1)
+        .max()
+        .unwrap_or(0)
+        .clamp(12, (width / 2).max(12));
     let mut rows = vec![plain(Line::styled(
-        "    story       state     PR · after",
+        format!("    {:<col$}state     PR · after", "story"),
         dim(),
     ))];
     for (n, level) in levels.iter().enumerate() {
@@ -92,12 +102,12 @@ fn stories(v: &FeatureView, width: usize) -> Vec<Row> {
             };
             rows.push(plain(Line::from(vec![
                 Span::styled(format!(" {}  ", n + 1), dim()),
-                Span::styled(format!("{:<12}", clip(&s.id, 11)), text()),
+                Span::styled(format!("{:<col$}", clip(&name(s), col - 1)), text()),
                 Span::styled(
                     format!("{:<10}", s.state),
                     Style::default().fg(state_color(s)),
                 ),
-                Span::styled(clip(&tail, width.saturating_sub(28)), dim()),
+                Span::styled(clip(&tail, width.saturating_sub(col + 16)), dim()),
             ])));
         }
     }
@@ -154,7 +164,7 @@ fn spec_rows(v: &FeatureView, width: usize) -> Vec<Row> {
             rows.push(blank());
         }
         rows.push(plain(Line::from(vec![
-            Span::styled(s.id.clone(), bold()),
+            Span::styled(names::story(v.issue, s.n, &s.id), bold()),
             Span::styled(format!(" {}", s.title), text()),
         ])));
         for (label, list) in [("paths", &s.paths), ("never", &s.never)] {
@@ -236,7 +246,7 @@ mod tests {
         let app = FeatureApp::new(demo(), Mode::Rail);
         let text = frame_text(&app, 52, 26);
         let want = "\
-demo#28 gift wrapping fee on an invoice
+demo F28 gift wrapping fee on an invoice
 building · 1 of 3 shipped · 1 running
 
 steps
@@ -251,10 +261,10 @@ steps
  built
 
 stories
-    story       state     PR · after
- 1  fee-type    building  –
- 1  fee-totals  shipped   demo#36
- 2  fee-render  waiting   after fee-type, fee-tot…
+    story            state     PR · after
+ 1  F28.1 fee-type   building  –
+ 1  F28.2 fee-totals shipped   demo#36
+ 2  F28.3 fee-render waiting   after fee-type, fe…
 
 order
 1 fee-type · fee-totals
@@ -283,7 +293,7 @@ order
         let app = FeatureApp::new(demo(), Mode::Spec);
         let text = frame_text(&app, 60, 16);
         let want = "\
-fee-type a gift wrapping fee type
+F28.1 fee-type a gift wrapping fee type
 paths invoice/fees.py · tests/test_gift_wrap_fee.py
 never invoice/vat.py
 

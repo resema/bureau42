@@ -366,7 +366,7 @@ async fn u9_plan_lists_features_with_their_stories_in_written_order_and_skips_dr
     let plan = load_plan(&db.pool).await.unwrap();
     let features: Vec<_> = plan.features().collect();
     let refs: Vec<_> = features.iter().map(|e| e.reference.as_str()).collect();
-    assert_eq!(refs, ["demo#20", "demo#21"]);
+    assert_eq!(refs, ["demo F20", "demo F21"]);
     let vat = features[0];
     assert_eq!(
         (vat.title.as_str(), vat.state.as_str()),
@@ -567,7 +567,7 @@ async fn sys42_the_feature_pane_reads_steps_stories_and_the_dag_from_postgres() 
     let v = load_feature(&db.pool, id).await.unwrap();
     assert_eq!(
         (v.reference.as_str(), v.state.as_str(), v.step.as_deref()),
-        ("demo#4", "building", Some("building"))
+        ("demo F4", "building", Some("building"))
     );
     let ids: Vec<_> = v.stories.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["a", "b", "c"], "stories.toml order");

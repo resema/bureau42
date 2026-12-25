@@ -2,8 +2,10 @@
 //! selection lit, and a last line for a move or a new milestone in progress.
 //! Layout and colours follow the click dummy's plan tab.
 
+use crate::feature::depths;
 use crate::plan::{Feature, MilestoneNode, PlanApp, Row, Story};
 use crate::render::{BLUE, DIM, GREEN, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
+use b42_feature::names;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -99,7 +101,8 @@ fn milestone_line(g: &MilestoneNode, folded: bool, width: usize) -> Line<'static
         g.accepted(),
         g.features.len()
     );
-    let head = format!(" {fold} ◎ milestone {id}  ");
+    let name_id = names::milestone(id);
+    let head = format!(" {fold} ◎ {name_id}  ");
     let room = width.saturating_sub(head.chars().count());
     // The name is kept whole when it fits; the state and count take what is left.
     let name = clip(&g.name, room);
@@ -107,20 +110,23 @@ fn milestone_line(g: &MilestoneNode, folded: bool, width: usize) -> Line<'static
     let rest = width.saturating_sub(used + 2);
     Line::from(vec![
         Span::styled(format!(" {fold} "), dim()),
-        Span::styled(format!("◎ milestone {id}"), Style::default().fg(color)),
+        Span::styled(format!("◎ {name_id}"), Style::default().fg(color)),
         Span::raw("  "),
         Span::styled(name, Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
         Span::styled(format!("  {}", clip(&sub, rest)), dim()),
     ])
 }
 
-fn story_line(s: &Story, width: usize) -> Line<'static> {
+/// One story: its level in the build order, `F54.2 slug`, what it needs and its state. `col` is
+/// the width of the widest name of the feature.
+fn story_line(s: &Story, issue: i32, level: usize, col: usize, width: usize) -> Line<'static> {
     let needs = if s.after.is_empty() {
         "–".to_owned()
     } else {
         s.after.join(" ")
     };
-    let head = format!("       {:<3} ", s.id);
+    let name = clip(&names::story(issue, s.n, &s.id), col);
+    let head = format!("     {level} {name:<col$}  ");
     let mid = format!("  {needs:<7} {}p  ", s.paths);
     let room = width.saturating_sub(head.chars().count() + mid.chars().count() + STATE);
     Line::from(vec![
@@ -205,7 +211,21 @@ impl Widget for Screen<'_> {
                     )
                 }
                 Row::Story(g, e, s) => {
-                    story_line(&app.view.milestones[g].features[e].stories[s], w)
+                    let e = &app.view.milestones[g].features[e];
+                    let levels = depths(
+                        &e.stories
+                            .iter()
+                            .map(|s| (s.id.as_str(), s.after.as_slice()))
+                            .collect::<Vec<_>>(),
+                    );
+                    let col = e
+                        .stories
+                        .iter()
+                        .map(|s| names::story(e.issue, s.n, &s.id).chars().count())
+                        .max()
+                        .unwrap_or(0)
+                        .min((w / 3).max(8));
+                    story_line(&e.stories[s], e.issue, levels[s] + 1, col, w)
                 }
             };
             let lit = match target {
@@ -256,9 +276,9 @@ fn status_line(app: &PlanApp, w: usize) -> Line<'static> {
     if let Some(g) = &app.grab {
         let milestone = &app.view.milestones[g.target];
         let text = format!(
-            " move {} to milestone {} {} · enter drops it there",
+            " move {} to {} {} · enter drops it there",
             g.reference,
-            milestone.id.unwrap_or(0),
+            names::milestone(milestone.id.unwrap_or(0)),
             milestone.name
         );
         return Line::styled(clip(&text, w), Style::default().fg(YELLOW));

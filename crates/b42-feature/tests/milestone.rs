@@ -322,7 +322,7 @@ async fn g4_b6_a_milestone_with_features_is_all_or_nothing() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(e == "demo#3 is dropped; it has no milestone", "{e}");
+    assert!(e == "demo F3 is dropped; it has no milestone", "{e}");
     assert!(
         milestone::create_with(&db.pool, "Other", "x", &[99])
             .await

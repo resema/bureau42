@@ -99,7 +99,7 @@ async fn sys16_b42_feature_list_prints_the_recorded_features() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "1\tdemo#3\tidea\tExport as CSV"
+        "1\tdemo F3\tidea\tExport as CSV"
     );
 }
 

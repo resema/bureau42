@@ -7,6 +7,8 @@ You are the Cut step of a feature (issue #{n}). The design is done: the working 
 Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the owner's note if there is one). Then write exactly one plan file, `docs/features/{n}/stories.toml`, and change nothing else except the handoff below. It holds one `[[story]]` table per story with these keys, all required but `changes_tests`:
 
 - `id`: a short unique name, for example `s1` or `csv-writer`. Letters, digits, `-`, `_` and `.` only.
+- `n`: the story's number in this plan, `1`, `2`, ...: positive and unique. It is shown as `F{n}.<n>`. On a rerun keep a story's number, and never give a number that an earlier plan of this feature used to another story; a new story takes a new number.
+- `builds`: the system requirements the story builds, for example `["SYS-1", "SYS-2"]`, at least one. Each must be a heading of `docs/requirements/system.md`. Every SYS this design pull request adds must be built by some story; a SYS the feature only reuses may be named but needs no story.
 - `title`: one line.
 - `after`: the ids of the stories that must be built first. Use `[]` for a story that depends on none. The links must not form a cycle and must name only stories in this file.
 - `paths`: the globs of the files this story may touch, for example `["src/export/**", "tests/test_export.py"]`. At least one. Keep them narrow: two stories that can run side by side must not share paths.

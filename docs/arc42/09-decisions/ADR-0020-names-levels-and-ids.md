@@ -2,7 +2,7 @@
 
 - Status: accepted (owner, 2026-12-25): decisions 1 to 5, and questions Q1 to
   Q5 answered as recommended (A)
-- Requirements: none yet; the build steps add them, next free ID SYS-57
+- Requirements: SYS-57 to SYS-60
 - Amends when built: ADR-0007 (story fields), ADR-0018 (goal is renamed)
 - Number: ADR-0019 stays reserved for the monitor (G4 design, section 6)
 
@@ -123,4 +123,16 @@ that are already built (the `Reuses:` line in `feature.md`).
   table in decision 1.
 - `builds` shows what a story claims, not that its tests prove it.
 - The code, the database and the requirements say milestone, feature and story.
-  `Serves:`, `builds` and the story numbers are not built yet.
+
+## As built (SYS-57 to SYS-60)
+
+- `Serves:` is checked by Shape's check, `n` and `builds` by Cut's check. Both go
+  back to the agent once, then to the owner (SYS-9).
+- The numbers given by earlier plans are kept in Postgres (`story_numbers`,
+  migration 0032), because the plan file only holds the latest version. A plan
+  counts once Cut's check accepted it.
+- Stories loaded before the migration take their position as number and build
+  nothing. A plan in flight without `n` or `builds` still loads.
+- `ASSUMPTION`: `demo F54` where several repositories can appear.
+- `ASSUMPTION`: the `board`, `steps`, `prs`, `runs` and `inbox` panes keep
+  `demo#54` as their reference column.

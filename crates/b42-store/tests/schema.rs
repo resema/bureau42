@@ -42,7 +42,8 @@ async fn sys12_migrations_create_all_tables() {
             "queue_entries",
             "repos",
             "step_runs",
-            "stories"
+            "stories",
+            "story_numbers"
         ]
     );
     db.drop().await;

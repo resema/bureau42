@@ -13,9 +13,9 @@ const ISSUE: i32 = 3;
 const PLAN_PATH: &str = "docs/features/3/stories.toml";
 const ARC42: &str = "docs/arc42/05-building-blocks/export.md";
 
-const PLAN: &str = "[[story]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
+const PLAN: &str = "[[story]]\nid = \"writer\"\nn = 1\nbuilds = [\"SYS-5\"]\ntitle = \"CSV writer\"\nafter = []\n\
     paths = [\"src/export/**\"]\nspec = \"Write rows as CSV.\"\n\n\
-    [[story]]\nid = \"cli\"\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
+    [[story]]\nid = \"cli\"\nn = 2\nbuilds = [\"SYS-5\"]\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
     paths = [\"src/cli.py\", \"tests/test_export.py\"]\nspec = \"Add the command.\"\n";
 
 struct World {

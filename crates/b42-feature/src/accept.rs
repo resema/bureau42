@@ -477,7 +477,7 @@ impl AcceptLane {
             .raise(
                 "exception",
                 &format!("feature #{n} acceptance"),
-                &format!("Feature #{n} acceptance: {title}"),
+                &format!("F{n} acceptance: {title}"),
                 &body,
                 &[RETRY, DROP],
             )

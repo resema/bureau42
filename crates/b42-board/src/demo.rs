@@ -179,8 +179,9 @@ pub fn steps() -> steps::StepsView {
 /// The plan tab: two milestones and the features without one. One planned feature has four stories,
 /// the others are earlier on the way (no stories yet) or accepted.
 pub fn plan() -> PlanView {
-    let story = |id: &str, title: &str, after: &[&str], paths: usize, state: &str| Story {
+    let story = |n: i32, id: &str, title: &str, after: &[&str], paths: usize, state: &str| Story {
         id: id.into(),
+        n,
         title: title.into(),
         after: after.iter().map(|s| s.to_string()).collect(),
         paths,
@@ -188,7 +189,12 @@ pub fn plan() -> PlanView {
     };
     let feature = |r: &str, title: &str, state: &str, stories: Vec<Story>| Feature {
         id: r
-            .rsplit('#')
+            .rsplit('F')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0),
+        issue: r
+            .rsplit('F')
             .next()
             .and_then(|n| n.parse().ok())
             .unwrap_or(0),
@@ -206,12 +212,20 @@ pub fn plan() -> PlanView {
             features,
         };
     let planned = feature(
-        "demo#20",
+        "demo F20",
         "VAT lines on the invoice",
         "planned",
         vec![
-            story("S1", "VAT amount per rate in the model", &[], 2, "shipped"),
             story(
+                1,
+                "S1",
+                "VAT amount per rate in the model",
+                &[],
+                2,
+                "shipped",
+            ),
+            story(
+                2,
                 "S2",
                 "invoice prints one line per rate",
                 &["S1"],
@@ -219,6 +233,7 @@ pub fn plan() -> PlanView {
                 "building",
             ),
             story(
+                3,
                 "S3",
                 "rounding per line, not per total",
                 &["S1"],
@@ -226,6 +241,7 @@ pub fn plan() -> PlanView {
                 "ready",
             ),
             story(
+                4,
                 "S4",
                 "demo: 7.7 % and 2.5 % on one invoice",
                 &["S2", "S3"],
@@ -242,22 +258,22 @@ pub fn plan() -> PlanView {
                 "an invoice shows VAT per rate",
                 vec![
                     planned,
-                    feature("demo#12", "invoice total", "accepted", vec![]),
+                    feature("demo F12", "invoice total", "accepted", vec![]),
                 ],
             ),
             milestone(
                 Some(2),
                 "gift orders",
                 "a gift order is wrapped and priced",
-                vec![feature("demo#21", "gift wrapping", "shaped", vec![])],
+                vec![feature("demo F21", "gift wrapping", "shaped", vec![])],
             ),
             milestone(
                 None,
                 "no milestone",
                 "",
                 vec![
-                    feature("demo#23", "VAT inside gross", "idea", vec![]),
-                    feature("demo#25", "discount percentage", "idea", vec![]),
+                    feature("demo F23", "VAT inside gross", "idea", vec![]),
+                    feature("demo F25", "discount percentage", "idea", vec![]),
                 ],
             ),
         ],

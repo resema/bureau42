@@ -185,9 +185,9 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     assert!(out.contains("[permission] Bash(git push)?"), "{out}");
     assert!(out.contains("propose changing the bar openly"), "{out}");
     // The story table counts the failed Build and the Resolve run of a.
-    let a = out.lines().find(|l| l.starts_with("a ")).unwrap();
+    let a = out.lines().find(|l| l.starts_with("F3.1 a ")).unwrap();
     assert!(a.contains("1x 0.090pu") && a.contains("1x 0.100pu"), "{a}");
-    let b = out.lines().find(|l| l.starts_with("b ")).unwrap();
+    let b = out.lines().find(|l| l.starts_with("F3.2 b ")).unwrap();
     assert!(b.trim_end().contains(" 1 "), "exception count of b: {b}");
     e.drop().await;
 }

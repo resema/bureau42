@@ -39,6 +39,7 @@
 //! `retry` and `drop`. A merged entry makes the story `shipped`, with `shipped_at`, `merge_sha`
 //! and `pr_number` for the scheduler's `built` check.
 
+use crate::names;
 use crate::ports::{DesignHost, FeatureInbox};
 use crate::rebase::is_marker;
 use crate::shape::{DROP, Outcome, RETRY};
@@ -103,6 +104,8 @@ pub fn handoff_path(n: i32, id: &str, step: Step) -> String {
 pub struct StoryRow {
     pub feature_id: i64,
     pub story_id: String,
+    /// Its number in the plan (ADR-0020); the loader sets it, else the position.
+    pub n: i32,
     pub title: String,
     pub after: Vec<String>,
     pub paths: Vec<String>,
@@ -129,7 +132,7 @@ pub struct StoryRow {
     pub merge_sha: Option<String>,
 }
 
-const SELECT: &str = "select feature_id, story_id, title, after, paths, spec, state, branch, \
+const SELECT: &str = "select feature_id, story_id, coalesce(n, position + 1) as n, title, after, paths, spec, state, branch, \
     pr_number, red_sha, green_sha, red_ci_url, green_ci_url, inbox_item_id, retries, input, \
     resume_state, test_files, test_ids, failing_tests, detail, queue_entry_id, resolves, merge_sha, \
     changes_tests from stories";
@@ -899,14 +902,20 @@ impl StoryLane {
         } else {
             ""
         };
+        let milestone: Option<i64> =
+            sqlx::query_scalar("select milestone_id from features where id = $1")
+                .bind(s.feature_id)
+                .fetch_one(&self.pool)
+                .await?;
         let body = format!(
-            "Story {} of feature #{n} \"{}\" stopped.\n\n\
+            "{} \"{}\" stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
              What each option does:\n\
              - {RETRY}: run the step again with the error text above (and your note) as new input\n\
              - {DROP}: leave the story stopped, nothing more runs; independent stories go on\n",
-            s.story_id, s.title
+            names::path(milestone, n, s.n, &s.story_id),
+            s.title
         );
         let id = self
             .ports
@@ -914,7 +923,7 @@ impl StoryLane {
             .raise(
                 "exception",
                 &Self::subject(n, s),
-                &format!("Feature #{n} story {}: {title}", s.story_id),
+                &format!("{}: {title}", names::story(n, s.n, &s.story_id)),
                 &body,
                 &[RETRY, DROP],
             )
@@ -1339,10 +1348,10 @@ impl StoryLane {
     ) -> Result<String> {
         let br = s.branch.clone().context("pull request without branch")?;
         let mut top = format!(
-            "Story `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
+            "Story `{}` of feature F{n} \"{feature_title}\": {}.\n\n\
              Red proof: {} (CI fails only on the {} tests: {}) {}\n\
              Green proof: {} (CI passes) {}\n",
-            s.story_id,
+            names::story(n, s.n, &s.story_id),
             s.title,
             s.red_sha.as_deref().unwrap_or("?"),
             if s.changes_tests.is_empty() {
@@ -1400,7 +1409,7 @@ impl StoryLane {
             .open_pr(
                 repo,
                 &br,
-                &format!("Story {n}/{}: {}", s.story_id, s.title),
+                &format!("{}: {}", names::story(n, s.n, &s.story_id), s.title),
                 &body,
             )
             .await?;
@@ -1722,6 +1731,7 @@ mod tests {
         let s = StoryRow {
             feature_id: 1,
             story_id: "a".into(),
+            n: 1,
             title: "A".into(),
             after: vec![],
             paths: paths(),

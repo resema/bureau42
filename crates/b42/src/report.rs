@@ -12,6 +12,7 @@
 //!   queue) is shown as an upper bound.
 
 use anyhow::{Context, Result};
+use b42_feature::names;
 use sqlx::{PgPool, Row};
 use std::fmt::Write;
 
@@ -32,6 +33,8 @@ pub struct RunStat {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoryReport {
     pub story_id: String,
+    /// Its number in the plan: `F54.2`.
+    pub n: i32,
     pub state: String,
     pub test: RunStat,
     pub build: RunStat,
@@ -63,6 +66,8 @@ pub struct Touch {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     pub issue: i32,
+    /// The repository's short name.
+    pub repo: String,
     pub title: String,
     pub state: String,
     /// UTC text of the moment taken as `planned`, and where it came from.
@@ -109,7 +114,7 @@ pub fn max_overlap(intervals: &[(f64, f64, usize)]) -> usize {
 
 pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Report> {
     let rows = sqlx::query(
-        "select f.id, f.title, f.state, f.queue_entry_id,
+        "select f.id, r.name as repo, f.title, f.state, f.queue_entry_id,
                 extract(epoch from now())::float8 as now_s,
                 extract(epoch from f.updated_at)::float8 as updated_s,
                 to_char(f.updated_at at time zone 'utc', 'YYYY-MM-DD HH24:MI:SS') as updated_txt,
@@ -204,7 +209,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     .await?;
 
     let story_rows = sqlx::query(
-        "select story_id, state,
+        "select story_id, coalesce(n, position + 1) as n, state,
                 extract(epoch from started_at)::float8 as s,
                 extract(epoch from coalesce(shipped_at, now()))::float8 as e
          from stories where feature_id = $1 order by position",
@@ -223,6 +228,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         }
         stories.push(StoryReport {
             story_id: r.try_get("story_id")?,
+            n: r.try_get("n")?,
             state: r.try_get("state")?,
             test: RunStat::default(),
             build: RunStat::default(),
@@ -339,6 +345,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
 
     Ok(Report {
         issue,
+        repo: f.try_get("repo")?,
         title: f.try_get("title")?,
         state,
         planned_at: planned.map(|p| p.1),
@@ -412,7 +419,7 @@ fn mins(s: f64) -> String {
 pub fn render(r: &Report) -> String {
     let mut o = String::new();
     let w = &mut o;
-    let _ = writeln!(w, "feature #{} {}", r.issue, r.title);
+    let _ = writeln!(w, "{} {} {}", r.repo, names::feature(r.issue), r.title);
     let _ = writeln!(w, "state: {}", r.state);
     let _ = writeln!(
         w,
@@ -452,17 +459,25 @@ pub fn render(r: &Report) -> String {
         }
     }
     let _ = writeln!(w);
+    let name = |s: &StoryReport| names::story(r.issue, s.n, &s.story_id);
+    let col = r
+        .stories
+        .iter()
+        .map(|s| name(s).chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(14);
     let _ = writeln!(
         w,
-        "{:<14} {:<10} {:>14} {:>14} {:>14} {:>9} {:>9} {:>5} {:>10}",
+        "{:<col$} {:<10} {:>14} {:>14} {:>14} {:>9} {:>9} {:>5} {:>10}",
         "story", "state", "test", "build", "rebase/resolve", "pu", "wall", "exc", "in flight"
     );
     for s in &r.stories {
         let cell = |x: &RunStat| format!("{}x {:.3}pu", x.runs, x.pu);
         let _ = writeln!(
             w,
-            "{:<14} {:<10} {:>14} {:>14} {:>14} {:>9.3} {:>9} {:>5} {:>10}",
-            s.story_id,
+            "{:<col$} {:<10} {:>14} {:>14} {:>14} {:>9.3} {:>9} {:>5} {:>10}",
+            name(s),
             s.state,
             cell(&s.test),
             cell(&s.build),
@@ -522,7 +537,7 @@ pub fn render(r: &Report) -> String {
 pub async fn run(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<String> {
     let r = load(pool, repo, issue)
         .await
-        .with_context(|| format!("report for feature #{issue}"))?;
+        .with_context(|| format!("report for feature {}", names::feature(issue)))?;
     Ok(render(&r))
 }
 

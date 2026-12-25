@@ -64,6 +64,8 @@ impl MilestoneNode {
 pub struct Feature {
     /// The feature's row id, what the move writes to.
     pub id: i64,
+    /// The GitHub issue number: `F54`.
+    pub issue: i32,
     pub reference: String,
     pub title: String,
     /// The feature's state as stored.
@@ -75,6 +77,8 @@ pub struct Feature {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Story {
     pub id: String,
+    /// Its number in the plan (ADR-0020): `F54.2`.
+    pub n: i32,
     pub title: String,
     /// The stories it comes after.
     pub after: Vec<String>,
@@ -385,7 +389,7 @@ impl PlanApp {
         };
         if grab.from == Some(grab.target) {
             self.message = Some(format!(
-                "{} is already in milestone {milestone_id}: nothing written",
+                "{} is already in milestone M{milestone_id}: nothing written",
                 grab.reference
             ));
             self.grab = None;
@@ -400,10 +404,7 @@ impl PlanApp {
             Ok(()) => {
                 // Show it at once; the 2 s reload makes it the stored state.
                 self.apply_move(grab.feature, grab.target);
-                format!(
-                    "{} moved to milestone {milestone_id} {name}",
-                    grab.reference
-                )
+                format!("{} moved to M{milestone_id} {name}", grab.reference)
             }
             Err(e) => format!("not moved: {e:#}"),
         });
@@ -563,7 +564,7 @@ mod tests {
                 anyhow::bail!("a milestone named {name:?} exists");
             }
             if let Some(f) = l.stuck.filter(|f| fs.contains(f)) {
-                anyhow::bail!("demo#{f} is dropped; it has no milestone");
+                anyhow::bail!("demo F{f} is dropped; it has no milestone");
             }
             l.milestones.push((name.into(), demo.into(), fs.to_vec()));
             Ok(9)
@@ -614,7 +615,7 @@ mod tests {
         app.selected = 3;
         assert!(matches!(app.rows()[3], Row::Story(0, 0, 1)));
         app.key(Key::Enter);
-        assert_eq!(app.rows().len(), all - 4, "demo#20 is folded");
+        assert_eq!(app.rows().len(), all - 4, "demo F20 is folded");
         assert_eq!(app.rows()[app.selected], Row::Feature(0, 0));
         app.key(Key::Enter);
         assert_eq!(app.rows().len(), all, "and unfolded again");
@@ -635,13 +636,13 @@ mod tests {
             app.key(Key::Down);
         }
         assert_eq!(app.selected, all - 1);
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         app.key(Key::Enter);
         app.set_data(demo::plan());
         assert_eq!(
             app.rows().len(),
             all - 4,
-            "demo#20 stays folded after a reload"
+            "demo F20 stays folded after a reload"
         );
         assert!(app.key(Key::Quit));
     }
@@ -659,10 +660,10 @@ mod tests {
     #[test]
     fn a_move_writes_the_feature_into_the_chosen_milestone() {
         let (mut app, log) = app();
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         app.key(Key::Char('m'));
         let grab = app.grab.clone().unwrap();
-        assert_eq!(grab.from, None, "demo#23 has no milestone");
+        assert_eq!(grab.from, None, "demo F23 has no milestone");
         assert_eq!(grab.target, 0, "it starts on the first milestone");
         app.key(Key::Down);
         assert_eq!(app.grab.as_ref().unwrap().target, 1);
@@ -688,7 +689,7 @@ mod tests {
     #[test]
     fn a_feature_that_has_a_milestone_is_moved_not_added() {
         let (mut app, log) = app();
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         app.key(Key::Char('m'));
         app.key(Key::Down);
         app.key(Key::Enter);
@@ -698,7 +699,7 @@ mod tests {
     #[test]
     fn cancel_and_the_same_milestone_write_nothing() {
         let (mut app, log) = app();
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         let before = app.view.clone();
         app.key(Key::Char('m'));
         app.key(Key::Down);
@@ -715,7 +716,7 @@ mod tests {
     fn a_refused_write_leaves_the_view_alone_and_says_why() {
         let (mut app, log) = app();
         log.borrow_mut().fail = true;
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         let before = app.view.clone();
         app.key(Key::Char('m'));
         app.key(Key::Enter);
@@ -735,7 +736,7 @@ mod tests {
         app.key(Key::Char('m'));
         assert!(app.grab.is_none(), "the cursor is on a milestone");
         let mut ro = PlanApp::new(demo::plan());
-        select(&mut ro, "demo#23");
+        select(&mut ro, "demo F23");
         ro.key(Key::Char('m'));
         ro.key(Key::Enter);
         assert!(ro.message.as_deref().unwrap().contains("read-only"));
@@ -829,14 +830,14 @@ mod tests {
         assert!(matches!(app.rows()[2], Row::Story(..)));
         app.key(Key::Char(' '));
         assert!(app.marked.is_empty(), "a story row");
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         app.key(Key::Char(' '));
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         app.key(Key::Char(' '));
         assert_eq!(app.marked.iter().copied().collect::<Vec<_>>(), [20, 23]);
         app.key(Key::Char(' '));
         assert_eq!(app.marked.iter().copied().collect::<Vec<_>>(), [20]);
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         let rows = app.rows().len();
         app.key(Key::Enter);
         assert!(app.rows().len() < rows, "enter still folds");
@@ -845,9 +846,9 @@ mod tests {
     #[test]
     fn n_with_marked_features_makes_the_milestone_with_them_and_clears_the_marks() {
         let (mut app, log) = app();
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         app.key(Key::Char(' '));
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         app.key(Key::Char(' '));
         make_milestone(&mut app);
         assert_eq!(
@@ -879,7 +880,7 @@ mod tests {
     #[test]
     fn cancelling_the_prompt_writes_nothing_and_keeps_the_marks() {
         let (mut app, log) = app();
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         app.key(Key::Char(' '));
         let before = app.view.clone();
         app.key(Key::Char('n'));
@@ -896,15 +897,15 @@ mod tests {
     fn one_feature_that_cannot_move_stops_everything_and_the_pane_says_why() {
         let (mut app, log) = app();
         log.borrow_mut().stuck = Some(23);
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         app.key(Key::Char(' '));
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         app.key(Key::Char(' '));
         let before = app.view.clone();
         make_milestone(&mut app);
         let m = app.message.as_deref().unwrap();
         assert!(
-            m.contains("nothing written") && m.contains("demo#23 is dropped"),
+            m.contains("nothing written") && m.contains("demo F23 is dropped"),
             "{m}"
         );
         assert!(log.borrow().milestones.is_empty());
@@ -915,9 +916,9 @@ mod tests {
     #[test]
     fn marks_of_features_that_vanish_on_refresh_are_dropped() {
         let (mut app, _) = app();
-        select(&mut app, "demo#20");
+        select(&mut app, "demo F20");
         app.key(Key::Char(' '));
-        select(&mut app, "demo#23");
+        select(&mut app, "demo F23");
         app.key(Key::Char(' '));
         let mut view = demo::plan();
         for g in &mut view.milestones {
@@ -930,7 +931,7 @@ mod tests {
     #[test]
     fn the_read_only_pane_keeps_the_marks_when_a_milestone_is_refused() {
         let mut ro = PlanApp::new(demo::plan());
-        select(&mut ro, "demo#23");
+        select(&mut ro, "demo F23");
         ro.key(Key::Char(' '));
         make_milestone(&mut ro);
         assert!(ro.message.as_deref().unwrap().contains("read-only"));

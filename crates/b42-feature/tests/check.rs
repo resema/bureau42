@@ -19,7 +19,7 @@ const FEATURE_TEXT: &str = "# Export as CSV\n## Acceptance demo\nGiven a\nWhen b
 const ADR: &str = "docs/arc42/09-decisions/ADR-0002-live-state.md";
 const ADR_TEXT: &str = "# ADR-0002: Live state\n\nLive state never goes into git files.\n";
 const PLAN_PATH: &str = "docs/features/3/stories.toml";
-const PLAN: &str = "[[story]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
+const PLAN: &str = "[[story]]\nid = \"writer\"\nn = 1\nbuilds = [\"SYS-5\"]\ntitle = \"CSV writer\"\nafter = []\n\
     paths = [\"src/export/**\"]\nspec = \"Write rows as CSV.\"\n";
 
 struct World {
@@ -144,12 +144,14 @@ fn shape_again() -> StepScript {
                 FEATURE_MD,
                 &[
                     "# Export as CSV",
+                    "Serves: StR-1",
                     "## Acceptance demo",
                     "- Given a list",
                     "- When I export",
                     "- Then a CSV downloads",
                 ],
             ),
+            ("docs/requirements/stakeholder.md", &["### StR-1 Export"]),
             ("docs/requirements/system.md", &["### SYS-6 Export"]),
         ],
     )])

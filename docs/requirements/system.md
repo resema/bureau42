@@ -493,3 +493,41 @@ THE SYSTEM SHALL let the owner move a feature to another milestone there, and
 make a new milestone with the marked features in one transaction. The tab has no
 way to take a feature out of its milestone. (Owner, 2026-12-25, G4 Q9 and Q10,
 and the G4 B6 decisions.)
+
+### SYS-57 A feature says which stakeholder requirements it serves
+
+WHEN Shape commits, THE SYSTEM SHALL reject the result unless `feature.md` has
+exactly one line `Serves: StR-1, StR-2`, naming at least one entry, and each StR
+it names is a heading of `docs/requirements/stakeholder.md` on the feature's
+branch, new or reused. (ADR-0020 decision 2.)
+
+### SYS-58 A story says which system requirements it builds
+
+WHEN Cut commits, THE SYSTEM SHALL reject the plan unless every story has
+`builds` with at least one `SYS-n` that is a heading of
+`docs/requirements/system.md` on the feature's branch, and every SYS the branch
+adds to the default branch's file is built by a story. A reused SYS may be named
+and needs no story. WHEN the plan is merged, THE SYSTEM SHALL load `builds` into
+Postgres. (ADR-0020 decision 2 and Q5 A.)
+
+### SYS-59 A story number is never reused
+
+WHEN Cut commits, THE SYSTEM SHALL reject the plan unless every story has a
+positive `n` that no other story of the plan has, and that no earlier accepted
+plan of the feature gave to another slug. WHEN the plan is merged, THE SYSTEM
+SHALL load `n` into Postgres; a story loaded without one takes its position.
+(ADR-0020 decision 3 and Q4 A.)
+
+### SYS-60 Names on screen
+
+THE SYSTEM SHALL name a milestone `M1`, a feature `F54` (its issue number) and a
+story `F54.2 <slug>` in the Plan tab, `b42 feature`, `b42 feature list`, `b42
+feature report`, `b42 milestone`, the feature workspace, the titles and texts of
+the Inbox items about a feature or story, and the title of a story's pull
+request (`F54.2 csv-export: <title>`). The Plan tab SHALL print each story's
+level in the build order. A story's exception item and pull request SHALL show
+the story with its levels above it (`M1 › F54 › F54.2 csv-export`, or without
+`M1`). `b42` SHALL accept `54` or `F54`, and `1` or `M1`. Stored Inbox subjects,
+branch names, bugs and pull request numbers keep their forms. (ADR-0020
+decision 3; `ASSUMPTION`: a list that can hold several repositories keeps the
+repository name, `demo F54`.)

@@ -10,7 +10,7 @@
 //! The run helpers (labels, expiry, commands) are `panes`'s; only the layout is new.
 //!
 //! `ASSUMPTION` (Q6 fixes the three parts, not these): the workspace label is `feature
-//! <repo>#<issue>`; the widths are 30 % rail, 40 % runs, 30 % spec; the `runs` pane keeps 10 %
+//! <repo> F<issue>`; the widths are 30 % rail, 40 % runs, 30 % spec; the `runs` pane keeps 10 %
 //! of the centre until the first run (as on the `runs` tab); a new run splits the largest run
 //! pane downwards, so the runs stack in the centre column; a feature in `exception` is not kept
 //! after `built` (`built` goes only to `accepted` or `dropped`, so the case does not arise). A
@@ -41,7 +41,7 @@ pub const KEEP_HINT: f32 = 0.1;
 /// A workspace stays this many minutes after `built`.
 pub const KEEP_BUILT_MIN: i64 = panes::RUN_PANE_KEEP_MIN;
 
-/// The label of the workspace of `reference` (`demo#4`).
+/// The label of the workspace of `reference` (`demo F4`).
 pub fn workspace_label(reference: &str) -> String {
     format!("{LABEL_PREFIX}{reference}")
 }
@@ -60,7 +60,7 @@ pub fn rail_command(b42: &Path, issue: i32, repo: &str, spec: bool) -> String {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Want {
     pub feature_id: i64,
-    /// `demo#4`.
+    /// `demo F4`.
     pub reference: String,
     pub issue: i32,
     /// `owner/name`.
@@ -84,7 +84,7 @@ impl Want {
 /// `built` or `accepted`, with their story runs.
 pub async fn load_wanted(pool: &PgPool) -> Result<Vec<Want>> {
     let features = sqlx::query(
-        "select f.id, f.issue_number, f.state, r.name || '#' || f.issue_number as reference, \
+        "select f.id, f.issue_number, f.state, r.name || ' F' || f.issue_number as reference, \
                 r.github \
          from features f join repos r on r.id = f.repo_id \
          where f.state = 'building' \
