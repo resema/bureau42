@@ -373,8 +373,8 @@ columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
 ## G4: a goal is reached and closes itself
 
 From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
-decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-49 and
-SYS-52 to SYS-56 are added by the build step that implements them.
+decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-49,
+SYS-53, SYS-54 and SYS-56 are added by the build step that implements them.
 
 ### SYS-47 Accept step
 
@@ -420,3 +420,21 @@ pull request; `add`, `move` and `rename` take the goal's number, and `list`
 shows it. A built feature may go to `accepted` or `dropped`, not to
 `exception`. The Plan tab move is added with its own step (G4 B6). (Owner,
 2026-12-25, G4 Q5 and Q10, and B1 decisions 2 and 4.)
+
+### SYS-52 Goal closes itself
+
+WHEN every feature of a goal is `accepted` or `dropped`, at least one is
+`accepted`, and CI on the default branch of every repository with a feature in
+the goal is green, THE SYSTEM SHALL close the goal without an owner touch, and
+SHALL reopen it when this stops holding. WHEN the features meet the rule, no
+repository's CI is red and one is pending or cannot be read, THE SYSTEM SHALL
+leave the goal as it is. (Owner, 2026-12-25, G4 Q6 and ADR-0018.)
+
+### SYS-55 Goals in the Plan tab
+
+THE SYSTEM SHALL show the goals in the Plan tab, each with its features and
+their slices, and the features without a goal in a last group `no goal`, shown
+only while it has a feature. A dropped feature is not shown. THE SYSTEM SHALL
+let the owner move a feature to another goal there, and make a new goal with
+the marked features in one transaction. The tab has no way to take a feature
+out of its goal. (Owner, 2026-12-25, G4 Q9 and Q10, and the G4 B6 decisions.)
