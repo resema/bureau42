@@ -4,7 +4,9 @@
 FROM alpine:3.22
 RUN apk add --no-cache nodejs npm git bash ripgrep make uv python3 \
 	&& adduser -D -u 1000 claude
-ARG CLAUDE_CODE_VERSION=2.1.352
+# Exact pin, not `latest`: a run must be reproducible (its cost and input hash depend on the CLI).
+# The newest release when pinned (owner, 2026-12-25), not the slower stable channel.
+ARG CLAUDE_CODE_VERSION=2.1.358
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
 	&& node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
 	&& claude --version \

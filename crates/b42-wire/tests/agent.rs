@@ -133,14 +133,14 @@ async fn the_step_runs_with_the_model_effort_budget_and_timeout_of_the_runner() 
     r.execute(&w.req).await.unwrap();
     let spec = rt.specs.lock().unwrap()[0].clone();
     let cmd = spec.command.join(" ");
-    assert!(cmd.contains("--model claude-sonnet-5-5"), "{cmd}");
+    assert!(cmd.contains("--model claude-sonnet-5-6"), "{cmd}");
     assert!(cmd.contains("--effort medium"), "{cmd}");
     assert_eq!(spec.image, "img");
     let (model,): (String,) = sqlx::query_as("select model from step_runs")
         .fetch_one(&w.db.pool)
         .await
         .unwrap();
-    assert_eq!(model, "claude-sonnet-5-5");
+    assert_eq!(model, "claude-sonnet-5-6");
     w.db.drop().await;
 }
 
