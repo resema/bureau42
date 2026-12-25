@@ -274,7 +274,7 @@ The existing pane (UI design section 6) keeps its keys. G4 changes:
   in 50 columns: `j/k · enter fold · space mark · m move · n goal`, `q` and
   `esc` still quit; `ASSUMPTION`: the footer has no `q quit` hint, the owner
   decides on it later); the plan drawing is brought to the goal tree (goal,
-  epics, stories, `no goal` last) in the same pull request.
+  epics, stories, `no goal` last) later: it lives in the owner's design canvas.
 - `ASSUMPTION`: the pane has no way to take a feature out of its goal (the CLI
   has none either); the owner has not confirmed it.
 - No chat pane change.
