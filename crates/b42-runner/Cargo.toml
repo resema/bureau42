@@ -19,3 +19,4 @@ tokio = { workspace = true, features = ["process", "io-util", "time", "sync"] }
 [dev-dependencies]
 b42-agent-claude.workspace = true
 tempfile = "3"
+b42-testdb.workspace = true

@@ -1,7 +1,8 @@
 //! `add` raises exactly one toast per item (SYS-11).
 
 use b42_inbox::{Notifier, cli};
-use sqlx::{Executor, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::postgres::PgPoolOptions;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -25,20 +26,10 @@ fn add(kind: &str, options: &[&str]) -> cli::InboxCommand {
 
 #[tokio::test]
 async fn sys11_add_calls_the_notifier_once_with_the_title() {
-    let base = std::env::var("B42_TEST_DATABASE_URL").unwrap();
-    let schema = format!("t_notify_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base)
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
+    let schema = TestSchema::create("notify").await;
     let pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(&format!("{base}?options=-csearch_path%3D{schema}"))
+        .connect(&schema.url)
         .await
         .unwrap();
     b42_store::migrate(&pool).await.unwrap();
@@ -63,10 +54,6 @@ async fn sys11_add_calls_the_notifier_once_with_the_title() {
     }
 
     pool.close().await;
-    admin
-        .execute(format!("drop schema {schema} cascade").as_str())
-        .await
-        .unwrap();
 }
 
 #[test]

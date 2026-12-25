@@ -240,13 +240,8 @@ async fn sys9_a_typed_into_run_adds_its_text_to_the_next_runs_input() {
 async fn sys9_the_typed_text_is_stored_on_the_run_and_survives_a_restart() {
     let (_second, _rt, o1, db) = two_runs(&[USER_PROMPT, DONE_1, TYPED, DONE_2]).await;
     // A fresh connection pool stands in for a restarted daemon: only the db is shared.
-    let url = std::env::var("B42_TEST_DATABASE_URL").unwrap();
-    let schema: String = sqlx::query_scalar("select current_schema()")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
     let fresh = sqlx::postgres::PgPoolOptions::new()
-        .connect(&format!("{url}?options=-csearch_path%3D{schema}"))
+        .connect(&db.schema.url)
         .await
         .unwrap();
     let t: Option<String> = sqlx::query_scalar("select typed_text from step_runs where id = $1")

@@ -19,3 +19,4 @@ toml.workspace = true
 b42-inbox.workspace = true
 b42-store.workspace = true
 tokio.workspace = true
+b42-testdb.workspace = true

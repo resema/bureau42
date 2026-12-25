@@ -1,39 +1,26 @@
 //! The DB-only commands through the built binary. `queue run` is not run here:
 //! it would call GitHub; the engine is tested with a fake forge in b42-queue.
 
-use sqlx::{Executor, postgres::PgPoolOptions};
+use b42_testdb::TestSchema;
+use sqlx::postgres::PgPoolOptions;
 use std::process::{Command, Output};
 
 struct Env {
-    admin: sqlx::PgPool,
-    schema: String,
+    schema: TestSchema,
     url: String,
 }
 
 async fn env(tag: &str) -> Env {
-    let base = std::env::var("B42_TEST_DATABASE_URL").expect("B42_TEST_DATABASE_URL");
-    let schema = format!("t_qcli_{tag}_{}", std::process::id());
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base)
-        .await
-        .unwrap();
-    admin
-        .execute(format!("create schema {schema}").as_str())
-        .await
-        .unwrap();
-    let url = format!("{base}?options=-csearch_path%3D{schema}");
-    let e = Env { admin, schema, url };
+    let schema = TestSchema::create(&format!("qcli_{tag}")).await;
+    let url = schema.url.clone();
+    let e = Env { schema, url };
     assert!(b42(&e, &["migrate"]).status.success());
     e
 }
 
 impl Env {
     async fn drop(self) {
-        self.admin
-            .execute(format!("drop schema {} cascade", self.schema).as_str())
-            .await
-            .unwrap();
+        drop(self.schema);
     }
 }
 

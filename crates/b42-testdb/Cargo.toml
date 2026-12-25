@@ -1,0 +1,10 @@
+[package]
+name = "b42-testdb"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Test support only: every other crate takes it as a dev-dependency.
+[dependencies]
+sqlx.workspace = true
+tokio.workspace = true

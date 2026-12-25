@@ -10,5 +10,17 @@ services:
     volumes:
       - b42-pgdata:/var/lib/postgresql/data
 
+  # For `cargo test` only: in memory, gone with the container. The profile keeps it out of a
+  # plain `docker compose up`; naming it (`up -d test-db`) starts it.
+  test-db:
+    image: postgres:17
+    profiles: [test]
+    ports:
+      - "5443:5432"
+    environment:
+      POSTGRES_PASSWORD: b42test
+    tmpfs:
+      - /var/lib/postgresql/data
+
 volumes:
   b42-pgdata:

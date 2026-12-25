@@ -17,6 +17,7 @@ b42-agent-codex = { path = "crates/b42-agent-codex" }
 b42-agents = { path = "crates/b42-agents" }
 b42-runner = { path = "crates/b42-runner" }
 b42-store = { path = "crates/b42-store" }
+b42-testdb = { path = "crates/b42-testdb" }
 b42-queue = { path = "crates/b42-queue" }
 b42-herdr = { path = "crates/b42-herdr" }
 b42-wire = { path = "crates/b42-wire" }
