@@ -31,6 +31,7 @@ struct World {
 
 fn slice(id: &str, after: &[&str]) -> Slice {
     Slice {
+        changes_tests: vec![],
         id: id.into(),
         title: format!("Slice {id}"),
         after: after.iter().map(|a| (*a).to_owned()).collect(),

@@ -107,6 +107,8 @@ pub struct SliceRow {
     pub after: Vec<String>,
     pub paths: Vec<String>,
     pub spec: String,
+    /// The existing tests the slice plan says this slice changes (`slices.toml`).
+    pub changes_tests: Vec<String>,
     pub state: String,
     pub branch: Option<String>,
     pub pr_number: Option<i32>,
@@ -129,8 +131,8 @@ pub struct SliceRow {
 
 const SELECT: &str = "select feature_id, slice_id, title, after, paths, spec, state, branch, \
     pr_number, red_sha, green_sha, red_ci_url, green_ci_url, inbox_item_id, retries, input, \
-    resume_state, test_files, test_ids, failing_tests, detail, queue_entry_id, resolves, merge_sha \
-    from slices";
+    resume_state, test_files, test_ids, failing_tests, detail, queue_entry_id, resolves, merge_sha, \
+    changes_tests from slices";
 
 pub async fn get(pool: &PgPool, feature_id: i64, slice_id: &str) -> Result<Option<SliceRow>> {
     Ok(
@@ -281,7 +283,126 @@ fn split_test_id(id: &str) -> (&str, &str) {
     (file.trim(), name.split('[').next().unwrap_or("").trim())
 }
 
-fn has_word(text: &str, word: &str) -> bool {
+/// The file and function name of a test id, when both are there and the file stays inside the
+/// repository.
+pub(crate) fn named_test(id: &str) -> Option<(&str, &str)> {
+    let (file, name) = split_test_id(id);
+    let p = std::path::Path::new(file);
+    let safe = !file.is_empty()
+        && !p.is_absolute()
+        && !p
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+    (safe && !name.is_empty()).then_some((file, name))
+}
+
+/// Whether `text` defines the function `name`.
+fn defines(text: &str, name: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_start();
+        let l = l.strip_prefix("async ").unwrap_or(l);
+        l.strip_prefix("def ")
+            .and_then(|r| r.strip_prefix(name))
+            .is_some_and(|r| r.trim_start().starts_with('('))
+    })
+}
+
+/// Whether `text` is a test file: it defines at least one `test_` function.
+fn holds_tests(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_start();
+        let l = l.strip_prefix("async ").unwrap_or(l);
+        l.starts_with("def test_")
+    })
+}
+
+/// The files of the slice's named tests.
+fn named_files(changes_tests: &[String]) -> Vec<String> {
+    let mut files: Vec<String> = changes_tests
+        .iter()
+        .filter_map(|id| named_test(id))
+        .map(|(f, _)| f.to_owned())
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// What the Test commit must satisfy beyond the red proof (owner's decision, 25 Dec; no ID).
+/// `on_main` holds the default branch's text of the commit's files, `dir` is the clone after the
+/// commit.
+///
+/// A test file that is on the default branch may be touched only when it holds a named test, and
+/// every named test must still be there by file and function name. Returns the ids that CI must
+/// fail on: the new tests and the named ones.
+///
+/// ASSUMPTION: the check is per file, not per function; a weakened unnamed test in a named test's
+/// file that still passes is not seen. ASSUMPTION: a "test file" is one that defines a `test_`
+/// function, so a `conftest.py` or a fixture is not held to this.
+fn check_changed_tests(
+    changes_tests: &[String],
+    files: &[String],
+    added: &[policy::AddedTest],
+    on_main: &HashMap<String, String>,
+    dir: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    let named_in = named_files(changes_tests);
+    let unnamed: Vec<&str> = files
+        .iter()
+        .filter(|f| !named_in.contains(f))
+        .filter(|f| on_main.get(*f).is_some_and(|t| holds_tests(t)))
+        .map(String::as_str)
+        .collect();
+    if !unnamed.is_empty() {
+        return Err(format!(
+            "The Test commit edits existing test files that hold no test the slice plan names: \
+             {}. Put new tests in a new test file inside the slice's paths.",
+            unnamed.join(", ")
+        ));
+    }
+    let named: Vec<(&str, &str)> = changes_tests
+        .iter()
+        .filter_map(|id| named_test(id))
+        .collect();
+    let gone: Vec<String> = named
+        .iter()
+        .filter(|(f, n)| !std::fs::read_to_string(dir.join(f)).is_ok_and(|t| defines(&t, n)))
+        .map(|(f, n)| format!("{f}::{n}"))
+        .collect();
+    if !gone.is_empty() {
+        return Err(format!(
+            "The Test commit deletes or renames tests the slice plan names: {}. Change what they \
+             assert, keep their file and name.",
+            gone.join(", ")
+        ));
+    }
+    // A test that is on the default branch already is not new, even when its `def` line is in
+    // the diff.
+    let mut ids: Vec<String> = added
+        .iter()
+        .filter(|t| !on_main.get(&t.file).is_some_and(|c| defines(c, &t.name)))
+        .map(policy::AddedTest::id)
+        .collect();
+    ids.extend(named.iter().map(|(f, n)| format!("{f}::{n}")));
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|i| seen.insert(i.clone()));
+    if ids.is_empty() {
+        return Err("The Test commit adds no test (no new `def test_...`).".into());
+    }
+    Ok(ids)
+}
+
+/// The ids of `expected` that none of the failing ids `failed` (with or without a
+/// parametrization suffix) stands for.
+fn still_passing<'a>(expected: &'a [String], failed: &[String]) -> Vec<&'a str> {
+    expected
+        .iter()
+        .filter(|e| !failed.iter().any(|f| f.split('[').next() == Some(e)))
+        .map(String::as_str)
+        .collect()
+}
+
+pub(crate) fn has_word(text: &str, word: &str) -> bool {
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices(word).any(|(i, _)| {
         !text[..i].chars().next_back().is_some_and(ident)
@@ -320,16 +441,9 @@ pub fn check_satisfied(dir: &std::path::Path, text: &str) -> Result<Vec<String>,
     }
     let mut missing = vec![];
     for id in &v.tests {
-        let (file, name) = split_test_id(id);
-        let p = std::path::Path::new(file);
-        let safe = !file.is_empty()
-            && !p.is_absolute()
-            && !p
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir));
-        let found = safe
-            && !name.is_empty()
-            && std::fs::read_to_string(dir.join(p)).is_ok_and(|c| has_word(&c, name));
+        let found = named_test(id).is_some_and(|(file, name)| {
+            std::fs::read_to_string(dir.join(file)).is_ok_and(|c| has_word(&c, name))
+        });
         if !found {
             missing.push(id.as_str());
         }
@@ -352,8 +466,16 @@ fn slice_block(n: i32, s: &SliceRow) -> String {
     } else {
         s.after.join(", ")
     };
+    let changes = if s.changes_tests.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nExisting tests this slice changes: {}",
+            s.changes_tests.join(", ")
+        )
+    };
     format!(
-        "Slice {} of feature #{n}: {}\n\nAfter: {after}\nPaths: {}\n\nSpec:\n{}",
+        "Slice {} of feature #{n}: {}\n\nAfter: {after}\nPaths: {}{changes}\n\nSpec:\n{}",
         s.slice_id,
         s.title,
         s.paths.join(", "),
@@ -384,6 +506,13 @@ pub(crate) fn test_file_of(classname: &str) -> String {
         .take_while(|p| !p.starts_with(|c: char| c.is_uppercase()))
         .collect();
     format!("{}.py", parts.join("/"))
+}
+
+/// The test files that are the slice's own: its Test commit's and those of its named tests.
+fn own_test_files(s: &SliceRow) -> Vec<String> {
+    let mut files = s.test_files.clone();
+    files.extend(named_files(&s.changes_tests));
+    files
 }
 
 /// SYS-35: failing tests in files that are neither this slice's own Test commit (`test_files`)
@@ -934,7 +1063,7 @@ impl SliceLane {
                 .retry_or_raise(s, n, state::READY, "slice paths violated", m)
                 .await;
         }
-        let red = match policy::check_reproduce(&policy, &commits) {
+        let red = match policy::check_test_commit(&policy, &commits) {
             Ok(r) => r,
             Err(m) => {
                 let mut m = as_test_step(m);
@@ -944,6 +1073,31 @@ impl SliceLane {
                          nothing and write {TEST_VERDICT_PATH} instead (see the prompt)."
                     ));
                 }
+                return self
+                    .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                    .await;
+            }
+        };
+        let mut on_main = HashMap::new();
+        for path in &red.files {
+            if let Some(t) = self
+                .ports
+                .code
+                .read_file(repo, &repo.default_branch, path)
+                .await?
+            {
+                on_main.insert(path.clone(), t);
+            }
+        }
+        let test_ids = match check_changed_tests(
+            &s.changes_tests,
+            &red.files,
+            &red.tests,
+            &on_main,
+            &res.repo_dir,
+        ) {
+            Ok(ids) => ids,
+            Err(m) => {
                 return self
                     .retry_or_raise(s, n, state::READY, "Test rejected", m)
                     .await;
@@ -968,7 +1122,7 @@ impl SliceLane {
         s.branch = Some(br);
         s.red_sha = Some(sha);
         s.test_files = red.files;
-        s.test_ids = red.tests.iter().map(|t| t.id()).collect();
+        s.test_ids = test_ids;
         s.input = None;
         s.state = state::TESTING.into();
         Ok(Outcome::Advanced)
@@ -1030,6 +1184,17 @@ impl SliceLane {
                             .await
                     }
                     Ok(ids) => {
+                        // Every new and every named test must fail (owner's decision, 25 Dec).
+                        let passing = still_passing(&s.test_ids, &ids);
+                        if !passing.is_empty() {
+                            let m = format!(
+                                "These tests must fail on the Test commit and do not: {}.\n\n{text}",
+                                passing.join(", ")
+                            );
+                            return self
+                                .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                                .await;
+                        }
                         s.red_ci_url = Some(url);
                         s.failing_tests = ids;
                         s.input = Some(text);
@@ -1139,7 +1304,7 @@ impl SliceLane {
             }
             CiStatus::Failure { failed, log, .. } => {
                 let mut text = failure_text(&failed, &log);
-                if let Some(note) = outside_tests_note(&failed, &s.test_files, &s.paths) {
+                if let Some(note) = outside_tests_note(&failed, &own_test_files(s), &s.paths) {
                     text = format!("{note}\n\n{text}");
                 }
                 self.retry_or_raise(s, n, state::BUILDING, "CI is red after Build", text)
@@ -1163,11 +1328,16 @@ impl SliceLane {
         let br = s.branch.clone().context("pull request without branch")?;
         let mut top = format!(
             "Slice `{}` of feature #{n} \"{feature_title}\": {}.\n\n\
-             Red proof: {} (CI fails only on the added tests: {}) {}\n\
+             Red proof: {} (CI fails only on the {} tests: {}) {}\n\
              Green proof: {} (CI passes) {}\n",
             s.slice_id,
             s.title,
             s.red_sha.as_deref().unwrap_or("?"),
+            if s.changes_tests.is_empty() {
+                "added"
+            } else {
+                "added and changed"
+            },
             s.test_ids.join(", "),
             s.red_ci_url.as_deref().unwrap_or(""),
             s.green_sha.as_deref().unwrap_or("?"),
@@ -1516,6 +1686,26 @@ mod tests {
     }
 
     #[test]
+    fn a_named_test_file_counts_as_the_slices_own_in_the_outside_note() {
+        let failed = [b42_bug::fakes::failed_test(
+            "tests.test_render",
+            "test_empty",
+        )];
+        assert!(outside_tests_note(&failed, &[], &paths()).is_some());
+        let named = named_files(&["tests/test_render.py::test_empty".to_string()]);
+        assert!(outside_tests_note(&failed, &named, &paths()).is_none());
+    }
+
+    #[test]
+    fn still_passing_ignores_the_parametrization_suffix() {
+        let expected = ["a.py::test_x".to_string(), "a.py::test_y".to_string()];
+        assert_eq!(
+            still_passing(&expected, &["a.py::test_x[1]".to_string()]),
+            ["a.py::test_y"]
+        );
+    }
+
+    #[test]
     fn the_embedded_playbooks_render() {
         let s = SliceRow {
             feature_id: 1,
@@ -1524,6 +1714,7 @@ mod tests {
             after: vec![],
             paths: paths(),
             spec: "Do a.".into(),
+            changes_tests: vec![],
             state: "ready".into(),
             branch: None,
             pr_number: None,

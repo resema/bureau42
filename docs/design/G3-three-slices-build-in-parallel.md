@@ -436,3 +436,33 @@ requirement text has no ID yet (`ASSUMPTION`, see SYS-35, SYS-37, SYS-41 in
   answer. Open point for the owner.
 - Board: the feature view colours `satisfied` green and counts it
   ("1 of 3 shipped, 1 satisfied, ...").
+
+## Amendment: a slice names the existing tests it changes (25 Dec)
+
+A slice that changes behaviour an existing test pins could not be built: Test
+could not change that test and Build may change no test, so CI stayed red. The
+owner approved this change on 25 Dec; it has no ID (`ASSUMPTION`, as SYS-35 is
+its nearest requirement).
+
+- Cut names them: `changes_tests` in `slices.toml`, optional, entries as
+  `tests/test_render.py::test_render_empty` (`playbooks/cut.md`). Cut's check
+  rejects an entry unless the file is on the default branch and the function
+  name is found in it (as for `satisfied`). `ASSUMPTION`: the file must also be
+  under the test paths and inside the slice's `paths`, else Test could not edit
+  it (SYS-39). Migration `0029_slice_changes_tests.sql` keeps it on the row.
+- Red proof: CI on the Test commit must fail on exactly the new tests and the
+  named ones. A new or named test that still passes rejects the step.
+- Test may edit an existing test file only if it holds a named test, and every
+  named test must still exist by file and function name after its commit.
+  `ASSUMPTION`: a "test file" is one that defines a `test_` function.
+- Build is unchanged: it may touch no test file, and the named tests pass with
+  the green CI after Build. The note on red tests outside the slice counts the
+  named tests' files as the slice's own.
+
+### Open
+
+- `ASSUMPTION`: the check is per file, not per function. Test could weaken an
+  unnamed test in a named test's file that still passes.
+- A test file that is already on the default branch and holds no named test can
+  no longer get new tests from Test; a slice whose only test path is such a file
+  ends in an exception. `playbooks/cut.md` asks for a new test file.

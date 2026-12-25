@@ -140,6 +140,16 @@ pub struct RedCommit {
 /// Structural red proof (SYS-2): exactly one commit, only under the test
 /// paths, adding at least one test. `Err` is the text fed back as new input.
 pub fn check_reproduce(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCommit, String> {
+    let red = check_test_commit(policy, commits)?;
+    if red.tests.is_empty() {
+        return Err("The reproduce commit adds no test (no new `def test_...`).".into());
+    }
+    Ok(red)
+}
+
+/// [`check_reproduce`] without the demand for a new test: the Test step of a slice that changes
+/// an existing test may add none.
+pub fn check_test_commit(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCommit, String> {
     let [c] = commits else {
         return Err(format!(
             "The reproduce step must produce exactly one commit, it produced {}.",
@@ -158,13 +168,9 @@ pub fn check_reproduce(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCom
                 .join(", ")
         ));
     }
-    let tests = added_tests(c);
-    if tests.is_empty() {
-        return Err("The reproduce commit adds no test (no new `def test_...`).".into());
-    }
     Ok(RedCommit {
         files: c.files.clone(),
-        tests,
+        tests: added_tests(c),
     })
 }
 
