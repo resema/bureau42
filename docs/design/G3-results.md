@@ -1,17 +1,19 @@
-# G3 results: three slices build in parallel (B6, run 2026-12-25)
+# G3 results: three slices build in parallel (B6 and B7, 2026-12-25)
 
 The end-to-end demo of G3, against the Demo bar of
 [the G3 design](G3-three-slices-build-in-parallel.md) Q7 A. This file is the
-runbook and the result tables of the B6 live run of 2026-12-25. The Demo bar
-was not met: two of six items missed. Read [Result](#result) first.
+runbook and the result tables of the B6 and B7 live runs of 2026-12-25. The
+Demo bar was not met in either: two of six items missed in B6, and B7 was ended
+before `built`. Read [Result](#result) (B6) and
+[B7](#b7-the-rerun-with-a-new-demo-feature) first.
 
 ## The Demo bar
 
 The numbers were the design's, not measured (Q7 A, `ASSUMPTION`). The owner
 decided on 2026-12-25 after B6: the plan usage bar is at most 1.0 pu for three
-slices (was 0.6 pu). "At least two slices at once" stays and is to be shown
-by B7. Seed to built is a measured line with no bar until B7 gives a second
-number.
+slices (was 0.6 pu). "At least two slices at once" stays and was to be shown
+by B7, which did not show it. Seed to built is a measured line with no bar until
+a second number exists; B7 gave none, as it did not reach `built`.
 
 | Item | Bar |
 | --- | --- |
@@ -301,6 +303,100 @@ Details:
    0.855 pu. Either keep that rule and say so, or add a second line
    "seed to built" (1.913 pu measured). The owner decides.
 
+## B7: the rerun with a new demo feature
+
+Run: demo issue #50 (resema/bureau42-demo), "Export an invoice as CSV, count its
+items on the printout, reject impossible VAT rates". Three independent slices
+and an acceptance slice after them. `planned` at 2026-12-25 08:52:08 UTC
+(design PR merged). The `items-count` slice stopped with an exception at
+09:01:08 (Inbox item #31). The owner answered `drop` at 09:07:35 and ended B7
+as not met. Numbers are from `b42 feature report 50`, run while the feature was
+`building`, and from the `step_runs` rows 110 to 117. Times are UTC.
+
+| Item | Bar | Measured | Result |
+| --- | --- | --- | --- |
+| Slices merged | 3 | `vat-check` and `csv-export` shipped, `items-count` exception, acceptance waiting | **NOT met** |
+| Feature reached `built` | built | no (state `building`) | **NOT met** |
+| Slices at once | at least 2 | max 1 run at once | **NOT met** |
+| Touches | 0 | 1 needed (Inbox #31; report: 0 answered, 1 open) | **NOT met** |
+| Planned to built | at most 45 min | not built (report printed 15.4 min when run) | **NOT met** |
+| Plan usage | at most 1.0 pu | 0.826 pu when stopped, not built | **NOT met** |
+
+Demo bar: NOT met.
+
+The run stopped about 9 min after `planned`. The report's own lines say "at most
+0.6 pu": `crates/b42/src/report.rs:22` still has
+`pub const BAR_PU: f64 = 0.6;`, but the owner's bar is 1.0 pu. Code and this
+document disagree.
+
+| Slice | State | Test runs | Build runs | Plan usage | Agent wall | Exceptions |
+| --- | --- | --- | --- | --- | --- | --- |
+| `csv-export` | shipped | 2 (0.228 pu) | 1 (0.097 pu) | 0.325 | 2.6 min | 0 |
+| `items-count` | exception | 1 (0.098 pu) | 2 (0.195 pu) | 0.294 | 2.5 min | 1 |
+| `vat-check` | shipped | 1 (0.117 pu) | 1 (0.091 pu) | 0.208 | 1.7 min | 0 |
+| acceptance | waiting | 0 | 0 | 0 | 0 | 0 |
+
+No Rebase or Resolve runs. Why `csv-export` ran Test twice was not examined.
+
+### Why only one run at once: the scheduler
+
+The report shows 3 slices in flight at most, but 1 with a run at once. The
+runs 110 to 117 do not overlap. `crates/b42-feature/src/sched.rs` `feature()`
+awaits one slice after the other, so runs are sequential by construction.
+Lines 243 to 251, for slices in flight:
+
+```rust
+for s in slices.iter().filter(|s| {
+    matches!(
+        s.state.as_str(),
+        "testing" | "building" | "green" | "queued" | "exception"
+    )
+}) {
+    self.drive(id, &s.id).await;
+}
+```
+
+Lines 269 to 281, for ready slices (the `started_at` update left out):
+
+```rust
+for s in ready {
+    if self.active(repo.id).await? >= pass.cap {
+        break;
+    }
+    // ...
+    self.drive(id, &s.id).await;
+}
+```
+
+`drive` (line 300) ticks one slice "until it stops advancing". `run_repo` also
+awaits the features one by one (lines 176 to 177).
+
+### Why `items-count` stopped: an existing test had to change
+
+CI was red after Build: `test_render_empty` and `test_render_with_discount` in
+`tests/test_render.py` compare the whole printout, which now has the `Items:`
+line. The slice spec said: "Existing render tests that compare the whole output
+are adjusted to the new line." No step could do that:
+
+- `playbooks/test.md:9`, the Test step: "no change to an existing test".
+- `crates/b42-bug/src/policy.rs:248-261`, `check_fix`: a Build commit that
+  touches a file in `repro_files` or under the test paths is rejected ("The fix
+  must not change test files, it changed: ..."). The slice calls it with its
+  `test_files` (`crates/b42-feature/src/slice.rs:1086`).
+
+Both handoffs said so. Test (run 111): "this step may not change existing tests,
+so they are left as they are. They will fail after the build until adjusted."
+Build (run 117): "The reviewer or Test step must adjust `test_render_empty` and
+`test_render_with_discount` ... CI stays red until then."
+
+### `b42 demo reset` does not clear the exception
+
+Read from the code, not tried. `clear_live_state`
+(`crates/b42/src/demo.rs:83`) deletes Inbox items by `repo_id` or through
+`bugs.inbox_item_id`. Slice and feature exceptions have no `repo_id` (item #31
+has none); they hang off `slices.inbox_item_id` and
+`features.inbox_item_id`, which the reset does not look at.
+
 ## Open
 
 - Decided (owner, 2026-12-25), replacing the ASSUMPTION of Q7 A for these items:
@@ -313,8 +409,11 @@ Details:
   2026-12-25); the bar is per feature.
 - `ASSUMPTION`: Sonnet at medium effort for Test, Build and Resolve (design
   section 2); no high-effort run is planned.
-- Owner decisions on the two missed items are recorded above. Next: build the
-  B7 demo feature and run B7.
+- Decided (owner, 2026-12-25): B7 ends as not met. The Test step may change
+  existing tests that the slice plan names. Build still may not touch tests.
+- Follow-ups, not done yet: the scheduler drives slices in parallel up to
+  `slice_cap`; `BAR_PU` in `report.rs` goes to 1.0; `b42 demo reset` clears
+  slice and feature Inbox items; B7 is run again on a fresh demo.
 - Closed (2026-12-25), not a bug and not an owner decision: T2 auto-passed by
   design. Issue #45 carries the daemon comment "T2 passed on its own: no ADR,
   no `never` path, no open Check finding." after Check run 91.
