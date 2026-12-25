@@ -181,9 +181,8 @@ All times UTC (CET is one hour later).
   check, design, cut, check (runs 85 to 91, 23:03 to 23:11). `planned` at
   23:11:35 (design PR merged).
 - Touches (what, when, why): none counted, none after `planned`. Before
-  `planned` the owner answered T1 (Inbox 27) and T2 (cut), earlier than
-  planned. The DB holds only Inbox 27 for #45, so T2 left no row there (see
-  Open). No hand edits, no deploys during the run.
+  `planned` the owner answered T1 (Inbox 27). T2 (cut) was not answered: the
+  daemon passed it on its own, so it left no Inbox row (see Open). No hand edits, no deploys during the run.
 - Reruns, exceptions, path rejections: no exceptions, no path rejections.
   One Test rerun: slice `terms`, run 92 then run 93 (Found 2). The feature
   lane re-ran design and cut once each and check three times (runs 85 to 91).
@@ -310,9 +309,14 @@ Details:
   section 2); no high-effort run is planned.
 - Owner decisions on the two missed items are recorded above. Next: build the
   B7 demo feature and run B7.
-- T2 (cut) was answered before `planned`, but `inbox_items` holds only Inbox
-  27 for #45. Where T2 went is being investigated (owner, 2026-12-25: no
-  answer given to the question).
+- Closed (2026-12-25), not a bug and not an owner decision: T2 auto-passed by
+  design. Issue #45 carries the daemon comment "T2 passed on its own: no ADR,
+  no `never` path, no open Check finding." after Check run 91.
+  `crates/b42-feature/src/cut.rs` `t2()` and `t2_reasons()` raise an Inbox
+  item only for an ADR file, a slice glob over a `never:` path, Check not run,
+  or open Check findings; G2-a design lines 12 and 96 (decision 5, settled)
+  say the same. Check ran 3 times (runs 85, 88, 91), the one revise round of
+  ADR-0011 / SYS-31.
 - Why `terms` Test's commit landed on `main` and not on `slice/45/terms`
   (Found 3).
 - Why check sent design and cut back twice (Found 5).
