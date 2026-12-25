@@ -1,7 +1,8 @@
 #!/bin/zsh
 # mergechain.sh: merge approved PRs one after the other, safely.
 # For each PR: rebase its branch onto main if it is behind, wait for green CI on
-# that exact head, refuse if main moved since, then merge only that head
+# that exact head (every run on it: markdown always, ci unless the PR is
+# doc-only), refuse if main moved since, then merge only that head
 # (--match-head-commit). Stops at the first conflict, red or timed-out CI, or
 # moved main. After a merge it removes the PR's worktree, local and remote
 # branch and its build dir target-<worktree name>.
@@ -23,17 +24,28 @@ for n in "$@"; do
     sleep 15
   fi
   head=$(git rev-parse HEAD); cd $root
+  # The workflows that must show up on the head. ci skips a doc-only PR (the `paths` rule in
+  # ci.yml); an unreadable or truncated file list counts as code.
+  need=(markdown)
+  files=$(gh pr view $n --json files,changedFiles -q 'if .changedFiles > (.files|length) then "truncated" else .files[].path end' 2>/dev/null)
+  if [ -z "$files" ] || echo "$files" | grep -qE '^(playbooks|demo)/' || echo "$files" | grep -qvE '(\.md$|^docs/)'; then need+=(ci); fi
   for i in {1..90}; do
-    r=$(gh run list --commit $head --json databaseId,status,conclusion -q '.[0]|"\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null)
-    case "$r" in *" completed success") break;; *" completed "*) echo "#$n CI RED $r head $head"; exit 1;; esac
+    runs=$(gh run list --commit $head --json databaseId,workflowName,status,conclusion -q '.[]|"\(.workflowName) \(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null)
+    red=$(echo "$runs" | grep ' completed ' | grep -v ' completed success$')
+    [ -n "$red" ] && { echo "#$n CI RED ${red//$'\n'/, } head $head"; exit 1; }
+    # Green: every run is a success and each needed workflow has one.
+    ok=1
+    echo "$runs" | grep -qv ' completed success$' && ok=0
+    for w in $need; do echo "$runs" | grep -q "^$w " || ok=0; done
+    (( ok )) && break
     sleep 20
   done
-  case "$r" in *" completed success") ;; *) echo "#$n CI TIMEOUT $r"; exit 1;; esac
+  (( ok )) || { echo "#$n CI TIMEOUT (need $need) ${runs//$'\n'/, }"; exit 1; }
   # CI must have run on exactly what lands: main may not have moved since, and the head must be the tested one.
   git fetch -q origin
   if ! git merge-base --is-ancestor origin/main $head; then echo "#$n MAIN MOVED since CI on ${head:0:7}: rerun the helper"; exit 1; fi
   gh pr merge $n --merge --match-head-commit $head >/dev/null 2>&1 || { echo "#$n MERGE FAILED (head changed or not mergeable)"; exit 1; }
-  echo "#$n merged (head ${head:0:7}, run ${r%% *})"
+  echo "#$n merged (head ${head:0:7}, runs $(echo "$runs" | awk '{print $1" "$2}' | paste -sd, -))"
   # Clean up right away: worktree, local + remote branch, and its build dir
   # target-<worktree name> (also tried without dashes).
   [ "$wt" != "$root" ] && git worktree remove --force "$wt" 2>/dev/null && echo "  worktree removed: $wt"
