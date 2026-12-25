@@ -272,10 +272,10 @@ What changed:
 - `inbox` pane: no header line and no list (the board pane lists the items;
   `j/k` picks), the first line is `T1 intent 4m · #21 · demo#21` (item number
   and reference; just `#21` when the item has no reference, owner decision of
-  2026-12-25), the body is text colour, there is no rule above the note line, which starts one cell in, the
-  keys have two cells between them (first answer yellow, `drop` bold, the others
-  dim) and the hint is right-aligned and always has the scroll keys. The demo
-  body takes the drawing's words.
+  2026-12-25), the body is text colour, there is no rule above the note line,
+  which starts one cell in, the keys have two cells between them (first answer
+  yellow, `drop` bold, the others dim) and the hint is right-aligned and always
+  has the scroll keys. The demo body takes the drawing's words.
 - `prs` pane: a `queue` line, a blank line, rows of mark, `#number`, step, what
   it waits for and the age (from `updated_at`, new `age` in `load_prs`), the
   yours-first order (then the pipeline: step, CI, next step, queue), then the
