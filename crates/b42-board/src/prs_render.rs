@@ -1,8 +1,9 @@
-//! Draws the PRs pane: one row per open pull request, then the brief of the selected one
-//! (its newest handoff). Colours and layout follow the other board panes.
+//! Draws the PRs pane: the merge queue line, one row per open pull request (the ones that wait
+//! for you first), then the brief of the selected one (its newest handoff) as `state`,
+//! `assumed`, `answers`, `next`. Look: the click dummy (`docs/design/look-test.md`).
 
-use crate::prs::{Ci, PrRow, PrsApp, Wait};
-use crate::render::{BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
+use crate::prs::{PrRow, PrsApp, Wait};
+use crate::render::{DIM, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -13,57 +14,58 @@ use ratatui::{
 
 pub struct Screen<'a>(pub &'a PrsApp);
 
-/// From this width on a row has the words; below it the short forms.
-const WIDE: usize = 56;
+/// Columns of a row (cell offsets): mark at 1, number at 3, step at 7, what it waits for at 14.
+const STEP_AT: usize = 7;
+const WAIT_AT: usize = 14;
+/// Columns before a brief section's text: one cell, the label (8) and one more.
+const VALUE_AT: usize = 10;
 
 fn dim() -> Style {
     Style::default().fg(DIM)
 }
 
-fn wait_color(w: Wait) -> Color {
+fn text() -> Style {
+    Style::default().fg(TEXT)
+}
+
+fn bold() -> Style {
+    text().add_modifier(Modifier::BOLD)
+}
+
+/// The colour of a row's mark and number: yours in yellow, an exception in red.
+fn tone(w: Wait) -> Option<Color> {
     match w {
-        Wait::Owner(_) => YELLOW,
-        Wait::Exception => RED,
-        Wait::Step => BLUE,
-        Wait::Ci | Wait::Queue | Wait::Next => TEXT,
+        Wait::Owner(_) => Some(YELLOW),
+        Wait::Exception => Some(RED),
+        _ => None,
     }
 }
 
-fn ci_color(c: Ci) -> Color {
-    match c {
-        Ci::Green => GREEN,
-        Ci::Red => RED,
-        Ci::Pending => YELLOW,
-        Ci::None => DIM,
-    }
-}
-
-fn pr_line(r: &PrRow, selected: bool, width: usize) -> Line<'static> {
-    let mark = if selected { "▸" } else { " " };
+fn pr_line(r: &PrRow, width: usize) -> Line<'static> {
+    let color = tone(r.wait);
+    let mark = if color.is_some() { "◆" } else { "○" };
     let number = format!("#{}", r.number);
-    let wide = width >= WIDE;
-    let (wait, ci) = if wide {
-        (r.wait.label(), r.ci.label().to_owned())
-    } else {
-        (r.wait.short().to_owned(), "●".to_owned())
-    };
-    let (wait_w, ci_w) = if wide { (15, 7) } else { (5, 1) };
+    let age = crate::model::age(r.age_secs);
+    let wait_w = width
+        .saturating_sub(WAIT_AT + age.chars().count() + 1)
+        .max(4);
+    let used = WAIT_AT + wait_w;
+    let pad = width.saturating_sub(used + age.chars().count());
     Line::from(vec![
-        Span::styled(mark, Style::default().fg(BLUE)),
-        Span::styled(format!("{number:<5} "), Style::default().fg(TEXT)),
+        Span::raw(" "),
+        Span::styled(mark, Style::default().fg(color.unwrap_or(DIM))),
+        Span::raw(" "),
         Span::styled(
-            format!("{:<9} ", clip(&r.reference, 9)),
-            Style::default().fg(TEXT),
-        ),
-        Span::styled(format!("{:<7} ", clip(&r.step, 7)), dim()),
-        Span::styled(
-            format!("{:<wait_w$} ", clip(&wait, wait_w)),
-            Style::default().fg(wait_color(r.wait)),
+            format!("{number:<4}"),
+            Style::default().fg(color.unwrap_or(DIM)),
         ),
         Span::styled(
-            format!("{:<ci_w$}", clip(&ci, ci_w)),
-            Style::default().fg(ci_color(r.ci)),
+            format!("{:<w$}", clip(&r.step, STEP_AT - 1), w = WAIT_AT - STEP_AT),
+            bold(),
         ),
+        Span::styled(format!("{:<wait_w$}", clip(&r.wait.label(), wait_w)), dim()),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(age, dim()),
     ])
 }
 
@@ -97,15 +99,58 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-fn brief_line(l: &str) -> Line<'static> {
-    if l.starts_with('#') {
-        Line::styled(
-            format!(" {l}"),
-            Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Line::styled(format!(" {l}"), Style::default().fg(TEXT))
+/// The label of a handoff section as the drawing words it.
+fn section_label(heading: &str) -> String {
+    match heading.trim().to_lowercase().as_str() {
+        "assumptions" => "assumed".into(),
+        "owner answers" => "answers".into(),
+        other => other.to_owned(),
     }
+}
+
+/// The sections of a handoff (`## State` ...) as (label, text); the text of a list is its items
+/// with `- ` and `ASSUMPTION: ` taken off, joined by spaces.
+pub fn sections(handoff: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for l in handoff.lines() {
+        if let Some(h) = l.strip_prefix("## ") {
+            out.push((section_label(h), String::new()));
+        } else if let Some((_, body)) = out.last_mut() {
+            let l = l.trim();
+            let l = l.strip_prefix("- ").unwrap_or(l);
+            let l = l.strip_prefix("ASSUMPTION: ").unwrap_or(l);
+            if l.is_empty() {
+                continue;
+            }
+            if !body.is_empty() {
+                body.push(' ');
+            }
+            body.push_str(l);
+        }
+    }
+    out
+}
+
+/// The merge queue line: the pull requests that wait for it, in order.
+fn queue_line(app: &PrsApp) -> Line<'static> {
+    let mut spans = vec![Span::styled(" queue", dim())];
+    let queued: Vec<&PrRow> = app
+        .view
+        .rows
+        .iter()
+        .filter(|r| r.wait == Wait::Queue)
+        .collect();
+    if queued.is_empty() {
+        spans.push(Span::styled(" empty", dim()));
+    }
+    for (i, r) in queued.iter().enumerate() {
+        spans.push(Span::styled(if i == 0 { " " } else { " → " }, dim()));
+        spans.push(Span::styled(
+            format!("#{}", r.number),
+            Style::default().fg(YELLOW).add_modifier(Modifier::BOLD),
+        ));
+    }
+    Line::from(spans)
 }
 
 impl Widget for Screen<'_> {
@@ -113,19 +158,7 @@ impl Widget for Screen<'_> {
         let app = self.0;
         let w = area.width as usize;
         let h = area.height as usize;
-        put(
-            buf,
-            area,
-            0,
-            Line::from(vec![
-                Span::styled(
-                    " prs",
-                    Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(format!(" · {} open", app.view.rows.len()), dim()),
-            ]),
-            None,
-        );
+        put(buf, area, 0, queue_line(app), None);
         // The list takes what it needs, but never more than 2/5 of the pane.
         let list = app.view.rows.len().clamp(1, (h * 2 / 5).max(2));
         let top = app.selected.saturating_sub(list - 1);
@@ -133,7 +166,7 @@ impl Widget for Screen<'_> {
             put(
                 buf,
                 area,
-                1,
+                2,
                 Line::styled(" no open pull requests", dim()),
                 None,
             );
@@ -143,61 +176,65 @@ impl Widget for Screen<'_> {
             put(
                 buf,
                 area,
-                (1 + i - top) as u16,
-                pr_line(r, sel, w),
+                (2 + i - top) as u16,
+                pr_line(r, w - 1),
                 sel.then_some(SELECTED),
             );
         }
-        let sep = 2 + list;
-        let Some(cur) = app.current() else {
-            self.footer(area, buf, h);
-            return;
-        };
-        let from = cur
-            .handoff_step
-            .as_deref()
-            .map(|s| format!(" · from {s}"))
-            .unwrap_or_default();
-        put(
-            buf,
-            area,
-            sep as u16,
-            Line::styled(
-                clip(
-                    &format!(" brief · #{} {}{from}", cur.number, cur.reference),
-                    w,
+        let sep = 3 + list;
+        if let Some(cur) = app.current() {
+            let mut lines = vec![Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    clip(&format!("#{} {}", cur.number, cur.title), w - 1),
+                    bold(),
                 ),
-                dim(),
-            ),
-            None,
-        );
-        let lines = if cur.handoff.trim().is_empty() {
-            vec![" (no handoff stored yet)".to_owned()]
-        } else {
-            wrap(cur.handoff.trim_end(), w.saturating_sub(2))
-        };
-        let room = h.saturating_sub(sep + 1 + 1);
-        let start = app.scroll.min(lines.len().saturating_sub(room.max(1)));
-        for (k, l) in lines.iter().skip(start).take(room).enumerate() {
-            put(buf, area, (sep + 1 + k) as u16, brief_line(l), None);
+            ])];
+            if cur.handoff.trim().is_empty() {
+                lines.push(Line::styled(" (no handoff stored yet)", dim()));
+            }
+            for (label, body) in sections(&cur.handoff) {
+                for (n, l) in wrap(&body, w.saturating_sub(VALUE_AT + 1))
+                    .into_iter()
+                    .enumerate()
+                {
+                    let head = if n == 0 { label.clone() } else { String::new() };
+                    let label_style = if label == "next" && tone(cur.wait) == Some(YELLOW) {
+                        Style::default().fg(YELLOW)
+                    } else {
+                        dim()
+                    };
+                    lines.push(Line::from(vec![
+                        Span::styled(format!(" {head:<w$}", w = VALUE_AT - 1), label_style),
+                        Span::styled(l, text()),
+                    ]));
+                }
+            }
+            // The title stays; the sections scroll (J/K, PgUp/PgDn).
+            let room = h.saturating_sub(sep + 1);
+            let start = app.scroll.min(lines.len().saturating_sub(room.max(1)));
+            for (k, l) in lines.into_iter().skip(start).take(room).enumerate() {
+                put(buf, area, (sep + k) as u16, l, None);
+            }
         }
-        self.footer(area, buf, h);
+        self.footer(area, buf, w, h);
     }
 }
 
 impl Screen<'_> {
-    fn footer(&self, area: Rect, buf: &mut Buffer, h: usize) {
+    fn footer(&self, area: Rect, buf: &mut Buffer, w: usize, h: usize) {
         if h >= 2 {
             let more = self
                 .0
                 .message
                 .clone()
                 .unwrap_or_else(|| "j/k pick · J/K brief".to_owned());
+            let more = clip(&more, w);
             put(
                 buf,
                 area,
                 (h - 1) as u16,
-                Line::styled(clip(&format!(" {more}"), area.width as usize), dim()),
+                Line::styled(format!("{more:>w$}"), dim()),
                 None,
             );
         }
@@ -219,69 +256,82 @@ mod tests {
     use crate::model::Key;
 
     #[test]
-    fn sys33_a_wide_pane_shows_number_ref_step_wait_ci_and_the_selected_brief() {
-        let app = PrsApp::new(demo::prs());
-        let text = frame_text(&app, 80, 24);
-        let lines: Vec<&str> = text.lines().collect();
-        assert!(
-            lines[0].contains("prs") && lines[0].contains("4 open"),
-            "{text}"
-        );
-        assert!(
-            lines[1].starts_with("▸#19") && lines[1].contains("demo#19"),
-            "{text}"
-        );
-        for want in [
-            "#19   demo#19   queue   merge queue     green",
-            "#22   demo#21   T1      you · T1        –",
-            "#24   demo#17   fix     a step running  –",
-            "#26   demo#16   fix     exception       –",
-        ] {
-            assert!(text.contains(want), "{want}\n{text}");
+    fn sys33_the_pane_shows_the_queue_the_rows_and_the_selected_brief() {
+        for (w, h) in [(34u16, 24u16), (80, 24)] {
+            let app = PrsApp::new(demo::prs());
+            let text = frame_text(&app, w, h);
+            let lines: Vec<&str> = text.lines().collect();
+            assert!(lines[0].starts_with(" queue #19"), "{text}");
+            assert!(lines[1].is_empty(), "{text}");
+            // What waits for you first, then the pipeline order.
+            for (n, want) in [
+                " ◆ #22 T1     you · T1",
+                " ◆ #26 fix    you · exception",
+                " ○ #24 CI     CI running",
+                " ○ #29 design next step",
+                " ○ #19 queue  queue",
+            ]
+            .iter()
+            .enumerate()
+            {
+                assert!(lines[2 + n].starts_with(want), "{want}\n{text}");
+            }
+            assert!(lines[2].trim_end().ends_with("4m"), "{text}");
+            // The brief of the selected row: its title and its sections.
+            for want in [
+                " #22 gift wrapping",
+                " state    An option at checkout",
+                " assumed  The fee already",
+                " answers  None yet.",
+                " next     You approve the",
+            ] {
+                assert!(text.contains(want), "{want}\n{text}");
+            }
+            assert!(text.trim_end().ends_with("j/k pick · J/K brief"), "{text}");
+            for l in text.lines() {
+                assert!(l.chars().count() <= w as usize, "{l:?}");
+            }
         }
-        // The brief of the selected row: its heading, the step, its sections.
-        assert!(text.contains("brief · #19 demo#19 · from fix"), "{text}");
-        assert!(
-            text.contains("## State") && text.contains("## Next"),
-            "{text}"
-        );
-        assert!(text.trim_end().ends_with("j/k pick · J/K brief"));
     }
 
     #[test]
     fn sys33_selecting_another_row_shows_its_brief() {
         let mut app = PrsApp::new(demo::prs());
         app.key(Key::Down);
-        let text = frame_text(&app, 80, 24);
-        assert!(text.contains("▸#22"), "{text}");
-        assert!(text.contains("brief · #22 demo#21 · from shape"), "{text}");
-        assert!(text.contains("comma separated"), "{text}");
+        let text = frame_text(&app, 40, 24);
+        assert!(text.contains(" #26 CI red after retry"), "{text}");
+        assert!(text.contains("The fix is still red"), "{text}");
         // A row without a stored handoff says so.
         app.key(Key::Down);
-        assert!(frame_text(&app, 80, 24).contains("(no handoff stored yet)"));
-    }
-
-    #[test]
-    fn sys33_a_narrow_pane_uses_short_forms_and_fits_its_width() {
-        let app = PrsApp::new(demo::prs());
-        let text = frame_text(&app, 34, 22);
-        assert!(text.contains("#22   demo#21   T1      you   ●"), "{text}");
-        for l in text.lines() {
-            assert!(l.chars().count() <= 34, "{l:?}");
-        }
+        assert!(frame_text(&app, 40, 24).contains("(no handoff stored yet)"));
     }
 
     #[test]
     fn sys33_the_brief_scrolls_and_an_empty_list_says_so() {
         let mut app = PrsApp::new(demo::prs());
-        let before = frame_text(&app, 60, 16);
+        let before = frame_text(&app, 40, 16);
         app.key(Key::PageDown);
-        let after = frame_text(&app, 60, 16);
+        let after = frame_text(&app, 40, 16);
         assert_ne!(before, after);
-        let empty = frame_text(&PrsApp::default(), 60, 10);
+        let empty = frame_text(&PrsApp::default(), 40, 10);
         assert!(
-            empty.contains("0 open") && empty.contains("no open pull requests"),
+            empty.contains("queue empty") && empty.contains("no open pull requests"),
             "{empty}"
+        );
+    }
+
+    #[test]
+    fn the_sections_of_a_handoff_are_labelled_as_the_drawing_words_them() {
+        let h = "## State\nDone.\n\n## Assumptions\n- ASSUMPTION: a\n- ASSUMPTION: b\n\n\
+                 ## Owner answers\nNone yet.\n\n## Next\nGo.\n";
+        assert_eq!(
+            sections(h),
+            [
+                ("state".to_owned(), "Done.".to_owned()),
+                ("assumed".to_owned(), "a b".to_owned()),
+                ("answers".to_owned(), "None yet.".to_owned()),
+                ("next".to_owned(), "Go.".to_owned()),
+            ]
         );
     }
 

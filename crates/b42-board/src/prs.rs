@@ -49,11 +49,23 @@ impl Wait {
     pub fn label(self) -> String {
         match self {
             Wait::Step => "a step running".into(),
-            Wait::Ci => "CI".into(),
-            Wait::Queue => "merge queue".into(),
+            Wait::Ci => "CI running".into(),
+            Wait::Queue => "queue".into(),
             Wait::Owner(t) => format!("you · {t}"),
-            Wait::Exception => "exception".into(),
+            Wait::Exception => "you · exception".into(),
             Wait::Next => "next step".into(),
+        }
+    }
+
+    /// Where the pull request is in the pipeline, for the order of the list: what waits for you
+    /// first.
+    pub fn rank(self) -> u8 {
+        match self {
+            Wait::Owner(_) | Wait::Exception => 0,
+            Wait::Step => 1,
+            Wait::Ci => 2,
+            Wait::Next => 3,
+            Wait::Queue => 4,
         }
     }
 
@@ -106,6 +118,9 @@ pub struct PrInput {
     pub green: bool,
     pub handoff: String,
     pub handoff_step: Option<String>,
+    pub title: String,
+    /// Seconds since the item last changed (`updated_at`).
+    pub age_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,12 +128,16 @@ pub struct PrRow {
     pub number: i32,
     pub kind: PrKind,
     pub reference: String,
+    /// The title of the feature or bug.
+    pub title: String,
     pub step: String,
     pub wait: Wait,
     pub ci: Ci,
     pub handoff: String,
     /// The step that wrote `handoff`.
     pub handoff_step: Option<String>,
+    /// Seconds since the item last changed.
+    pub age_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -188,6 +207,8 @@ pub fn build(inputs: &[PrInput]) -> PrsView {
             number: i.number,
             kind: i.kind,
             reference: i.reference.clone(),
+            title: i.title.clone(),
+            age_secs: i.age_secs,
             // A running step is where the pull request is now.
             step: i.running_step.clone().unwrap_or(step),
             wait,
@@ -196,7 +217,8 @@ pub fn build(inputs: &[PrInput]) -> PrsView {
             handoff_step: i.handoff_step.clone(),
         });
     }
-    rows.sort_by_key(|r| r.number);
+    // The ones that wait for you first, then in the order of the pipeline, then by number.
+    rows.sort_by_key(|r| (r.wait.rank(), r.number));
     PrsView { rows }
 }
 
@@ -272,6 +294,8 @@ mod tests {
             green: false,
             handoff: String::new(),
             handoff_step: None,
+            title: format!("title {number}"),
+            age_secs: 60,
         }
     }
 
@@ -343,11 +367,12 @@ mod tests {
             input(PrKind::Bug, 4, "bogus"),
         ]);
         assert_eq!(v.rows.len(), 2, "an unknown state is skipped");
-        assert_eq!(v.rows[0].number, 3);
+        // The pipeline order: what waits for the next step before what waits for the queue.
         assert_eq!(
-            (v.rows[1].step.as_str(), v.rows[1].wait),
+            (v.rows[0].step.as_str(), v.rows[0].wait),
             ("cut", Wait::Next)
         );
+        assert_eq!(v.rows[1].number, 3);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use ratatui::{
 pub const YELLOW: Color = Color::Rgb(0xE0, 0xAF, 0x68);
 pub const RED: Color = Color::Rgb(0xF7, 0x76, 0x8E);
 pub const GREEN: Color = Color::Rgb(0x9E, 0xCE, 0x6A);
+pub const PURPLE: Color = Color::Rgb(0xBB, 0x9A, 0xF7);
 pub const BLUE: Color = Color::Rgb(0x7A, 0xA2, 0xF7);
 pub const DIM: Color = Color::Rgb(0x7A, 0x82, 0xA8);
 pub const TEXT: Color = Color::Rgb(0xC0, 0xCA, 0xF5);
@@ -24,6 +25,7 @@ pub fn tone_color(t: Tone) -> Color {
         Tone::Touch => YELLOW,
         Tone::Alert => RED,
         Tone::Info => BLUE,
+        Tone::Decision => PURPLE,
         Tone::Done => GREEN,
         Tone::Dim => DIM,
         Tone::Plain => TEXT,
@@ -76,6 +78,10 @@ fn spread<'a>(left: Vec<Span<'a>>, right: Span<'a>, width: usize) -> Line<'a> {
 fn tabs(data: &BoardView, current: View, width: usize) -> Line<'static> {
     let mut spans = Vec::new();
     for v in View::ALL {
+        if !spans.is_empty() {
+            // One cell between the tabs, as in the drawing.
+            spans.push(Span::raw(" "));
+        }
         let text = format!(" {} {} ", v.label(), data.count(v));
         let style = if v == current {
             Style::default().fg(TEXT).bg(TAB_ON)
@@ -109,16 +115,33 @@ fn tabs(data: &BoardView, current: View, width: usize) -> Line<'static> {
 
 fn row_lines(r: &Row, width: usize) -> [Line<'static>; 2] {
     let color = tone_color(r.tone);
-    let head = format!("{} {:<8}  ", r.icon, r.reference);
+    // The drawing: one cell in, then icon, reference and title one cell apart.
+    let head = format!(" {} {} ", r.icon, r.reference);
     let room = width.saturating_sub(head.chars().count());
     let first = Line::from(vec![
+        Span::raw(" "),
         Span::styled(format!("{} ", r.icon), fg(color)),
-        Span::styled(format!("{:<8}", r.reference), fg(color)),
-        Span::raw("  "),
+        Span::styled(r.reference.clone(), fg(color)),
+        Span::raw(" "),
         Span::styled(clip(&r.title, room), fg(TEXT)),
     ]);
-    let mut sub = vec![Span::raw("   ")];
-    let mut room = width.saturating_sub(3);
+    if let Some(ask) = &r.ask {
+        // What the owner is asked, then the age or the count, all dim.
+        let both = if r.sub.is_empty() {
+            ask.clone()
+        } else {
+            format!("{ask} · {}", r.sub)
+        };
+        return [
+            first,
+            Line::styled(
+                format!(" {}", clip(&both, width.saturating_sub(1))),
+                fg(DIM),
+            ),
+        ];
+    }
+    let mut sub = vec![Span::raw(" ")];
+    let mut room = width.saturating_sub(1);
     if let Some(kind) = &r.kind {
         let k = clip(kind, room);
         room = room.saturating_sub(k.chars().count());
@@ -151,9 +174,9 @@ impl Widget for Screen<'_> {
             None,
         );
 
-        // Rows: two lines each, between the title and the three footer lines.
+        // Rows: two lines each, between the title and the two footer lines.
         let first = 3u16;
-        let last = h.saturating_sub(3);
+        let last = h.saturating_sub(2);
         let capacity = (last.saturating_sub(first) / 2) as usize;
         let rows = app.data.rows(app.view);
         if rows.is_empty() {
@@ -174,8 +197,9 @@ impl Widget for Screen<'_> {
             put(buf, area, y + 1, b, bg);
         }
 
-        // Footer: hint (or the command Enter named), rule, daemon line.
-        if h >= 3 {
+        // Footer: hint (or the command Enter named), then the daemon line, as in the drawing
+        // (no rule between them).
+        if h >= 2 {
             let hint = match &app.message {
                 Some(m) => Line::styled(clip(m, w), fg(YELLOW)),
                 None => spread(
@@ -184,14 +208,7 @@ impl Widget for Screen<'_> {
                     w,
                 ),
             };
-            put(buf, area, h - 3, hint, None);
-            put(
-                buf,
-                area,
-                h - 2,
-                Line::styled("─".repeat(w), fg(TAB_ON)),
-                None,
-            );
+            put(buf, area, h - 2, hint, None);
             let d = &app.data.daemon;
             put(
                 buf,

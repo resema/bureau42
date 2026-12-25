@@ -268,7 +268,8 @@ pub async fn load_prs(pool: &PgPool) -> anyhow::Result<PrsView> {
     ] {
         let rows = sqlx::query(&format!(
             "select r.name || '#' || x.issue_number as reference, x.pr_number, x.state, \
-                    x.resume_state, x.handoff, x.handoff_step, {extra} as green, \
+                    x.resume_state, x.handoff, x.handoff_step, x.title, \
+                    extract(epoch from now() - x.updated_at)::float8 as age, {extra} as green, \
                     (select s.step from step_runs s where {running} and s.status = 'running' \
                      order by s.id desc limit 1) as running_step, \
                     (select q.state from queue_entries q where q.repo_id = x.repo_id \
@@ -291,6 +292,8 @@ pub async fn load_prs(pool: &PgPool) -> anyhow::Result<PrsView> {
                 green: r.try_get("green")?,
                 handoff: r.try_get("handoff")?,
                 handoff_step: r.try_get("handoff_step")?,
+                title: r.try_get("title")?,
+                age_secs: secs(r.try_get("age")?),
             });
         }
     }

@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 /// whenever a change brings the measure down. A tab of the layout that has a reference but no
 /// entry here fails the test: measure it and add it.
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
-    ("board", 19.0),
-    ("runs", 17.0),
+    ("board", 6.0),
+    ("runs", 15.0),
     ("plan", 24.0),
     ("data", 12.0),
     ("feature", 14.0),
