@@ -9,12 +9,14 @@ use b42_bug::fakes::{Fake, ci_green};
 use b42_bug::ports::{CiStatus, PlanWindowHeld};
 use b42_feature::Outcome;
 use b42_feature::fakes::FakeDesign;
-use b42_feature::sched::{Scheduler, StoryStepper};
+use b42_feature::sched::{AcceptStepper, Scheduler, StoryStepper};
 use b42_feature::store;
 use common::TestDb;
 use sqlx::PgPool;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::Semaphore;
 
 struct FakeStepper {
     pool: PgPool,
@@ -27,12 +29,43 @@ struct FakeStepper {
     runs: Mutex<(usize, usize)>,
     /// Plan usage a run reports when it ends.
     run_usage: Mutex<Option<f64>>,
+    /// A tick of these stories waits until the test lets it go on.
+    gates: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// The first tick of these stories panics.
+    panics: Mutex<HashSet<String>>,
+}
+
+impl FakeStepper {
+    fn gate(&self, story: &str) -> Arc<Semaphore> {
+        let gate = Arc::new(Semaphore::new(0));
+        self.gates
+            .lock()
+            .unwrap()
+            .insert(story.to_owned(), gate.clone());
+        gate
+    }
+
+    fn ticks_of(&self, story: &str) -> usize {
+        self.ticks
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s == story)
+            .count()
+    }
 }
 
 #[async_trait]
 impl StoryStepper for FakeStepper {
     async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
         self.ticks.lock().unwrap().push(story_id.to_owned());
+        if self.panics.lock().unwrap().remove(story_id) {
+            panic!("story {story_id} panics");
+        }
+        let gate = self.gates.lock().unwrap().get(story_id).cloned();
+        if let Some(gate) = gate {
+            gate.acquire().await?.forget();
+        }
         if self.refuse {
             return Err(PlanWindowHeld("window held".into()).into());
         }
@@ -148,6 +181,8 @@ async fn world(stories: &[(&str, &[&str])], refuse: bool) -> World {
         run_to: Mutex::default(),
         runs: Mutex::default(),
         run_usage: Mutex::default(),
+        gates: Mutex::default(),
+        panics: Mutex::default(),
     });
     let sched = Scheduler::new(
         db.pool.clone(),
@@ -195,8 +230,57 @@ impl World {
             .state
     }
 
+    /// One pass, and the end of everything it started.
     async fn pass(&self) {
-        self.sched.run_repo(self.repo).await.unwrap();
+        self.start_pass().await;
+        self.sched.idle().await;
+    }
+
+    /// One pass alone: it returns while its tasks go on.
+    async fn start_pass(&self) {
+        tokio::time::timeout(Duration::from_secs(10), self.sched.run_repo(self.repo))
+            .await
+            .expect("a pass does not wait for its runs")
+            .unwrap();
+    }
+
+    /// Wait until `story` was ticked `n` times.
+    async fn ticked(&self, story: &str, n: usize) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.stepper.ticks_of(story) < n {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("story {story} was not ticked {n} times"));
+    }
+
+    /// A second `planned` feature of the repository with these stories.
+    async fn add_feature(&self, stories: &[&str]) {
+        store::insert_new(&self.db.pool, self.repo, 4, "Import", "body")
+            .await
+            .unwrap();
+        let id: i64 = sqlx::query_scalar("select id from features where issue_number = 4")
+            .fetch_one(&self.db.pool)
+            .await
+            .unwrap();
+        sqlx::query("update features set state = 'planned' where id = $1")
+            .bind(id)
+            .execute(&self.db.pool)
+            .await
+            .unwrap();
+        for (i, s) in stories.iter().enumerate() {
+            sqlx::query(
+                "insert into stories (feature_id, story_id, position, title, after, paths, spec) \
+                 values ($1, $2, $3, $2, '{}', '{src/**}', 'spec')",
+            )
+            .bind(id)
+            .bind(*s)
+            .bind(i as i32)
+            .execute(&self.db.pool)
+            .await
+            .unwrap();
+        }
     }
 }
 
@@ -266,8 +350,9 @@ async fn sys37_independent_stories_run_at_the_same_time() {
 async fn sys37_the_cap_holds_while_runs_are_going_on() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false).await;
     w.fake.with(|s| s.config = Some("story_cap = 2\n".into()));
-    // Each run ends `green`, which frees its place: all four run in one pass, two at once.
+    // Each run ends `green`, which frees its place for the next pass: two passes, two at once.
     *w.stepper.run_to.lock().unwrap() = Some("green");
+    w.pass().await;
     w.pass().await;
     assert_eq!(w.stepper.runs.lock().unwrap().1, 2);
     let s = w.states().await;
@@ -313,6 +398,7 @@ async fn sys38_a_window_that_closes_during_a_pass_starts_no_further_run() {
     w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
     *w.stepper.run_to.lock().unwrap() = Some("green");
     *w.stepper.run_usage.lock().unwrap() = Some(1.9);
+    w.pass().await;
     w.pass().await;
     let s = w.states().await;
     assert_eq!(
@@ -498,5 +584,125 @@ async fn satisfied_a_dropped_story_still_blocks_built() {
     w.fake.with(|s| s.main_ci = ci_green());
     w.pass().await;
     assert_eq!(w.feature_state().await, "building");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_a_long_run_does_not_hold_up_the_next_pass() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    let a = w.stepper.gate("a");
+    w.set("b", "exception").await;
+    w.start_pass().await;
+    w.ticked("a", 1).await;
+    // While a's run goes on: a new feature is planned, and b's exception is asked again.
+    w.add_feature(&["x"]).await;
+    w.start_pass().await;
+    w.ticked("x", 1).await;
+    assert_eq!(w.stepper.ticks_of("b"), 2);
+    assert_eq!(w.stepper.ticks_of("a"), 1, "a is not driven twice");
+    a.add_permits(10);
+    w.sched.idle().await;
+    let s = w.states().await;
+    assert_eq!(
+        (st(&s, "a").as_str(), st(&s, "x").as_str()),
+        ("green", "green")
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_the_cap_holds_across_passes_and_features() {
+    let w = world(&[("a", &[])], false).await;
+    w.fake.with(|s| s.config = Some("story_cap = 2\n".into()));
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    let (a, x) = (w.stepper.gate("a"), w.stepper.gate("x"));
+    w.start_pass().await;
+    w.ticked("a", 1).await;
+    w.add_feature(&["x", "y"]).await;
+    w.start_pass().await;
+    w.ticked("x", 1).await;
+    w.start_pass().await;
+    let s = w.states().await;
+    assert_eq!(st(&s, "y"), "ready", "two runs go on: no third");
+    assert_eq!(w.stepper.ticks_of("y"), 0);
+    a.add_permits(10);
+    x.add_permits(10);
+    w.sched.idle().await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "y"), "green");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_a_task_that_panics_gives_its_story_back() {
+    let w = world(&[("a", &[])], false).await;
+    w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
+    w.stepper.panics.lock().unwrap().insert("a".into());
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "ready");
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "testing");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_one_scheduler_per_repository() {
+    let w = world(&[("a", &[])], false).await;
+    w.pass().await;
+    let other_stepper = w.stepper.clone();
+    let other = Scheduler::new(
+        w.db.pool.clone(),
+        w.fake.clone(),
+        w.design.clone(),
+        other_stepper,
+        2.0,
+    );
+    other.run_repo(w.repo).await.unwrap();
+    other.idle().await;
+    assert_eq!(w.stepper.ticks_of("a"), 2, "the first pass's ticks only");
+    w.db.drop().await;
+}
+
+struct SlowAccept {
+    ticks: Mutex<usize>,
+    gate: Semaphore,
+}
+
+#[async_trait]
+impl AcceptStepper for SlowAccept {
+    async fn tick(&self, _feature_id: i64) -> Result<Outcome> {
+        *self.ticks.lock().unwrap() += 1;
+        self.gate.acquire().await?.forget();
+        Ok(Outcome::Waiting)
+    }
+}
+
+#[tokio::test]
+async fn sys47_one_accept_run_per_feature_across_passes() {
+    let w = world(&[("a", &[])], false).await;
+    sqlx::query("update features set state = 'built'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    let accept = Arc::new(SlowAccept {
+        ticks: Mutex::default(),
+        gate: Semaphore::new(0),
+    });
+    let sched = Scheduler::new(
+        w.db.pool.clone(),
+        w.fake.clone(),
+        w.design.clone(),
+        w.stepper.clone(),
+        2.0,
+    )
+    .with_acceptor(accept.clone());
+    for _ in 0..3 {
+        sched.run_repo(w.repo).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(*accept.ticks.lock().unwrap(), 1);
+    accept.gate.add_permits(1);
+    sched.idle().await;
     w.db.drop().await;
 }

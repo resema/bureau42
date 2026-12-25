@@ -11,6 +11,8 @@ globset.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 sqlx.workspace = true
+# `fakes`: a run that takes time.
+tokio.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

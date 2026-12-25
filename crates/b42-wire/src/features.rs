@@ -23,11 +23,23 @@ pub struct FeatureLoop {
     sched: Arc<Scheduler>,
     code: Arc<dyn b42_bug::ports::CodeHost>,
     in_flight: Arc<Mutex<HashSet<i64>>>,
+    /// The repositories whose scheduler pass is running.
+    scheduling: Arc<Mutex<HashSet<i64>>>,
 }
 
 struct Flight {
     set: Arc<Mutex<HashSet<i64>>>,
     repo: i64,
+}
+
+impl Flight {
+    /// `None` when `repo` is in `set` already.
+    fn take(set: &Arc<Mutex<HashSet<i64>>>, repo: i64) -> Option<Flight> {
+        set.lock().unwrap().insert(repo).then(|| Flight {
+            set: set.clone(),
+            repo,
+        })
+    }
 }
 
 impl Drop for Flight {
@@ -69,6 +81,7 @@ impl FeatureLoop {
             sched: Arc::new(sched),
             code,
             in_flight: Arc::default(),
+            scheduling: Arc::default(),
         }
     }
 
@@ -77,45 +90,37 @@ impl FeatureLoop {
         b42_feature::milestone::pass(&self.pool, self.code.as_ref()).await
     }
 
-    /// Start a lane run for every registered repository that has none
-    /// running; does not wait for them. Returns the started tasks.
+    /// Per registered repository, start a feature lane run and a scheduler pass, each unless
+    /// one is still running; does not wait for them. Returns the started tasks. The two are
+    /// apart, so a long lane step (Shape, Design, Cut) does not hold up the stories, and the
+    /// scheduler's own runs outlive its pass.
     pub async fn pass(&self) -> Result<Vec<JoinHandle<()>>> {
         let repos: Vec<i64> = sqlx::query_scalar("select id from repos order by id")
             .fetch_all(&self.pool)
             .await?;
         let mut started = Vec::new();
         for repo in repos {
-            if !self.in_flight.lock().unwrap().insert(repo) {
-                continue;
+            if let Some(flight) = Flight::take(&self.in_flight, repo) {
+                let (pool, lane) = (self.pool.clone(), self.lane.clone());
+                started.push(tokio::spawn(async move {
+                    let _flight = flight;
+                    if let Err(e) = run_lane(&pool, &lane, repo).await {
+                        eprintln!("b42d: features of repo {repo}: {e:#}");
+                    }
+                }));
             }
-            let flight = Flight {
-                set: self.in_flight.clone(),
-                repo,
-            };
-            let (pool, lane, sched) = (self.pool.clone(), self.lane.clone(), self.sched.clone());
-            started.push(tokio::spawn(async move {
-                let _flight = flight;
-                if let Err(e) = run_lane_and_schedule(&pool, &lane, &sched, repo).await {
-                    eprintln!("b42d: features of repo {repo}: {e:#}");
-                }
-            }));
+            if let Some(flight) = Flight::take(&self.scheduling, repo) {
+                let sched = self.sched.clone();
+                started.push(tokio::spawn(async move {
+                    let _flight = flight;
+                    if let Err(e) = sched.run_repo(repo).await {
+                        eprintln!("b42d: scheduler, repo {repo}: {e:#}");
+                    }
+                }));
+            }
         }
         Ok(started)
     }
-}
-
-/// The lane, then the story scheduler (G3 B1), under the repository's feature lane lock.
-pub async fn run_lane_and_schedule(
-    pool: &PgPool,
-    lane: &FeatureLane,
-    sched: &Scheduler,
-    repo: i64,
-) -> Result<()> {
-    with_lane_lock(pool, "feature", repo, async {
-        lane_locked(pool, lane, repo).await?;
-        sched.run_repo(repo).await
-    })
-    .await
 }
 
 /// Tick every feature of `repo` that has work or waits for an answer.

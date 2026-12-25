@@ -427,6 +427,7 @@ async fn the_scheduler_pass_drives_a_built_feature_to_accepted() {
         .await
         .unwrap();
     sched.run_repo(repo_id).await.unwrap();
+    sched.idle().await;
     assert_eq!(w.feature_state().await, "accepted");
     w.db.drop().await;
 }

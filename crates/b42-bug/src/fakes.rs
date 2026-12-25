@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// What the fake agent writes as its handoff file (SYS-32).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +153,20 @@ pub struct FakeState {
     pub design: VecDeque<StepScript>,
     pub cut: VecDeque<StepScript>,
     pub rebase: VecDeque<StepScript>,
+    /// Scripts by (step, story id), for tests whose runs go on at the same time: such a run
+    /// takes the script of its step and story, not the next one in call order. Its commits
+    /// come on top of its own base branch, and pushing its work dir pushes its own head.
+    pub story_scripts: HashMap<(String, String), VecDeque<StepScript>>,
+    /// CI results of the next pushes to a branch, before `ci_for_pushes`.
+    pub ci_for_branches: HashMap<String, VecDeque<CiStatus>>,
+    /// How long a run of `story_scripts` takes.
+    pub run_time: Duration,
+    /// Such runs going on now, and the most there were at once.
+    pub running: usize,
+    pub max_running: usize,
+    /// The head of each work dir and of each pushed branch of `story_scripts`.
+    heads: HashMap<PathBuf, String>,
+    branch_heads: HashMap<String, String>,
     /// Scripts of a story's Test and Build steps.
     pub test: VecDeque<StepScript>,
     pub build: VecDeque<StepScript>,
@@ -223,6 +238,13 @@ impl Default for Fake {
                 resolve: VecDeque::new(),
                 accept: VecDeque::new(),
                 check: VecDeque::new(),
+                story_scripts: HashMap::new(),
+                ci_for_branches: HashMap::new(),
+                run_time: Duration::ZERO,
+                running: 0,
+                max_running: 0,
+                heads: HashMap::new(),
+                branch_heads: HashMap::new(),
                 main_files: HashMap::new(),
                 pr_head: "base0".into(),
                 merge_head: "main0".into(),
@@ -313,15 +335,20 @@ impl CodeHost for Fake {
     async fn push_branch(
         &self,
         _repo: &RepoRef,
-        _dir: &Path,
+        dir: &Path,
         branch: &str,
         force: bool,
     ) -> Result<String> {
         Ok(self.with(|s| {
-            let sha = s.last_head.clone();
+            let sha = s.heads.get(dir).unwrap_or(&s.last_head).clone();
+            s.branch_heads.insert(branch.into(), sha.clone());
             s.pushes.push((branch.into(), sha.clone(), force));
             s.pr_head = sha.clone();
-            if let Some(ci) = s.ci_for_pushes.pop_front() {
+            let by_branch = s.ci_for_branches.get_mut(branch);
+            if let Some(ci) = by_branch
+                .and_then(VecDeque::pop_front)
+                .or_else(|| s.ci_for_pushes.pop_front())
+            {
                 s.ci.insert(sha.clone(), ci);
             }
             sha
@@ -378,13 +405,34 @@ impl CodeHost for Fake {
 #[async_trait]
 impl StepRunner for Fake {
     async fn run(&self, req: &StepRequest) -> Result<StepResult> {
+        let key = req
+            .story_id
+            .clone()
+            .map(|id| (req.step.as_str().to_owned(), id));
+        let wait = self.with(|s| {
+            let keyed = key
+                .as_ref()
+                .is_some_and(|k| s.story_scripts.contains_key(k));
+            keyed.then(|| {
+                s.running += 1;
+                s.max_running = s.max_running.max(s.running);
+                s.run_time
+            })
+        });
+        if let Some(t) = wait {
+            tokio::time::sleep(t).await;
+            self.with(|s| s.running -= 1);
+        }
         self.with(|s| {
             if let Some(m) = &s.hold_runs {
                 return Err(PlanWindowHeld(m.clone()).into());
             }
             s.runs.push(req.clone());
-            let script =
-                match req.step {
+            let by_story = key.as_ref().and_then(|k| s.story_scripts.get_mut(k));
+            let keyed = by_story.is_some();
+            let script = match by_story {
+                Some(q) => q.pop_front(),
+                None => match req.step {
                     Step::Reproduce => s.reproduce.pop_front(),
                     Step::Fix => s.fix.pop_front(),
                     Step::Shape => s.shape.pop_front(),
@@ -398,11 +446,20 @@ impl StepRunner for Fake {
                     Step::Check => Some(s.check.pop_front().unwrap_or_else(|| {
                         StepScript::check(r#"{"verdict":"pass","findings":[]}"#)
                     })),
-                };
+                },
+            };
             let Some(mut script) = script else {
                 bail!("fake: no {} script left", req.step.as_str());
             };
-            let base_sha = s.last_head.clone();
+            let base_sha = if keyed {
+                s.branch_heads
+                    .get(&req.base_branch)
+                    .cloned()
+                    .unwrap_or_else(|| "base0".into())
+            } else {
+                s.last_head.clone()
+            };
+            let mut head = base_sha.clone();
             // The agent's handoff file, in the first commit of the run (SYS-32).
             if let Some(path) = &req.handoff {
                 let text = match &script.handoff {
@@ -420,16 +477,25 @@ impl StepRunner for Fake {
             for c in &mut script.commits {
                 s.counter += 1;
                 if c.parents.first().is_some_and(String::is_empty) {
-                    c.parents[0] = s.last_head.clone();
+                    c.parents[0] = head.clone();
                 }
                 c.sha = format!("sha{}", s.counter);
                 s.branch_commits.push(BranchCommit {
                     message: c.message.clone(),
                     merge: c.parents.len() > 1,
                 });
-                s.last_head = c.sha.clone();
+                head = c.sha.clone();
+                if !keyed {
+                    s.last_head = head.clone();
+                }
             }
             let repo_dir = match (&script.check_json, req.step) {
+                _ if keyed => {
+                    s.counter += 1;
+                    let dir = PathBuf::from(format!("/fake/run-{}", s.counter));
+                    s.heads.insert(dir.clone(), head);
+                    dir
+                }
                 (Some(json), Step::Check) => {
                     static DIRS: std::sync::atomic::AtomicU32 =
                         std::sync::atomic::AtomicU32::new(0);
