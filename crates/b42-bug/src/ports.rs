@@ -80,6 +80,8 @@ pub enum Step {
     Build,
     /// A slice's Resolve step (ADR-0014): merges the default branch into the slice branch.
     Resolve,
+    /// A feature.s Accept step (ADR-0017): acceptance tests from the acceptance demo.
+    Accept,
 }
 
 impl Step {
@@ -95,6 +97,7 @@ impl Step {
             Step::Test => "test",
             Step::Build => "build",
             Step::Resolve => "resolve",
+            Step::Accept => "accept",
         }
     }
 }

@@ -17,6 +17,8 @@ between the steps is the playbook: a step type is a playbook.
 - `resolve.md` merges the default branch into a slice branch that the merge
   queue could not merge (a conflict, or CI red after the merge) and fixes it
   once (SYS-40).
+- `accept.md` writes the acceptance tests of a built feature from its acceptance
+  demo, without the slice tests, under `tests/acceptance/<n>/` (SYS-47).
 - `check.md` reviews a feature's design pull request against the ADRs, the
   requirements, the code and the upcoming work before T1 and T2, and writes
   its findings to `.b42/check.json` without a commit.

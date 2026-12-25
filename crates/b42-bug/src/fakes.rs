@@ -156,6 +156,8 @@ pub struct FakeState {
     pub build: VecDeque<StepScript>,
     /// Scripts of a slice's Resolve step.
     pub resolve: VecDeque<StepScript>,
+    /// Scripts of a feature.s Accept step.
+    pub accept: VecDeque<StepScript>,
     /// Scripts of the Check step; with none left the fake reports "pass" with no finding.
     pub check: VecDeque<StepScript>,
     /// Files by path on the default branch, when it differs from `files` (read with the ref
@@ -216,6 +218,7 @@ impl Default for Fake {
                 test: VecDeque::new(),
                 build: VecDeque::new(),
                 resolve: VecDeque::new(),
+                accept: VecDeque::new(),
                 check: VecDeque::new(),
                 main_files: HashMap::new(),
                 pr_head: "base0".into(),
@@ -379,6 +382,7 @@ impl StepRunner for Fake {
                     Step::Test => s.test.pop_front(),
                     Step::Build => s.build.pop_front(),
                     Step::Resolve => s.resolve.pop_front(),
+                    Step::Accept => s.accept.pop_front(),
                     Step::Check => Some(s.check.pop_front().unwrap_or_else(|| {
                         StepScript::check(r#"{"verdict":"pass","findings":[]}"#)
                     })),

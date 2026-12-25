@@ -4,6 +4,7 @@
 
 use crate::daemon::with_lane_lock;
 use anyhow::Result;
+use b42_feature::accept::AcceptLane;
 use b42_feature::sched::{Scheduler, SliceStepper};
 use b42_feature::slice::SliceLane;
 use b42_feature::{FeatureLane, Outcome};
@@ -60,7 +61,8 @@ impl FeatureLoop {
             ports.inbox.clone(),
             stepper,
             window_pu,
-        );
+        )
+        .with_acceptor(Arc::new(AcceptLane::new(pool.clone(), ports.slice_ports())));
         FeatureLoop {
             pool,
             lane: Arc::new(lane),

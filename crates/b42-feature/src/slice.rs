@@ -362,7 +362,7 @@ fn slice_block(n: i32, s: &SliceRow) -> String {
 }
 
 /// The text a failed CI run feeds back: the log tail, else the test messages.
-fn failure_text(failed: &[FailedTest], log: &str) -> String {
+pub(crate) fn failure_text(failed: &[FailedTest], log: &str) -> String {
     if !log.trim().is_empty() {
         return tail(log);
     }
@@ -378,7 +378,7 @@ const OUTSIDE_NOTE: &str = "These tests were not written by this slice and lie o
 
 /// The test file a JUnit `classname` names. For pytest it is the dotted module path, maybe
 /// followed by a class (ASSUMPTION: a component that starts with an upper-case letter is a class).
-fn test_file_of(classname: &str) -> String {
+pub(crate) fn test_file_of(classname: &str) -> String {
     let parts: Vec<&str> = classname
         .split('.')
         .take_while(|p| !p.starts_with(|c: char| c.is_uppercase()))
