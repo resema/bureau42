@@ -39,13 +39,12 @@ Decision 2 keeps live state out of git.
   sets `closed` (and `closed_at`) when the rule above holds, and `open`
   (clears `closed_at`, sets `reopened_at`) when it stops; migration 0027.
 - `main` is green as G3 judges it for `built`: the forge's CI status of the
-  default branch. A pending CI, or a forge error, leaves the goal as it is;
-  a red `main` reopens a closed goal.
-- `ASSUMPTION`: a goal with features in several repositories needs `main`
-  green in all of them.
-- `ASSUMPTION`: a goal whose features were all dropped stays open (and a
-  closed goal that loses its last accepted feature to a drop reopens). Not
-  confirmed by the owner.
+  default branch. A pending CI, or a forge error, leaves the goal as it is
+  (owner decision 2026-12-25); a red `main` reopens a closed goal.
+- Owner decision 2026-12-25: a goal with features in several repositories
+  needs `main` green in all of them.
+- Owner decision 2026-12-25: a goal whose features were all dropped stays open
+  (and a closed goal that loses its last accepted feature to a drop reopens).
 - Hook for B5: `goal::monitor_bug_open` is false until the monitor exists;
   B5 makes it true while a monitor bug is open on a feature of the goal
   (Q6 A).

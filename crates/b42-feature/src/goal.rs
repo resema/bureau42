@@ -141,7 +141,7 @@ pub enum Change {
 
 /// The feature part of Q6 A: the goal has a feature, every feature still in it is `accepted` (a
 /// `dropped` one has no goal link and is skipped here too, defensively), and at least one is
-/// `accepted`. `ASSUMPTION` (ADR-0018 open point): a goal whose features were all dropped has none
+/// `accepted`. Owner decision 2026-12-25: a goal whose features were all dropped has none
 /// left, so it never closes, and a closed goal that loses its last accepted feature to a drop
 /// reopens.
 pub fn features_reached(states: &[&str]) -> bool {
@@ -168,8 +168,9 @@ pub async fn monitor_bug_open(_pool: &PgPool, _goal: i64) -> Result<bool> {
 ///
 /// "`main` is green" is judged as G3 judges it for `built`: the forge's CI status of the default
 /// branch (`main_ci_status`, the branch name standing for its head commit), for every repository
-/// that has a feature in the goal. `ASSUMPTION`: a goal with features in several repositories
-/// needs all of them green. A pending CI, or a forge error, leaves the goal as it is. Returns the
+/// that has a feature in the goal. Owner decision 2026-12-25: a goal with features in several
+/// repositories needs all of them green. A pending CI, or a forge error, leaves the goal as it is
+/// (owner decision 2026-12-25). Returns the
 /// changes made, by goal id.
 pub async fn pass(pool: &PgPool, code: &dyn CodeHost) -> Result<Vec<(i64, Change)>> {
     let goals: Vec<(i64, String)> = sqlx::query_as("select id, state from goals order by id")
