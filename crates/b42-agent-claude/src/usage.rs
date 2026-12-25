@@ -68,3 +68,14 @@ impl UsageDedup {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::weights;
+
+    #[test]
+    fn a_5_6_model_id_gets_its_tier_price() {
+        assert_eq!(weights("claude-sonnet-5-6"), (2.0, 10.0, 0.1));
+        assert_eq!(weights("claude-opus-5-6"), (4.0, 20.0, 0.2));
+    }
+}

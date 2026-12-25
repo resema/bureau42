@@ -93,7 +93,7 @@ migration comment each in `0015` and `0023`. Who depends on what:
 | `b42-runner/src/session.rs` | Session transcript: `<home>/.claude/projects/*/<session-id>.jsonl`; line shape (`type`, `message.content`) for "turn ended" and `user_text` (what the owner typed) | `runner.rs` interactive loop, typed-text rerun input (SYS-9 A) |
 | `b42-runner/src/usage.rs` | Parses stream-json `message.usage` with per-message-id dedup; cache write 5 min and 1 h; ADR-0040 weights by model name (`opus`, `sonnet`, `haiku`) producing `plan_usage` | `StepOutcome.usage`, `step_runs`, the budget and the cost pane |
 | `b42-runner/src/follow.rs` | Renders stream-json lines (`assistant`, `tool_use`) for `b42 run follow` | CLI, board |
-| `b42-runner/src/spec.rs` | `DEFAULT_MODEL = claude-sonnet-5-5`; `model`, `effort` strings; `input_hash` | G1 to G3 step callers (`b42-bug`, `b42-feature`) |
+| `b42-runner/src/spec.rs` | `DEFAULT_MODEL = claude-sonnet-5-6`; `model`, `effort` strings; `input_hash` | G1 to G3 step callers (`b42-bug`, `b42-feature`) |
 | `b42-runner/src/runner.rs` | Orchestration (generic) calling all of the above; `typed_text_of_last_run`; config install under `.claude` | everything that runs a step |
 | `b42-runner/src/error.rs` | `RunnerError::UsageGuard` carries `basis: Source` | `b42d`, board |
 | `b42-runner/src/fake.rs`, `lost.rs`, `workspace.rs` | Fake runtime emits Claude stream-json; `lost` and `workspace` are generic (container and git) | tests of runner, bug, feature |
@@ -102,7 +102,7 @@ migration comment each in `0015` and `0023`. Who depends on what:
 | `b42-herdr/src/panes.rs`, `layout.rs` | Interactive panes attach by Claude session id; detach-key choice because of Claude's input (`ASSUMPTION` comment); layout titles | herdr runs pane |
 | `b42-bug/src/handoff.rs` | Only a test string (`Co-Authored-By: Claude`) | none |
 | `b42-wire/tests/agent.rs` | Fixture `spike_usage.stream.jsonl` and model name | wire contract |
-| `images/agent/Dockerfile` | `npm install -g @anthropic-ai/claude-code@2.1.352`, user `claude` | every run |
+| `images/agent/Dockerfile` | `npm install -g @anthropic-ai/claude-code@2.1.358`, user `claude` | every run |
 | `playbooks/` | No hit for `claude`; prompts are CLI-neutral. `ASSUMPTION`: this stays true (the playbooks are the prompts) | steps |
 
 Two kinds of coupling matter. **Wire coupling:** the runner reads Claude's

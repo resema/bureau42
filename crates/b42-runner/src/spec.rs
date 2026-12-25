@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+/// An exact model id, not an alias: a run must be reproducible (measured cost and the input hash depend on it).
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
 pub const DEFAULT_EFFORT: &str = "medium";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 pub const DEFAULT_BUDGET_TOKENS: u64 = 5_000_000;
