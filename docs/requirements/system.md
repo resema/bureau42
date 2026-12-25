@@ -332,12 +332,14 @@ built.
 
 WHILE a feature is `building`, THE SYSTEM SHALL show a herdr workspace with
 its steps, slices, DAG and run panes, and SHALL close it 10 minutes after the
-feature is `built`. (Owner, 2026-12-24, ADR-0015.)
+feature is `built`, also when it is `accepted` sooner. (Owner, 2026-12-24,
+ADR-0015; 2026-12-25.)
 
 ### SYS-43 No touch to built
 
 THE SYSTEM SHALL bring a feature from `planned` to `built` without an owner
-touch unless an exception is raised. (Owner, 2026-12-24, ADR-0015.)
+touch unless an exception is raised. (Owner, 2026-12-24, ADR-0015.) An Inbox
+answer given after `built` does not count as a touch. (Owner, 2026-12-25.)
 
 ### SYS-44 Runs without prompts
 

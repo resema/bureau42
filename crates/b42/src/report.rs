@@ -79,10 +79,13 @@ pub struct Report {
     pub running_runs: usize,
     pub max_runs_at_once: usize,
     pub max_in_flight: usize,
-    /// Answered Inbox items from `planned` on, for the feature, its slices and their runs.
+    /// Answered Inbox items from `planned` to `built`, for the feature, its slices and their
+    /// runs.
     pub touches: Vec<Touch>,
-    /// Items still open for the feature (each would stop the run).
+    /// Items still open for the feature (each would stop the run), raised until `built`.
     pub open_items: usize,
+    /// Items answered after `built`, and open ones raised after it; not part of the bar.
+    pub after_built_touches: Vec<Touch>,
 }
 
 /// Highest number of intervals `(start, end)` that overlap at one instant; intervals of the
@@ -174,6 +177,12 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         None => (None, now_s),
     };
     let wall_s = planned.as_ref().map(|p| (end_s - p.0).max(0.0));
+    // Touches count up to `built`; all of them while not built.
+    let touch_end_s = if built_at.is_some() {
+        end_s
+    } else {
+        f64::INFINITY
+    };
 
     // Runs of the feature from `planned` on.
     let runs = sqlx::query(
@@ -277,7 +286,8 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     // Inbox items: the feature, its slices, and the permission prompts of its runs.
     let items = sqlx::query(
         "select subject, kind, title, answer is not null as answered,
-                extract(epoch from answered_at)::float8 as answered_s
+                extract(epoch from answered_at)::float8 as answered_s,
+                extract(epoch from created_at)::float8 as created_s
          from inbox_items
          where subject = $1 or subject like $2 or subject = any ($3)
          order by id",
@@ -294,6 +304,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
     .await?;
     let mut touches = vec![];
     let mut open_items = 0;
+    let mut after_built_touches = vec![];
     for r in &items {
         let subject: String = r.try_get("subject")?;
         let kind: String = r.try_get("kind")?;
@@ -305,20 +316,25 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         {
             sl.exceptions += 1;
         }
-        if !answered {
-            open_items += 1;
-            continue;
-        }
-        // Items answered before `planned` belong to G2's touches (T1, T2), not to the bar.
-        if r.try_get::<Option<f64>, _>("answered_s")?.unwrap_or(0.0) < planned_s {
-            continue;
-        }
-        touches.push(Touch {
+        let at: f64 = if answered {
+            r.try_get::<Option<f64>, _>("answered_s")?.unwrap_or(0.0)
+        } else {
+            r.try_get("created_s")?
+        };
+        let touch = Touch {
             subject,
             kind,
             title: r.try_get("title")?,
             answered,
-        });
+        };
+        if at > touch_end_s {
+            after_built_touches.push(touch);
+        } else if !answered {
+            open_items += 1;
+        } else if at >= planned_s {
+            // Items answered before `planned` belong to G2's touches (T1, T2), not to the bar.
+            touches.push(touch);
+        }
     }
 
     Ok(Report {
@@ -337,6 +353,7 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
         max_in_flight: max_overlap(&in_flight),
         touches,
         open_items,
+        after_built_touches,
     })
 }
 
@@ -423,6 +440,17 @@ pub fn render(r: &Report) -> String {
             .collect();
         let _ = writeln!(w, "after built: {}", steps.join(", "));
     }
+    if !r.after_built_touches.is_empty() {
+        let answered = r.after_built_touches.iter().filter(|t| t.answered).count();
+        let _ = writeln!(
+            w,
+            "after built: {answered} answered, {} open Inbox item(s), not counted as touches",
+            r.after_built_touches.len() - answered
+        );
+        for t in &r.after_built_touches {
+            let _ = writeln!(w, "  - {} [{}] {}", t.subject, t.kind, t.title);
+        }
+    }
     let _ = writeln!(w);
     let _ = writeln!(
         w,
@@ -452,7 +480,16 @@ pub fn render(r: &Report) -> String {
          (started to shipped, includes CI and queue waits)",
         r.max_runs_at_once, r.max_in_flight
     );
-    let _ = writeln!(w, "touches: {} answered since planned", r.touches.len());
+    let _ = writeln!(
+        w,
+        "touches: {} answered {}",
+        r.touches.len(),
+        if r.built_at.is_some() {
+            "from planned to built"
+        } else {
+            "since planned"
+        }
+    );
     for t in &r.touches {
         let _ = writeln!(w, "  - {} [{}] {}", t.subject, t.kind, t.title);
     }
