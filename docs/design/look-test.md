@@ -253,11 +253,11 @@ and feature did not move:
 
 | Tab | Before | Now | Ratchet |
 | --- | --- | --- | --- |
-| board | 18.39 % (19) | 5.83 % | 6 (lowered from 19) |
+| board | 18.39 % (19) | 5.90 % | 6 (lowered from 19) |
 | runs | 16.27 % (17) | 14.23 % | 15 (lowered from 17) |
 
 Regions, before then now (percent of cells that mismatch): board: board 16.2
-then 0.2, inbox 45.8 then 1.5, prs 62.7 then 19.0, chat 8.6 (unchanged), steps
+then 0.2, inbox 45.8 then 2.0, prs 62.7 then 19.0, chat 8.6 (unchanged), steps
 0.6, tab bar 0.6, rail 4.4. runs: runs 3.5 then 0.0, run panes 17.8 then 15.2,
 daemon 24.2 and cli 13.7 (unchanged), tab bar 0.6, rail 4.4.
 
