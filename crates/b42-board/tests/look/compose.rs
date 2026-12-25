@@ -205,7 +205,6 @@ fn title(label: &str) -> &str {
         "prs" => "open PRs · 5",
         "daemon" => "daemon · b42d",
         "run panes" => "run-35 · shape demo#23",
-        "plan" => "ideas → epics",
         "plan-chat" => "chat · plan",
         "rail" => "rail · b42 feature 28",
         "spec" => "spec · fee-type",

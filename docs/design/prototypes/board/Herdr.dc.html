@@ -12,13 +12,15 @@
 <style>
 body{margin:0;background:#0E0F16}
 button{font:inherit;cursor:pointer;color:inherit;background:none;border:none;padding:0;text-align:left}
-fieldset{margin:0;min-width:0}
-textarea{font:inherit}
+textarea{font:inherit;line-height:inherit;padding:0;margin:0;height:var(--r);display:block;overflow:hidden}
+.pane{position:relative;box-sizing:border-box;min-width:0;padding:var(--r) 1ch;border:none;background:#1A1B26}
+.pane::before{content:"";position:absolute;left:calc(0.5ch - 0.5px);right:calc(0.5ch - 0.5px);top:calc(var(--r) / 2 - 0.5px);bottom:calc(var(--r) / 2 - 0.5px);border:1px solid var(--c);pointer-events:none}
+.pane>.t{position:absolute;top:0;left:2ch;height:var(--r);padding:0 1ch;white-space:nowrap;background:#1A1B26}
 </style>
 </helmet>
-<div style="width: 1840px; height: 1000px; box-sizing: border-box; padding: 30px; background: #0E0F16; display: flex; gap: 32px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 18px; color: #C0CAF5">
+<div style="width: {{ rootW }}; height: {{ rootH }}; box-sizing: border-box; padding: {{ rootPad }}; background: #0E0F16; display: flex; gap: 32px; font-family: 'JetBrains Mono', monospace; --r: {{ rowH }}; font-size: calc(var(--r) * 13 / 18); line-height: var(--r); color: #C0CAF5">
 
-<div style="width: 1420px; height: 940px; flex: none; background: #1A1B26; border: 1px solid #2F3349; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column">
+<div style="width: {{ winW }}; height: {{ winH }}; box-sizing: {{ winBox }}; flex: none; background: #1A1B26; border: 1px solid #2F3349; border-radius: {{ winRadius }}; overflow: hidden; display: flex; flex-direction: column">
 <div style="height: 28px; display: flex; align-items: center; padding: 0 12px; gap: 8px; border-bottom: 1px solid #24283B">
 <span style="width: 11px; height: 11px; border-radius: 50%; background: #F7768E"></span><span style="width: 11px; height: 11px; border-radius: 50%; background: #E0AF68"></span><span style="width: 11px; height: 11px; border-radius: 50%; background: #9ECE6A"></span>
 <span style="flex: 1; text-align: center; font-family: Inter, sans-serif; font-size: 12px; color: #A9B1D6">herdr — bureau42</span>
@@ -26,170 +28,300 @@ textarea{font:inherit}
 
 <div style="flex: 1; min-height: 0; display: flex">
 
-<div style="width: {{ sideW }}; flex: none; background: #16161E; padding: 6px 8px; display: flex; flex-direction: column">
+<div style="width: {{ sideW }}; flex: none; background: #16161E; padding: 0 1ch; box-sizing: border-box; display: flex; flex-direction: column">
 <sc-if value="{{ sideClosed }}" hint-placeholder-val="{{ true }}">
 <button onClick="{{ toggleSide }}" aria-label="Open the sidebar" style="color: #7A82A8">»</button>
-<div style="margin-top: 14px; color: #E0AF68">◆</div><div style="color: #E0AF68">●</div>
-<div style="margin-top: 14px; color: #7A82A8">─</div>
+<div style="margin-top: var(--r); color: #E0AF68">◆</div><div style="color: #E0AF68">●</div>
+<div style="margin-top: var(--r); color: #7A82A8">─</div>
 <div style="color: #E0AF68">●</div><div style="color: #E0AF68">●</div><div style="color: #7A82A8">○</div><div style="color: #7A82A8">○</div>
 </sc-if>
 <sc-if value="{{ sideOpen }}" hint-placeholder-val="{{ false }}">
 <button onClick="{{ toggleSide }}" style="color: #7A82A8; text-align: right">« prefix+b</button>
 <div style="color: #7A82A8">spaces</div>
-<div style="margin-top: 10px; background: #24283B; padding: 0 4px"><span style="color: #E0AF68">●</span> <b>bureau</b> <span style="color: #E0AF68">3 need you</span><br><span style="color: #7A82A8">  main · daemon ok</span></div>
-<div style="padding: 0 4px"><span style="color: #E0AF68">●</span> <b>demo</b><br><span style="color: #7A82A8">  main · 2 running</span></div>
+<div style="background: #24283B"><span style="color: #E0AF68">●</span> <b>bureau</b> <span style="color: #E0AF68">3 need you</span><br><span style="color: #7A82A8">  main · daemon ok</span></div>
+<div><span style="color: #E0AF68">●</span> <b>demo</b><br><span style="color: #7A82A8">  main · 2 running</span></div>
+<div style="background: {{ wsBg }}"><span style="color: #7AA2F7">●</span> <b>feature demo#28</b><br><span style="color: #7A82A8">  building · 1 running</span></div>
 <span style="flex: 1"></span>
-<div style="display: flex; justify-content: space-between; color: #7A82A8; border-bottom: 1px solid #24283B; padding-bottom: 6px"><span>new</span><span>menu</span></div>
-<div style="display: flex; justify-content: space-between; color: #7A82A8; margin: 8px 0">agents<span>priority</span></div>
+<div style="display: flex; justify-content: space-between; color: #7A82A8"><span>new</span><span>menu</span></div>
+<div style="display: flex; justify-content: space-between; color: #7A82A8">agents<span>priority</span></div>
 <sc-for list="{{ agents }}" as="a" hint-placeholder-count="6">
-<div style="padding: 0 4px"><span style="color: {{ a.dot }}">{{ a.icon }}</span> <b>{{ a.name }}</b><span style="float: right; font-weight: 600">{{ a.kind }}</span><br>  <span style="color: {{ a.stateColor }}">{{ a.state }}</span> <span style="color: #7A82A8">· {{ a.where }}</span></div>
+<div><span style="color: {{ a.dot }}">{{ a.icon }}</span> <b>{{ a.name }}</b><span style="float: right; font-weight: 600">{{ a.kind }}</span><br>  <span style="color: {{ a.stateColor }}">{{ a.state }}</span> <span style="color: #7A82A8">· {{ a.where }}</span></div>
 </sc-for>
-<div style="height: 160px"></div>
+<div style="height: calc(var(--r) * 8)"></div>
 </sc-if>
 </div>
 
-<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 6px 6px">
-<div style="display: flex; height: 22px; align-items: stretch; gap: 2px; margin: 4px 0">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="display: flex; height: var(--r); align-items: stretch">
 <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="2">
-<button onClick="{{ t.go }}" style="padding: 0 22px; background: {{ t.bg }}; color: {{ t.fg }}">{{ t.label }}</button>
+<button onClick="{{ t.go }}" style="padding: 0 3ch; background: {{ t.bg }}; color: {{ t.fg }}">{{ t.label }}</button>
 </sc-for>
-<span style="padding: 0 10px; color: #7A82A8">+</span>
-<sc-if value="{{ onPlan }}" hint-placeholder-val="{{ false }}"><button onClick="{{ toggleChat }}" style="padding: 0 10px; color: #7AA2F7">{{ chatLabel }}</button></sc-if>
+<span style="padding: 0 1ch; color: #7A82A8">+</span>
 <span style="flex: 1"></span>
 <span style="color: #7A82A8">daemon <span style="color: #9ECE6A">●</span> 18:29 · <span style="color: #E0AF68">3 need you</span> · 3 shipped 0.22 pu</span>
 </div>
 
 <sc-if value="{{ onBoard }}" hint-placeholder-val="{{ true }}">
-<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 440px minmax(0, 1fr) 260px; grid-template-rows: minmax(0, 1fr) 440px; gap: 6px">
-<fieldset style="grid-column: 1; grid-row: 1; border: 1px solid #3B4261; padding: 6px 10px; display: flex; flex-direction: column; overflow: hidden">
-<legend style="color: #7A82A8; padding: 0 4px">bureau42</legend>
-<div style="display: flex; gap: 6px; margin-bottom: 10px">
-<sc-for list="{{ views }}" as="v" hint-placeholder-count="3"><button onClick="{{ v.go }}" style="padding: 3px 9px; background: {{ v.bg }}; color: {{ v.fg }}">{{ v.label }}</button></sc-for>
+<div style="flex: 1; min-height: 0; display: grid; align-content: start; grid-template-columns: {{ boardCols }}; grid-template-rows: {{ boardRows }}">
+<div class="pane" style="--c: #3B4261; grid-column: 1; grid-row: 1 / span 25; display: flex; flex-direction: column; overflow: hidden">
+<span class="t" style="color: #7A82A8">bureau42</span>
+<div style="display: flex; gap: 1ch; margin-bottom: var(--r)">
+<sc-for list="{{ views }}" as="v" hint-placeholder-count="3"><button onClick="{{ v.go }}" style="padding: 0 1ch; background: {{ v.bg }}; color: {{ v.fg }}">{{ v.label }}</button></sc-for>
 </div>
-<div style="color: #7AA2F7; font-weight: 600; margin-bottom: 4px">{{ viewTitle }}</div>
+<div style="color: #7AA2F7; font-weight: 600">{{ viewTitle }}</div>
 <sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
-<button onClick="{{ r.pick }}" style="display: block; width: 100%; padding: 1px 4px; background: {{ r.bg }}"><span style="color: {{ r.dot }}">{{ r.icon }}</span> <span style="color: {{ r.fg }}">{{ r.ref }}</span>  {{ r.title }}<br><span style="color: #7A82A8">   {{ r.sub }}</span></button>
+<button onClick="{{ r.pick }}" style="display: block; width: 100%; padding: 0 1ch; box-sizing: border-box; background: {{ r.bg }}"><span style="color: {{ r.dot }}">{{ r.icon }}</span> <span style="color: {{ r.fg }}">{{ r.ref }}</span>  {{ r.title }}<br><span style="color: #7A82A8">   {{ r.sub }}</span></button>
 </sc-for>
 <span style="flex: 1"></span>
 <div style="color: #7A82A8; text-align: right">enter answer · tab view · prefix+i</div>
-<div style="color: #7A82A8; border-top: 1px solid #24283B; padding-top: 4px">daemon <span style="color: #9ECE6A">●</span> last pass ok 18:29:40</div>
-</fieldset>
+<div style="color: #7A82A8">daemon <span style="color: #9ECE6A">●</span> last pass ok 18:29:40</div>
+</div>
 
-<fieldset style="grid-column: 3; grid-row: 1; border: 1px solid #3B4261; padding: 6px 10px; display: flex; flex-direction: column; gap: 10px">
-<legend style="color: #7A82A8; padding: 0 4px">steps</legend>
+<div class="pane" style="--c: #3B4261; grid-column: 3; grid-row: {{ stepsRow }}; display: flex; flex-direction: column; gap: var(--r)">
+<span class="t" style="color: #7A82A8">steps</span>
 <sc-for list="{{ lanes }}" as="lane" hint-placeholder-count="2">
 <div>
-<div style="color: #7A82A8; margin-bottom: 2px">{{ lane.name }}</div>
+<div style="color: #7A82A8">{{ lane.name }}</div>
 <sc-for list="{{ lane.rows }}" as="st" hint-placeholder-count="7">
-<div style="display: flex; gap: 6px; padding: 1px 4px; background: {{ st.bg }}"><span style="width: 74px; flex: none; color: {{ st.head }}">{{ st.label }}</span><span style="width: 18px; flex: none; text-align: right; color: {{ st.head }}">{{ st.count }}</span><span style="flex: 1; min-width: 0; color: #7A82A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ st.refs }}</span></div>
+<div style="display: flex; gap: 1ch; padding: 0 1ch; background: {{ st.bg }}"><span style="width: 10ch; flex: none; color: {{ st.head }}">{{ st.label }}</span><span style="width: 2ch; flex: none; text-align: right; color: {{ st.head }}">{{ st.count }}</span><span style="flex: 1; min-width: 0; color: #7A82A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ st.refs }}</span></div>
 </sc-for>
 </div>
 </sc-for>
-</fieldset>
+<div style="margin-top: auto">
+<div><span style="color: #E0AF68">◆</span><span style="color: #7A82A8"> your touch · </span><span style="color: #7AA2F7; background: #283457">lit</span><span style="color: #7A82A8"> needs you</span></div>
+<div style="color: #7A82A8">q quit</div>
+</div>
+</div>
 
-<fieldset style="grid-column: 1; grid-row: 2; border: 1px solid #7AA2F7; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; overflow: hidden">
-<legend style="color: #7AA2F7; font-weight: 600; padding: 0 4px">inbox · {{ sel.ref }}</legend>
-<div style="border: 1px solid #3B4261; border-radius: 4px; padding: 8px 12px"><span style="color: {{ sel.color }}">{{ sel.kind }}</span>  <span style="color: #7A82A8">{{ sel.age }} · {{ sel.link }}</span><br><b>{{ sel.question }}</b></div>
-<div style="white-space: pre-line; color: #A9B1D6">{{ sel.detail }}</div>
+<div class="pane" style="--c: #7AA2F7; grid-column: 1; grid-row: 26 / span 25; display: flex; flex-direction: column; overflow: hidden">
+<span class="t" style="color: #7AA2F7; font-weight: 600">inbox · {{ sel.ref }}</span>
+<div><span style="color: {{ sel.color }}">{{ sel.kind }}</span>  <span style="color: #7A82A8">{{ sel.age }} · {{ sel.link }}</span><br><b>{{ sel.question }}</b></div>
+<div style="white-space: pre-line; color: #A9B1D6; margin-top: var(--r)">{{ sel.detail }}</div>
 <span style="flex: 1"></span>
-<div style="background: #24283B; padding: 8px 10px; display: flex; gap: 8px"><span>›</span><textarea aria-label="Note for the agent" rows="1" value="{{ note }}" onChange="{{ setNote }}" placeholder="note for the agent (needed for send back)" style="flex: 1; background: none; border: none; color: #C0CAF5; resize: none; outline: none"></textarea></div>
-<div style="display: flex; gap: 18px; align-items: center"><span style="color: #E0AF68">▸▸</span>
-<sc-for list="{{ sel.options }}" as="o" hint-placeholder-count="3"><button onClick="{{ o.answer }}" style="min-height: 28px; color: {{ o.fg }}; opacity: {{ o.opacity }}">[{{ o.key }}] {{ o.label }}</button></sc-for>
+<div style="background: #24283B; padding: 0 1ch; display: flex; gap: 1ch"><span>›</span><textarea aria-label="Note for the agent" rows="1" value="{{ note }}" onChange="{{ setNote }}" placeholder="note for the agent (needed for send back)" style="flex: 1; background: none; border: none; color: #C0CAF5; resize: none; outline: none"></textarea></div>
+<div style="display: flex; gap: 2ch; align-items: center"><span style="color: #E0AF68">▸▸</span>
+<sc-for list="{{ sel.options }}" as="o" hint-placeholder-count="3"><button onClick="{{ o.answer }}" style="color: {{ o.fg }}; opacity: {{ o.opacity }}">[{{ o.key }}] {{ o.label }}</button></sc-for>
 <span style="flex: 1"></span><span style="color: #9ECE6A">{{ answered }}</span></div>
-</fieldset>
+<div style="color: #7A82A8; text-align: right">j/k pick · J/K scroll · n note · q quit</div>
+</div>
 
-<fieldset style="grid-column: 2; grid-row: 1 / span 2; border: 1px solid #3B4261; padding: 8px 14px; display: flex; flex-direction: column; gap: 6px; overflow: hidden">
-<legend style="color: #C0CAF5; padding: 0 4px">chat · bureau42</legend>
-<div style="border: 1px solid #3B4261; border-radius: 4px; padding: 4px 10px; color: #7A82A8">claude · reads bureau42's state and runs b42 for you · ~/dev/bureau42</div>
-<sc-for list="{{ chat }}" as="c" hint-placeholder-count="4"><div style="white-space: pre-wrap; color: {{ c.color }}">{{ c.text }}</div></sc-for>
+<div class="pane" style="--c: #3B4261; grid-column: 2; grid-row: 1 / span 50; display: flex; flex-direction: column; overflow: hidden">
+<span class="t" style="color: #C0CAF5">chat · {{ chatNow.name }}</span>
+<div style="display: flex; flex-wrap: wrap"><sc-for list="{{ chats }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.go }}" style="padding: 0 1ch; background: {{ t.bg }}; color: {{ t.fg }}">{{ t.label }}</button></sc-for><button onClick="{{ newChat }}" style="padding: 0 1ch; color: #7AA2F7">[n] new chat</button></div>
+<div style="color: #7A82A8; margin-bottom: var(--r)">{{ chatNow.head }}</div>
+<sc-for list="{{ chatNow.lines }}" as="c" hint-placeholder-count="4"><div style="white-space: pre-wrap; color: {{ c.color }}">{{ c.text }}</div></sc-for>
 <span style="flex: 1"></span>
-<div style="background: #24283B; padding: 6px 10px">› <span style="color: #7A82A8">ask about a run, a feature, or the queue</span></div>
-</fieldset>
-<fieldset style="grid-column: 3; grid-row: 2; border: 1px solid #3B4261; padding: 6px 12px; overflow: hidden">
-<legend style="color: #7A82A8; padding: 0 4px">daemon · b42d</legend>
-<sc-for list="{{ log }}" as="l" hint-placeholder-count="12"><div style="white-space: nowrap; color: #A9B1D6">{{ l }}</div></sc-for>
-</fieldset>
+<div style="background: #24283B; padding: 0 1ch">› <span style="color: #7A82A8">ask about a run, a feature, or the queue</span></div>
+</div>
+<div class="pane" style="--c: #3B4261; grid-column: 3; grid-row: {{ prsRow }}; display: flex; flex-direction: column; overflow: hidden">
+<span class="t" style="color: #7A82A8">open PRs · {{ prCount }}</span>
+<button onClick="{{ toRuns }}" style="display: flex; gap: 1ch; align-items: center; width: 100%; box-sizing: border-box; padding: 0 1ch; margin-bottom: var(--r)"><span style="color: #7A82A8">queue</span><sc-for list="{{ qline }}" as="q" hint-placeholder-count="3"><span style="color: {{ q.color }}; white-space: nowrap">{{ q.text }}</span></sc-for><span style="flex: 1"></span><span style="color: #7A82A8; white-space: nowrap">{{ qshort }}</span><span style="color: #7AA2F7; white-space: nowrap">›</span></button>
+<sc-for list="{{ prs }}" as="p" hint-placeholder-count="5">
+<button onClick="{{ p.pick }}" style="display: flex; gap: 1ch; width: 100%; padding: 0 1ch; box-sizing: border-box; background: {{ p.bg }}"><span style="flex: none; color: {{ p.color }}">{{ p.icon }}</span><span style="width: 3ch; flex: none; color: {{ p.color }}">{{ p.num }}</span><span style="width: 6ch; flex: none">{{ p.step }}</span><span style="flex: 1; min-width: 0; color: #A9B1D6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ p.wait }}</span><span style="flex: none; color: #7A82A8">{{ p.age }}</span></button>
+</sc-for>
+<div style="margin-top: var(--r); padding: 0 1ch; display: flex; flex-direction: column">
+<div style="font-weight: 600">{{ pr.num }} {{ pr.title }}</div>
+<sc-for list="{{ pr.brief }}" as="b" hint-placeholder-count="4"><div style="display: flex; gap: 1ch"><span style="width: 8ch; flex: none; color: {{ b.color }}">{{ b.label }}</span><span style="flex: 1; min-width: 0; color: #A9B1D6">{{ b.text }}</span></div></sc-for>
+</div>
+<span style="flex: 1"></span>
+<div style="color: #7A82A8; text-align: right">j/k pick · J/K brief</div>
+</div>
 </div>
 </sc-if>
 
 
 <sc-if value="{{ onPlan }}" hint-placeholder-val="{{ false }}">
-<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: {{ planCols }}; grid-template-rows: minmax(0, 1fr) 310px; gap: 6px">
-<fieldset style="border: 1px solid #3B4261; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px">
-<legend style="color: #7A82A8; padding: 0 4px">ideas → epics</legend>
-<sc-for list="{{ epics }}" as="e" hint-placeholder-count="5">
-<button onClick="{{ e.pick }}" style="display: block; width: 100%; padding: 3px 4px; background: {{ e.bg }}"><span style="color: {{ e.color }}">{{ e.mark }}</span> <span style="color: {{ e.color }}">{{ e.ref }}</span>  {{ e.title }}<br><span style="color: #7A82A8">   {{ e.stage }} · {{ e.sub }}</span></button>
-</sc-for>
+<div style="flex: 1; min-height: 0; display: grid; align-content: start; grid-template-columns: {{ planCols }}; grid-template-rows: {{ planRows }}">
+<div class="pane" style="--c: #7AA2F7; display: flex; flex-direction: column; overflow: hidden">
+<span class="t" style="color: #7AA2F7">plan</span>
+<div style="white-space: pre"> <b style="color: #7AA2F7">plan</b><span style="color: #7A82A8"> · 2 milestones · 5 features · 4 stories</span></div>
+<div style="height: var(--r)"></div>
+<sc-for list="{{ tree }}" as="n" hint-placeholder-count="12"><div style="display: flex; white-space: pre; height: var(--r); background: {{ n.bg }}"><sc-for list="{{ n.spans }}" as="x" hint-placeholder-count="4"><span style="flex: none; width: {{ x.w }}; color: {{ x.color }}; font-weight: {{ x.weight }}">{{ x.text }}</span></sc-for></div></sc-for>
 <span style="flex: 1"></span>
-<div style="color: #7A82A8">b42 feature "text" adds an idea · enter opens</div>
-</fieldset>
-<fieldset style="border: 1px solid #7AA2F7; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px">
-<legend style="color: #7AA2F7; font-weight: 600; padding: 0 4px">epic {{ epic.ref }} · {{ epic.title }}</legend>
-<div style="color: #A9B1D6">{{ epic.intent }}</div>
-<div style="color: #7A82A8">{{ epic.source }}</div>
-<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 64px 36px 74px; gap: 4px 10px; margin-top: 6px">
-<span style="color: #7A82A8">story</span><span style="color: #7A82A8">slice</span><span style="color: #7A82A8">needs</span><span style="color: #7A82A8">size</span><span style="color: #7A82A8">state</span>
-<sc-for list="{{ epic.stories }}" as="st" hint-placeholder-count="4">
-<span>{{ st.id }}</span><span>{{ st.title }}</span><span style="color: #7A82A8">{{ st.needs }}</span><span style="color: #7A82A8">{{ st.size }}</span><span style="color: {{ st.color }}">{{ st.state }}</span>
-</sc-for>
+<div style="white-space: pre; color: #7A82A8"> j/k · <span style="display: inline-block; width: 1ch">⏎</span> fold · space mark · m move · n milestone</div>
 </div>
-<sc-if value="{{ epic.empty }}" hint-placeholder-val="{{ false }}"><div style="color: #7A82A8">No stories yet: Cut writes them after Design ({{ epic.stage }} now).</div></sc-if>
-</fieldset>
-<fieldset style="grid-column: 1 / span 2; border: 1px solid #3B4261; padding: 6px 12px; display: flex; flex-direction: column; gap: 6px">
-<legend style="color: #7A82A8; padding: 0 4px">roadmap · next two weeks</legend>
-<div style="display: grid; grid-template-columns: 220px repeat(10, minmax(0, 1fr)); gap: 0 2px">
-<span></span>
-<sc-for list="{{ days }}" as="d" hint-placeholder-count="10"><span style="text-align: center; color: {{ d.color }}; border-bottom: 1px solid {{ d.line }}">{{ d.label }}</span></sc-for>
-</div>
-<sc-for list="{{ road }}" as="r" hint-placeholder-count="4">
-<div style="display: grid; grid-template-columns: 220px repeat(10, minmax(0, 1fr)); gap: 0 2px; align-items: center; min-height: 28px">
-<span style="grid-column: 1; grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: {{ r.color }}">{{ r.ref }}</span> {{ r.title }}</span>
-<sc-for list="{{ r.segs }}" as="g" hint-placeholder-count="3"><span style="grid-row: 1; grid-column: {{ g.cols }}; height: 20px; line-height: 20px; padding: 0 6px; background: {{ g.bg }}; color: {{ g.fg }}; border: 1px {{ g.edge }} {{ g.bc }}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px">{{ g.label }}</span></sc-for>
-</div>
-</sc-for>
-<div style="color: #7A82A8; font-size: 12px">purple: goals, ◆ the goal's demo date (ASSUMPTION) · solid: done or running · dashed: estimated from slice sizes (ASSUMPTION) · ◆ a touch for you</div>
-</fieldset>
-<sc-if value="{{ planChat }}" hint-placeholder-val="{{ true }}">
-<fieldset style="grid-column: 3; grid-row: 1 / span 2; border: 1px solid #3B4261; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; overflow: hidden">
-<legend style="color: #C0CAF5; padding: 0 4px">chat · plan</legend>
-<div style="border: 1px solid #3B4261; border-radius: 4px; padding: 4px 10px; color: #7A82A8">claude · sees the epics, stories and roadmap</div>
+<div class="pane" style="--c: #3B4261; display: flex; flex-direction: column; overflow: hidden">
+<span class="t" style="color: #7A82A8">chat · plan</span>
+<div style="color: #7A82A8; margin-bottom: var(--r)">claude · sees the milestones, features and stories</div>
 <sc-for list="{{ planTalk }}" as="c" hint-placeholder-count="4"><div style="white-space: pre-wrap; color: {{ c.color }}">{{ c.text }}</div></sc-for>
 <span style="flex: 1"></span>
-<div style="background: #24283B; padding: 6px 10px">› <span style="color: #7A82A8">ask about an epic or the roadmap</span></div>
-<div style="color: #7A82A8">prefix+c hides this pane</div>
-</fieldset>
+<div style="background: #24283B; padding: 0 1ch">› <span style="color: #7A82A8">ask about a milestone or a feature</span></div>
+<div style="color: #7A82A8">zoom the plan pane to hide this chat</div>
+</div>
+</div>
 </sc-if>
+<sc-if value="{{ onRoadmap }}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column">
+<div style="color: #E0AF68; padding: var(--r) 1ch">Not built yet: a wanted later idea. b42 up makes no roadmap pane; the plan tab is the milestone tree and its chat.</div>
+<div class="pane" style="--c: #3B4261; flex: none; display: flex; flex-direction: column">
+<span class="t" style="color: #7A82A8">roadmap · next two weeks · not built yet</span>
+<div style="display: grid; grid-template-columns: 28ch repeat(10, 8ch)">
+<span></span>
+<sc-for list="{{ days }}" as="d" hint-placeholder-count="10"><span style="text-align: center; color: {{ d.color }}">{{ d.label }}</span></sc-for>
+</div>
+<sc-for list="{{ road }}" as="r" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 28ch repeat(10, 8ch)">
+<span style="grid-column: 1; grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: {{ r.color }}">{{ r.ref }}</span> {{ r.title }}</span>
+<sc-for list="{{ r.segs }}" as="g" hint-placeholder-count="3"><span style="grid-row: 1; grid-column: {{ g.cols }}; padding: 0 1ch; background: {{ g.bg }}; color: {{ g.fg }}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ g.label }}</span></sc-for>
+</div>
+</sc-for>
+<div style="color: #7A82A8; margin-top: var(--r)">purple: milestones, ◆ the milestone's demo date (ASSUMPTION) · solid: done or running · dashed: estimated from story sizes (ASSUMPTION) · ◆ a touch for you</div>
+</div>
 </div>
 </sc-if>
 <sc-if value="{{ onRuns }}" hint-placeholder-val="{{ false }}">
-<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+<div style="flex: {{ fillFlex }}; min-height: 0; height: {{ runsTopH }}; display: flex; flex-direction: column">
+<div class="pane" style="--c: #3B4261; flex: none; height: calc(var(--r) * 4); overflow: hidden">
+<span class="t" style="color: #7A82A8">runs</span>
+<div style="color: #7A82A8">step runs open below this line</div>
+</div>
+<div style="flex: {{ fillFlex }}; min-height: 0; height: {{ runPanesH }}; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr)">
 <sc-for list="{{ runPanes }}" as="p" hint-placeholder-count="2">
-<fieldset style="border: 1px solid {{ p.border }}; padding: 8px 14px">
-<legend style="color: {{ p.border }}; padding: 0 4px">{{ p.name }}</legend>
-<div style="border: 1px solid #3B4261; border-radius: 4px; padding: 4px 10px; margin-bottom: 8px; color: #7A82A8">claude · {{ p.head }}</div>
+<div class="pane" style="--c: {{ p.border }}">
+<span class="t" style="color: {{ p.border }}">{{ p.name }}</span>
+<div style="color: #7A82A8; margin-bottom: var(--r)">claude · {{ p.head }}</div>
 <sc-for list="{{ p.lines }}" as="l" hint-placeholder-count="6"><div style="white-space: pre-wrap; color: #A9B1D6">{{ l }}</div></sc-for>
-<div style="margin-top: 10px; background: #24283B; padding: 6px 10px">› <span style="color: #7A82A8">talk to {{ p.agent }} (optional; it goes on by itself)</span></div>
-<div style="color: #E0AF68; margin-top: 4px">▸▸ {{ p.mode }}</div>
-</fieldset>
+<div style="margin-top: var(--r); background: #24283B; padding: 0 1ch">› <span style="color: #7A82A8">talk to {{ p.agent }} (optional; it goes on by itself)</span></div>
+<div style="color: #E0AF68">▸▸ {{ p.mode }}</div>
+</div>
 </sc-for>
+<div class="pane" style="--c: #3B4261; grid-column: 1 / -1; overflow: hidden; display: none; flex-direction: column">
+<span class="t" style="color: #7A82A8">queue · demo · serial, CI on the updated branch, then merge</span>
+<div style="color: #7AA2F7; font-weight: 600">line-up</div>
+<div style="display: grid; grid-template-columns: 4ch 7ch minmax(0, 1fr) 12ch 7ch; gap: 0 1ch">
+<span style="color: #7A82A8">#</span><span style="color: #7A82A8">PR</span><span style="color: #7A82A8">what</span><span style="color: #7A82A8">state</span><span style="color: #7A82A8; text-align: right">waits</span>
+<sc-for list="{{ qrows }}" as="q" hint-placeholder-count="3"><span style="color: #7A82A8">{{ q.pos }}</span><span>{{ q.pr }}</span><span style="color: #A9B1D6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ q.what }}</span><span style="color: {{ q.color }}">{{ q.state }}</span><span style="text-align: right; color: #A9B1D6">{{ q.wait }}</span></sc-for>
+</div>
+<div style="color: #A9B1D6; margin-top: var(--r)">{{ qnow }}</div>
+<div style="color: #7AA2F7; font-weight: 600; margin-top: var(--r)">today · {{ qsum }}</div>
+<sc-for list="{{ qdone }}" as="q" hint-placeholder-count="4"><div style="display: flex; gap: 1ch"><span style="width: 5ch; flex: none; color: #7A82A8">{{ q.time }}</span><span style="width: 6ch; flex: none">{{ q.pr }}</span><span style="color: {{ q.color }}; width: 8ch; flex: none">{{ q.result }}</span><span style="flex: 1; min-width: 0; color: #A9B1D6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ q.why }}</span></div></sc-for>
+</div>
+</div>
+</div>
+<div style="flex: 0 0 {{ logH }}; min-height: 0; display: grid; grid-template-columns: {{ logCols }}">
+<div class="pane" style="--c: #3B4261; overflow: hidden">
+<span class="t" style="color: #7A82A8">daemon · b42d</span>
+<div style="white-space: nowrap; color: #E0AF68">now  waiting for CI on main before PR #19 merges (queue)</div>
+<sc-for list="{{ log }}" as="l" hint-placeholder-count="8"><div style="white-space: nowrap; color: #A9B1D6">{{ l }}</div></sc-for>
+</div>
+<div class="pane" style="--c: #3B4261; overflow: hidden">
+<span class="t" style="color: #7A82A8">cli · zsh · ~/dev/bureau42</span>
+<div style="color: #A9B1D6">› b42 status --line</div>
+<div style="color: #7A82A8">bureau42 ● daemon ok · 3 need you · 3 shipped</div>
+<div style="color: #A9B1D6">› b42 inbox list</div>
+<div style="color: #7A82A8">#18 T1 demo#21 · #19 exception demo#16</div>
+<div style="color: #C0CAF5">› ▌</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ onFeature }}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 3fr 4fr 3fr">
+<div class="pane" style="--c: #3B4261; overflow: hidden">
+<span class="t" style="color: #7A82A8">rail · b42 feature 28</span>
+<div><b>demo#28</b> <span style="color: #A9B1D6">gift wrapping fee on an invoice</span></div>
+<div style="color: #7AA2F7">building · 1 of 3 shipped · 1 running</div>
+<div style="color: #7A82A8; margin-top: var(--r)">steps</div>
+<sc-for list="{{ fSteps }}" as="st" hint-placeholder-count="9"><div style="display: flex; gap: 1ch; padding: 0 1ch; background: {{ st.bg }}"><span style="width: 10ch; flex: none; color: {{ st.color }}">{{ st.label }}</span><span style="color: {{ st.color }}">{{ st.mark }}</span></div></sc-for>
+<div style="color: #7A82A8; margin-top: var(--r)">stories</div>
+<div style="display: grid; grid-template-columns: 2ch 11ch 9ch minmax(0, 1fr); gap: 0 1ch; padding: 0 1ch; color: #7A82A8"><span></span><span>story</span><span>state</span><span>PR · after</span></div>
+<sc-for list="{{ fSlices }}" as="sl" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 2ch 11ch 9ch minmax(0, 1fr); gap: 0 1ch; padding: 0 1ch"><span style="color: #7A82A8">{{ sl.level }}</span><span>{{ sl.id }}</span><span style="color: {{ sl.color }}">{{ sl.state }}</span><span style="color: #7A82A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ sl.pr }}</span></div></sc-for>
+<div style="color: #7A82A8; margin-top: var(--r)">order</div>
+<div style="color: #A9B1D6">1  fee-type · fee-totals</div>
+<div style="color: #A9B1D6">2  fee-render</div>
+</div>
+<div style="min-width: 0; display: grid; grid-template-columns: minmax(0, 67fr) minmax(0, 33fr)">
+<sc-for list="{{ fRuns }}" as="p" hint-placeholder-count="2">
+<div class="pane" style="--c: {{ p.border }}; overflow: hidden">
+<span class="t" style="color: {{ p.border }}">{{ p.name }}</span>
+<div style="color: #7A82A8; margin-bottom: var(--r)">claude · {{ p.head }}</div>
+<sc-for list="{{ p.lines }}" as="l" hint-placeholder-count="5"><div style="white-space: pre-wrap; color: #A9B1D6">{{ l }}</div></sc-for>
+<div style="color: #E0AF68; margin-top: var(--r)">▸▸ {{ p.mode }}</div>
+</div>
+</sc-for>
+</div>
+<div class="pane" style="--c: #3B4261; overflow: hidden">
+<span class="t" style="color: #7A82A8">spec · fee-type</span>
+<div><b>fee-type</b> <span style="color: #A9B1D6">a gift wrapping fee type</span></div>
+<div style="color: #7A82A8">paths  invoice/fees.py · tests/test_gift_wrap_fee.py</div>
+<div style="color: #7A82A8">never  invoice/vat.py</div>
+<div style="color: #7A82A8; margin-top: var(--r)">acceptance</div>
+<div style="color: #A9B1D6">- an invoice can carry one gift wrapping fee</div>
+<div style="color: #A9B1D6">- the fee has a net amount and the invoice VAT rate</div>
+<div style="color: #A9B1D6">- a second fee is refused with a clear error</div>
+<div style="color: #7A82A8; margin-top: var(--r)">handoffs</div>
+<div style="color: #A9B1D6">test   3 tests red on CI · run 49</div>
+<div style="color: #A9B1D6">build  running · run 51</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ onData }}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: {{ dataCols }}; grid-template-rows: {{ dataRows }}; align-content: start">
+<div class="pane" style="--c: #3B4261; display: flex; flex-direction: column; gap: var(--r); overflow: hidden">
+<span class="t" style="color: #7A82A8">cost · b42 cost</span>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 2ch">
+<sc-for list="{{ totals }}" as="t" hint-placeholder-count="4"><div><div style="color: #7A82A8">{{ t.label }}</div><div style="color: {{ t.color }}">{{ t.value }}</div><div style="color: #7A82A8">{{ t.sub }}</div></div></sc-for>
+</div>
+<div>
+<div style="display: flex; justify-content: space-between"><span>plan window · 5 h</span><span style="color: {{ win.color }}">{{ win.pct }} used · resets {{ win.reset }}</span></div>
+<div style="white-space: pre; overflow: hidden"><span style="color: {{ win.color }}">{{ winBar.fill }}</span><span style="color: #24283B">{{ winBar.pre }}</span><span style="background: #24283B; color: #F7768E">│</span><span style="color: #24283B">{{ winBar.post }}</span></div>
+<div style="color: #7A82A8">{{ win.note }}</div>
+</div>
+<div>
+<div style="color: #7AA2F7; font-weight: 600">today by kind</div>
+<div style="display: grid; grid-template-columns: 17ch minmax(0, 1fr) 6ch 12ch 7ch 8ch 9ch; gap: 0 1ch">
+<span style="color: #7A82A8">kind</span><span style="color: #7A82A8">what it is</span><span style="color: #7A82A8; text-align: right">count</span><span style="color: #7A82A8; text-align: right">tokens / min</span><span style="color: #7A82A8; text-align: right">pu</span><span style="color: #7A82A8; text-align: right">$</span><span style="color: #7A82A8; text-align: right">% budget</span>
+<sc-for list="{{ kinds }}" as="k" hint-placeholder-count="9">
+<span style="color: {{ k.color }}">{{ k.kind }}</span><span style="color: #A9B1D6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ k.what }}</span><span style="text-align: right">{{ k.count }}</span><span style="text-align: right; color: #A9B1D6">{{ k.use }}</span><span style="text-align: right; color: {{ k.color }}">{{ k.pu }}</span><span style="text-align: right">{{ k.usd }}</span><span style="text-align: right; color: #A9B1D6">{{ k.pct }}</span>
+</sc-for>
+</div>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column">
+<div style="color: #7AA2F7; font-weight: 600">containers · newest first</div>
+<div style="display: grid; grid-template-columns: 6ch 7ch 8ch minmax(0, 1fr) 7ch 6ch 7ch 9ch 6ch 10ch; gap: 0 1ch; padding: 0 1ch; color: #7A82A8"><span>time</span><span>run</span><span>step</span><span>task</span><span style="text-align: right">tokens</span><span style="text-align: right">pu</span><span style="text-align: right">$</span><span style="text-align: right">% budget</span><span style="text-align: right">wall</span><span>result</span></div>
+<sc-for list="{{ runs }}" as="r" hint-placeholder-count="8">
+<button onClick="{{ r.pick }}" style="display: grid; grid-template-columns: 6ch 7ch 8ch minmax(0, 1fr) 7ch 6ch 7ch 9ch 6ch 10ch; gap: 0 1ch; width: 100%; padding: 0 1ch; box-sizing: border-box; background: {{ r.bg }}"><span style="color: #7A82A8">{{ r.time }}</span><span>{{ r.id }}</span><span>{{ r.step }}</span><span style="color: #A9B1D6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.task }}</span><span style="text-align: right; color: #A9B1D6">{{ r.tokens }}</span><span style="text-align: right">{{ r.pu }}</span><span style="text-align: right">{{ r.usd }}</span><span style="text-align: right; color: #A9B1D6">{{ r.pct }}</span><span style="text-align: right; color: #A9B1D6">{{ r.wall }}</span><span style="color: {{ r.color }}">{{ r.result }}</span></button>
+</sc-for>
+<div style="margin-top: var(--r); display: flex; flex-direction: column">
+<div style="font-weight: 600">{{ run.id }} · {{ run.step }} · {{ run.task }}</div>
+<div style="color: #A9B1D6">{{ run.about }}</div>
+<div style="color: #7A82A8">{{ run.how }}</div>
+</div>
+</div>
+</div>
+<div class="pane" style="--c: #3B4261; display: flex; flex-direction: column; gap: var(--r); overflow: hidden">
+<span class="t" style="color: #7A82A8">db · postgres</span>
+<div style="color: #7A82A8">b42 @ localhost:5442 · migration 19 · 761 MB<br>daemon heartbeat <span style="color: #9ECE6A">2 s ago</span> · pass every 30 s</div>
+<div>
+<div style="color: #7AA2F7; font-weight: 600">to watch</div>
+<sc-for list="{{ watch }}" as="w" hint-placeholder-count="7">
+<button onClick="{{ w.pick }}" style="display: flex; gap: 1ch; width: 100%; padding: 0 1ch; box-sizing: border-box; background: {{ w.bg }}"><span style="flex: none; color: {{ w.color }}">{{ w.icon }}</span><span style="flex: 1; min-width: 0">{{ w.label }}</span><span style="flex: none; color: {{ w.color }}">{{ w.value }}</span></button>
+</sc-for>
+<div style="margin-top: var(--r); background: #16161E; padding: 0 1ch; display: flex; flex-direction: column">
+<div style="color: #A9B1D6">{{ wsel.why }}</div>
+<div style="color: #7A82A8; white-space: pre-wrap">{{ wsel.rows }}</div>
+</div>
+</div>
+<div>
+<div style="color: #7AA2F7; font-weight: 600">tables</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 7ch 19ch; gap: 0 1ch">
+<span style="color: #7A82A8">table</span><span style="color: #7A82A8; text-align: right">rows</span><span style="color: #7A82A8">detail</span>
+<sc-for list="{{ tables }}" as="t" hint-placeholder-count="9"><span>{{ t.name }}</span><span style="text-align: right">{{ t.rows }}</span><span style="color: #7A82A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ t.detail }}</span></sc-for>
+</div>
+</div>
+<span style="flex: 1"></span>
+<div style="color: #7A82A8">read only · b42 db shows the same · enter opens a row</div>
+</div>
 </div>
 </sc-if>
 </div>
 </div>
 </div>
 
-<div style="flex: 1; min-width: 0; font-family: Inter, sans-serif; font-size: 14px; line-height: 20px; color: #C0CAF5; display: flex; flex-direction: column; gap: 9px">
-<h1 style="margin: 0; font-size: 24px; line-height: 30px">bureau42 in its own herdr</h1>
-<p style="margin: 0; color: #A9B1D6">Styled on your herdr screenshot. Click the tabs 1 and 2, the views in the bureau42 panel, and a line to answer it in the inbox pane.</p>
-<sc-for list="{{ legend }}" as="g" hint-placeholder-count="7">
-<div><div style="font-weight: 600">{{ g.title }}</div><div style="color: #A9B1D6; font-size: 12px; line-height: 17px">{{ g.how }}</div></div>
-</sc-for>
-</div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1840,"height":1000}}'>
+<script type="text/x-dc" data-dc-script data-props='{"bare":{"editor":"boolean","default":true},"startTab":{"editor":"enum","options":["board","runs","plan","data","roadmap"],"default":"board"},"$preview":{"width":1422,"height":942}}'>
 class Component extends DCLogic {
-  constructor(p) { super(p); this.state = { tab: 'board', view: 'needs', picked: 0, note: '', answered: '', epic: 0, planChat: true, side: false }; }
+  constructor(p) { super(p); this.state = { run: 0, watch: 0, tab: (p && p.startTab) || 'board', view: 'needs', picked: 0, note: '', answered: '', pr: 0, side: false }; }
   renderVals() {
     const s = this.state, Y = '#E0AF68', R = '#F7768E', G = '#9ECE6A', B = '#7AA2F7', D = '#7A82A8';
     const needs = [
@@ -228,71 +360,208 @@ class Component extends DCLogic {
         step('shape', [it('demo#23', 'run 35 · 1:35', B, '●')]),
         step('◆ T1', [it('demo#21', 'needs you · 4m', Y, '◆')], { touch: true }),
         step('design', []), step('cut', []),
-        step('◆ T2', [], { touch: true }), step('planned', [it('demo#20', '4 stories', G, '■')]) ] },
+        step('◆ T2', [], { touch: true }), step('planned', [it('demo#20', '4 stories', G, '■')]),
+        step('building', []), step('built', []) ] },
       { name: 'bugs', steps: [
         step('intake', []),
         step('reproduce', []),
         step('fix', [it('demo#17', 'run 34 · 0:41', B, '●'), it('demo#16', 'red after retry', R, '◆')]),
         step('CI', [it('demo#18', 'on 5b6f9a5', D, '○')]),
-        step('queue', [it('PR #19', 'CI on main', D, '○')]),
+        step('queue', [it('demo#19', 'CI on main', D, '○')]),
         step('shipped', [it('demo#10', '3.5 min', G, '✓'), it('demo#12', '3 min', G, '✓'), it('demo#14', '3 min', G, '✓')]) ] }
     ];
-    const story = (id, title, needs, size, state) => ({ id, title, needs, size, state,
-      color: state === 'shipped' ? G : state === 'building' ? Y : state === 'ready' ? B : D });
-    const epics = [
-      { ref: 'demo#20', title: 'VAT lines on the invoice', mark: '■', color: G, stage: 'planned', sub: '4 stories · 1 shipped',
-        intent: 'The invoice lists VAT per rate, so a customer sees how the gross total is made up.',
-        source: 'docs/features/20/slices.toml · T2 passed automatically (all slices small)',
-        stories: [story('S1', 'VAT amount per rate in the model', '–', 'S', 'shipped'),
-          story('S2', 'invoice prints one line per rate', 'S1', 'S', 'building'),
-          story('S3', 'rounding per line, not per total', 'S1', 'S', 'ready'),
-          story('S4', 'demo: 7.7 % and 2.5 % on one invoice', 'S2 S3', 'S', 'waiting')] },
-      { ref: 'demo#21', title: 'gift wrapping', mark: '◆', color: Y, stage: 'T1 · needs you', sub: 'intent written', intent: 'A gift-wrapping option at checkout, fixed fee 14.28.', source: 'docs/features/21/feature.md', stories: [] },
-      { ref: 'demo#23', title: 'VAT inside gross', mark: '●', color: B, stage: 'shape', sub: 'run 35', intent: 'Show net and VAT inside a gross price: 119.00 = 100.00 + 19.00.', source: 'issue #23', stories: [] },
-      { ref: 'demo#25', title: 'discount percentage', mark: '○', color: D, stage: 'idea', sub: 'waiting for Shape', intent: 'A discount given in percent, not only as an amount.', source: 'issue #25', stories: [] }
-    ];
+    // The plan tab's tree, cell by cell as the pane draws it, with the data of `b42 plan --demo`.
+    const sp = (text, color, weight) => ({ text, color: color || '#C0CAF5', weight: weight || 400, w: 'auto' });
+    const ic = (text, color) => ({ ...sp(text, color), w: '1ch' });
+    const milestone = (n, name, sub) => [sp(' '), ic('▾', D), sp(' '), ic('◎', Y), sp(' milestone ' + n, Y), sp('  '), sp(name, '#C0CAF5', 600), sp('  ' + sub, D)];
+    const feature = (open, mark, color, ref, title, sub) => [sp('   '), ic(open ? '▾' : ' ', D), sp(' '), ic(mark, color), sp(' ' + ref, color), sp('  '), sp(title), sp('  ' + sub, D)];
+    // The digit is the story's level in the order they build in (design Q9 A, as `b42 feature`).
+    const story = (level, id, title, needs, paths, state, color) => [sp('     ' + level + ' ', D), sp(id.padEnd(4), D), sp(title.padEnd(72)), sp('  ' + needs.padEnd(7) + ' ' + paths + 'p  ', D), sp(state.padEnd(8), color)];
+    const tree = [
+      milestone(1, 'VAT on the invoice', 'open · 1 of 2 accepted'),
+      feature(true, '■', G, 'demo#20', 'VAT lines on the invoice', 'planned · 4 stories · 1 shipped'),
+      story(1, 'S1', 'VAT amount per rate in the model', '–', 2, 'shipped', G),
+      story(2, 'S2', 'invoice prints one line per rate', 'S1', 2, 'building', Y),
+      story(2, 'S3', 'rounding per line, not per total', 'S1', 1, 'ready', B),
+      story(3, 'S4', 'demo: 7.7 % and 2.5 % on one invoice', 'S2 S3', 1, 'waiting', D),
+      feature(false, '■', G, 'demo#12', 'invoice total', 'accepted'),
+      milestone(2, 'gift orders', 'open · 0 of 1 accepted'),
+      feature(false, '◆', Y, 'demo#21', 'gift wrapping', 'T1 · needs you'),
+      [sp(' '), ic('▾', D), sp(' '), sp('no milestone', D, 600), sp('  2 features', D)],
+      feature(false, '○', D, 'demo#23', 'VAT inside gross', 'idea'),
+      feature(false, '○', D, 'demo#25', 'discount percentage', 'idea')
+    ].map((spans, i) => ({ spans, bg: i === 0 ? '#283457' : 'transparent' }));
     const days = ['Mo 21', 'Tu 22', 'We 23', 'Th 24', 'Fr 25', 'Mo 28', 'Tu 29', 'We 30', 'Th 31', 'Fr 1'].map((label, i) => ({
       label: i === 2 ? '▼ ' + label : label, color: i === 2 ? B : D, line: i === 2 ? B : '#3B4261' }));
     const seg = (from, span, label, kind) => {
-      const k = { goal: ['#2D2545', '#BB9AF7', 'solid', '#BB9AF7'], goalEnd: ['#BB9AF7', '#16161E', 'solid', '#BB9AF7'], goalEst: ['transparent', '#BB9AF7', 'dashed', '#BB9AF7'], done: ['#2E3C2A', G, 'solid', G], run: ['#283457', '#C0CAF5', 'solid', B], you: ['#3A3020', Y, 'solid', Y], est: ['transparent', D, 'dashed', '#565F89'] }[kind];
+      const k = { milestone: ['#2D2545', '#BB9AF7', 'solid', '#BB9AF7'], milestoneEnd: ['#BB9AF7', '#16161E', 'solid', '#BB9AF7'], milestoneEst: ['#24283B', '#BB9AF7', 'dashed', '#BB9AF7'], done: ['#2E3C2A', G, 'solid', G], run: ['#283457', '#C0CAF5', 'solid', B], you: ['#3A3020', Y, 'solid', Y], est: ['#24283B', D, 'dashed', '#565F89'] }[kind];
       return { cols: (from + 2) + ' / span ' + span, label, bg: k[0], fg: k[1], edge: k[2], bc: k[3] };
     };
     const road = [
-      { ref: 'goal', title: 'G2 · Shape → Cut', color: '#BB9AF7', segs: [seg(0, 7, 'F1–F6 merged · F4 in review · F5 Cut · F7 end to end', 'goal'), seg(7, 1, '◆ G2', 'goalEnd')] },
-      { ref: 'goal', title: 'G3 · build a feature', color: '#BB9AF7', segs: [seg(8, 2, 'starts after G2 →', 'goalEst')] },
+      { ref: 'milestone', title: 'G2 · Shape → Cut', color: '#BB9AF7', segs: [seg(0, 7, 'F1–F6 merged · F4 in review · F5 Cut · F7 end to end', 'milestone'), seg(7, 1, '◆ G2', 'milestoneEnd')] },
+      { ref: 'milestone', title: 'G3 · build a feature', color: '#BB9AF7', segs: [seg(8, 2, 'starts after G2 →', 'milestoneEst')] },
       { ref: 'demo#20', title: 'VAT lines on invoice', color: G, segs: [seg(0, 1, 'shape·design·cut', 'done'), seg(1, 2, 'S1 S2 build', 'run'), seg(3, 2, 'S3 S4', 'est')] },
       { ref: 'demo#21', title: 'gift wrapping', color: Y, segs: [seg(1, 1, 'shape', 'done'), seg(2, 1, '◆ T1', 'you'), seg(3, 1, 'design·cut', 'est'), seg(4, 3, 'build', 'est')] },
       { ref: 'demo#23', title: 'VAT inside gross', color: B, segs: [seg(2, 1, 'shape', 'run'), seg(3, 1, '◆ T1', 'est'), seg(5, 4, 'design · cut · build', 'est')] },
       { ref: 'demo#25', title: 'discount percentage', color: D, segs: [seg(6, 4, 'idea · not started', 'est')] }
     ];
+    const brief = (state, assumed, answers, next) => [
+      { label: 'state', text: state, color: D }, { label: 'assumed', text: assumed, color: D },
+      { label: 'answers', text: answers, color: D }, { label: 'next', text: next, color: Y }];
+    const prs = [
+      { num: '#22', step: 'design', wait: 'you · T1', age: '4m', icon: '◆', color: Y, title: 'gift wrapping',
+        brief: brief('An option at checkout adds a fixed 14.28 to the gross total: 100.00 becomes 114.28.', 'The fee already includes VAT.', 'None yet.', 'You approve the intent, then Design.') },
+      { num: '#26', step: 'fix', wait: 'you · CI red', age: '12m', icon: '◆', color: R, title: 'odd VAT rates rounded wrongly',
+        brief: brief('round_money changed, but one test with odd VAT rates still fails after a retry.', 'Rounding is per invoice total.', 'None yet.', 'You retry with "round per line", or drop.') },
+      { num: '#29', step: 'design', wait: 'you · question 2 of 3', age: '2m', icon: '◆', color: '#BB9AF7', title: 'the board in herdr',
+        brief: brief('A chat pane sits beside the inbox. It explains runs and can act after your yes.', 'One chat for all repos.', 'Question 1 answered; 2 and 3 open.', 'You decide: may the chat act at all?') },
+      { num: '#24', step: 'fix', wait: 'CI running', age: '3m', icon: '○', color: D, title: 'zero VAT rate fails',
+        brief: brief('A VAT rate of 0 is allowed and adds no VAT. One new test.', 'Exempt goods use rate 0.', 'None needed.', 'Joins the queue when CI is green.') },
+      { num: '#19', step: 'fix', wait: 'queue 1 of 1 · CI on main', age: '1m', icon: '○', color: D, title: 'empty basket crashes',
+        brief: brief('An empty basket totals 0.00 instead of crashing. One new test.', 'None.', 'None needed.', 'Merges by itself when CI on main is green.') }
+    ];
+
+    const costRuns = [
+      { time: '12:41', id: 'run 35', step: 'cut', task: '#30 percent discount line: cut', tokens: '1.4k', pu: '0.073', wall: '2:23', result: 'ok', color: G,
+        about: 'Cut wrote docs/features/30/stories.toml: 2 stories.', how: 'Sonnet · medium · container b42-run-35 · transcript runs/35' },
+      { time: '12:30', id: 'run 34', step: 'design', task: '#30 percent discount line: arc42, ADRs', tokens: '1.7k', pu: '0.082', wall: '11:01', result: 'ok', color: G,
+        about: 'Design added its commit to the design PR. It waited at a permission prompt that you answered in the pane.', how: 'Sonnet · medium · container b42-run-34 · transcript runs/34' },
+      { time: '12:26', id: 'run 33', step: 'shape', task: '#30 percent discount line: shape', tokens: '2.6k', pu: '0.192', wall: '2:46', result: 'ok', color: G,
+        about: 'Shape drafted the intent, the requirements and the acceptance demo. The first interactive run.', how: 'Sonnet · medium · container b42-run-33 · transcript runs/33' },
+      { time: '12:21', id: 'run 32', step: 'cut', task: '#28 gift wrapping fee: cut', tokens: '0.5k', pu: '0.057', wall: '0:16', result: 'ok', color: G,
+        about: 'Cut wrote docs/features/28/stories.toml: 3 stories.', how: 'Sonnet · medium · container b42-run-32 · transcript runs/32' },
+      { time: '12:20', id: 'run 31', step: 'design', task: '#28 gift wrapping fee: arc42, ADRs', tokens: '0.6k', pu: '0.071', wall: '0:25', result: 'ok', color: G,
+        about: 'Design added its commit to the design PR.', how: 'Sonnet · medium · container b42-run-31 · transcript runs/31' },
+      { time: '12:19', id: 'run 30', step: 'shape', task: '#28 gift wrapping fee: shape', tokens: '0.6k', pu: '0.062', wall: '0:18', result: 'ok', color: G,
+        about: 'Shape drafted the intent, the requirements and the acceptance demo.', how: 'Sonnet · medium · container b42-run-30 · transcript runs/30' },
+      { time: '12:11', id: 'run 28', step: 'shape', task: '#28 gift wrapping fee: shape', tokens: '–', pu: '–', wall: '–', result: 'lost', color: R,
+        about: 'The container was gone when b42d restarted; marked lost (ADR-0010). No tokens recorded.', how: 'no transcript' },
+      { time: '12:09', id: 'run 27', step: 'shape', task: '#28 gift wrapping fee: shape', tokens: '0', pu: '0.000', wall: '1:41', result: 'agent error', color: R,
+        about: 'The session ended without a commit; Shape ran again as run 28.', how: 'Sonnet · medium · transcript runs/27' }
+    ];
+    const kinds = [
+      { kind: 'shape', what: 'intent, StR, SYS, acceptance demo', count: '4', use: '3.2k tok', pu: '0.254', color: '#C0CAF5' },
+      { kind: 'design', what: 'arc42 sections and ADRs', count: '2', use: '2.3k tok', pu: '0.153', color: '#C0CAF5' },
+      { kind: 'cut', what: 'stories.toml', count: '2', use: '2.0k tok', pu: '0.130', color: '#C0CAF5' },
+      { kind: 'check', what: 'reviews before T1 and T2 (ADR-0011, new)', count: '0', use: '–', pu: '–', color: D },
+      { kind: 'rebase', what: 'merges main into a design PR', count: '0', use: '–', pu: '–', color: D },
+      { kind: 'fix · reproduce', what: 'bug lane', count: '0', use: '–', pu: '–', color: D },
+      { kind: 'CI', what: 'GitHub Actions minutes, all PRs (sample)', count: '9', use: '27 min', pu: '0', color: B },
+      { kind: 'merge queue', what: 'daemon code; its CI reruns are in CI', count: '2', use: '0 tok', pu: '0', color: G },
+      { kind: 'sessions', what: 'board chat and orchestrator (sample)', count: '2', use: '1.2M tok', pu: '0.410', color: Y }
+    ];
+    // $ per pu and the monthly budget: confirmed by the owner, 24 Dec.
+    const USD_PER_PU = 4, BUDGET_USD = 200;
+    const money = (pu, extra) => { const v = parseFloat(pu); const usd = (isNaN(v) ? 0 : v * USD_PER_PU) + (extra || 0); return isNaN(v) && !extra ? { usd: '–', pct: '–' } : { usd: '$' + usd.toFixed(2), pct: (usd / BUDGET_USD * 100).toFixed(2) + ' %' }; };
+    const watch = [
+      { icon: '✓', color: G, label: 'runs marked running without a container', value: '0', why: 'A run whose container is gone is lost: b42d fails it at start (ADR-0010). Above 0 means a run pane hangs.', rows: 'select id from step_runs where status = \'running\'  →  none' },
+      { icon: '✓', color: G, label: 'features stuck over 1 h (not final)', value: '0', why: 'A feature that does not move is stuck, or waits for you without an item.', rows: '4 features, all planned' },
+      { icon: '✓', color: G, label: 'inbox items open over 24 h', value: '0', why: 'Old items mean a toast was missed.', rows: '11 items, all answered' },
+      { icon: '◆', color: Y, label: 'queue entries failed', value: '1', why: 'Each failure costs a rerun or a Rebase. A second one on the same PR raises an exception.', rows: '1 failed: conflict with main → Rebase step (0.036 pu) → merged' },
+      { icon: '○', color: D, label: 'runs over 80 % of their budget', value: '0', why: 'A run near its budget is likely to fail next time: raise the budget or cut the pack.', rows: '(sample) highest today: run 33' },
+      { icon: '◆', color: Y, label: 'reruns today', value: '2', why: 'A rerun is spend without new output; each needs new input (SYS-9).', rows: 'run 27 → 28 (agent error) · run 28 → 30 (lost)' },
+      { icon: '✓', color: G, label: 'reserved ID blocks left', value: 'ok', why: 'Each feature takes a block of StR, SYS and ADR numbers; a full block stops Shape.', rows: '(sample) 12 blocks reserved, none full' }
+    ];
+    const tables = [
+      { name: 'features', rows: '4', detail: 'planned 4' }, { name: 'bugs', rows: '0', detail: 'none since reset' },
+      { name: 'step_runs', rows: '15', detail: 'ok 12 · failed 3' }, { name: 'inbox_items', rows: '11', detail: 'open 0 · intent 8' },
+      { name: 'queue_entries', rows: '5', detail: 'merged 4 · failed 1' }, { name: 'stories', rows: '10', detail: 'planned 10' },
+      { name: 'feature_ids', rows: '12', detail: 'reserved blocks' }, { name: 'decision_items', rows: '0', detail: 'bureau42 not registered' },
+      { name: 'repos', rows: '1', detail: 'demo' }
+    ];
     const titles = { needs: 'needs you · 3', running: 'running · 4', shipped: 'shipped today · 3 · 0.22 pu' };
     const sel = needs[s.picked], noteless = s.note.trim() === '';
-    const tab = (id, label) => ({ label, go: () => this.setState({ tab: id }), bg: s.tab === id ? B : 'transparent', fg: s.tab === id ? '#16161E' : D });
-    const view = (id, label) => ({ label, go: () => this.setState({ view: id }), bg: s.view === id ? '#24283B' : 'transparent', fg: s.view === id ? '#C0CAF5' : D });
-    return {
-      lanes: lanes.map((l) => ({ ...l, rows: l.steps })),
-      chat: [
+    const chats = [
+      { name: 'demo#16', age: 'now', head: 'claude · task: why is demo#16 red · own session, kept to resume · ~/dev/bureau42', lines: [
         { color: '#C0CAF5', text: '› why is demo#16 still red?' },
         { color: '#A9B1D6', text: '  The fix changed round_money, but vat::odd_rates rounds per total, not per line.\n  A retry with the note "round per line" should pass. Answer it in the inbox?' },
         { color: '#C0CAF5', text: '› yes, retry with that note' },
-        { color: '#9ECE6A', text: '  ✓ b42 inbox answer 16 retry --note "round per line"' }
-      ],
-      tabs: [tab('board', '1 board'), tab('runs', '2 runs'), tab('plan', '3 plan')],
-      onPlan: s.tab === 'plan', days, road,
-      planChat: s.planChat,
-      sideOpen: s.side, sideClosed: !s.side, sideW: s.side ? '230px' : '28px',
+        { color: '#9ECE6A', text: '  ✓ b42 inbox answer 16 retry --note "round per line"' } ] },
+      { name: 'queue', age: '2h', head: 'claude · task: why did the queue wait · resumed from 12:10 · ~/dev/bureau42', lines: [
+        { color: '#C0CAF5', text: '› why did the queue hold PR #44 for 20 min?' },
+        { color: '#A9B1D6', text: '  CI on main was red after #43 (flaky sys14). The queue waits for a green main.\n  The flaky test is fixed in #39.' } ] },
+      { name: 'cost', age: 'yday', head: 'claude · task: Check step cost · ~/dev/bureau42', lines: [
+        { color: '#C0CAF5', text: '› what did Check cost on #32?' },
+        { color: '#A9B1D6', text: '  Two Check runs: T1 0.05 pu, T2 0.06 pu (sample).' } ] }
+    ];
+    for (let k = 0; k < (s.extraChats || 0); k++) chats.push({ name: 'new ' + (k + 1), age: 'now', head: 'claude · fresh session · name it with your first line · ~/dev/bureau42', lines: [{ color: '#7A82A8', text: '  (empty: one task per chat; old chats stay here to resume)' }] });
+    const sel_c = Math.min(s.chatSel || 0, chats.length - 1);
+    const tab = (id, label) => ({ label, go: () => this.setState({ tab: id }), bg: s.tab === id ? B : 'transparent', fg: s.tab === id ? '#16161E' : D });
+    const view = (id, label) => ({ label, go: () => this.setState({ view: id }), bg: s.view === id ? '#24283B' : 'transparent', fg: s.view === id ? '#C0CAF5' : D });
+    const bare = !(this.props.bare === false || this.props.bare === 'no');
+    // Columns keep their proportions but share the whole window width.
+    const cols = (c) => bare ? c.replace(/(\d+)ch/g, 'minmax(0, $1fr)') : c;
+    // Inside the full window artboard, 52px at the top stay free for the play toolbar.
+    const top = this.props.bare === 'yes' ? '52px' : '0px';
+    return {
+      rootW: bare ? '100%' : '1840px', rootH: bare ? `calc(100vh - ${top})` : '1180px',
+      // One terminal row: 18px, smaller only when 51 rows or 182 columns would not fit the window.
+      rowH: bare ? `min(18px, calc((100vh - ${top} - 32px) / 51), calc((100vw - 2px) / 79))` : '18px',
+      boardRows: bare ? 'repeat(50, minmax(0, 1fr))' : 'repeat(50, 18px)', stepsRow: bare ? '1 / span 26' : '1 / span 30', prsRow: bare ? '27 / span 24' : '31 / span 20', logH: bare ? 'calc(var(--r) * 12)' : '180px', winW: bare ? '100%' : '1420px', winBox: bare ? 'border-box' : 'content-box', boardCols: cols('57ch 86ch 35ch'), logCols: cols('89ch 89ch'), dataCols: cols('116ch 62ch'), winH: bare ? '100%' : '940px', rootPad: bare ? '0' : '30px', winRadius: bare ? '0' : '10px', fillFlex: bare ? '1 1 0' : 'none', runsTopH: bare ? 'auto' : '720px', runPanesH: bare ? 'auto' : '648px', planRows: bare ? 'minmax(0, 1fr)' : '900px', dataRows: bare ? 'minmax(0, 1fr)' : '900px', notes: !bare,
+      lanes: lanes.map((l) => ({ ...l, rows: l.steps })),
+      chats: chats.map((c, i) => ({ label: c.name + ' · ' + c.age, go: () => this.setState({ chatSel: i }), bg: i === sel_c ? '#283457' : 'transparent', fg: i === sel_c ? '#C0CAF5' : D })),
+      chatNow: chats[sel_c],
+      newChat: () => this.setState({ extraChats: (s.extraChats || 0) + 1, chatSel: chats.length }),
+      tabs: s.tab === 'feature' ? [tab('feature', '1 demo#28')] : [tab('board', '1 board'), tab('runs', '2 runs'), tab('plan', '3 plan'), tab('data', '4 data')],
+      onFeature: s.tab === 'feature', wsBg: s.tab === 'feature' ? '#24283B' : 'transparent',
+      fSteps: ['idea', 'shape', '◆ T1', 'design', 'cut', '◆ T2', 'planned', 'building', 'built'].map((l) => ({ label: l, mark: l === 'building' ? '●' : l === 'built' ? '' : '✓', color: l === 'building' ? B : l === 'built' ? D : '#A9B1D6', bg: l === 'building' ? '#283457' : 'transparent' })),
+      fSlices: [
+        { level: '1', id: 'fee-type', state: 'building', color: B, pr: '—' },
+        { level: '1', id: 'fee-totals', state: 'shipped', color: G, pr: 'demo#36' },
+        { level: '2', id: 'fee-render', state: 'waiting', color: D, pr: 'after fee-type, fee-totals' }],
+      fRuns: [
+        { name: 'run-51 · build fee-type', border: B, head: 'Sonnet · container b42-run-51', mode: 'headless · working', lines: ['== session started (container b42-run-51)', '-> Read /context/00-story.md', '-> Read tests/test_gift_wrap_fee.py', '> Writing invoice/fees.py', '-> Bash  pytest -q tests/test_gift_wrap_fee.py'] },
+        { name: 'run-50 · build fee-totals · done, closes in 6m', border: '#3B4261', head: 'Sonnet · ended ok', mode: 'done', lines: ['== session ended: ok', 'transcript: runs/50'] }],
+      onPlan: s.tab === 'plan', onRoadmap: s.tab === 'roadmap', days, road,
+      sideOpen: s.side, sideClosed: !s.side, sideW: s.side ? '30ch' : '4ch',
       toggleSide: () => this.setState({ side: !s.side }),
-      planCols: s.planChat ? '360px minmax(0, 1fr) 340px' : '420px minmax(0, 1fr)',
-      toggleChat: () => this.setState({ planChat: !s.planChat }),
-      chatLabel: s.planChat ? 'chat ▸ hide' : '◂ chat',
+      planCols: cols('107ch 71ch'),
       planTalk: [
-        { color: '#C0CAF5', text: '› can demo#21 ship before the new year?' },
-        { color: '#A9B1D6', text: '  If you approve T1 today: design and cut tomorrow,\n  build from Fr 25. The estimate is from slice sizes\n  only, so treat it as a guess.' },
-        { color: '#C0CAF5', text: '› what does demo#20 still need?' },
-        { color: '#A9B1D6', text: '  S2 is building. S3 is ready. S4 waits for both.' }
+        { color: '#C0CAF5', text: '› what does milestone 1 still need?' },
+        { color: '#A9B1D6', text: '  demo#20: S2 is building, S3 is ready,\n  S4 waits for both. demo#12 is accepted.' },
+        { color: '#C0CAF5', text: '› which features have no milestone?' },
+        { color: '#A9B1D6', text: '  demo#23 and demo#25, both still ideas.' }
       ],
-      epics: epics.map((e, i) => ({ ...e, bg: i === s.epic ? '#283457' : 'transparent', pick: () => this.setState({ epic: i }) })),
-      epic: { ...epics[s.epic], empty: epics[s.epic].stories.length === 0 },
+      prs: prs.map((p, i) => ({ ...p, bg: i === s.pr ? '#283457' : 'transparent', pick: () => this.setState({ pr: i }) })),
+      pr: prs[s.pr], prCount: prs.length,
+      tree,
+      onData: s.tab === 'data',
+      toData: () => this.setState({ tab: 'data' }),
+      toRuns: () => this.setState({ tab: 'runs' }),
+      qline: [
+        { text: '#44 CI 3m', color: '#E0AF68' },
+        { text: '→ #45', color: '#C0CAF5' },
+        { text: '→ #46', color: '#C0CAF5' }
+      ],
+      qsum: 'merged 4 · failed 1',
+      qshort: 'today 4 ✓ 1 ✗',
+      qrows: [
+        { pos: '1', pr: '#44', what: 'story 28/A gift wrapping fee: totals', state: 'checking CI', color: '#E0AF68', wait: '3m' },
+        { pos: '2', pr: '#45', what: 'story 28/B gift wrapping fee: invoice line', state: 'waiting', color: '#C0CAF5', wait: '5m' },
+        { pos: '3', pr: '#46', what: 'story 28/C acceptance demo', state: 'waiting', color: '#C0CAF5', wait: '1m' }
+      ],
+      qnow: 'Now: #44, main merged into the branch, CI job rust running 3:12 (median 3:00). Next merge in about 1 min if green. A conflict goes to Rebase, then Resolve, then the inbox.',
+      qdone: [
+        { time: '12:24', pr: '#29', result: 'merged', color: '#9ECE6A', why: 'design #28, CI green 2:58' },
+        { time: '12:21', pr: '#27', result: 'merged', color: '#9ECE6A', why: 'after Rebase, CI green 3:05' },
+        { time: '12:18', pr: '#27', result: 'failed', color: '#F7768E', why: 'conflict with main → Rebase (0.036 pu) → requeued' },
+        { time: '11:52', pr: '#26', result: 'merged', color: '#9ECE6A', why: 'bug #16 fix, CI green 2:40' }
+      ],
+      totals: [
+        { label: 'today', value: '0.95 pu', sub: 'steps 0.54 · sessions 0.41 (sample)', color: '#C0CAF5' },
+        { label: 'since reset', value: '0.84 pu', sub: '15 runs · 4 features', color: '#C0CAF5' },
+        { label: 'CI today', value: '27 min', sub: 'of 2000 free a month (sample)', color: B },
+        { label: 'per feature', value: '0.21 pu', sub: 'idea to planned, avg of 4 · $0.84', color: G },
+        { label: 'budget this month', value: '$41.20', sub: 'of $200 · 20.6 % · today $3.80 · $4 per pu', color: Y }
+      ],
+      winBar: (() => { const N = 40, M = 34, f = Math.min(M, Math.round(0.38 * N)); return { fill: '█'.repeat(f), pre: '█'.repeat(M - f), post: '█'.repeat(N - M - 1) }; })(),
+      win: { pct: '38%', reset: '16:00', color: G, note: 'New runs wait above 85 % (red mark) and start again after the reset. ASSUMPTION: the share is read from Claude usage.' },
+      kinds: kinds.map((k) => ({ ...k, ...(k.kind === 'CI' ? { usd: '$0.00', pct: '0.00 %' } : money(k.pu)) })),
+      runs: costRuns.map((r, i) => ({ ...r, ...money(r.pu), bg: i === s.run ? '#283457' : 'transparent', pick: () => this.setState({ run: i }) })),
+      run: costRuns[s.run],
+      watch: watch.map((w, i) => ({ ...w, bg: i === s.watch ? '#283457' : 'transparent', pick: () => this.setState({ watch: i }) })),
+      wsel: watch[s.watch],
+      tables,
       onBoard: s.tab === 'board', onRuns: s.tab === 'runs',
       views: [view('needs', 'needs you 3'), view('running', 'running 4'), view('shipped', 'shipped 3')],
       viewTitle: titles[s.view],
@@ -310,25 +579,29 @@ class Component extends DCLogic {
         { icon: '○', dot: D, name: 'run-33', kind: 'claude', state: 'done', stateColor: G, where: 'fix demo#14' },
         { icon: '○', dot: D, name: 'b42d', kind: 'daemon', state: 'idle', stateColor: G, where: 'bureau' }
       ],
-      log: ['18:29:40 pass ok', '18:29:41 run 35 started: shape demo#23', '18:29:41 inbox + T1 demo#21', '18:29:41 toast sent',
-        '18:29:10 run 34 started: fix demo#17', '18:28:02 queue: PR #19 merged', '18:28:02 waiting for CI on main',
-        '18:27:30 pass ok', '18:26:55 demo#16: exception raised', '18:26:00 pass ok', '18:25:30 pass ok', '18:25:00 run 33 done'],
+      log: ['18:29:41 run 35 started: shape demo#23, drafting the intent', '18:29:41 asked you: T1 for demo#21 (Inbox)', '18:29:41 toast sent: 3 need you',
+        '18:29:40 pass: nothing else to start, 2 runs busy', '18:29:10 run 34 started: fix demo#17, making the red test pass',
+        '18:28:40 queue: PR #19 waits for CI on main', '18:27:30 pass: nothing new to start',
+        '18:26:55 demo#16 stopped: Build rejected, asked you (Inbox)', '18:25:00 run 33 done: shape demo#14 ok'],
       runPanes: [
         { name: 'run-35 · shape demo#23', agent: 'run-35', mode: 'interactive claude in the container · working',  border: B, head: 'Sonnet · high effort · container b42-run-35',  lines: ['== session started (container b42-run-35)', '-> Read /context/10-issue.md', '-> Read /context/20-system.md', '> Writing docs/features/23/feature.md', '> Acceptance demo: gross 119.00 = net 100.00 + VAT 19.00'] },
         { name: 'run-34 · fix demo#17', agent: 'run-34', mode: 'interactive claude in the container · working',  border: '#3B4261', head: 'Sonnet · container b42-run-34',  lines: ['== session started (container b42-run-34)', '-> Bash  cat /context/*.md', '-> Bash  sed -n 60,80p model.py', '> round_money rounds half up', '-> Bash  pytest -q'] },
         { name: 'run-33 · fix demo#14 · done, closes in 4m', agent: 'run-33', mode: 'done · a message reopens it as a new run',  border: '#3B4261', head: 'Sonnet · ended ok',  lines: ['== session ended: ok', 'transcript: runs/33'] }
       ],
       legend: [
+        { title: 'keys', how: 'The prefix is ctrl+space (not herdr\'s ctrl+b), so prefix+i is ctrl+space then i. In the PRs pane j/k pick a PR and J/K scroll its brief, as in vim.' },
         { title: 'spaces', how: 'The bureau row shows "3 need you" and the daemon state via workspace metadata tokens, re-reported every pass.' },
         { title: 'agents', how: 'Collapsed by default to herdr\'s compact rail (prefix+b opens it; » here). Each run is a named agent pane (run-35, run-34). Sorted by priority, so working and waiting come first. The inbox appears as its own row.' },
         { title: 'tab bar', how: 'Tabs 1 board and 2 runs. tab_bar_right runs b42 status --line: daemon, need-you count, shipped and cost.' },
         { title: 'bureau42 panel', how: 'A side panel in the style of the Sidebar pane: three views (needs you, running, shipped) instead of one long list.' },
         { title: 'steps panel', how: 'A separate, simple panel: each lane as its steps, a count and the items at each. T1 and T2 are marked; a step holding something for you is lit.' },
         { title: 'inbox pane', how: 'Also walks you through design decisions: each open question of a decision PR is an item, answered here and committed to the PR. Lower left, under the bureau42 panel. The selected item, its detail and a prompt-style note line; keys a / s / d answer. prefix+i still opens it as a popup from any tab.' },
-        { title: 'chat pane', how: 'A Claude session in bureau42 (ASSUMPTION, new): ask about runs and the queue; it answers inbox items only with your yes. ' },
-        { title: 'daemon pane', how: 'b42d log, as today.' },
-        { title: 'plan tab', how: 'Ideas become epics (one feature each). Cut splits an epic into stories (slices.toml) with their order and size; each story becomes one build PR. A roadmap below places each epic on the next two weeks. Plan is a G4 tab in the UI decision; drawn here to agree on it early.' },
-        { title: 'runs tab', how: 'Each run is a real chat window: interactive claude in its container, so herdr sees working / blocked / done. You may type into it; what you type is kept in the transcript (runs/<id>). Closes 10 minutes after it ends. Changes ADR-0005 (no conversation).' }
+        { title: 'chat pane', how: 'One Claude session per task (your pick, 24 Dec): n opens a fresh chat, named by its first line; older chats stay as tabs in the pane and resume their own session. It answers inbox items only with your yes (Q2 B, not built yet). ' },
+        { title: 'merge queue', how: 'Your pick, 24 Dec: a one-line queue strip at the top of the PRs pane (line-up, merged and failed today) opens the queue pane on the runs tab, below the run panes: the line-up with waits, the entry being checked with its CI job, and today\'s merged and failed entries with why. Sample data (G3 stories).' },
+        { title: 'PRs pane', how: 'Every open PR, what it waits for, and its brief: the newest handoff (state, assumed, answers, next), modelled on v1. The PR description holds all handoffs in full.' },
+        { title: 'plan tab', how: 'The tree milestone, feature, story: each milestone with its state and x of y accepted, features without one last under no milestone, stories under their feature with their level. Keys only: space marks features, m moves one, n makes a milestone. A chat beside it; zoom the plan pane to hide it. A roadmap is a wanted later idea, not built (its own artboard).' },
+        { title: 'data tab', how: 'Cost: totals, the plan window with the 85 % hold line, spend by kind (steps, CI, merge queue, sessions) and one row per container with its task; each kind and each container shows pu, dollars and its share of your monthly budget (your ask and figures, 24 Dec: $4 per pu, $200 a month). CI is $0 inside the free minutes. The runs tab keeps a short cost overview in its bottom strip that opens this tab. DB: what to watch (lost runs, stuck features, failed queue entries, reruns) and the tables. Numbers from the demo DB of 24 Dec; CI and sessions are samples.' },
+        { title: 'runs tab', how: 'Each run is a real chat window: interactive claude in its container, so herdr sees working / blocked / done. You may type into it; what you type is kept in the transcript (runs/<id>). The daemon log sits here too. Changes ADR-0005 (no conversation). Your pick, 24 Dec: a strip of 20 % at the bottom holds the daemon log, the cost overview and a CLI shell (b42 commands, start another daemon); more columns when needed.' }
       ]
     };
   }
