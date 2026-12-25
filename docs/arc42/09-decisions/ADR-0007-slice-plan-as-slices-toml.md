@@ -7,6 +7,10 @@
 Names: see [ADR-0020](ADR-0020-names-levels-and-ids.md)
 (slice is now story, product goal is now milestone).
 
+- Amended (ADR-0020, SYS-58, SYS-59): the file is `stories.toml`, and each
+  story also has `n` (its number, never reused) and `builds` (the SYS it
+  builds). Both are loaded into Postgres.
+
 ## Context
 
 Cut produces the slices of a feature and the DAG between them. G3 builds

@@ -17,6 +17,7 @@ pub mod ids;
 pub mod intake;
 pub mod milestone;
 pub mod monitor;
+pub mod names;
 pub mod ports;
 pub mod rebase;
 pub mod sched;

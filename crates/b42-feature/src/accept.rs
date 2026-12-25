@@ -464,7 +464,7 @@ impl AcceptLane {
             _ => "run the step again with the error text above (and your note) as new input",
         };
         let body = format!(
-            "The acceptance of feature #{n} stopped.\n\n\
+            "The acceptance of F{n} stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
              What each option does:\n\
@@ -477,7 +477,7 @@ impl AcceptLane {
             .raise(
                 "exception",
                 &format!("feature #{n} acceptance"),
-                &format!("Feature #{n} acceptance: {title}"),
+                &format!("F{n} acceptance: {title}"),
                 &body,
                 &[RETRY, DROP],
             )

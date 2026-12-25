@@ -26,6 +26,8 @@ struct World {
 
 fn plan() -> Vec<Story> {
     vec![Story {
+        n: None,
+        builds: vec![],
         id: "writer".into(),
         title: "CSV writer".into(),
         after: vec![],
@@ -286,7 +288,7 @@ async fn sys35_sys36_a_story_goes_red_then_green_and_opens_one_pr() {
         );
         assert_eq!(f.prs.len(), 1);
         let (title, body) = &f.prs[0];
-        assert_eq!(title, "Story 3/writer: CSV writer");
+        assert_eq!(title, "F3.1 writer: CSV writer");
         assert!(body.contains("Red proof:") && body.contains("Green proof:"));
         // The brief holds this story's two handoffs and no other.
         assert!(
@@ -985,6 +987,8 @@ async fn sys40_two_stories_the_second_conflicts_after_the_first_ships_and_resolv
     let w = world().await;
     // A second story, `second`, starting at once like the first.
     let more = vec![Story {
+        n: Some(2),
+        builds: vec![],
         id: "second".into(),
         title: "CSV header".into(),
         after: vec![],

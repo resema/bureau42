@@ -119,6 +119,7 @@ fn good() -> StepScript {
                     "# Export as CSV",
                     "## Assumptions",
                     "- ASSUMPTION: comma separated",
+                    "Serves: StR-1",
                     "## Acceptance demo",
                     "- Given a list of three items",
                     "- When I press export",

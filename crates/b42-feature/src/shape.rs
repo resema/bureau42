@@ -19,7 +19,7 @@ use b42_bug::ports::{
     CodeHost, CommitInfo, FailReason, IssueForge, Queue, RepoRef, Step, StepRequest, StepRunner,
     StepStatus,
 };
-use b42_pack::{DEFAULT_LIMIT, Inputs, Kind, Layout, build_pack};
+use b42_pack::{DEFAULT_LIMIT, Id, Inputs, Kind, Layout, build_pack};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -150,14 +150,57 @@ pub fn check_demo(text: &str) -> Result<(), String> {
     }
 }
 
-/// Check what Shape committed (SYS-17, SYS-18). `file` is the text of
+/// SYS-57: feature.md has a `Serves: StR-1, StR-2` line, and each StR it names is a heading of
+/// `stakeholder`, the branch's stakeholder.md (new or reused).
+pub fn check_serves(text: &str, stakeholder: &str) -> Result<(), String> {
+    const FORM: &str = "one line `Serves: StR-1, StR-2` naming the stakeholder requirements \
+                        the feature serves, new or reused";
+    let mut lines = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("Serves:"));
+    let (Some(list), None) = (lines.next(), lines.next()) else {
+        return Err(format!("feature.md needs exactly {FORM}."));
+    };
+    let ids: Option<Vec<u32>> = list
+        .split(',')
+        .map(|t| {
+            Id::parse(t.trim())
+                .filter(|id| id.kind == Kind::Str)
+                .map(|id| id.n)
+        })
+        .collect();
+    let Some(ids) = ids else {
+        return Err(format!(
+            "The line `Serves:{list}` of feature.md is not well formed: it needs {FORM}."
+        ));
+    };
+    let have = ids::headings(stakeholder, Kind::Str);
+    let missing: Vec<String> = ids
+        .iter()
+        .filter(|n| !have.contains(n))
+        .map(|n| format!("StR-{n}"))
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The `Serves:` line of feature.md names {}, which docs/requirements/stakeholder.md \
+             does not have.",
+            missing.join(", ")
+        ))
+    }
+}
+
+/// Check what Shape committed (SYS-17, SYS-18, SYS-57). `file` is the text of
 /// feature.md as the clone holds it, when it can be read; else the lines the
-/// commits added stand in. `str_block` and `sys_block` are the feature's
-/// reserved StR and SYS ranges: no heading may lie outside them.
+/// commits added stand in. `stakeholder` is the branch's stakeholder.md.
+/// `str_block` and `sys_block` are the feature's reserved StR and SYS ranges:
+/// no heading may lie outside them.
 pub fn check_shape(
     issue: i32,
     commits: &[CommitInfo],
     file: Option<String>,
+    stakeholder: &str,
     str_block: Block,
     sys_block: Block,
 ) -> Result<(), String> {
@@ -191,7 +234,8 @@ pub fn check_shape(
     if text.trim().is_empty() {
         return Err(format!("{path} is missing or empty."));
     }
-    check_demo(&text)
+    check_demo(&text)?;
+    check_serves(&text, stakeholder)
 }
 
 /// What the Shape step wrote, for the T1 item: the whole feature.md and the StR and SYS
@@ -345,7 +389,7 @@ impl FeatureLane {
             ""
         };
         let body = format!(
-            "Feature #{n} \"{}\" stopped.\n\n\
+            "Feature F{n} \"{}\" stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: {step} ran{rerun}. The error text:\n\n{text}\n\n\
              What each option does:\n\
@@ -359,7 +403,7 @@ impl FeatureLane {
             .raise(
                 "exception",
                 &Self::subject(f),
-                &format!("Feature #{n}: {title}"),
+                &format!("F{n}: {title}"),
                 &body,
                 &[RETRY, DROP],
             )
@@ -421,6 +465,7 @@ impl FeatureLane {
             None
         };
         let issue_block = format!("Feature #{n}: {}\n\n{}", f.title, f.body.trim());
+        let layout_str = layout.str_file.clone();
         let pack = build_pack(&Inputs {
             issue: &issue_block,
             docs: &docs,
@@ -463,7 +508,22 @@ impl FeatureLane {
         // The handoff is the step's own output (SYS-32), not part of what Shape may touch.
         let commits = handoff::strip(&res.commits, &hpath);
         let intent = intent_text(&res.repo_dir, &commits, n, file.clone(), blocks);
-        if let Err(m) = check_shape(n, &commits, file, blocks.0, blocks.1) {
+        // The branch's stakeholder.md as the clone holds it; else what was there before and
+        // what the commits added.
+        let stakeholder =
+            std::fs::read_to_string(res.repo_dir.join(&layout_str)).unwrap_or_else(|_| {
+                let mut text = docs.get(&layout_str).cloned().unwrap_or_default();
+                for line in commits
+                    .iter()
+                    .filter_map(|c| c.added.get(&layout_str))
+                    .flatten()
+                {
+                    text.push('\n');
+                    text.push_str(line);
+                }
+                text
+            });
+        if let Err(m) = check_shape(n, &commits, file, &stakeholder, blocks.0, blocks.1) {
             return self.retry_or_raise(f, "Shape", "Shape rejected", m).await;
         }
         let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
@@ -541,7 +601,7 @@ impl FeatureLane {
             };
             let intent = self.intent_for(f, repo).await?;
             let body = format!(
-                "{}\n\nFeature #{n} \"{}\" is shaped. {}{}\n\
+                "{}\n\nFeature F{n} \"{}\" is shaped. {}{}\n\
                  What each answer does:\n\
                  - {APPROVE}: Design runs next\n\
                  - {SEND_BACK}: Shape runs again with your note\n\
@@ -557,7 +617,7 @@ impl FeatureLane {
                 .raise(
                     "intent",
                     &Self::subject(f),
-                    &format!("Intent of feature #{n}: {}", f.title),
+                    &format!("Intent of F{n}: {}", f.title),
                     &body,
                     &[APPROVE, SEND_BACK, DROP],
                 )
@@ -679,6 +739,23 @@ mod tests {
     fn sys18_steps_outside_the_demo_section_do_not_count() {
         let t = "Given a\nWhen b\nThen c\n## Acceptance demo\nnothing\n";
         assert!(check_demo(t).is_err());
+    }
+
+    #[test]
+    fn sys57_the_serves_line_is_present_well_formed_and_names_existing_entries() {
+        let str_doc = "### StR-1 A\n### StR-4 B\n";
+        assert_eq!(check_serves("# F\nServes: StR-1, StR-4\n", str_doc), Ok(()));
+        for (text, want) in [
+            ("# F\n", "needs exactly"),
+            ("Serves: StR-1\nServes: StR-4\n", "needs exactly"),
+            ("Serves:\n", "not well formed"),
+            ("Serves: StR-1 and StR-4\n", "not well formed"),
+            ("Serves: SYS-1\n", "not well formed"),
+            ("Serves: StR-1, StR-2\n", "names StR-2"),
+        ] {
+            let e = check_serves(text, str_doc).unwrap_err();
+            assert!(e.contains(want), "{text}: {e}");
+        }
     }
 
     #[test]

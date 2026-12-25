@@ -13,6 +13,7 @@ use anyhow::Result;
 use b42_bug::ports::{CommitInfo, RepoRef};
 use b42_pack::{Id, Kind, Layout};
 use sqlx::PgPool;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// ASSUMPTION: a feature reserves 10 StR numbers. The docs fix no size.
@@ -71,13 +72,17 @@ pub fn block_start(highest_in_docs: u32, highest_reserved: u32) -> u32 {
     1 + highest_in_docs.max(highest_reserved)
 }
 
-/// The highest `### <kind>-n` heading number in `text` (0 when none).
-pub fn highest_heading(text: &str, kind: Kind) -> u32 {
+/// The numbers of the `### <kind>-n` headings of `text`.
+pub fn headings(text: &str, kind: Kind) -> BTreeSet<u32> {
     text.lines()
         .filter_map(|l| heading_id(l).filter(|id| id.kind == kind))
         .map(|id| id.n)
-        .max()
-        .unwrap_or(0)
+        .collect()
+}
+
+/// The highest `### <kind>-n` heading number in `text` (0 when none).
+pub fn highest_heading(text: &str, kind: Kind) -> u32 {
+    headings(text, kind).last().copied().unwrap_or(0)
 }
 
 /// The ID of a heading line `### SYS-6 Title`, if it is one.

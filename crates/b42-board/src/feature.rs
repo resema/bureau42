@@ -8,11 +8,39 @@ use crate::model::Key;
 use crate::render::{BLUE, DIM, GREEN, RED, YELLOW};
 use ratatui::style::Color;
 
+/// The depth of each story `(id, after)` in the build order: 0 has no `after`, a story sits one
+/// level below its deepest parent. An unknown parent or a cycle stops at the number of stories,
+/// so a broken plan still draws.
+pub fn depths(stories: &[(&str, &[String])]) -> Vec<usize> {
+    let n = stories.len();
+    stories
+        .iter()
+        .map(|s| {
+            let mut d = 0;
+            let mut front = vec![*s];
+            while d < n {
+                let parents: Vec<_> = front
+                    .iter()
+                    .flat_map(|x| x.1.iter())
+                    .filter_map(|a| stories.iter().find(|p| p.0 == a).copied())
+                    .collect();
+                if parents.is_empty() {
+                    break;
+                }
+                d += 1;
+                front = parents;
+            }
+            d
+        })
+        .collect()
+}
+
 /// One feature with its stories, as of now.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FeatureView {
-    /// `demo#4`.
+    /// `demo F4`.
     pub reference: String,
+    pub issue: i32,
     pub title: String,
     /// The feature's state as stored.
     pub state: String,
@@ -24,6 +52,8 @@ pub struct FeatureView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoryLine {
     pub id: String,
+    /// Its number in the plan: `F4.2` (ADR-0020).
+    pub n: i32,
     pub title: String,
     pub after: Vec<String>,
     pub paths: Vec<String>,
@@ -82,31 +112,17 @@ impl FeatureView {
             .count()
     }
 
-    /// The stories grouped by depth in the DAG: level 0 has no `after`, a story sits one level
-    /// below its deepest parent. An unknown parent or a cycle stops at the number of stories, so
-    /// a broken plan still draws.
+    /// The stories grouped by depth in the DAG, see [`depths`].
     pub fn levels(&self) -> Vec<Vec<&StoryLine>> {
-        let n = self.stories.len();
-        let depth = |s: &StoryLine| -> usize {
-            let mut d = 0;
-            let mut front: Vec<&StoryLine> = vec![s];
-            while d < n {
-                let parents: Vec<&StoryLine> = front
-                    .iter()
-                    .flat_map(|x| x.after.iter())
-                    .filter_map(|a| self.stories.iter().find(|p| &p.id == a))
-                    .collect();
-                if parents.is_empty() {
-                    break;
-                }
-                d += 1;
-                front = parents;
-            }
-            d
-        };
+        let depths = depths(
+            &self
+                .stories
+                .iter()
+                .map(|s| (s.id.as_str(), s.after.as_slice()))
+                .collect::<Vec<_>>(),
+        );
         let mut out: Vec<Vec<&StoryLine>> = Vec::new();
-        for s in &self.stories {
-            let d = depth(s);
+        for (s, d) in self.stories.iter().zip(depths) {
             while out.len() <= d {
                 out.push(Vec::new());
             }
@@ -218,19 +234,22 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 /// The feature of the look test's reference (`feature-tab.png`): fee-type and fee-totals are
 /// independent, fee-render needs both.
 pub fn demo() -> FeatureView {
-    let s = |id: &str, title: &str, after: &[&str], state: &str, pr: Option<i32>| StoryLine {
-        id: id.into(),
-        title: title.into(),
-        after: after.iter().map(|a| a.to_string()).collect(),
-        paths: vec![],
-        spec: String::new(),
-        state: state.into(),
-        pr,
-        detail: String::new(),
-        never: vec![],
-        handoffs: vec![],
-    };
+    let s =
+        |n: i32, id: &str, title: &str, after: &[&str], state: &str, pr: Option<i32>| StoryLine {
+            id: id.into(),
+            n,
+            title: title.into(),
+            after: after.iter().map(|a| a.to_string()).collect(),
+            paths: vec![],
+            spec: String::new(),
+            state: state.into(),
+            pr,
+            detail: String::new(),
+            never: vec![],
+            handoffs: vec![],
+        };
     let mut fee_type = s(
+        1,
         "fee-type",
         "a gift wrapping fee type",
         &[],
@@ -256,13 +275,15 @@ pub fn demo() -> FeatureView {
         h("build", "running", 51),
     ];
     FeatureView {
-        reference: "demo#28".into(),
+        reference: "demo F28".into(),
+        issue: 28,
         title: "gift wrapping fee on an invoice".into(),
         state: "building".into(),
         step: Some("building".into()),
         stories: vec![
             fee_type,
             s(
+                2,
                 "fee-totals",
                 "totals with the fee",
                 &[],
@@ -270,6 +291,7 @@ pub fn demo() -> FeatureView {
                 Some(36),
             ),
             s(
+                3,
                 "fee-render",
                 "print the fee line",
                 &["fee-type", "fee-totals"],

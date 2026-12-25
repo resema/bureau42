@@ -1,6 +1,7 @@
 use b42::forge::GhCli;
 use b42::git::Remote;
 use b42::{Refused, demo};
+use b42_feature::names;
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -161,7 +162,8 @@ struct FeatureArgs {
 enum FeatureCommand {
     /// The G3 Demo bar for one feature, measured from Postgres (reads only)
     Report {
-        /// The feature's issue number
+        /// The feature's issue number (`54` or `F54`)
+        #[arg(value_parser = names::parse_feature)]
         issue: i32,
     },
     /// List the recorded features
@@ -177,9 +179,11 @@ enum MilestoneCommand {
     New { name: String, demo: String },
     /// Put a feature without a milestone into a milestone
     Add {
-        /// The milestone's number (see `b42 milestone list`)
+        /// The milestone's number (`1` or `M1`, see `b42 milestone list`)
+        #[arg(value_parser = names::parse_milestone)]
         milestone: i64,
-        /// The feature's issue number
+        /// The feature's issue number (`54` or `F54`)
+        #[arg(value_parser = names::parse_feature)]
         issue: i32,
         /// The repository `owner/name` or its name, if several have a feature <issue>
         #[arg(long)]
@@ -187,16 +191,19 @@ enum MilestoneCommand {
     },
     /// Move a feature from its milestone to another milestone
     Move {
-        /// The milestone's number
+        /// The milestone's number (`1` or `M1`)
+        #[arg(value_parser = names::parse_milestone)]
         milestone: i64,
-        /// The feature's issue number
+        /// The feature's issue number (`54` or `F54`)
+        #[arg(value_parser = names::parse_feature)]
         issue: i32,
         #[arg(long)]
         repo: Option<String>,
     },
     /// Give a milestone a new name
     Rename {
-        /// The milestone's number
+        /// The milestone's number (`1` or `M1`)
+        #[arg(value_parser = names::parse_milestone)]
         milestone: i64,
         new: String,
     },
@@ -606,7 +613,7 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
     match command {
         MilestoneCommand::New { name, demo } => {
             let id = milestone::create(&pool, &name, &demo).await?;
-            println!("milestone: {id} {} (open)", name.trim());
+            println!("milestone: {} {} (open)", names::milestone(id), name.trim());
         }
         MilestoneCommand::Add {
             milestone: g,
@@ -615,7 +622,11 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
         } => {
             let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
             milestone::add(&pool, g, id).await?;
-            println!("milestone: feature #{issue} added to milestone {g}");
+            println!(
+                "milestone: {} added to {}",
+                names::feature(issue),
+                names::milestone(g)
+            );
         }
         MilestoneCommand::Move {
             milestone: g,
@@ -624,11 +635,19 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
         } => {
             let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
             milestone::move_to(&pool, g, id).await?;
-            println!("milestone: feature #{issue} moved to milestone {g}");
+            println!(
+                "milestone: {} moved to {}",
+                names::feature(issue),
+                names::milestone(g)
+            );
         }
         MilestoneCommand::Rename { milestone: g, new } => {
             milestone::rename(&pool, g, &new).await?;
-            println!("milestone: milestone {g} renamed to {}", new.trim());
+            println!(
+                "milestone: {} renamed to {}",
+                names::milestone(g),
+                new.trim()
+            );
         }
         MilestoneCommand::List { json } => {
             let gs = milestone::list(&pool).await?;
@@ -638,7 +657,11 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
                 for g in &gs {
                     println!(
                         "{}\t{}\t{}\t{}\t{}",
-                        g.id, g.name, g.state, g.features, g.demo
+                        names::milestone(g.id),
+                        g.name,
+                        g.state,
+                        g.features,
+                        g.demo
                     );
                 }
             }
@@ -665,22 +688,26 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
             } else {
                 for f in &fs {
                     println!(
-                        "{}\t{}#{}\t{}\t{}",
-                        f.id, f.repo_name, f.issue_number, f.state, f.title
+                        "{}\t{} {}\t{}\t{}",
+                        f.id,
+                        f.repo_name,
+                        names::feature(f.issue_number),
+                        f.state,
+                        f.title
                     );
                 }
             }
             Ok(0)
         }
         // `b42 feature 4`: the rail of feature 4 (G3 B4). A text of only digits is no idea.
-        (None, Some(text)) if text.trim().parse::<i32>().is_ok() => {
-            let n: i32 = text.trim().parse()?;
+        (None, Some(text)) if names::parse_feature(&text).is_ok() => {
+            let n = names::parse_feature(&text).map_err(anyhow::Error::msg)?;
             feature_pane(n, args.repo.as_deref(), args.spec, args.demo).await
         }
         (None, Some(text)) => {
             let repo = resolve_repo(args.repo).await?;
             let issue = b42::feature::open(&GhCli, &repo, &text)?;
-            println!("feature: issue #{} {}", issue.number, issue.url);
+            println!("feature: F{} {}", issue.number, issue.url);
             Ok(0)
         }
         (None, None) => b42::refuse("give the feature text, or `list`"),

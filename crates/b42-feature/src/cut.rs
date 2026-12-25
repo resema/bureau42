@@ -13,6 +13,8 @@
 //! with the reason as new input, then an `exception` item (SYS-9).
 
 use crate::check::{Gate, Note, Stage};
+use crate::ids;
+use crate::names;
 use crate::rebase::QUEUE_CONFLICT;
 use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
 use crate::state::State;
@@ -23,7 +25,7 @@ use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus};
-use b42_pack::{DEFAULT_LIMIT, Inputs, Layout, Part, build_pack};
+use b42_pack::{DEFAULT_LIMIT, Id, Inputs, Kind, Layout, Part, build_pack};
 use globset::Glob;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,7 +53,7 @@ pub(crate) struct T2Facts {
 /// The body of the T2 item: the whole plan, the reasons, what each answer does.
 pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
     let mut out = format!(
-        "{}\n\nFeature #{n} \"{title}\" is cut into {} stories.\n\nWhy you are asked: {}.\n",
+        "{}\n\nFeature F{n} \"{title}\" is cut into {} stories.\n\nWhy you are asked: {}.\n",
         facts.check.first_line(),
         facts.stories.len(),
         facts.why.join("; ")
@@ -66,10 +68,15 @@ pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
         } else {
             s.after.join(", ")
         };
+        let name = s.n.map_or(s.id.clone(), |k| names::story(n, k, &s.id));
         out.push_str(&format!(
-            "\n{}: {}\n  After: {after}\n  Paths: {}\n  What it does: {}\n",
-            s.id,
+            "\n{name}: {}\n  After: {after}\n  Builds: {}\n  Paths: {}\n  What it does: {}\n",
             s.title,
+            if s.builds.is_empty() {
+                "none".to_owned()
+            } else {
+                s.builds.join(", ")
+            },
             s.paths.join(", "),
             s.spec.trim()
         ));
@@ -94,6 +101,13 @@ pub(crate) fn t2_body(n: i32, title: &str, facts: &T2Facts) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Story {
     pub id: String,
+    /// The story's number in the feature's plan, `F54.2` (ADR-0020). A plan loaded before the
+    /// field existed may leave it out; [`check_cut`] does not.
+    #[serde(default)]
+    pub n: Option<i32>,
+    /// The system requirements the story builds, `SYS-1` (SYS-58).
+    #[serde(default)]
+    pub builds: Vec<String>,
     pub title: String,
     /// ASSUMPTION: a story with no predecessor may leave `after` out.
     #[serde(default)]
@@ -124,7 +138,7 @@ pub fn parse_plan(text: &str) -> Result<Vec<Story>, String> {
     let plan: RawPlan = toml::from_str(text).map_err(|e| {
         format!(
             "stories.toml is not valid: {}. It needs one [[story]] table per story with the \
-             keys id, title, after, paths and spec (changes_tests is optional).",
+             keys id, n, title, after, builds, paths and spec (changes_tests is optional).",
             e.message()
         )
     })?;
@@ -134,7 +148,23 @@ pub fn parse_plan(text: &str) -> Result<Vec<Story>, String> {
     }
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     let mut errs: Vec<String> = Vec::new();
+    let mut numbers: BTreeSet<i32> = BTreeSet::new();
     for s in &stories {
+        if let Some(k) = s.n {
+            if k < 1 {
+                errs.push(format!(
+                    "story {:?}: n = {k} is not a positive number",
+                    s.id
+                ));
+            } else if !numbers.insert(k) {
+                errs.push(format!("story {:?}: n = {k} is used twice", s.id));
+            }
+        }
+        for b in &s.builds {
+            if sys_number(b).is_none() {
+                errs.push(format!("story {:?}: builds {b:?} is not `SYS-n`", s.id));
+            }
+        }
         if s.id.is_empty()
             || !s
                 .id
@@ -206,8 +236,74 @@ pub fn parse_plan(text: &str) -> Result<Vec<Story>, String> {
     Ok(stories)
 }
 
+fn sys_number(id: &str) -> Option<u32> {
+    Id::parse(id)
+        .filter(|id| id.kind == Kind::Sys)
+        .map(|id| id.n)
+}
+
+/// SYS-58: every story builds a SYS that the branch's system.md has, and every SYS the design
+/// pull request adds (in `branch_sys`, not in `main_sys`) is built by a story. A reused SYS
+/// may be named but needs no story (ADR-0020 Q5 A).
+pub fn check_builds(stories: &[Story], branch_sys: &str, main_sys: &str) -> Result<(), String> {
+    let have = ids::headings(branch_sys, Kind::Sys);
+    let mut built = BTreeSet::new();
+    let mut errs: Vec<String> = Vec::new();
+    for s in stories {
+        for b in &s.builds {
+            match sys_number(b) {
+                Some(n) if have.contains(&n) => {
+                    built.insert(n);
+                }
+                _ => errs.push(format!(
+                    "story {:?} builds {b}, which docs/requirements/system.md does not have",
+                    s.id
+                )),
+            }
+        }
+    }
+    let main = ids::headings(main_sys, Kind::Sys);
+    let left: Vec<String> = have
+        .difference(&main)
+        .filter(|n| !built.contains(n))
+        .map(|n| format!("SYS-{n}"))
+        .collect();
+    if !left.is_empty() {
+        errs.push(format!(
+            "no story builds {}, which the design pull request adds",
+            left.join(", ")
+        ));
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("stories.toml is rejected: {}.", errs.join("; ")))
+    }
+}
+
+/// SYS-59: `given` holds the (number, slug) pairs of the feature's earlier plans; none of the
+/// numbers may now name another story.
+pub fn check_numbers(stories: &[Story], given: &[(i32, String)]) -> Result<(), String> {
+    let errs: Vec<String> = stories
+        .iter()
+        .filter_map(|s| {
+            let k = s.n?;
+            let (_, old) = given.iter().find(|(n, id)| *n == k && *id != s.id)?;
+            Some(format!(
+                "story {:?}: n = {k} was given to {old:?} by an earlier plan and is never reused",
+                s.id
+            ))
+        })
+        .collect();
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("stories.toml is rejected: {}.", errs.join("; ")))
+    }
+}
+
 /// Check what Cut committed (SYS-22): only `stories.toml` of this feature,
-/// and a valid plan. `file` is the text as the clone holds it, when it can be
+/// and a valid plan, each story with its `n` and what it builds. `file` is the text as the clone holds it, when it can be
 /// read; else the lines the commits added stand in.
 pub fn check_cut(
     issue: i32,
@@ -242,7 +338,25 @@ pub fn check_cut(
     if text.trim().is_empty() {
         return Err(format!("{path} is missing or empty."));
     }
-    parse_plan(&text)
+    let stories = parse_plan(&text)?;
+    let errs: Vec<String> = stories
+        .iter()
+        .flat_map(|s| {
+            [
+                s.n.is_none()
+                    .then(|| format!("story {:?} has no number `n`", s.id)),
+                s.builds
+                    .is_empty()
+                    .then(|| format!("story {:?} builds no SYS (`builds = [\"SYS-n\"]`)", s.id)),
+            ]
+        })
+        .flatten()
+        .collect();
+    if errs.is_empty() {
+        Ok(stories)
+    } else {
+        Err(format!("stories.toml is rejected: {}.", errs.join("; ")))
+    }
 }
 
 /// Check every `changes_tests` entry of the plan. `on_main` holds the default branch's text of
@@ -470,6 +584,23 @@ impl FeatureLane {
             Ok(s) => s,
             Err(m) => return self.retry_or_raise(f, "Cut", "Cut rejected", m).await,
         };
+        // The branch's system.md is as Design left it: Cut may only add the plan.
+        let sys = Layout::default().sys_file;
+        let branch_sys = code.read_file(repo, &br, &sys).await?.unwrap_or_default();
+        let main_sys = code
+            .read_file(repo, &repo.default_branch, &sys)
+            .await?
+            .unwrap_or_default();
+        let given: Vec<(i32, String)> =
+            sqlx::query_as("select n, story_id from story_numbers where feature_id = $1")
+                .bind(f.id)
+                .fetch_all(&self.pool)
+                .await?;
+        if let Err(m) = check_builds(&stories, &branch_sys, &main_sys)
+            .and_then(|()| check_numbers(&stories, &given))
+        {
+            return self.retry_or_raise(f, "Cut", "Cut rejected", m).await;
+        }
         let mut on_main = BTreeMap::new();
         for (path, _) in stories
             .iter()
@@ -493,6 +624,17 @@ impl FeatureLane {
         self.keep_handoff(f, Step::Cut, &brief).await?;
         // The branch holds the reviewed draft: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
+        for s in &stories {
+            sqlx::query(
+                "insert into story_numbers (feature_id, n, story_id) values ($1, $2, $3) \
+                 on conflict do nothing",
+            )
+            .bind(f.id)
+            .bind(s.n)
+            .bind(&s.id)
+            .execute(&self.pool)
+            .await?;
+        }
         self.refresh_brief(f, repo, &br, Step::Cut).await;
         self.ports
             .forge
@@ -614,7 +756,7 @@ impl FeatureLane {
                 .raise(
                     "cut",
                     &Self::subject(f),
-                    &format!("Cut of feature #{n}: {}", f.title),
+                    &format!("Cut of F{n}: {}", f.title),
                     &body,
                     &[APPROVE, SEND_BACK, DROP],
                 )
@@ -733,7 +875,7 @@ pub async fn load_stories(pool: &sqlx::PgPool, feature_id: i64, stories: &[Story
     for (i, s) in stories.iter().enumerate() {
         sqlx::query(
             "insert into stories (feature_id, story_id, position, title, after, paths, spec, state, \
-             changes_tests) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             changes_tests, n, builds) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              on conflict (feature_id, story_id) do nothing",
         )
         .bind(feature_id)
@@ -745,6 +887,8 @@ pub async fn load_stories(pool: &sqlx::PgPool, feature_id: i64, stories: &[Story
         .bind(&s.spec)
         .bind(STORY_WAITING)
         .bind(&s.changes_tests)
+        .bind(s.n.unwrap_or(i as i32 + 1))
+        .bind(&s.builds)
         .execute(&mut *tx)
         .await
         .context("cannot load story")?;
@@ -758,8 +902,8 @@ mod tests {
     use super::*;
     use b42_bug::fakes::commit;
 
-    const PLAN: &str = "[[story]]\nid = \"a\"\ntitle = \"A\"\nafter = []\npaths = [\"src/a/**\"]\n\
-                        spec = \"Do a.\"\n\n[[story]]\nid = \"b\"\ntitle = \"B\"\nafter = [\"a\"]\n\
+    const PLAN: &str = "[[story]]\nid = \"a\"\nn = 1\nbuilds = [\"SYS-1\"]\ntitle = \"A\"\nafter = []\npaths = [\"src/a/**\"]\n\
+                        spec = \"Do a.\"\n\n[[story]]\nid = \"b\"\nn = 2\nbuilds = [\"SYS-1\"]\ntitle = \"B\"\nafter = [\"a\"]\n\
                         paths = [\"src/b.py\"]\nspec = \"Do b.\"\n";
 
     fn one(extra: &str) -> String {
@@ -794,6 +938,64 @@ mod tests {
         assert!(e.contains("invalid"), "{e}");
         assert!(parse_plan(&one("").replace("[\"x\"]", "[]")).is_err());
         assert!(parse_plan(&one("").replace("id = \"a\"", "id = \"a b\"")).is_err());
+    }
+
+    fn linked(k: i32, id: &str, builds: &str) -> String {
+        format!(
+            "[[story]]\nid = \"{id}\"\nn = {k}\nbuilds = [{builds}]\ntitle = \"t\"\npaths = [\"x\"]\n\
+             spec = \"s\"\n"
+        )
+    }
+
+    #[test]
+    fn sys58_every_story_builds_a_sys_and_every_added_sys_is_built() {
+        let main = "### SYS-1 Old\n";
+        let branch = "### SYS-1 Old\n### SYS-2 New\n### SYS-3 New\n";
+        let check = |toml: &str| check_builds(&parse_plan(toml).unwrap(), branch, main);
+        // A reused SYS may be named; it needs no story (Q5 A).
+        assert_eq!(check(&linked(1, "a", "\"SYS-2\", \"SYS-3\"")), Ok(()));
+        assert_eq!(
+            check(&linked(1, "a", "\"SYS-1\", \"SYS-2\", \"SYS-3\"")),
+            Ok(())
+        );
+        let e = check(&linked(1, "a", "\"SYS-2\", \"SYS-9\"")).unwrap_err();
+        assert!(
+            e.contains("builds SYS-9") && e.contains("no story builds SYS-3"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn sys58_cut_needs_a_number_and_a_sys_per_story() {
+        let ok = [commit(
+            "Cut #3: t",
+            &[("docs/features/3/stories.toml", &["x"])],
+        )];
+        let e = check_cut(3, &ok, Some(one(""))).unwrap_err();
+        assert!(
+            e.contains("no number `n`") && e.contains("builds no SYS"),
+            "{e}"
+        );
+        assert!(check_cut(3, &ok, Some(linked(1, "a", "\"SYS-1\""))).is_ok());
+        let e = check_cut(3, &ok, Some(linked(1, "a", "\"StR-1\""))).unwrap_err();
+        assert!(e.contains("is not `SYS-n`"), "{e}");
+    }
+
+    #[test]
+    fn sys59_a_number_is_positive_unique_and_never_given_to_another_story() {
+        let e = parse_plan(&linked(0, "a", "")).unwrap_err();
+        assert!(e.contains("not a positive number"), "{e}");
+        let two = format!("{}\n{}", linked(1, "a", ""), linked(1, "b", ""));
+        assert!(
+            parse_plan(&two)
+                .unwrap_err()
+                .contains("n = 1 is used twice")
+        );
+        let plan = parse_plan(&linked(2, "c", "")).unwrap();
+        let given = [(1, "c".to_owned()), (2, "b".to_owned())];
+        let e = check_numbers(&plan, &given).unwrap_err();
+        assert!(e.contains("n = 2 was given to \"b\""), "{e}");
+        assert_eq!(check_numbers(&plan, &[(2, "c".to_owned())]), Ok(()));
     }
 
     #[test]

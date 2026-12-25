@@ -33,6 +33,8 @@ struct World {
 
 fn story(id: &str, after: &[&str]) -> Story {
     Story {
+        n: None,
+        builds: vec![],
         changes_tests: vec![],
         id: id.into(),
         title: format!("Story {id}"),

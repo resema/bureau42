@@ -46,7 +46,7 @@ fn sys16_b42_feature_opens_an_issue_labelled_feature() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "feature: issue #42 https://github.com/o/r/issues/42"
+        "feature: F42 https://github.com/o/r/issues/42"
     );
     let calls = std::fs::read_to_string(gh.path().join("calls")).unwrap();
     assert!(calls.contains("label create feature --repo o/r"), "{calls}");
@@ -99,7 +99,7 @@ async fn sys16_b42_feature_list_prints_the_recorded_features() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "1\tdemo#3\tidea\tExport as CSV"
+        "1\tdemo F3\tidea\tExport as CSV"
     );
 }
 

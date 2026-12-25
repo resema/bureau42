@@ -40,7 +40,7 @@ textarea{font:inherit;line-height:inherit;padding:0;margin:0;height:var(--r);dis
 <div style="color: #7A82A8">spaces</div>
 <div style="background: #24283B"><span style="color: #E0AF68">●</span> <b>bureau</b> <span style="color: #E0AF68">3 need you</span><br><span style="color: #7A82A8">  main · daemon ok</span></div>
 <div><span style="color: #E0AF68">●</span> <b>demo</b><br><span style="color: #7A82A8">  main · 2 running</span></div>
-<div style="background: {{ wsBg }}"><span style="color: #7AA2F7">●</span> <b>feature demo#28</b><br><span style="color: #7A82A8">  building · 1 running</span></div>
+<div style="background: {{ wsBg }}"><span style="color: #7AA2F7">●</span> <b>feature demo F28</b><br><span style="color: #7A82A8">  building · 1 running</span></div>
 <span style="flex: 1"></span>
 <div style="display: flex; justify-content: space-between; color: #7A82A8"><span>new</span><span>menu</span></div>
 <div style="display: flex; justify-content: space-between; color: #7A82A8">agents<span>priority</span></div>
@@ -218,13 +218,13 @@ textarea{font:inherit;line-height:inherit;padding:0;margin:0;height:var(--r);dis
 <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 3fr 4fr 3fr">
 <div class="pane" style="--c: #3B4261; overflow: hidden">
 <span class="t" style="color: #7A82A8">rail · b42 feature 28</span>
-<div><b>demo#28</b> <span style="color: #A9B1D6">gift wrapping fee on an invoice</span></div>
+<div><b>demo F28</b> <span style="color: #A9B1D6">gift wrapping fee on an invoice</span></div>
 <div style="color: #7AA2F7">building · 1 of 3 shipped · 1 running</div>
 <div style="color: #7A82A8; margin-top: var(--r)">steps</div>
 <sc-for list="{{ fSteps }}" as="st" hint-placeholder-count="9"><div style="display: flex; gap: 1ch; padding: 0 1ch; background: {{ st.bg }}"><span style="width: 10ch; flex: none; color: {{ st.color }}">{{ st.label }}</span><span style="color: {{ st.color }}">{{ st.mark }}</span></div></sc-for>
 <div style="color: #7A82A8; margin-top: var(--r)">stories</div>
-<div style="display: grid; grid-template-columns: 2ch 11ch 9ch minmax(0, 1fr); gap: 0 1ch; padding: 0 1ch; color: #7A82A8"><span></span><span>story</span><span>state</span><span>PR · after</span></div>
-<sc-for list="{{ fSlices }}" as="sl" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 2ch 11ch 9ch minmax(0, 1fr); gap: 0 1ch; padding: 0 1ch"><span style="color: #7A82A8">{{ sl.level }}</span><span>{{ sl.id }}</span><span style="color: {{ sl.color }}">{{ sl.state }}</span><span style="color: #7A82A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ sl.pr }}</span></div></sc-for>
+<div style="display: grid; grid-template-columns: 2ch 16ch 9ch minmax(0, 1fr); gap: 0 1ch; padding: 0 1ch; color: #7A82A8"><span></span><span>story</span><span>state</span><span>PR · after</span></div>
+<sc-for list="{{ fSlices }}" as="sl" hint-placeholder-count="3"><div style="display: grid; grid-template-columns: 2ch 16ch 9ch minmax(0, 1fr); gap: 0 1ch; padding: 0 1ch"><span style="color: #7A82A8">{{ sl.level }}</span><span>{{ sl.id }}</span><span style="color: {{ sl.color }}">{{ sl.state }}</span><span style="color: #7A82A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ sl.pr }}</span></div></sc-for>
 <div style="color: #7A82A8; margin-top: var(--r)">order</div>
 <div style="color: #A9B1D6">1  fee-type · fee-totals</div>
 <div style="color: #A9B1D6">2  fee-render</div>
@@ -241,7 +241,7 @@ textarea{font:inherit;line-height:inherit;padding:0;margin:0;height:var(--r);dis
 </div>
 <div class="pane" style="--c: #3B4261; overflow: hidden">
 <span class="t" style="color: #7A82A8">spec · fee-type</span>
-<div><b>fee-type</b> <span style="color: #A9B1D6">a gift wrapping fee type</span></div>
+<div><b>F28.1 fee-type</b> <span style="color: #A9B1D6">a gift wrapping fee type</span></div>
 <div style="color: #7A82A8">paths  invoice/fees.py · tests/test_gift_wrap_fee.py</div>
 <div style="color: #7A82A8">never  invoice/vat.py</div>
 <div style="color: #7A82A8; margin-top: var(--r)">acceptance</div>
@@ -373,23 +373,23 @@ class Component extends DCLogic {
     // The plan tab's tree, cell by cell as the pane draws it, with the data of `b42 plan --demo`.
     const sp = (text, color, weight) => ({ text, color: color || '#C0CAF5', weight: weight || 400, w: 'auto' });
     const ic = (text, color) => ({ ...sp(text, color), w: '1ch' });
-    const milestone = (n, name, sub) => [sp(' '), ic('▾', D), sp(' '), ic('◎', Y), sp(' milestone ' + n, Y), sp('  '), sp(name, '#C0CAF5', 600), sp('  ' + sub, D)];
+    const milestone = (n, name, sub) => [sp(' '), ic('▾', D), sp(' '), ic('◎', Y), sp(' M' + n, Y), sp('  '), sp(name, '#C0CAF5', 600), sp('  ' + sub, D)];
     const feature = (open, mark, color, ref, title, sub) => [sp('   '), ic(open ? '▾' : ' ', D), sp(' '), ic(mark, color), sp(' ' + ref, color), sp('  '), sp(title), sp('  ' + sub, D)];
     // The digit is the story's level in the order they build in (design Q9 A, as `b42 feature`).
-    const story = (level, id, title, needs, paths, state, color) => [sp('     ' + level + ' ', D), sp(id.padEnd(4), D), sp(title.padEnd(72)), sp('  ' + needs.padEnd(7) + ' ' + paths + 'p  ', D), sp(state.padEnd(8), color)];
+    const story = (level, id, title, needs, paths, state, color) => [sp('     ' + level + ' ', D), sp(id.padEnd(10), D), sp(title.padEnd(66)), sp('  ' + needs.padEnd(7) + ' ' + paths + 'p  ', D), sp(state.padEnd(8), color)];
     const tree = [
       milestone(1, 'VAT on the invoice', 'open · 1 of 2 accepted'),
-      feature(true, '■', G, 'demo#20', 'VAT lines on the invoice', 'planned · 4 stories · 1 shipped'),
-      story(1, 'S1', 'VAT amount per rate in the model', '–', 2, 'shipped', G),
-      story(2, 'S2', 'invoice prints one line per rate', 'S1', 2, 'building', Y),
-      story(2, 'S3', 'rounding per line, not per total', 'S1', 1, 'ready', B),
-      story(3, 'S4', 'demo: 7.7 % and 2.5 % on one invoice', 'S2 S3', 1, 'waiting', D),
-      feature(false, '■', G, 'demo#12', 'invoice total', 'accepted'),
+      feature(true, '■', G, 'demo F20', 'VAT lines on the invoice', 'planned · 4 stories · 1 shipped'),
+      story(1, 'F20.1 S1', 'VAT amount per rate in the model', '–', 2, 'shipped', G),
+      story(2, 'F20.2 S2', 'invoice prints one line per rate', 'S1', 2, 'building', Y),
+      story(2, 'F20.3 S3', 'rounding per line, not per total', 'S1', 1, 'ready', B),
+      story(3, 'F20.4 S4', 'demo: 7.7 % and 2.5 % on one invoice', 'S2 S3', 1, 'waiting', D),
+      feature(false, '■', G, 'demo F12', 'invoice total', 'accepted'),
       milestone(2, 'gift orders', 'open · 0 of 1 accepted'),
-      feature(false, '◆', Y, 'demo#21', 'gift wrapping', 'T1 · needs you'),
+      feature(false, '◆', Y, 'demo F21', 'gift wrapping', 'T1 · needs you'),
       [sp(' '), ic('▾', D), sp(' '), sp('no milestone', D, 600), sp('  2 features', D)],
-      feature(false, '○', D, 'demo#23', 'VAT inside gross', 'idea'),
-      feature(false, '○', D, 'demo#25', 'discount percentage', 'idea')
+      feature(false, '○', D, 'demo F23', 'VAT inside gross', 'idea'),
+      feature(false, '○', D, 'demo F25', 'discount percentage', 'idea')
     ].map((spans, i) => ({ spans, bg: i === 0 ? '#283457' : 'transparent' }));
     const days = ['Mo 21', 'Tu 22', 'We 23', 'Th 24', 'Fr 25', 'Mo 28', 'Tu 29', 'We 30', 'Th 31', 'Fr 1'].map((label, i) => ({
       label: i === 2 ? '▼ ' + label : label, color: i === 2 ? B : D, line: i === 2 ? B : '#3B4261' }));
@@ -502,13 +502,13 @@ class Component extends DCLogic {
       chats: chats.map((c, i) => ({ label: c.name + ' · ' + c.age, go: () => this.setState({ chatSel: i }), bg: i === sel_c ? '#283457' : 'transparent', fg: i === sel_c ? '#C0CAF5' : D })),
       chatNow: chats[sel_c],
       newChat: () => this.setState({ extraChats: (s.extraChats || 0) + 1, chatSel: chats.length }),
-      tabs: s.tab === 'feature' ? [tab('feature', '1 demo#28')] : [tab('board', '1 board'), tab('runs', '2 runs'), tab('plan', '3 plan'), tab('data', '4 data')],
+      tabs: s.tab === 'feature' ? [tab('feature', '1 demo F28')] : [tab('board', '1 board'), tab('runs', '2 runs'), tab('plan', '3 plan'), tab('data', '4 data')],
       onFeature: s.tab === 'feature', wsBg: s.tab === 'feature' ? '#24283B' : 'transparent',
       fSteps: ['idea', 'shape', '◆ T1', 'design', 'cut', '◆ T2', 'planned', 'building', 'built'].map((l) => ({ label: l, mark: l === 'building' ? '●' : l === 'built' ? '' : '✓', color: l === 'building' ? B : l === 'built' ? D : '#A9B1D6', bg: l === 'building' ? '#283457' : 'transparent' })),
       fSlices: [
-        { level: '1', id: 'fee-type', state: 'building', color: B, pr: '—' },
-        { level: '1', id: 'fee-totals', state: 'shipped', color: G, pr: 'demo#36' },
-        { level: '2', id: 'fee-render', state: 'waiting', color: D, pr: 'after fee-type, fee-totals' }],
+        { level: '1', id: 'F28.1 fee-type', state: 'building', color: B, pr: '—' },
+        { level: '1', id: 'F28.2 fee-totals', state: 'shipped', color: G, pr: 'demo#36' },
+        { level: '2', id: 'F28.3 fee-render', state: 'waiting', color: D, pr: 'after fee-type, fee-totals' }],
       fRuns: [
         { name: 'run-51 · build fee-type', border: B, head: 'Sonnet · container b42-run-51', mode: 'headless · working', lines: ['== session started (container b42-run-51)', '-> Read /context/00-story.md', '-> Read tests/test_gift_wrap_fee.py', '> Writing invoice/fees.py', '-> Bash  pytest -q tests/test_gift_wrap_fee.py'] },
         { name: 'run-50 · build fee-totals · done, closes in 6m', border: '#3B4261', head: 'Sonnet · ended ok', mode: 'done', lines: ['== session ended: ok', 'transcript: runs/50'] }],
@@ -517,10 +517,10 @@ class Component extends DCLogic {
       toggleSide: () => this.setState({ side: !s.side }),
       planCols: cols('107ch 71ch'),
       planTalk: [
-        { color: '#C0CAF5', text: '› what does milestone 1 still need?' },
-        { color: '#A9B1D6', text: '  demo#20: S2 is building, S3 is ready,\n  S4 waits for both. demo#12 is accepted.' },
+        { color: '#C0CAF5', text: '› what does M1 still need?' },
+        { color: '#A9B1D6', text: '  demo F20: F20.2 is building, F20.3 is ready,\n  F20.4 waits for both. demo F12 is accepted.' },
         { color: '#C0CAF5', text: '› which features have no milestone?' },
-        { color: '#A9B1D6', text: '  demo#23 and demo#25, both still ideas.' }
+        { color: '#A9B1D6', text: '  demo F23 and demo F25, both still ideas.' }
       ],
       prs: prs.map((p, i) => ({ ...p, bg: i === s.pr ? '#283457' : 'transparent', pick: () => this.setState({ pr: i }) })),
       pr: prs[s.pr], prCount: prs.length,

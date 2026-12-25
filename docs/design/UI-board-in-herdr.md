@@ -28,7 +28,7 @@ own parts, styled on the owner's herdr.
 | board: PRs pane | Every open pull request bureau42 made, one row each (number, feature or bug, step, what it waits for, CI), and below the list the selected one's brief: its newest handoff (SYS-32, SYS-33) | a pane running `b42 prs`; replaces the daemon pane (UI Q5 A is superseded) |
 | runs tab: strip | A fixed strip along the bottom of the tab, 20 % high, in two columns: `daemon` (the `b42d` feed in plain words, 50 %; see the section below) and `cli` (a login shell of the owner's `$SHELL` in the bureau42 checkout, 50 %; from it the owner runs `b42` commands and can start another daemon) | panes labelled `daemon` and `cli`; `b42 up` moves the daemon there (SYS-33, SYS-46) |
 | runs tab | One interactive chat window per run, titled on its border, side by side above the strip | SYS-29; Q1 |
-| plan tab | Ideas as epics, Cut's slices as stories, a roadmap with goals, a hideable chat | see Q3 |
+| plan tab | The tree milestone, feature, story (`M1`, `demo F54`, `F54.2 slug` with its level in the build order), features without a milestone last; a chat beside it, hidden by zooming the plan pane. No roadmap | `b42 plan` and a `claude` pane, see Q3 |
 | data tab: cost pane | Left. Totals (today, since reset, per feature, budget this month), the plan window with a mark at 85 % and its source, `claude` (Claude Code's own `rate_limits`) or `estimate` (the sum of the runs' pu against a window size), plus the 7 day window when Claude Code reports it (shown only, no guard on it), today by step kind, one row per container with the selected run's handoff and transcript (SYS-45) | a pane running `b42 cost`; read only, $4 per pu, budget $200. Source of the window: the status line of an interactive run writes `rate_limits` to `<home>/.b42/rate_limits.json`; the runner records changes in `plan_usage_readings` (`ASSUMPTION`: the status line fires in our container runs, and every run uses the owner's claude.ai subscription login, `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`; with an API key `rate_limits` is absent). A reading holds until its 5 h window resets or 30 minutes pass without a new one (readings older than 7 days are deleted); with none, the pane falls back to the estimate and says `(estimate)` |
 | data tab: DB pane | Right, about 35 %. Migration, size, daemon heartbeat, "to watch", row counts per table (SYS-45) | a pane running `b42 db`; read only |
 | Toast | A new inbox item, when you are on another tab | `[ui.toast]` (UI Q1) |
@@ -171,10 +171,11 @@ headless path for CI tests and adds the interactive one for real runs.
 
 ### Q3: When does the plan tab come? Decided: B
 
-UI Q2 B placed a Plan tab in G4. G2 already writes `slices.toml` and loads
-the slices into Postgres, so epics and stories exist from G2 on. Its content
-is decided on the canvas: epics, their stories, a roadmap with the goals as
-milestones, and a chat on the right that can be hidden. Open is only when.
+UI Q2 B placed a Plan tab in G4. G2 already writes the story plan and loads the
+stories into Postgres, so features and stories exist from G2 on. Open was only
+when. As built (ADR-0018, ADR-0020) the Plan tab shows milestones, their
+features and stories, and a plan chat; the roadmap the options below name is not
+built.
 
 | Option | Means |
 | --- | --- |

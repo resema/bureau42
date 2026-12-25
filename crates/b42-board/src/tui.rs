@@ -440,19 +440,19 @@ mod tests {
             check_fits(&text, w, h);
             for want in [
                 "plan · 2 milestones · 5 features · 4 stories",
-                "◎ milestone 1  VAT on the invoice",
+                "◎ M1  VAT on the invoice",
                 "no milestone",
-                "■ demo#12",
-                "▾ ■ demo#20",
-                "S1",
-                "VAT amount per",
-                "S4",
+                "■ demo F12",
+                "▾ ■ demo F20",
+                "F20.1 S1",
+                "VAT amou",
+                "F20.4 S4",
                 "S2 S3",
                 "shipped",
                 "building",
                 "waiting",
-                "◆ demo#21",
-                "○ demo#25",
+                "◆ demo F21",
+                "○ demo F25",
                 "j/k · ⏎ fold · space mark · m move · n milestone",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
@@ -470,7 +470,7 @@ mod tests {
         app.key(crate::model::Key::Down);
         app.key(crate::model::Key::Enter);
         let text = plan_render::frame_text(&app, 80, 30);
-        assert!(text.contains("▸ ■ demo#20"), "{text}");
+        assert!(text.contains("▸ ■ demo F20"), "{text}");
         assert!(!text.contains("VAT amount per rate"), "{text}");
         let area = ratatui::layout::Rect::new(0, 0, 80, 30);
         let mut buf = ratatui::buffer::Buffer::empty(area);
@@ -499,10 +499,7 @@ mod tests {
         app.key(Key::Down);
         let text = plan_render::frame_text(&app, 80, 30);
         check_fits(&text, 80, 30);
-        assert!(
-            text.contains("move demo#23 to milestone 2 gift orders"),
-            "{text}"
-        );
+        assert!(text.contains("move demo F23 to M2 gift orders"), "{text}");
         assert!(
             text.contains("j/k choose milestone · enter drop · esc cancel"),
             "{text}"
@@ -515,7 +512,7 @@ mod tests {
                 (0..80)
                     .map(|x| buf[(x, y)].symbol().to_owned())
                     .collect::<String>()
-                    .contains("milestone 2")
+                    .contains("◎ M2")
             })
             .unwrap();
         assert_eq!(
@@ -550,7 +547,7 @@ mod tests {
         app.key(Key::Char(' '));
         let text = plan_render::frame_text(&app, 50, 30);
         check_fits(&text, 50, 30);
-        assert!(text.contains("✓    ○ demo#23"), "{text}");
+        assert!(text.contains("✓    ○ demo F23"), "{text}");
         assert!(text.contains("1 marked · n makes a milestone"), "{text}");
         assert!(text.contains("space mark"), "{text}");
         app.key(Key::Char('n'));
@@ -566,6 +563,7 @@ mod tests {
         let mut v = demo::plan();
         v.milestones[0].features[0].stories = (0..30)
             .map(|i| crate::plan::Story {
+                n: i,
                 id: format!("S{i}"),
                 title: "t".into(),
                 after: vec![],

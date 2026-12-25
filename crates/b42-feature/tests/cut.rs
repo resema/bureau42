@@ -15,9 +15,9 @@ const PLAN_PATH: &str = "docs/features/3/stories.toml";
 const ADR: &str = "docs/arc42/09-decisions/ADR-0009-csv-export.md";
 const ARC42: &str = "docs/arc42/05-building-blocks/export.md";
 
-const PLAN: &str = "[[story]]\nid = \"writer\"\ntitle = \"CSV writer\"\nafter = []\n\
+const PLAN: &str = "[[story]]\nid = \"writer\"\nn = 1\nbuilds = [\"SYS-5\"]\ntitle = \"CSV writer\"\nafter = []\n\
     paths = [\"src/export/**\"]\nspec = \"Write rows as CSV.\"\n\n\
-    [[story]]\nid = \"cli\"\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
+    [[story]]\nid = \"cli\"\nn = 2\nbuilds = [\"SYS-5\"]\ntitle = \"Export command\"\nafter = [\"writer\"]\n\
     paths = [\"src/cli.py\", \"tests/test_export.py\"]\nspec = \"Add the command.\"\n";
 
 struct World {
@@ -243,6 +243,31 @@ async fn sys22_a_bad_plan_is_rejected_and_rerun_once_with_the_reason() {
         w.fake.with(|s| assert_eq!(s.pushes.len(), 1));
         w.db.drop().await;
     }
+}
+
+#[tokio::test]
+async fn sys59_a_rerun_may_not_give_a_number_to_another_story() {
+    let w = world().await;
+    w.script(good());
+    w.until(State::Cut).await;
+    // Sent back: the rerun drops `cli` and gives its number to a new story.
+    sqlx::query("update features set state = 'designed', input = 'again' where id = $1")
+        .bind(w.id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    let renamed = PLAN
+        .replace("id = \"cli\"", "id = \"shell\"")
+        .replace("Add the command.", "Add the shell command.");
+    w.fake
+        .with(|s| s.files.insert(PLAN_PATH.into(), renamed.clone()));
+    w.script(plan_commit(&renamed));
+    w.lane.tick(w.id).await.unwrap();
+    let f = w.feature().await;
+    assert_eq!(f.state().unwrap(), State::Designed);
+    let input = f.input.unwrap();
+    assert!(input.contains("n = 2 was given to \"cli\""), "{input}");
+    w.db.drop().await;
 }
 
 #[tokio::test]
@@ -509,6 +534,16 @@ async fn sys24_a_merged_pr_loads_the_stories_and_plans_the_feature() {
     assert_eq!(rows[1].3, ["writer"]);
     assert_eq!(rows[1].4, ["src/cli.py", "tests/test_export.py"]);
     assert_eq!(rows[1].5, "Add the command.");
+    let links: Vec<(i32, Vec<String>)> =
+        sqlx::query_as("select n, builds from stories where feature_id = $1 order by position")
+            .bind(w.id)
+            .fetch_all(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        links,
+        [(1, vec!["SYS-5".into()]), (2, vec!["SYS-5".into()])]
+    );
     w.fake.with(|s| assert_eq!(s.enqueued.len(), 1));
     // Planned is final: further ticks do nothing.
     assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Stopped);

@@ -495,7 +495,7 @@ impl Scheduler {
     async fn raise(&self, f: &mut Feature, step: &str, title: &str, text: String) -> Result<()> {
         let n = f.issue_number;
         let body = format!(
-            "Feature #{n} \"{}\" stopped.\n\n\
+            "Feature F{n} \"{}\" stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: {step} ran. The error text:\n\n{text}\n\n\
              What each option does:\n\
@@ -508,7 +508,7 @@ impl Scheduler {
             .raise(
                 "exception",
                 &format!("feature #{n}"),
-                &format!("Feature #{n}: {title}"),
+                &format!("F{n}: {title}"),
                 &body,
                 &[RETRY, DROP],
             )

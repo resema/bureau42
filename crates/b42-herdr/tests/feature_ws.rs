@@ -44,7 +44,7 @@ fn tails(f: &Fake) -> Vec<String> {
 fn want(building: bool, running: &[i64], recent: &[i64]) -> Want {
     Want {
         feature_id: 1,
-        reference: "demo#4".into(),
+        reference: "demo F4".into(),
         issue: 4,
         repo: "o/demo".into(),
         building,
@@ -55,7 +55,7 @@ fn want(building: bool, running: &[i64], recent: &[i64]) -> Want {
 }
 
 const NO_WS: &str = r#"{"result":{"workspaces":[{"label":"bureau","workspace_id":"w2"}]}}"#;
-const WS: &str = r#"{"result":{"workspaces":[{"label":"bureau","workspace_id":"w2"},{"label":"feature demo#4","workspace_id":"w9"}]}}"#;
+const WS: &str = r#"{"result":{"workspaces":[{"label":"bureau","workspace_id":"w2"},{"label":"feature demo F4","workspace_id":"w9"}]}}"#;
 
 fn b42() -> PathBuf {
     PathBuf::from("/bin/b42")
@@ -66,10 +66,10 @@ fn sys42_a_building_feature_gets_a_workspace_with_rail_runs_and_spec() {
     let root = tmp("ws-open");
     let f = fake_ws(&root, NO_WS, r#"{"result":{"panes":[]}}"#);
     let rep = reconcile(&f.herdr, &[want(true, &[], &[])], &b42()).unwrap();
-    assert_eq!(rep.opened, vec!["feature demo#4"]);
+    assert_eq!(rep.opened, vec!["feature demo F4"]);
     let t = tails(&f);
     assert!(
-        t.contains(&"workspace create --label feature demo#4 --no-focus".to_owned()),
+        t.contains(&"workspace create --label feature demo F4 --no-focus".to_owned()),
         "{t:?}"
     );
     // 30 % rail | 40 % runs | 30 % spec
@@ -134,11 +134,11 @@ fn sys42_a_run_pane_closes_10_minutes_after_the_run_ended_and_not_before() {
 #[test]
 fn sys42_a_built_workspace_is_kept_then_closed_and_others_are_left_alone() {
     let root = tmp("ws-close");
-    let both = r#"{"result":{"workspaces":[{"label":"bureau","workspace_id":"w2"},{"label":"feature demo#4","workspace_id":"w9"},{"label":"feature demo#5","workspace_id":"w8"}]}}"#;
+    let both = r#"{"result":{"workspaces":[{"label":"bureau","workspace_id":"w2"},{"label":"feature demo F4","workspace_id":"w9"},{"label":"feature demo F5","workspace_id":"w8"}]}}"#;
     let f = fake_ws(&root, both, r#"{"result":{"panes":[]}}"#);
-    // demo#4 built 3 minutes ago (wanted, not building); demo#5 is no longer wanted.
+    // demo F4 built 3 minutes ago (wanted, not building); demo F5 is no longer wanted.
     let rep = reconcile(&f.herdr, &[want(false, &[], &[])], &b42()).unwrap();
-    assert_eq!(rep.closed, vec!["feature demo#5"]);
+    assert_eq!(rep.closed, vec!["feature demo F5"]);
     let t = tails(&f);
     assert!(t.contains(&"workspace close w8".to_owned()));
     assert!(!t.contains(&"workspace close w9".to_owned()));
@@ -255,7 +255,7 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
         .collect();
     assert_eq!(
         names,
-        vec![("demo#4", true), ("demo#5", false), ("demo#8", false)]
+        vec![("demo F4", true), ("demo F5", false), ("demo F8", false)]
     );
     assert_eq!(wants[0].running.len(), 1);
     assert_eq!(wants[0].interactive, wants[0].running);
