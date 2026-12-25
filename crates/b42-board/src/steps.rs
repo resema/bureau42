@@ -109,7 +109,8 @@ pub fn feature_step(
         FeatureState::Cut => "T2",
         FeatureState::CutOk | FeatureState::Planned => "planned",
         FeatureState::Building => "building",
-        FeatureState::Built => "built",
+        // G4 B1: `accepted` shows as the last step; the Accept step has no column yet (B2).
+        FeatureState::Built | FeatureState::Accepted => "built",
         FeatureState::Exception => {
             return match resume {
                 // An exception never resumes into `exception`; guard the loop.
@@ -228,6 +229,7 @@ mod tests {
                 (Planned, "planned"),
                 (Building, "building"),
                 (Built, "built"),
+                (Accepted, "built"),
                 (Exception, "cut"),
             ]
         );

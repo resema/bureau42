@@ -12,6 +12,7 @@ pub mod check;
 pub mod cut;
 pub mod design;
 pub mod fakes;
+pub mod goal;
 pub mod ids;
 pub mod intake;
 pub mod ports;

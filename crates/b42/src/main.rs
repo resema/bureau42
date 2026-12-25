@@ -89,6 +89,11 @@ enum Command {
     /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `b42 feature <n>` shows one (steps, slices, DAG)
     #[command(args_conflicts_with_subcommands = true)]
     Feature(FeatureArgs),
+    /// Goals: `b42 goal new "<name>" "<demo>"`, `add`/`move` a feature to a goal, `rename`, `list`
+    Goal {
+        #[command(subcommand)]
+        command: GoalCommand,
+    },
     /// Reset or seed the demo repository on GitHub (needs `gh` logged in)
     Demo {
         #[command(subcommand)]
@@ -154,6 +159,36 @@ enum FeatureCommand {
         issue: i32,
     },
     /// List the recorded features
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum GoalCommand {
+    /// Create an open goal: a name and one sentence of what is true when it is reached
+    New { name: String, demo: String },
+    /// Put a feature without a goal into a goal
+    Add {
+        goal: String,
+        /// The feature's issue number
+        issue: i32,
+        /// The repository `owner/name` or its name, if several have a feature <issue>
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// Move a feature from its goal to another goal
+    Move {
+        goal: String,
+        /// The feature's issue number
+        issue: i32,
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// Give a goal a new name
+    Rename { old: String, new: String },
+    /// List the goals
     List {
         #[arg(long)]
         json: bool,
@@ -433,6 +468,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
         Command::Feature(args) => feature(args).await,
+        Command::Goal { command } => goal(command).await,
         Command::Demo {
             command: DemoCommand::Reset(t),
         } => {
@@ -510,6 +546,54 @@ async fn feature_pane(n: i32, repo: Option<&str>, spec: bool, demo: bool) -> any
     };
     let pane = FeatureApp::new(b42_board::db::load_feature(&pool, id).await?, mode);
     b42_board::tui::run(pane, || block(b42_board::db::load_feature(&pool, id)))?;
+    Ok(0)
+}
+
+/// `b42 goal ...` (SYS-50, SYS-51): goals are rows in Postgres; no pull request.
+async fn goal(command: GoalCommand) -> anyhow::Result<i32> {
+    use b42_feature::goal;
+    let pool = b42_store::connect_from_env().await?;
+    match command {
+        GoalCommand::New { name, demo } => {
+            goal::create(&pool, &name, &demo).await?;
+            println!("goal: {} (open)", name.trim());
+        }
+        GoalCommand::Add {
+            goal: g,
+            issue,
+            repo,
+        } => {
+            let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
+            goal::add(&pool, &g, id).await?;
+            println!("goal: feature #{issue} added to {}", g.trim());
+        }
+        GoalCommand::Move {
+            goal: g,
+            issue,
+            repo,
+        } => {
+            let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
+            goal::move_to(&pool, &g, id).await?;
+            println!("goal: feature #{issue} moved to {}", g.trim());
+        }
+        GoalCommand::Rename { old, new } => {
+            goal::rename(&pool, &old, &new).await?;
+            println!("goal: {} renamed to {}", old.trim(), new.trim());
+        }
+        GoalCommand::List { json } => {
+            let gs = goal::list(&pool).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&gs)?);
+            } else {
+                for g in &gs {
+                    println!(
+                        "{}\t{}\t{}\t{}\t{}",
+                        g.id, g.name, g.state, g.features, g.demo
+                    );
+                }
+            }
+        }
+    }
     Ok(0)
 }
 
