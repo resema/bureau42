@@ -275,22 +275,35 @@ Left to the others:
   `slices.started_at`, `shipped_at` (and `pr_number`, `branch` with `if not
   exists`); `features.state` gets `building` and `built`, the resume check gets
   `planned` and `building`.
-- `crates/b42-feature/src/sched.rs`: the scheduler, run per repository after the
-  feature lane in `crates/b42-wire/src/features.rs`. `planned` with slices
-  becomes `building`; `waiting` becomes `ready` when every `after` slice is
-  `shipped`; `ready` slices start while a slot is free under `slice_cap`
-  (`bureau42.toml`, default 3, `ASSUMPTION`). A slot is a slice that is
-  `testing` or `building` in the repository, or one with a run going on, so
-  Resolve on a `queued` slice takes one (owner decision, 2026-12-25); a `green`
-  or `queued` slice with no run does not count (`ASSUMPTION`). The cap and the
-  plan window are read again before each Test, Build and Resolve run (SYS-38;
-  owner decision, 2026-12-25). `ASSUMPTION`: a run in flight adds nothing to
-  the window until it reports usage, so runs started together can pass 85 % by
-  their own usage; no margin is held back. The slices of one feature are driven
-  at the same time, one task each, and the features of a repository one after
-  the other; all slices `shipped` and CI green on `main` at the merge commit of
-  the last shipped slice's PR (`ASSUMPTION`) makes the feature `built`; a red
-  `main` there, a cycle or an unknown `after` raises a feature exception.
+- `crates/b42-feature/src/sched.rs`: the scheduler, run per repository on every
+  daemon pass, beside the feature lane (`crates/b42-wire/src/features.rs`).
+  `planned` with slices becomes `building`; `waiting` becomes `ready` when
+  every `after` slice is `shipped`; `ready` slices start while a slot is free
+  under `slice_cap` (`bureau42.toml`, default 3, `ASSUMPTION`). A slot is a
+  slice that is `testing` or `building` in the repository, or one with a run
+  going on, so Resolve on a `queued` slice takes one (owner decision,
+  2026-12-25); a `green` or `queued` slice with no run does not count
+  (`ASSUMPTION`). The cap and the plan window are read again before each Test,
+  Build and Resolve run (SYS-38; owner decision, 2026-12-25). All slices
+  `shipped` and CI green on `main` at the merge commit of the last shipped
+  slice's PR (`ASSUMPTION`) makes the feature `built`; a red `main` there, a
+  cycle or an unknown `after` raises a feature exception.
+- A pass starts what it can and returns (owner, 2026-12-25). Each story, and
+  the Accept step of each `built` feature, has a task of its own that outlives
+  the pass; no other pass touches what a task holds, so nothing is driven
+  twice, and the cap holds across passes and features. Independent features of
+  a repository run side by side under that one cap. The Accept step is one run
+  per feature and takes no story slot. A slot a task frees is taken by the next
+  pass. After a daemon restart the runs that were going on are marked `lost`.
+  One daemon schedules a repository, by an advisory lock (`ASSUMPTION`: one
+  daemon per database).
+- The usage guard counts what is in flight (owner, 2026-12-25): a new run
+  starts only if the window, the usage expected of every run going on (all
+  repositories and lanes) and its own stay under 85 %; with nothing in flight
+  the window alone decides. Judged and recorded in one transaction
+  (`b42_store::usage::guard`). `ASSUMPTION`: a step's expected usage is the
+  0.75 quantile of its last 20 runs with usage, 0.25 pu with none; a `running`
+  row older than 120 minutes is dead.
 - How B2 plugs in: implement `sched::SliceStepper` as a thin adapter over
   `SliceLane::tick(feature_id, slice_id)` and pass it to
   `FeatureLoop::with_stepper` in `b42d` (marked `TODO(B2)` in

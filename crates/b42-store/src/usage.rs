@@ -13,10 +13,25 @@
 //! window rolled): the estimate. `ASSUMPTION`: the window size is a setting
 //! ([`WINDOW_PU_ENV`], default [`DEFAULT_WINDOW_PU`]), and sessions outside bureau42 are not
 //! counted ([`Source::Estimate`]).
+//!
+//! The guard ([`guard`]) also counts what is in flight (Owner, 2026-12-25): a run reports its
+//! usage only when it ends, so runs started together could otherwise pass the limit. Every
+//! `running` row of `step_runs` holds the usage expected of its step, whatever repository or
+//! lane started it, and a new run starts only if the window, those and its own expected usage
+//! stay under [`GUARD_SHARE`]. With nothing in flight the window alone decides, so that one run
+//! can always start under the limit. Judging and recording the run happen in one transaction
+//! under one lock.
+//!
+//! `ASSUMPTION`, all of it on the careful side: what is expected of a step is
+//! ([`EXPECT_QUANTILE`] of its last [`EXPECT_RUNS`] runs with usage, [`FALLBACK_RUN_PU`] with
+//! none); against a real reading it is converted with the window size setting; a reading taken
+//! while a run is going already holds part of that run's usage, which is then counted twice; a
+//! headless run sends no reading, so one that ended after the newest reading is added to it.
+//! A `running` row older than [`IN_FLIGHT_MINUTES`] is taken as dead and holds nothing.
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// The plan's usage window, in hours.
 pub const WINDOW_HOURS: i32 = 5;
@@ -37,6 +52,21 @@ pub const WINDOW_PU_ENV: &str = "B42_PLAN_WINDOW_PU";
 /// `ASSUMPTION`: the window holds 2.5 pu. Not measured; the cost drawing of
 /// 2026-12-24 shows 0.95 pu as 38 %.
 pub const DEFAULT_WINDOW_PU: f64 = 2.5;
+
+/// `ASSUMPTION`: the usage expected of a run of a step that has no recorded usage yet (10 % of
+/// the default window). Not measured.
+pub const FALLBACK_RUN_PU: f64 = 0.25;
+
+/// `ASSUMPTION`: how many of a step's latest runs with usage its expected usage comes from.
+pub const EXPECT_RUNS: i32 = 20;
+
+/// `ASSUMPTION`: the quantile of those runs that is expected: above the median, so that most
+/// runs stay under it, and not moved by one outlier.
+pub const EXPECT_QUANTILE: f64 = 0.75;
+
+/// `ASSUMPTION`: a run still `running` after this long is dead (a step's time limit is 20
+/// minutes by default). A restarted daemon marks its lost runs at once.
+pub const IN_FLIGHT_MINUTES: i32 = 120;
 
 /// The window size from [`WINDOW_PU_ENV`]; [`DEFAULT_WINDOW_PU`] when unset.
 /// A value that is not a positive number is an error, not a silent default.
@@ -90,8 +120,8 @@ pub struct Limit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanWindow {
     /// Plan usage of the step runs started in the window, in pu. A run in
-    /// flight counts once it has ended (its usage is written at the end). Always the
-    /// estimate's figure, whatever the source.
+    /// flight counts once it has ended (its usage is written at the end; [`guard`] holds
+    /// room for it until then). Always the estimate's figure, whatever the source.
     pub used_pu: f64,
     /// The window size in pu (the estimate's setting).
     pub window_pu: f64,
@@ -217,7 +247,11 @@ pub async fn prune_readings(pool: &PgPool) -> Result<u64> {
 }
 
 /// The newest reading of a window that has not reset yet and is at most [`READING_TTL_MINUTES`] old.
-async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Option<Limit>> {
+async fn newest_valid(
+    conn: &mut PgConnection,
+    window: &str,
+    format: &str,
+) -> Result<Option<Limit>> {
     let row: Option<(f64, String)> = sqlx::query_as(&format!(
         "select {window}_pct, to_char({window}_resets_at \
                 at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
@@ -228,7 +262,7 @@ async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Optio
          order by at desc, id desc limit 1"
     ))
     .bind(crate::heartbeat::local_zone())
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await
     .context("cannot read the plan usage readings")?;
     Ok(row.map(|(pct, frees_at)| Limit { pct, frees_at }))
@@ -237,9 +271,13 @@ async fn newest_valid(pool: &PgPool, window: &str, format: &str) -> Result<Optio
 /// Read the plan window with an estimate window of `window_pu`: the real share when a valid
 /// reading of the 5 h window exists (not reset, not older than [`READING_TTL_MINUTES`]), else the estimate.
 pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
-    let mut w = estimate_window(pool, window_pu).await?;
-    w.seven_day = newest_valid(pool, "seven_day", "Dy HH24:MI").await?;
-    if let Some(five) = newest_valid(pool, "five_hour", "HH24:MI").await? {
+    window_on(&mut *pool.acquire().await?, window_pu).await
+}
+
+async fn window_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow> {
+    let mut w = estimate_on(conn, window_pu).await?;
+    w.seven_day = newest_valid(conn, "seven_day", "Dy HH24:MI").await?;
+    if let Some(five) = newest_valid(conn, "five_hour", "HH24:MI").await? {
         w.source = Source::Claude;
         w.claude_pct = Some(five.pct);
         w.frees_at = Some(five.frees_at);
@@ -249,6 +287,10 @@ pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
 
 /// The estimate alone: the step runs' usage of the last five hours.
 pub async fn estimate_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
+    estimate_on(&mut *pool.acquire().await?, window_pu).await
+}
+
+async fn estimate_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow> {
     let (used_pu, frees_at): (f64, Option<String>) = sqlx::query_as(&format!(
         "select coalesce(sum(plan_usage), 0)::float8, \
                 to_char((min(started_at) + interval '{WINDOW_HOURS} hours') \
@@ -257,10 +299,78 @@ pub async fn estimate_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow
          from step_runs where started_at > now() - interval '{WINDOW_HOURS} hours'"
     ))
     .bind(crate::heartbeat::local_zone())
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
     .context("cannot read the plan window")?;
     Ok(PlanWindow::estimate(used_pu, window_pu, frees_at))
+}
+
+/// The plan window as a new run finds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Guard {
+    /// What is used already.
+    pub window: PlanWindow,
+    /// Share of the window expected of the runs in flight and of the new one; 0 when nothing
+    /// is in flight.
+    pub reserved: f64,
+}
+
+impl Guard {
+    /// True when the new run must wait (SYS-38).
+    pub fn held(&self) -> bool {
+        self.window.share() + self.reserved >= GUARD_SHARE
+    }
+}
+
+/// Judge a new run of `step`. Takes the plan window lock, which `conn`'s transaction keeps
+/// until it ends: record the run (`status = 'running'`) in that transaction, so no second
+/// caller can take the same room.
+pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Result<Guard> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended(current_schema() || ':plan-window', 0))",
+    )
+    .execute(&mut *conn)
+    .await
+    .context("cannot lock the plan window")?;
+    let mut window = window_on(conn, window_pu).await?;
+    let (in_flight, in_flight_pu, next_pu): (i64, f64, f64) = sqlx::query_as(&format!(
+        "with expected as ( \
+             select step, percentile_cont($1) within group (order by plan_usage::float8) as pu \
+             from (select step, plan_usage, \
+                          row_number() over (partition by step order by id desc) as n \
+                   from step_runs where status <> 'running' and plan_usage > 0) latest \
+             where n <= $2 group by step) \
+         select count(r.id), coalesce(sum(coalesce(e.pu, $3)), 0)::float8, \
+                coalesce((select pu from expected where step = $4), $3)::float8 \
+         from step_runs r left join expected e on e.step = r.step \
+         where r.status = 'running' \
+           and r.started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes'"
+    ))
+    .bind(EXPECT_QUANTILE)
+    .bind(EXPECT_RUNS)
+    .bind(FALLBACK_RUN_PU)
+    .bind(step)
+    .fetch_one(&mut *conn)
+    .await
+    .context("cannot read the runs in flight")?;
+    if let Some(pct) = window.claude_pct {
+        let unread: f64 = sqlx::query_scalar(&format!(
+            "select coalesce(sum(plan_usage), 0)::float8 from step_runs \
+             where session_id is null and ended_at > (select max(at) from plan_usage_readings \
+                 where five_hour_pct is not null and five_hour_resets_at > now() \
+                   and at > now() - interval '{READING_TTL_MINUTES} minutes')"
+        ))
+        .fetch_one(&mut *conn)
+        .await
+        .context("cannot read the runs since the last reading")?;
+        window.claude_pct = Some(pct + unread / window_pu * 100.0);
+    }
+    let reserved = if in_flight == 0 {
+        0.0
+    } else {
+        (in_flight_pu + next_pu) / window_pu
+    };
+    Ok(Guard { window, reserved })
 }
 
 #[cfg(test)]

@@ -368,11 +368,16 @@ async fn token_never_appears_in_errors_or_the_transcript() {
 }
 
 async fn seed_usage(db: &common::TestDb, pu: f64) {
+    seed_usage_row(db, "seeded", pu).await;
+}
+
+async fn seed_usage_row(db: &common::TestDb, hash: &str, pu: f64) {
     sqlx::query(
         "insert into step_runs (bug_id, step, input_hash, status, plan_usage) \
-         values ($1, 'reproduce', 'seeded', 'succeeded', $2::float8)",
+         values ($1, 'reproduce', $2, 'succeeded', $3::float8)",
     )
     .bind(db.bug_id)
+    .bind(hash)
     .bind(pu)
     .execute(&db.pool)
     .await
@@ -444,4 +449,48 @@ async fn sys38_a_window_under_85_percent_starts_the_run() {
     .unwrap();
     assert_eq!(o.status, "succeeded");
     assert_eq!(rt.starts(), 1);
+}
+
+#[tokio::test]
+async fn sys38_a_run_in_flight_holds_back_one_that_would_pass_85_percent() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    // 1.5 of 2.5 pu is 60 %; one run in flight and this one are expected at 0.5 pu each.
+    for hash in ["x", "y", "z"] {
+        seed_usage_row(&db, hash, 0.5).await;
+    }
+    sqlx::query(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         values ($1, 'reproduce', 'going', 'running')",
+    )
+    .bind(db.bug_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let spec = StepSpec::new(Step::Reproduce, db.bug_id, "again");
+    let err = run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
+        &request(&url, runs.path(), spec),
+        2.5,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            err.downcast_ref::<RunnerError>(),
+            Some(RunnerError::UsageGuard { reserved, .. }) if *reserved > 0.0
+        ),
+        "{err:#}"
+    );
+    assert!(
+        err.to_string().contains("expected of the runs in flight"),
+        "{err}"
+    );
+    assert_eq!(rt.starts(), 0, "no container may start");
+    assert_eq!(run_count(&db).await, 4, "no step_runs row is added");
 }

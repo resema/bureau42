@@ -7,17 +7,26 @@
 //!   the default branch; it has no pull request);
 //! - an `exception` story is ticked once first, which takes the owner's answer;
 //! - stories in `testing`, `building`, `green` or `queued` are ticked on (their runs and CI
-//!   waits), all of a feature's at once;
+//!   waits);
 //! - `ready` stories are started alongside them, oldest first, under the cap (`story_cap` in
 //!   `bureau42.toml`, default 3, ASSUMPTION);
 //! - before each step that starts a run (Test, Build, Resolve) the cap and the plan window are
 //!   read again (SYS-38). A slot is a story that is `testing` or `building` in the repository,
 //!   or one with a run going on (so Resolve on a `queued` story takes one); no more runs than
-//!   the cap go on at once. With no slot or a held window nothing changes and the next pass
-//!   asks again. ASSUMPTION: a run in flight adds no usage to the window until it reports it,
-//!   so runs started together can pass 85 % by their own usage;
+//!   the cap go on at once, across passes and features. With no slot or a held window nothing
+//!   changes and a later pass asks again. The runner asks the window once more, counting the
+//!   runs in flight (`b42_store::usage::guard`);
 //! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
 //!   feature is `built` (SYS-41).
+//!
+//! A pass starts what it can and returns (Owner, 2026-12-25). Each story, and the Accept step of
+//! each `built` feature, is driven by a task of its own that outlives the pass; while it lives no
+//! other pass touches that story, so nothing is driven twice. A slot a task frees is taken by the
+//! next pass. Independent features of a repository therefore run side by side, under the one cap.
+//! The Accept step is one run per feature and takes no story slot. A task that panics gives its
+//! story back. The tasks end with the process: after a restart their runs are marked `lost`
+//! (`b42_runner::lost`). One process schedules a repository: the first scheduler to reach it
+//! holds an advisory lock for as long as it lives (ASSUMPTION: one daemon per database).
 //!
 //! A story in `exception` or `dropped` is neither, so only its dependants wait (design
 //! section 2); a `dropped` story also keeps the feature from `built` (ASSUMPTION: the Inbox
@@ -37,12 +46,12 @@ use async_trait::async_trait;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef};
 use b42_store::usage;
-use sqlx::PgPool;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use sqlx::{Connection, PgConnection, PgPool};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::Mutex;
-use tokio::task::JoinSet;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::Notify;
 
 pub const READY: &str = "ready";
 pub const SHIPPED: &str = "shipped";
@@ -79,6 +88,71 @@ pub struct Scheduler {
     /// The Accept lane, when the daemon runs one (G4 B2).
     acceptor: Option<Arc<dyn AcceptStepper>>,
     window_pu: f64,
+    live: Arc<Live>,
+    /// The connections holding this process's lock on each repository it schedules.
+    owned: tokio::sync::Mutex<HashMap<i64, PgConnection>>,
+}
+
+/// A feature and one of its stories, or its Accept step (`None`).
+type Job = (i64, Option<String>);
+
+struct Held {
+    repo_id: i64,
+    /// Holds one of the repository's story slots.
+    slot: bool,
+}
+
+/// What this process is driving, across passes.
+#[derive(Default)]
+struct Live {
+    jobs: Mutex<HashMap<Job, Held>>,
+    /// Held over the reads of `Slots::take`, so two tasks cannot take the last slot.
+    taking: tokio::sync::Mutex<()>,
+    ended: Notify,
+}
+
+impl Live {
+    fn jobs(&self) -> MutexGuard<'_, HashMap<Job, Held>> {
+        // Nothing that can panic runs under this lock.
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The sole right to drive a job, until dropped.
+struct Claim {
+    live: Arc<Live>,
+    job: Job,
+}
+
+impl Claim {
+    /// `None` when the job is being driven already.
+    fn new(live: &Arc<Live>, repo_id: i64, job: Job) -> Option<Claim> {
+        match live.jobs().entry(job.clone()) {
+            Entry::Occupied(_) => return None,
+            Entry::Vacant(v) => v.insert(Held {
+                repo_id,
+                slot: false,
+            }),
+        };
+        Some(Claim {
+            live: live.clone(),
+            job,
+        })
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!(
+                "b42d: feature {}: the task of {} panicked",
+                self.job.0,
+                self.job.1.as_deref().unwrap_or("accept")
+            );
+        }
+        self.live.jobs().remove(&self.job);
+        self.live.ended.notify_waiters();
+    }
 }
 
 struct StoryRow {
@@ -102,6 +176,8 @@ impl Scheduler {
             stepper,
             acceptor: None,
             window_pu,
+            live: Arc::default(),
+            owned: Default::default(),
         }
     }
 
@@ -112,14 +188,54 @@ impl Scheduler {
     }
 
     /// One pass over the features of `repo_id`: the stories of those that are `planned` or
-    /// `building`, then the Accept step of those that are `built`.
+    /// `building`, then the Accept step of those that are `built`. Returns once the tasks are
+    /// started; it does not wait for them ([`Scheduler::idle`] does).
     pub async fn run_repo(&self, repo_id: i64) -> Result<()> {
+        if !self.owns(repo_id).await? {
+            return Ok(());
+        }
         let stories = self.run_stories(repo_id).await;
         let accepts = self.run_accepts(repo_id).await;
         stories.and(accepts)
     }
 
-    /// Tick the Accept lane of every `built` feature of `repo_id` until it stops advancing.
+    /// Wait until no story and no Accept step is being driven (tests).
+    pub async fn idle(&self) {
+        loop {
+            let ended = self.live.ended.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
+            if self.live.jobs().is_empty() {
+                return;
+            }
+            ended.await;
+        }
+    }
+
+    /// Take, or still hold, the lock that makes this process the scheduler of `repo_id`. The
+    /// connection is taken out of the pool and kept: the lock ends with it.
+    async fn owns(&self, repo_id: i64) -> Result<bool> {
+        let mut owned = self.owned.lock().await;
+        if let Some(c) = owned.get_mut(&repo_id) {
+            if c.ping().await.is_ok() {
+                return Ok(true);
+            }
+            owned.remove(&repo_id);
+        }
+        let mut c = self.pool.acquire().await?.detach();
+        let got: bool = sqlx::query_scalar(
+            "select pg_try_advisory_lock(hashtext(current_schema() || ':schedule'), $1)",
+        )
+        .bind(repo_id as i32)
+        .fetch_one(&mut c)
+        .await?;
+        if got {
+            owned.insert(repo_id, c);
+        }
+        Ok(got)
+    }
+
+    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already.
     async fn run_accepts(&self, repo_id: i64) -> Result<()> {
         let Some(acceptor) = &self.acceptor else {
             return Ok(());
@@ -131,19 +247,8 @@ impl Scheduler {
         .fetch_all(&self.pool)
         .await?;
         for id in ids {
-            for _ in 0..MAX_TICKS_PER_STORY {
-                match acceptor.tick(id).await {
-                    Ok(Outcome::Advanced) => {}
-                    Ok(_) => break,
-                    Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
-                        eprintln!("b42d: accept {id}: waits for the plan window");
-                        break;
-                    }
-                    Err(e) => {
-                        eprintln!("b42d: accept {id}: {e:#}");
-                        break;
-                    }
-                }
+            if let Some(claim) = Claim::new(&self.live, repo_id, (id, None)) {
+                tokio::spawn(drive_accept(acceptor.clone(), claim));
             }
         }
         Ok(())
@@ -177,12 +282,17 @@ impl Scheduler {
             .read_file(&repo, &repo.default_branch, "bureau42.toml")
             .await?;
         let cap = Policy::from_toml(toml.as_deref())?.story_cap;
-        let pass = Pass {
+        let slots = Arc::new(Slots {
+            pool: self.pool.clone(),
+            live: self.live.clone(),
+            repo_id: repo.id,
+            repo: repo.name.clone(),
+            window_pu: self.window_pu,
             cap,
-            logged: Arc::default(),
-        };
+            logged: AtomicBool::default(),
+        });
         for id in ids {
-            if let Err(e) = self.feature(id, &repo, &pass).await {
+            if let Err(e) = self.feature(id, &repo, &slots).await {
                 eprintln!("b42d: scheduler, feature {id}: {e:#}");
             }
         }
@@ -202,7 +312,7 @@ impl Scheduler {
             .collect())
     }
 
-    async fn feature(&self, id: i64, repo: &RepoRef, pass: &Pass) -> Result<()> {
+    async fn feature(&self, id: i64, repo: &RepoRef, slots: &Arc<Slots>) -> Result<()> {
         let mut f = store::get(&self.pool, id).await?.context("no feature")?;
         let mut stories = self.stories(id).await?;
         if stories.is_empty() {
@@ -254,93 +364,66 @@ impl Scheduler {
         // the story back into a state that is driven (or started, under the cap) below.
         let mut answered = false;
         for s in stories.iter().filter(|s| s.state == "exception") {
-            answered |= tick(self.stepper.as_ref(), id, &s.id).await == Some(Outcome::Advanced);
+            let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
+                continue;
+            };
+            // Read again under the claim: a task may have moved the story since.
+            let still: bool = sqlx::query_scalar(
+                "select state = 'exception' from stories where feature_id = $1 and story_id = $2",
+            )
+            .bind(id)
+            .bind(&s.id)
+            .fetch_one(&self.pool)
+            .await?;
+            if still {
+                answered |= tick(self.stepper.as_ref(), id, &s.id).await == Some(Outcome::Advanced);
+            }
+            drop(claim);
         }
         if answered {
             stories = self.stories(id).await?;
         }
 
-        // Ready stories, to be started while there is a slot and the window is open.
-        let mut ready: VecDeque<&str> = VecDeque::new();
-        if self.stepper.enabled() {
-            ready.extend(
-                stories
-                    .iter()
-                    .filter(|s| s.state == READY)
-                    .map(|s| s.id.as_str()),
-            );
-        }
-
         // In flight: their CI waits go on whatever the window says; a step that needs a new
         // run waits for a slot and an open window (`Slots`).
         // Each story is driven in its own task, so one story's run does not hold up another's.
-        let slots = Arc::new(Slots {
-            pool: self.pool.clone(),
-            repo_id: repo.id,
-            repo: repo.name.clone(),
-            feature_id: id,
-            window_pu: self.window_pu,
-            cap: pass.cap,
-            running: Mutex::default(),
-            logged: pass.logged.clone(),
-        });
-        let mut running = JoinSet::new();
-        let mut tasks = Vec::new();
         for s in stories.iter().filter(|s| {
             matches!(
                 s.state.as_str(),
                 "testing" | "building" | "green" | "queued"
             )
         }) {
-            let task = running.spawn(drive(self.stepper.clone(), slots.clone(), s.id.clone()));
-            tasks.push((task.id(), s.id.clone()));
-        }
-        loop {
-            while let Some(&story) = ready.front() {
-                // No `?` in this loop: leaving it early would abort the runs in flight.
-                match self.start(&slots, story).await {
-                    Ok(true) => {
-                        ready.pop_front();
-                        let task = running.spawn(drive(
-                            self.stepper.clone(),
-                            slots.clone(),
-                            story.to_owned(),
-                        ));
-                        tasks.push((task.id(), story.to_owned()));
-                    }
-                    Ok(false) => break,
-                    Err(e) => {
-                        eprintln!("b42d: scheduler, feature {id}: {e:#}");
-                        ready.clear();
-                    }
-                }
+            if let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
+                tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
             }
-            let done = match running.join_next_with_id().await {
-                Some(Ok((task, ()))) => task,
-                Some(Err(e)) => {
-                    eprintln!("b42d: scheduler, feature {id}: a story task failed: {e}");
-                    e.id()
+        }
+
+        // Ready stories, started while there is a slot and the window is open.
+        if self.stepper.enabled() {
+            for s in stories.iter().filter(|s| s.state == READY) {
+                let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
+                    continue;
+                };
+                if !self.start(slots, &claim).await? {
+                    break;
                 }
-                None => break,
-            };
-            if let Some((_, story)) = tasks.iter().find(|(task, _)| *task == done) {
-                slots.free(story).await;
+                tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
             }
         }
         Ok(())
     }
 
-    /// Take a slot for the `ready` story `story_id` and stamp its start (SYS-37).
-    async fn start(&self, slots: &Slots, story_id: &str) -> Result<bool> {
-        if !slots.take(story_id).await? {
+    /// Take a slot for a `ready` story and stamp its start (SYS-37).
+    async fn start(&self, slots: &Slots, claim: &Claim) -> Result<bool> {
+        if !slots.take(claim).await? {
             return Ok(false);
         }
         sqlx::query(
             "update stories set started_at = coalesce(started_at, now()) \
              where feature_id = $1 and story_id = $2",
         )
-        .bind(slots.feature_id)
-        .bind(story_id)
+        .bind(claim.job.0)
+        .bind(&claim.job.1)
         .execute(&self.pool)
         .await?;
         Ok(true)
@@ -455,11 +538,13 @@ async fn tick(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> Op
 }
 
 /// Tick one story until it stops advancing, or its next step is a run that has to wait.
-async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, story_id: String) {
-    let feature_id = slots.feature_id;
+async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) {
+    let (feature_id, Some(story_id)) = &claim.job else {
+        return;
+    };
     for _ in 0..MAX_TICKS_PER_STORY {
-        let go = match slots.runs_next(&story_id).await {
-            Ok(true) => slots.take(&story_id).await,
+        let go = match slots.runs_next(*feature_id, story_id).await {
+            Ok(true) => slots.take(&claim).await,
             Ok(false) => Ok(true),
             Err(e) => Err(e),
         };
@@ -471,51 +556,63 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, story_id: Stri
                 break;
             }
         }
-        if tick(stepper.as_ref(), feature_id, &story_id).await != Some(Outcome::Advanced) {
+        if tick(stepper.as_ref(), *feature_id, story_id).await != Some(Outcome::Advanced) {
             break;
         }
     }
 }
 
-struct Pass {
-    cap: usize,
-    /// The held window is logged once per pass.
-    logged: Arc<AtomicBool>,
+/// Tick the Accept lane of one `built` feature until it stops advancing.
+async fn drive_accept(acceptor: Arc<dyn AcceptStepper>, claim: Claim) {
+    let id = claim.job.0;
+    for _ in 0..MAX_TICKS_PER_STORY {
+        match acceptor.tick(id).await {
+            Ok(Outcome::Advanced) => {}
+            Ok(_) => break,
+            Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
+                eprintln!("b42d: accept {id}: waits for the plan window");
+                break;
+            }
+            Err(e) => {
+                eprintln!("b42d: accept {id}: {e:#}");
+                break;
+            }
+        }
+    }
 }
 
-/// The cap and the plan window, asked before each step that starts a run. The features of a
-/// repository are driven one after the other, so the runs going on are all of one feature.
+/// The cap and the plan window, asked before each step that starts a run. One per pass; the
+/// slots themselves are in `Live`.
 struct Slots {
     pool: PgPool,
+    live: Arc<Live>,
     repo_id: i64,
     repo: String,
-    feature_id: i64,
     window_pu: f64,
     cap: usize,
-    /// The stories with a slot taken in this pass, until their task ends.
-    running: Mutex<HashSet<String>>,
-    logged: Arc<AtomicBool>,
+    /// The held window is logged once per pass.
+    logged: AtomicBool,
 }
 
 impl Slots {
     /// True when the next tick of the story starts a run: Test, Build or Resolve.
-    async fn runs_next(&self, story_id: &str) -> Result<bool> {
+    async fn runs_next(&self, feature_id: i64, story_id: &str) -> Result<bool> {
         Ok(sqlx::query_scalar(
             "select state = 'ready' \
              or (state = 'building' and green_sha is null) \
              or (state = 'queued' and queue_entry_id is null and input is not null) \
              from stories where feature_id = $1 and story_id = $2",
         )
-        .bind(self.feature_id)
+        .bind(feature_id)
         .bind(story_id)
         .fetch_one(&self.pool)
         .await?)
     }
 
-    /// Whether a run of the story may start now (SYS-37, SYS-38); takes its slot if so.
-    async fn take(&self, story_id: &str) -> Result<bool> {
-        // Held over the reads, so two tasks cannot take the last slot.
-        let mut running = self.running.lock().await;
+    /// Whether a run of the claimed story may start now (SYS-37, SYS-38); takes its slot if so.
+    /// The slot is free again when the claim drops.
+    async fn take(&self, claim: &Claim) -> Result<bool> {
+        let _taking = self.live.taking.lock().await;
         if usage::plan_window(&self.pool, self.window_pu).await?.held() {
             if !self.logged.swap(true, Ordering::Relaxed) {
                 eprintln!(
@@ -525,34 +622,39 @@ impl Slots {
             }
             return Ok(false);
         }
-        if running.contains(story_id) {
-            return Ok(true);
-        }
-        let ids: Vec<&str> = running.iter().map(String::as_str).collect();
+        let (features, stories): (Vec<i64>, Vec<String>) = {
+            let jobs = self.live.jobs();
+            if jobs.get(&claim.job).is_some_and(|h| h.slot) {
+                return Ok(true);
+            }
+            jobs.iter()
+                .filter(|(_, h)| h.slot && h.repo_id == self.repo_id)
+                .filter_map(|((f, s), _)| Some((*f, s.clone()?)))
+                .unzip()
+        };
         // A `building` story has its slot by its state; only the runs going on limit it (an
         // owner's `retry` can leave more stories in these states than the cap).
         let others: i64 = sqlx::query_scalar(
             "select count(*) from stories s join features f on f.id = s.feature_id \
              where f.repo_id = $1 and s.state in ('testing', 'building') \
-             and not (s.feature_id = $2 and s.story_id = any($3)) \
-             and not exists (select 1 from stories me where me.feature_id = $2 \
-             and me.story_id = $4 and me.state = 'building')",
+             and (s.feature_id, s.story_id) not in (select * from unnest($2::bigint[], $3::text[])) \
+             and not exists (select 1 from stories me where me.feature_id = $4 \
+             and me.story_id = $5 and me.state = 'building')",
         )
         .bind(self.repo_id)
-        .bind(self.feature_id)
-        .bind(&ids)
-        .bind(story_id)
+        .bind(&features)
+        .bind(&stories)
+        .bind(claim.job.0)
+        .bind(&claim.job.1)
         .fetch_one(&self.pool)
         .await?;
-        if others as usize + ids.len() >= self.cap {
+        if others as usize + stories.len() >= self.cap {
             return Ok(false);
         }
-        running.insert(story_id.to_owned());
+        if let Some(h) = self.live.jobs().get_mut(&claim.job) {
+            h.slot = true;
+        }
         Ok(true)
-    }
-
-    async fn free(&self, story_id: &str) {
-        self.running.lock().await.remove(story_id);
     }
 }
 

@@ -56,7 +56,9 @@ fn reading(at: i64, five: Option<(f64, i64)>, seven: Option<(f64, i64)>) -> Read
     }
 }
 
-use b42_store::usage::{RawLimit, Reading, Source, record_reading};
+use b42_store::usage::{
+    FALLBACK_RUN_PU, Guard, IN_FLIGHT_MINUTES, RawLimit, Reading, Source, record_reading,
+};
 
 #[tokio::test]
 async fn real_usage_a_valid_reading_replaces_the_estimate_and_holds_from_85_percent() {
@@ -200,5 +202,125 @@ async fn real_usage_readings_older_than_7_days_are_pruned_and_newer_ones_kept() 
         .await
         .unwrap();
     assert_eq!(left, 2); // the 1-day-old one and the new one
+    db.drop().await;
+}
+
+/// A run in flight of `step`, started `minutes_ago`.
+async fn in_flight(db: &TestDb, step: &str, hash: &str, minutes_ago: i32) {
+    sqlx::query(
+        "insert into step_runs (bug_id, step, input_hash, status, started_at) \
+         select id, $1, $2, 'running', now() - make_interval(mins => $3) from bugs",
+    )
+    .bind(step)
+    .bind(hash)
+    .bind(minutes_ago)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+}
+
+async fn guard(db: &TestDb, window_pu: f64, step: &str) -> Guard {
+    let mut tx = db.pool.begin().await.unwrap();
+    b42_store::usage::guard(&mut tx, window_pu, step)
+        .await
+        .unwrap()
+}
+
+async fn with_a_bug() -> TestDb {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    db.exec(BUG).await.unwrap();
+    db
+}
+
+#[tokio::test]
+async fn sys38_runs_in_flight_and_the_new_one_count_at_their_expected_usage() {
+    let db = with_a_bug().await;
+    // 64 % used. Runs of `fix` used 0.1, 0.1, 0.1 and 0.9 pu: the 0.75 quantile is 0.3.
+    for (hash, pu) in [("a", 0.1), ("b", 0.1), ("c", 0.1), ("d", 0.9)] {
+        run(&db, hash, Some(pu), 1.0).await;
+    }
+    // Nothing in flight: the window alone decides.
+    let g = guard(&db, 1.875, "fix").await;
+    assert_eq!(g.reserved, 0.0);
+    assert!(!g.held(), "{g:?}");
+    // One `fix` in flight and one more: 0.6 pu, too much.
+    in_flight(&db, "fix", "e", 1).await;
+    let g = guard(&db, 1.875, "fix").await;
+    assert!((g.reserved - 0.6 / 1.875).abs() < 1e-9, "{g:?}");
+    assert!(g.held());
+    // A step with no history counts the fallback.
+    let g = guard(&db, 4.0, "shape").await;
+    assert!(
+        (g.reserved - (0.3 + FALLBACK_RUN_PU) / 4.0).abs() < 1e-9,
+        "{g:?}"
+    );
+    assert!(!g.held());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_a_run_that_stayed_running_too_long_holds_nothing() {
+    let db = with_a_bug().await;
+    in_flight(&db, "fix", "a", IN_FLIGHT_MINUTES + 1).await;
+    assert_eq!(guard(&db, 0.25, "fix").await.reserved, 0.0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_tasks_at_the_same_time_cannot_take_the_same_room() {
+    let db = with_a_bug().await;
+    // Room for three runs of the fallback 0.25 pu under 85 % of 1.0.
+    let tries = (0..8).map(|i| {
+        let pool = db.pool.clone();
+        tokio::spawn(async move {
+            let mut tx = pool.begin().await.unwrap();
+            let g = b42_store::usage::guard(&mut tx, 1.0, "fix").await.unwrap();
+            if g.held() {
+                return false;
+            }
+            sqlx::query(
+                "insert into step_runs (bug_id, step, input_hash, status) \
+                 select id, 'fix', $1, 'running' from bugs",
+            )
+            .bind(format!("t{i}"))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            true
+        })
+    });
+    let mut taken = 0;
+    for t in tries.collect::<Vec<_>>() {
+        taken += usize::from(t.await.unwrap());
+    }
+    assert_eq!(taken, 3);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_a_headless_run_that_ended_after_the_reading_is_added_to_it() {
+    let db = with_a_bug().await;
+    record_reading(
+        &db.pool,
+        None,
+        &reading(now_plus(-60), Some((60.0, now_plus(3600))), None),
+    )
+    .await
+    .unwrap();
+    for (hash, session) in [("headless", None), ("interactive", Some("s"))] {
+        sqlx::query(
+            "insert into step_runs (bug_id, step, input_hash, status, plan_usage, session_id, \
+             ended_at) select id, 'fix', $1, 'succeeded', 0.5, $2, now() from bugs",
+        )
+        .bind(hash)
+        .bind(session)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let g = guard(&db, 2.5, "fix").await;
+    assert!((g.window.share() - 0.8).abs() < 1e-9, "{g:?}");
     db.drop().await;
 }

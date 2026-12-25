@@ -4,8 +4,8 @@
 //! The fake queue merges every entry at once, so a story that turns green is shipped in the same
 //! pass (B3).
 //!
-//! The fake hands out its scripts and head shas in call order, so it cannot serve two runs at
-//! once: `story_cap` is 1 here, and runs at the same time are tested in `sched.rs`.
+//! The default cap (3): A and B run at the same time, and the fake serves each run by its step
+//! and story.
 
 mod common;
 
@@ -15,9 +15,11 @@ use b42_feature::cut::{Story, load_stories};
 use b42_feature::fakes::FakeDesign;
 use b42_feature::sched::Scheduler;
 use b42_feature::store;
+use b42_feature::story::branch;
 use b42_feature::story::{Ports, StoryLane};
 use common::TestDb;
 use std::sync::Arc;
+use std::time::Duration;
 
 const ISSUE: i32 = 3;
 
@@ -63,7 +65,7 @@ async fn world() -> World {
     let plan = vec![story("a", &[]), story("b", &[]), story("c", &["a", "b"])];
     load_stories(&db.pool, feature, &plan).await.unwrap();
     fake.with(|f| {
-        f.config = Some("story_cap = 1\n".into());
+        f.run_time = Duration::from_millis(200);
         f.files.insert(
             "docs/features/3/feature.md".into(),
             "# Export as CSV\n## Acceptance demo\nGiven a\nWhen b\nThen c\n".into(),
@@ -96,33 +98,39 @@ async fn world() -> World {
 }
 
 impl World {
-    /// The scripted Test and Build runs and the CI results of one story, in the order the
-    /// scheduler reaches it (red on the Test push, green on the Build push).
+    /// The scripted Test and Build runs and the CI results of one story (red on the Test
+    /// push, green on the Build push).
     fn script(&self, id: &str) {
         let test_file = format!("tests/test_{id}.py");
         let code_file = format!("src/{id}/main.py");
         let test_line = format!("def test_{id}_works():");
         self.fake.with(|f| {
-            f.test.push_back(StepScript::ok(vec![commit(
+            let test = StepScript::ok(vec![commit(
                 &format!("Test 3/{id}: Story {id}"),
                 &[(&test_file, &[&test_line, "    assert False"])],
-            )]));
-            f.build.push_back(StepScript::ok(vec![commit(
+            )]);
+            let build = StepScript::ok(vec![commit(
                 &format!("Build 3/{id}: Story {id}"),
                 &[(&code_file, &["def run(): ..."])],
-            )]));
-            f.ci_for_pushes.extend([
+            )]);
+            for (step, script) in [("test", test), ("build", build)] {
+                f.story_scripts
+                    .insert((step.into(), id.into()), [script].into());
+            }
+            let ci = [
                 ci_red(vec![failed_test(
                     &format!("tests.test_{id}"),
                     &format!("test_{id}_works"),
                 )]),
                 ci_green(),
-            ]);
+            ];
+            f.ci_for_branches.insert(branch(ISSUE, id), ci.into());
         });
     }
 
     async fn pass(&self) {
         self.sched.run_repo(self.repo).await.unwrap();
+        self.sched.idle().await;
     }
 
     async fn states(&self) -> Vec<(String, String)> {
@@ -155,9 +163,10 @@ async fn b6_a_and_b_ship_in_one_pass_c_waits_and_the_feature_reaches_built() {
     w.script("b");
     w.script("c");
 
-    // One pass: the feature turns `building`; A and then B start (a shipped story frees its
-    // place), run to a green PR, and the lane queues and ships them; C waits for both.
+    // One pass: the feature turns `building`; A and B start together, run to a green PR, and
+    // the lane queues and ships them; C waits for both.
     w.pass().await;
+    assert_eq!(w.fake.with(|f| f.max_running), 2, "A and B overlap");
     assert_eq!(w.feature_state().await, "building");
     let s = w.states().await;
     assert_eq!(state_of(&s, "a"), "shipped");
