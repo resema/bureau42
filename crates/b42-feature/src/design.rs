@@ -51,7 +51,8 @@ pub const NO_CHANGE: &str = "no arc42 change";
 
 /// Check what Design committed (SYS-21). `existing` are the file names in the
 /// ADR folder before the run; `block` is the feature's reserved ADR range:
-/// new ADRs are numbered consecutively from its first number.
+/// new ADRs continue consecutively after the block's ADRs already on the
+/// branch (from its first number when there are none).
 pub fn check_design(
     commits: &[CommitInfo],
     existing: &[String],
