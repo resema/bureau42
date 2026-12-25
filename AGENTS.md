@@ -9,6 +9,9 @@ Rules for AI agents working in this repository.
   decisions). Treat Part 7 as settled.
 - `spike/merge-queue/`: the merge-queue spec and acceptance tests from the
   G0 spike. Input for G1, not product code.
+- `scripts/mergechain.sh <pr>...`: merges PRs in order (rebase, green CI on the
+  head, main unmoved, `--match-head-commit`, then cleanup). Merging still
+  needs the owner's word; run it only for PRs the owner said to merge.
 
 ## Rules
 
