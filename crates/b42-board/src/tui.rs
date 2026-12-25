@@ -441,7 +441,6 @@ mod tests {
             for want in [
                 "plan · 2 goals · 5 epics · 4 stories",
                 "◎ goal 1  VAT on the invoice",
-                "open · 1 of 2 accepted",
                 "no goal",
                 "■ demo#12",
                 "▾ ■ demo#20",
@@ -454,7 +453,7 @@ mod tests {
                 "waiting",
                 "◆ demo#21",
                 "○ demo#25",
-                "j/k move · enter fold · m move · n new goal · q quit",
+                "j/k · enter fold · m move · n goal · q quit",
             ] {
                 assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
             }
@@ -462,6 +461,7 @@ mod tests {
         let wide = plan_render::frame_text(&crate::plan::PlanApp::new(demo::plan()), 80, 30);
         assert!(wide.contains("planned · 4 stories · 1 shipped"), "{wide}");
         assert!(wide.contains("T1 · needs you"), "{wide}");
+        assert!(wide.contains("open · 1 of 2 accepted"), "{wide}");
     }
 
     #[test]

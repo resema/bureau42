@@ -93,8 +93,8 @@ fn goal_line(g: &GoalNode, folded: bool, width: usize) -> Line<'static> {
     );
     let head = format!(" {fold} ◎ goal {id}  ");
     let room = width.saturating_sub(head.chars().count());
-    let name_room = room.saturating_sub(sub.chars().count() + 3);
-    let name = clip(&g.name, name_room.max(8).min(room));
+    // The name is kept whole when it fits; the state and count take what is left.
+    let name = clip(&g.name, room);
     let used = head.chars().count() + name.chars().count();
     let rest = width.saturating_sub(used + 2);
     Line::from(vec![
@@ -251,7 +251,7 @@ fn footer(app: &PlanApp) -> &'static str {
     } else if app.grab.is_some() {
         " j/k choose goal · enter drop · esc cancel"
     } else {
-        " j/k move · enter fold · m move · n new goal · q quit"
+        " j/k · enter fold · m move · n goal · q quit"
     }
 }
 
