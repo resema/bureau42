@@ -381,10 +381,35 @@ when empty); the Plan tab is keyboard only, with a short footer (48 columns:
 `j/k · enter fold · space mark · m move · n goal`); `space` marks features, `n`
 makes a goal with them (a `✓` on the row, `1 marked` in the status line). Plan
 re-measured with this: 23.93 % (plan pane 35.6 %, was 23.96 / 35.7 %), ratchet
-stays 24. The drawing of the plan tab (`plan-tab.png`) is still the old epics
-and roadmap drawing. By decision the drawing becomes the goal tree (goal, epics,
-stories, `no goal` last) in the same pull request, and the plan ratchet is then
-lowered, never raised. This could not be done by the code change: `plan-tab.png`
-is an export of the owner's design canvas, and `Herdr.dc.html` renders only
-inside that canvas (see `prototypes/board/README.md`). It needs the owner to
-redraw the tab and export it again; until then the plan ratchet stays at 24.
+stays 24. The redraw of 2026-12-25 (next section) replaced
+that drawing and lowered the ratchet.
+
+## The plan tab redrawn
+
+The owner asked for the redraw. The drawing is now what the layout builds: the
+plan pane (60 %) with the tree milestone, feature, story (`no milestone` last,
+the short footer, the `--demo` data) and the plan chat (40 %). The roadmap is
+not built, so it left the tab; it is kept as its own artboard
+(`Roadmap.dc.html`, page "Not built yet"). The canvas-only `chat hide` button
+left the tab bar. Words on the data and feature tabs follow ADR-0020 (stories),
+so those two references were exported again; board and runs did not change.
+
+One deliberate difference from the pane: each story row has its level in the
+build order (design Q9 A, "the slice DAG as levels, as `b42 feature` draws
+it"). The pane does not print it.
+
+These three PNGs are not the canvas's own export. The artboards were rendered
+from the canvas's `Herdr.dc.html` by a local script (its `sc-for`, `sc-if` and
+`{{ }}` only) in headless Chrome at 2x, and the herdr window cropped as
+`scripts/look-refresh.py` does. Checked first on the unchanged canvas: it
+differed from the plan, data, board and feature exports in at most 0.03 % of
+pixels.
+
+| Tab | Before (max) | Now | Ratchet |
+| --- | --- | --- | --- |
+| plan | 24.06 % (24.1) | 3.06 % | 4 (lowered; 24 on main) |
+| data | 11.72 % (12) | 11.28 % | 12 unchanged |
+| feature | 13.29 % (14) | 13.19 % | 14 unchanged |
+
+Regions of plan: tab bar 0.6, rail 4.4, plan 0.3, plan-chat 7.2 (the chat's
+text is Claude's, framed only).

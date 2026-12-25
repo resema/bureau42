@@ -5,7 +5,10 @@ canvas the owner reviewed on 2026-12-23 ("bureau42 board" on claude.ai,
 private to the owner).
 
 - `Herdr.dc.html`: the accepted design. Three tabs (board, runs, plan), the
-  herdr sidebar, the steps panel, the inbox, chat panes and the roadmap.
+  herdr sidebar, the steps panel, the inbox, chat panes and the roadmap. The
+  plan tab is the tree milestone, feature, story and its chat.
+- `Roadmap.dc.html`: the roadmap, **not built**, a wanted later idea. It is
+  not a tab of the layout and not a look-test reference.
 - `Main.dc.html`: the first web-style draft, which the owner did not want.
   Kept for the record.
 - `canvas.json`: the canvas layout (pages, frames, notes).

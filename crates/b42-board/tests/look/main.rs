@@ -23,13 +23,10 @@ use std::path::{Path, PathBuf};
 /// above the measured value, rounded up to a whole percent, and may only go down. Lower it
 /// whenever a change brings the measure down. A tab of the layout that has a reference but no
 /// entry here fails the test: measure it and add it.
-/// `plan` went up from 24.0 to 24.1 with ADR-0020: the dummy is a finished design and still says
-/// `goal` and `epics`, the pane says `milestone` and `features` (measured 23.93 before, 24.06
-/// after).
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("board", 6.0),
     ("runs", 15.0),
-    ("plan", 24.1),
+    ("plan", 4.0),
     ("data", 12.0),
     ("feature", 14.0),
 ];
