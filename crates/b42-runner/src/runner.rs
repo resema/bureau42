@@ -11,7 +11,7 @@ use crate::spec::StepSpec;
 use crate::workspace;
 use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
-use b42_store::usage::{plan_window, window_pu_from_env};
+use b42_store::usage::{self, window_pu_from_env};
 use sqlx::PgPool;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -110,9 +110,22 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     run_step_with_window(pool, runtime, tokens, agent, req, window_pu_from_env()?).await
 }
 
-/// `run_step` with the plan window size given (SYS-38). Before anything is cloned, recorded or
-/// started, a window at 85 % or more refuses the run with [`RunnerError::UsageGuard`]; runs
-/// already in flight are not touched.
+fn refused(g: usage::Guard) -> anyhow::Error {
+    RunnerError::UsageGuard {
+        used_pu: g.window.used_pu,
+        window_pu: g.window.window_pu,
+        share: g.window.share(),
+        basis: g.window.source,
+        reserved: g.reserved,
+        frees_at: g.window.frees_at,
+    }
+    .into()
+}
+
+/// `run_step` with the plan window size given (SYS-38). A window that the runs in flight and
+/// this one would take to 85 % or more refuses the run with [`RunnerError::UsageGuard`]
+/// ([`usage::guard`]): before anything is cloned, and again, atomically, when the run is
+/// recorded. Runs already in flight are not touched.
 pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     pool: &PgPool,
     runtime: &R,
@@ -121,16 +134,10 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     req: &RunRequest,
     window_pu: f64,
 ) -> Result<StepOutcome> {
-    let window = plan_window(pool, window_pu).await?;
-    if window.held() {
-        return Err(RunnerError::UsageGuard {
-            used_pu: window.used_pu,
-            window_pu: window.window_pu,
-            share: window.share(),
-            basis: window.source,
-            frees_at: window.frees_at,
-        }
-        .into());
+    let step = req.spec.step.as_str();
+    let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
+    if early.held() {
+        return Err(refused(early));
     }
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
     // input. It goes into the prompt, so the input hash differs from the earlier run's.
@@ -204,6 +211,17 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         ),
         RunMode::Headless => None,
     };
+    // The row is the run's reservation: judged and written in one transaction.
+    let mut tx = pool.begin().await?;
+    let guard = match usage::guard(&mut tx, window_pu, step).await {
+        Ok(g) if !g.held() => Ok(()),
+        Ok(g) => Err(refused(g)),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = guard {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
         "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, story_id) \
          values ($1, $2, $3, 'running', $4, $5, $6) returning id"
@@ -214,8 +232,16 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     .bind(&spec.model)
     .bind(&session_id)
     .bind(&spec.story_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await;
+    let inserted = match inserted {
+        Ok(id) => tx.commit().await.map(|()| id),
+        Err(e) => {
+            // Give the lock and the aborted transaction back before reading on.
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    };
     let run_id = match inserted {
         Ok(id) => id,
         Err(e) if run_unique_error(&e) => {
