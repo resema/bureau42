@@ -2,18 +2,20 @@
 
 The end-to-end demo of G3, against the Demo bar of
 [the G3 design](G3-three-slices-build-in-parallel.md) Q7 A. This file is the
-runbook and the result tables of the B6 and B7 live runs of 2026-12-25. The
-Demo bar was not met in either: two of six items missed in B6, and B7 was ended
-before `built`. Read [Result](#result) (B6) and
-[B7](#b7-the-rerun-with-a-new-demo-feature) first.
+runbook and the result tables of the B6 and B7 live runs of 2026-12-25. G3's
+Demo bar is **met** by the [B7 rerun](#b7-rerun-demo-bar-met). The two earlier
+runs did not meet it: two of six items missed in B6, and the first B7 run was
+ended before `built`. See [Result](#result) (B6) and
+[B7](#b7-the-rerun-with-a-new-demo-feature).
 
 ## The Demo bar
 
 The numbers were the design's, not measured (Q7 A, `ASSUMPTION`). The owner
 decided on 2026-12-25 after B6: the plan usage bar is at most 1.0 pu for three
 slices (was 0.6 pu). "At least two slices at once" stays and was to be shown
-by B7, which did not show it. Seed to built is a measured line with no bar until
-a second number exists; B7 gave none, as it did not reach `built`.
+by B7; the first B7 run did not show it, the B7 rerun did. Seed to built is a
+measured line with no bar until a second number exists; the first B7 run gave
+none, as it did not reach `built`, and the rerun gave one (1.724 pu).
 
 | Item | Bar |
 | --- | --- |
@@ -397,6 +399,78 @@ Read from the code, not tried. `clear_live_state`
 has none); they hang off `slices.inbox_item_id` and
 `features.inbox_item_id`, which the reset does not look at.
 
+## B7 rerun: Demo bar met
+
+Run: demo issue #54 (resema/bureau42-demo), feature idea 5, "Export an invoice
+as CSV, count its items on the printout, reject impossible VAT rates", on a
+fresh demo (`b42 demo reset` at about 12:30 UTC 2026-12-25; the demo baseline
+a0c7121 now also runs CI on `accept/**`). Seeded at 12:31:49. The first run on
+claude-sonnet-5-6 and Claude Code 2.1.358; usage parsing worked. Times are UTC.
+
+One touch before `planned`: the owner approved the intent (Inbox #32). The
+orchestrator answered it on the owner's explicit word, because the owner was
+remote. It is before `planned`, so the bar does not count it.
+
+`planned` was 12:49:25 (design PR merged) and `built` 12:56:52.
+
+### The report at `built`
+
+`b42 feature report 54`, printed at `built`:
+
+```text
+PASS  three slices shipped  (3 of 3 shipped)
+PASS  feature reached built  (state built)
+PASS  at least two slices at once  (3 slice(s) with a run at once)
+PASS  zero touches  (0 answered, 0 open)
+PASS  at most 45 minutes planned to built  (7.5 min)
+PASS  at most 1.0 pu planned to built  (0.894 pu)
+
+Demo bar: met.
+```
+
+### Slices and runs
+
+| Slice | State | Test runs | Build runs | Plan usage | Agent wall | Exceptions |
+| --- | --- | --- | --- | --- | --- | --- |
+| `csv-export` | shipped | 1 (0.175 pu) | 1 (0.189 pu) | 0.365 | 2.1 min | 0 |
+| `item-count` | shipped | 1 (0.113 pu) | 1 (0.125 pu) | 0.238 | 1.7 min | 0 |
+| `vat-range` | shipped | 1 (0.142 pu) | 1 (0.148 pu) | 0.291 | 1.9 min | 0 |
+
+No Rebase or Resolve runs. A slice run cost 0.113 to 0.189 pu (runs 123 to 128).
+Cut named `tests/test_render.py::test_render_empty` and
+`::test_render_with_discount` in `item-count`'s `changes_tests` (#109), the two
+tests that stopped the first B7 run.
+
+Seed to built cost 1.724 pu (B6: 1.913 pu): 0.830 pu before `planned` and
+0.894 pu after.
+
+| Step before `planned` | Run | pu |
+| --- | --- | --- |
+| shape | 118 | 0.242 |
+| check | 119 | 0.113 |
+| design | 120 | 0.174 |
+| cut | 121 | 0.147 |
+| check | 122 | 0.154 |
+
+### The same report after Accept says NOT met
+
+Accept (run 129, 0.149 pu, 64 s) opened and merged demo PR #59 from
+`accept/54` at 12:58:56. After that the same command printed NOT met:
+
+```text
+FAIL  feature reached built  (state accepted)
+FAIL  at most 45 minutes planned to built  (10.2 min)
+FAIL  at most 1.0 pu planned to built  (1.043 pu)
+```
+
+Cause: `crates/b42/src/report.rs:161` treats a feature as built only while
+`state == "built"` and takes the time from `updated_at`; there is no
+`built_at` column. Code and the bar disagree.
+
+Owner decision (2026-12-25): B7 counts as met at `built`. The report is fixed
+in its own PR: store `built_at`, measure to it, and show the Accept usage on its
+own line.
+
 ## Open
 
 - Decided (owner, 2026-12-25), replacing the ASSUMPTION of Q7 A for these items:
@@ -411,9 +485,16 @@ has none); they hang off `slices.inbox_item_id` and
   section 2); no high-effort run is planned.
 - Decided (owner, 2026-12-25): B7 ends as not met. The Test step may change
   existing tests that the slice plan names. Build still may not touch tests.
-- Follow-ups, not done yet: the scheduler drives slices in parallel up to
+- Follow-ups of the first B7 run: the scheduler drives slices in parallel up to
   `slice_cap`; `BAR_PU` in `report.rs` goes to 1.0; `b42 demo reset` clears
-  slice and feature Inbox items; B7 is run again on a fresh demo.
+  slice and feature Inbox items; B7 is run again on a fresh demo. All four are
+  done since (see [B7 rerun](#b7-rerun-demo-bar-met)).
+- Decided (owner, 2026-12-25): G3's Demo bar is met by the B7 rerun, counted at
+  `built`.
+- Follow-up, in its own PR: the report stores `built_at`, measures to it, and
+  shows the Accept usage on its own line.
+- Seed to built now has a second number (1.724 pu; B6 1.913 pu). Whether it
+  gets a bar is not decided.
 - Closed (2026-12-25), not a bug and not an owner decision: T2 auto-passed by
   design. Issue #45 carries the daemon comment "T2 passed on its own: no ADR,
   no `never` path, no open Check finding." after Check run 91.
