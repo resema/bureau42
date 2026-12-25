@@ -265,6 +265,20 @@ impl IssueForge for GitHub {
         self.open_issues(repo, "bug").await
     }
 
+    async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
+        let v = self
+            .api(
+                "POST",
+                &format!("repos/{}/issues", repo.github),
+                &[("title", title), ("body", body), ("labels[]", "bug")],
+            )
+            .await?;
+        v["number"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .context("new issue without a number")
+    }
+
     async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()> {
         self.api(
             "POST",

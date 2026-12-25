@@ -368,3 +368,14 @@ async fn sys47_ci_tests_without_a_readable_report_says_why() {
     let why = h.ci_tests(&repo(), "iii").await.unwrap().unwrap_err();
     assert!(why.contains("`junit` artifact"), "{why}");
 }
+
+#[tokio::test]
+async fn sys49_create_bug_posts_an_issue_labelled_bug() {
+    let (h, f) = hub(FakeGh::new("newbug").route("POST repos/o/r/issues", r#"{"number": 12}"#));
+    let n = h.create_bug(&repo(), "Red", "why").await.unwrap();
+    assert_eq!(n, 12);
+    assert_eq!(
+        f.calls(),
+        ["api -X POST repos/o/r/issues -f title=Red -f body=why -f labels[]=bug"]
+    );
+}

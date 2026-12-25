@@ -1,13 +1,15 @@
-//! G4 B2 (SYS-47, SYS-48): the Accept lane against the G3 fakes.
+//! G4 B2 and B3 (SYS-47 to SYS-49): the Accept lane against the G3 fakes.
 
 mod common;
 
 use async_trait::async_trait;
 use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
 use b42_bug::ports::{
-    CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest, TestCase, TestOutcome,
+    CiStatus, FailReason, IssueForge, QueueEntryState, QueueState, Step, StepRequest, TestCase,
+    TestOutcome,
 };
 use b42_feature::Outcome;
+use b42_feature::accept::bug_marker;
 use b42_feature::accept::{AcceptLane, AcceptRow, Ports, get, state};
 use b42_feature::fakes::FakeDesign;
 use b42_feature::sched::{AcceptStepper, Scheduler, StoryStepper};
@@ -31,6 +33,7 @@ struct World {
     db: TestDb,
     fake: Arc<Fake>,
     design: Arc<FakeDesign>,
+
     lane: Arc<AcceptLane>,
     feature_id: i64,
 }
@@ -81,7 +84,12 @@ async fn world() -> World {
                 .into(),
         );
     });
-    let lane = Arc::new(AcceptLane::new(db.pool.clone(), ports(&fake, &design)));
+
+    let lane = Arc::new(AcceptLane::new(
+        db.pool.clone(),
+        ports(&fake, &design),
+        fake.clone(),
+    ));
     World {
         db,
         fake,
@@ -137,6 +145,35 @@ impl World {
 
     fn ci(&self, results: Vec<CiStatus>) {
         self.fake.with(|f| f.ci_for_pushes.extend(results));
+    }
+
+    async fn bugs(&self) -> Vec<b42_bug::ports::Issue> {
+        let repo = b42_bug::ports::RepoRef {
+            id: 1,
+            name: "demo".into(),
+            github: "o/r".into(),
+            default_branch: "main".into(),
+        };
+        self.fake.open_bugs(&repo).await.unwrap()
+    }
+
+    /// The row the bug lane keeps for `issue`, in `state`.
+    async fn bug(&self, issue: i32, state: &str, detail: &str) {
+        sqlx::query(
+            "insert into bugs (repo_id, issue_number, title, body, state, detail) \
+             select id, $1, 't', 'b', $2, $3 from repos \
+             on conflict (repo_id, issue_number) do update set state = $2, detail = $3",
+        )
+        .bind(issue)
+        .bind(state)
+        .bind(detail)
+        .execute(&self.db.pool)
+        .await
+        .unwrap();
+    }
+
+    fn red(&self, names: &[&str]) -> CiStatus {
+        ci_red(names.iter().map(|n| failed_test(CLASS, n)).collect())
     }
 
     fn hold_queue(&self) {
@@ -369,21 +406,125 @@ async fn sys47_green_without_an_acceptance_test_that_ran_is_rejected() {
 }
 
 #[tokio::test]
-async fn sys47_a_red_scenario_is_a_finding_that_stops_for_the_owner_until_b3() {
+async fn sys49_a_red_scenario_opens_one_bug_per_test_and_accept_reruns_after_the_fix() {
     let w = world().await;
     w.good();
-    w.ci(vec![ci_red(vec![failed_test(
-        "tests.acceptance.3.test_export",
-        "test_two_lines",
-    )])]);
+    w.good();
+    let red = w.red(&["test_two_lines", "test_header", "test_two_lines"]);
+    w.ci(vec![red, ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let a = w.row().await;
+    assert_eq!(a.state, state::FIXING);
+    let bugs = w.bugs().await;
+    assert_eq!(
+        a.bug_issues,
+        bugs.iter().map(|b| b.number).collect::<Vec<_>>()
+    );
+    assert_eq!(bugs.len(), 2);
+    let b = &bugs[1];
+    assert!(b.title.ends_with(&format!("{TEST_FILE}::test_two_lines")));
+    let marker = bug_marker(ISSUE, &format!("{TEST_FILE}::test_two_lines"));
+    assert_eq!(
+        marker,
+        "<!-- b42:acceptance feature=3 test=tests/acceptance/3/test_export.py::test_two_lines -->"
+    );
+    for part in [&marker[..], "Then the CSV has two lines", "assert 1 == 2"] {
+        assert!(b.body.contains(part), "{part}: {}", b.body);
+    }
+    // Not rejected, no pull request, nothing for the owner.
+    assert_eq!(w.runs().len(), 1);
+    assert!(w.fake.with(|f| f.prs.is_empty()));
+    assert!(w.design.of_kind("exception").is_empty());
+
+    // A second pass, also of a restarted daemon, opens nothing and runs nothing: the bug lane
+    // has not taken the issues in, then works on them, then has one left.
+    let restarted = AcceptLane::new(w.db.pool.clone(), ports(&w.fake, &w.design), w.fake.clone());
+    for (state, detail) in [("recorded", ""), ("exception", "CI did not finish")] {
+        assert_eq!(
+            restarted.tick(w.feature_id).await.unwrap(),
+            Outcome::Waiting
+        );
+        w.bug(bugs[0].number, "done", "").await;
+        w.bug(bugs[1].number, state, detail).await;
+    }
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    assert_eq!(w.bugs().await.len(), 2);
+    assert_eq!(w.runs().len(), 1);
+
+    // All fixed: Accept runs again and accepts.
+    w.bug(bugs[1].number, "done", "").await;
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.runs().len(), 2);
+    assert_eq!(w.feature_state().await, "accepted");
+    assert!(w.design.of_kind("exception").is_empty());
+    w.db.drop().await;
+}
+
+/// A daemon that died after opening the issue, before saving the row: the marker finds it.
+#[tokio::test]
+async fn sys49_no_second_issue_while_one_with_the_marker_is_open() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![w.red(&["test_two_lines"])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let first = w.row().await.bug_issues;
+    sqlx::query("update accepts set state = 'testing', red_rounds = 0, bug_issues = '{}'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.row().await.bug_issues, first);
+    assert_eq!(w.bugs().await.len(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys49_a_second_red_round_is_one_inbox_exception() {
+    let w = world().await;
+    w.good();
+    w.good();
+    w.good();
+    let (first, second) = (w.red(&["test_two_lines"]), w.red(&["test_header"]));
+    w.ci(vec![first, second, ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let issue = w.row().await.bug_issues[0];
+    w.bug(issue, "done", "").await;
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    let a = w.row().await;
+    assert_eq!(a.state, state::EXCEPTION);
+    assert!(a.detail.contains("red again"), "{}", a.detail);
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+    assert_eq!(w.bugs().await.len(), 1);
+    assert_eq!(w.feature_state().await, "built");
+
+    // `retry` starts over: a new run, and a red one may open bugs again.
+    w.design
+        .answer(w.design.of_kind("exception")[0], "retry", None);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.row().await.red_rounds, 0);
+    assert_eq!(w.feature_state().await, "accepted");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys49_a_dropped_bug_is_an_inbox_exception() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![w.red(&["test_two_lines"])]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let issue = w.row().await.bug_issues[0];
+    w.bug(issue, "exception", "dropped").await;
     assert_eq!(w.drive().await, Outcome::Waiting);
     let a = w.row().await;
     assert_eq!(a.state, state::EXCEPTION);
-    assert!(a.detail.contains("acceptance tests are red"));
-    // Not rejected and not rerun: one run, no pull request.
+    assert!(
+        a.detail.contains(&format!("#{issue} was dropped")),
+        "{}",
+        a.detail
+    );
+    assert_eq!(w.design.of_kind("exception").len(), 1);
     assert_eq!(w.runs().len(), 1);
-    assert!(w.fake.with(|f| f.prs.is_empty()));
-    assert_eq!(w.feature_state().await, "built");
     w.db.drop().await;
 }
 

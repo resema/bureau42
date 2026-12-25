@@ -12,8 +12,9 @@
 //!
 //! ```text
 //! built ─► ready ──Accept──► testing ──CI green──► green ──queue──► queued ──merged, main green──► accepted
-//!            ▲                  │ CI red or not collected: rerun, then exception
-//!            └── retry ─── exception ◄───────────────────────────────┘
+//!            ▲ ▲                │ red scenario: a `bug` issue per failing test
+//!            │ └── all fixed ── fixing
+//!            └── retry ─── exception ◄── broken twice, red again, a dropped bug, queue, main
 //! ```
 //!
 //! The feature stays `built` while the lane runs: `built` goes to `accepted` or `dropped`, never
@@ -23,8 +24,11 @@
 //! (owner decision 2026-12-25). Which scenario a test covers is not checked: nothing records it in
 //! a form the daemon can read.
 //!
-//! What B2 leaves to B3 (SYS-49): an acceptance test that is red on its own scenario is a finding
-//! that opens a `bug` issue. Until then the lane raises an Inbox exception for it.
+//! An acceptance test that is red on its own scenario is a finding, not a rejected result
+//! (SYS-49): the lane opens one `bug` issue per failing test, waits in `fixing` until the bug lane
+//! has fixed them all, then runs Accept again. The bug lane proves each bug with a test of its
+//! own on the default branch; the acceptance test stays on the unmerged `accept/<n>`. A second
+//! red round is an Inbox exception, and so is a bug the owner dropped.
 
 use crate::sched::AcceptStepper;
 use crate::shape::{DROP, Outcome, RETRY};
@@ -36,13 +40,13 @@ use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{
-    CiStatus, CommitInfo, FailReason, QueueState, RepoRef, Step, StepRequest, StepStatus, TestCase,
-    TestOutcome,
+    CiStatus, CommitInfo, FailReason, FailedTest, IssueForge, QueueState, RepoRef, Step,
+    StepRequest, StepStatus, TestCase, TestOutcome,
 };
 use b42_bug::prompts::tail;
 use globset::{Glob, GlobSetBuilder};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -52,6 +56,7 @@ pub const ACCEPT: &str = include_str!("../../../playbooks/accept.md");
 pub mod state {
     pub const READY: &str = "ready";
     pub const TESTING: &str = "testing";
+    pub const FIXING: &str = "fixing";
     pub const GREEN: &str = "green";
     pub const QUEUED: &str = "queued";
     pub const ACCEPTED: &str = "accepted";
@@ -76,6 +81,12 @@ pub fn handoff_path(n: i32) -> String {
         handoff::dir(Work::Feature, n),
         Step::Accept.as_str()
     )
+}
+
+/// The hidden line of a bug issue opened for the red acceptance test `test` (`<path>::<name>`) of
+/// feature issue `n`: while such an issue is open, no second one is opened.
+pub fn bug_marker(n: i32, test: &str) -> String {
+    format!("<!-- b42:acceptance feature={n} test={test} -->")
 }
 
 /// The `## Acceptance demo` section of a feature's `feature.md`: from its heading to the next
@@ -202,6 +213,12 @@ pub fn check_accept_evidence(n: i32, files: &[String], cases: &[TestCase]) -> Re
     Ok(())
 }
 
+/// `#4, #5`.
+fn numbers(issues: &[i32]) -> String {
+    let v: Vec<String> = issues.iter().map(|i| format!("#{i}")).collect();
+    v.join(", ")
+}
+
 /// Prompt and pack of the Accept step (`playbooks/accept.md`). The pack holds the acceptance demo
 /// and the test command; it does not hold the story tests or the story diffs (SYS-47).
 pub fn accept_prompt(
@@ -269,11 +286,13 @@ pub struct AcceptRow {
     pub queue_entry_id: Option<i64>,
     pub merge_sha: Option<String>,
     pub queue_retries: i32,
+    pub red_rounds: i32,
+    pub bug_issues: Vec<i32>,
 }
 
 const SELECT: &str = "select feature_id, state, branch, pr_number, head_sha, ci_url, test_files, \
-    inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha, queue_retries \
-    from accepts";
+    inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha, queue_retries, \
+    red_rounds, bug_issues from accepts";
 
 pub async fn get(pool: &PgPool, feature_id: i64) -> Result<Option<AcceptRow>> {
     Ok(
@@ -288,7 +307,7 @@ async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
     sqlx::query(
         "update accepts set state=$2, branch=$3, pr_number=$4, head_sha=$5, ci_url=$6, \
          test_files=$7, inbox_item_id=$8, retries=$9, input=$10, resume_state=$11, detail=$12, \
-         queue_entry_id=$13, merge_sha=$14, queue_retries=$15, \
+         queue_entry_id=$13, merge_sha=$14, queue_retries=$15, red_rounds=$16, bug_issues=$17, \
          accepted_at = case when $2 = 'accepted' then coalesce(accepted_at, now()) else accepted_at end \
          where feature_id=$1",
     )
@@ -307,6 +326,8 @@ async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
     .bind(a.queue_entry_id)
     .bind(&a.merge_sha)
     .bind(a.queue_retries)
+    .bind(a.red_rounds)
+    .bind(&a.bug_issues)
     .execute(pool)
     .await
     .context("cannot save accept")?;
@@ -329,6 +350,8 @@ pub type Ports = crate::story::Ports;
 pub struct AcceptLane {
     pool: PgPool,
     ports: Ports,
+    /// Opens the `bug` issues of red acceptance tests.
+    forge: Arc<dyn IssueForge>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// When each (feature, commit) was first seen waiting for CI. Lost on a restart, which only
     /// restarts the wait.
@@ -343,10 +366,11 @@ impl AcceptStepper for AcceptLane {
 }
 
 impl AcceptLane {
-    pub fn new(pool: PgPool, ports: Ports) -> AcceptLane {
+    pub fn new(pool: PgPool, ports: Ports, forge: Arc<dyn IssueForge>) -> AcceptLane {
         AcceptLane {
             pool,
             ports,
+            forge,
             now: Arc::new(Instant::now),
             ci_waits: Mutex::new(HashMap::new()),
         }
@@ -380,6 +404,7 @@ impl AcceptLane {
         let out = match a.state.as_str() {
             state::READY => self.accept(&mut a, &repo, &f).await?,
             state::TESTING => self.check_ci(&mut a, &repo, &f).await?,
+            state::FIXING => self.fixing(&mut a, &repo, n).await?,
             state::GREEN => self.enqueue(&mut a, &repo).await?,
             state::QUEUED => self.queued(&mut a, &repo, &mut f).await?,
             state::EXCEPTION => self.exception(&mut a, &repo, n).await?,
@@ -661,18 +686,114 @@ impl AcceptLane {
                         )
                         .await;
                 }
-                // A red scenario is a finding (G4 Q2), which B3 turns into a `bug` issue (SYS-49).
-                // Until then B2 stops for the owner; `retry` runs Accept again (owner decision
-                // 2026-12-25).
+                // A red scenario is a finding (G4 Q2, SYS-49).
                 a.ci_url = Some(url);
-                let text = format!(
-                    "The acceptance tests are red on the default branch's code. Opening a bug \
-                     issue for them is G4 B3; until then this is yours.\n\n{text}"
-                );
-                self.raise(a, n, state::READY, "an acceptance test is red", text)
-                    .await
+                if a.red_rounds > 0 {
+                    let text = format!(
+                        "The acceptance tests are red again after the bugs were fixed.\n\n{text}"
+                    );
+                    return self
+                        .raise(a, n, state::READY, "an acceptance test is red again", text)
+                        .await;
+                }
+                self.open_bugs(a, repo, f, &failed, &log).await
             }
         }
+    }
+
+    /// SYS-49: one `bug` issue per failing test, unless an open one carries its marker already.
+    async fn open_bugs(
+        &self,
+        a: &mut AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+        failed: &[FailedTest],
+        log: &str,
+    ) -> Result<Outcome> {
+        let n = f.issue_number;
+        let tests: BTreeMap<String, &FailedTest> = failed
+            .iter()
+            .map(|t| (format!("{}::{}", test_file_of(&t.classname), t.name), t))
+            .collect();
+        let path = format!("docs/features/{n}/feature.md");
+        let demo = self
+            .ports
+            .code
+            .read_file(repo, &repo.default_branch, &path)
+            .await?
+            .as_deref()
+            .and_then(acceptance_demo)
+            .unwrap_or_default();
+        let open = self.forge.open_bugs(repo).await?;
+        let mut issues = Vec::new();
+        for (test, failure) in tests {
+            let marker = bug_marker(n, &test);
+            if let Some(i) = open.iter().find(|i| i.body.contains(&marker)) {
+                issues.push(i.number);
+                continue;
+            }
+            let output = if failure.message.is_empty() && failure.details.is_empty() {
+                tail(log)
+            } else {
+                tail(&format!("{}\n{}", failure.message, failure.details))
+            };
+            let body = format!(
+                "An acceptance test of feature #{n} \"{}\" is red: the default branch does not \
+                 do what the scenario says.\n\n\
+                 Test: `{test}`, on the unmerged branch `{}` at {} (CI: {}). Show the bug with a \
+                 test of your own on the default branch.\n\n\
+                 The feature's scenarios; the test is named after the one it covers:\n\n{demo}\n\n\
+                 Test output:\n\n```\n{output}\n```\n\n{marker}\n",
+                f.title,
+                branch(n),
+                a.head_sha.as_deref().unwrap_or("?"),
+                a.ci_url.as_deref().unwrap_or("?"),
+            );
+            let title = format!("Acceptance test of feature #{n} is red: {test}");
+            issues.push(self.forge.create_bug(repo, &title, &body).await?);
+        }
+        a.detail = format!("waits for the bug issues {}", numbers(&issues));
+        a.bug_issues = issues;
+        a.red_rounds += 1;
+        a.state = state::FIXING.into();
+        Ok(Outcome::Advanced)
+    }
+
+    // fixing: wait until the bug lane has ended every bug of this round, then run Accept again.
+    // All it needs is in `accepts` and `bugs`, so a restart of the daemon changes nothing.
+    async fn fixing(&self, a: &mut AcceptRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
+        // A bug the lane has not taken in yet has no row: it is not done.
+        let bugs: Vec<(i32, String, String)> = sqlx::query_as(
+            "select issue_number, state, detail from bugs \
+             where repo_id = $1 and issue_number = any($2)",
+        )
+        .bind(repo.id)
+        .bind(&a.bug_issues)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut dropped = Vec::new();
+        for issue in &a.bug_issues {
+            match bugs.iter().find(|b| b.0 == *issue) {
+                Some((_, s, _)) if s == "done" => {}
+                Some((_, s, d)) if s == "exception" && d == "dropped" => dropped.push(*issue),
+                _ => return Ok(Outcome::Waiting),
+            }
+        }
+        if !dropped.is_empty() {
+            let text = format!(
+                "The bug {} was dropped, so its acceptance test stays red. Close the issue \
+                 before `retry`: while it is open, a red test opens no new one.",
+                numbers(&dropped)
+            );
+            return self
+                .raise(a, n, state::READY, "a bug was dropped", text)
+                .await;
+        }
+        a.detail.clear();
+        a.retries = 0;
+        a.input = None;
+        a.state = state::READY.into();
+        Ok(Outcome::Advanced)
     }
 
     /// The pull request of `accept/<n>` into the default branch.
@@ -772,8 +893,8 @@ impl AcceptLane {
                         Ok(Outcome::Stopped)
                     }
                     other => {
-                        // ASSUMPTION: as in the scheduler's `built` check, a red `main` is an
-                        // exception for the owner; B3 owns the red path.
+                        // Owner decision 2026-12-25: the owner's for now; with the monitor (G4
+                        // B5) this opens a bug instead.
                         let text = format!(
                             "CI on {} at {sha} is not green after the acceptance tests merged: \
                              {other:?}",
@@ -820,6 +941,7 @@ impl AcceptLane {
                 a.input = (resume == state::READY).then_some(text);
                 a.retries = 0;
                 a.queue_retries = 0;
+                a.red_rounds = 0;
                 a.inbox_item_id = None;
                 a.state = resume;
                 Ok(Outcome::Advanced)
