@@ -1,7 +1,7 @@
 //! The repository's `bureau42.toml` and the red and green proofs (SYS-2 to
 //! SYS-5). All checks are pure: they look at what a step reports.
 
-use crate::ports::{CommitInfo, FailedTest};
+use crate::ports::{CommitInfo, FailedTest, TestCase, TestOutcome};
 use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
@@ -197,6 +197,22 @@ pub fn marked_test(body: &str) -> Option<String> {
     rest.split_once(" -->").map(|(test, _)| test.to_owned())
 }
 
+/// Did the test `id` (`<path>::<name>`, parametrization suffix included) run and pass? Absent
+/// or skipped is no; so is one failed case among several of that name (in two classes).
+pub fn passed(cases: &[TestCase], id: &str) -> bool {
+    let Some((file, name)) = id.split_once("::") else {
+        return false;
+    };
+    let m = module_of(file);
+    let mut found = cases
+        .iter()
+        .filter(|c| {
+            c.name == name && (c.classname == m || c.classname.starts_with(&format!("{m}.")))
+        })
+        .peekable();
+    found.peek().is_some() && found.all(|c| c.outcome == TestOutcome::Passed)
+}
+
 /// Red proof on CI (SYS-3): CI failed, and every failing test is one the
 /// commit added. `added` are stored ids (`file::name`). Returns the failing
 /// test ids (`file::name`, parametrization suffix kept).
@@ -230,6 +246,41 @@ pub fn check_red_ci(failed: &[FailedTest], added: &[String]) -> Result<Vec<Strin
             old.join(", ")
         ))
     }
+}
+
+/// [`check_red_ci`] for a bug marked with the red acceptance test `marked` (SYS-54): a test in
+/// `base_red`, red before the reproduce commit, is tolerated unless it is in `known`. One test
+/// the commit added (`added`) or `marked` must be red, so tests that were red already are no
+/// proof. The ids returned include the tolerated ones: the fix has to turn those green too.
+pub fn check_marked_red_ci(
+    failed: &[FailedTest],
+    known: &[String],
+    added: &[String],
+    marked: &str,
+    base_red: &[FailedTest],
+) -> Result<Vec<String>, String> {
+    let named = |f: &FailedTest, ids: &[String]| check_red_ci(std::slice::from_ref(f), ids).is_ok();
+    let (rest, tolerated): (Vec<FailedTest>, Vec<FailedTest>) =
+        failed.iter().cloned().partition(|f| {
+            named(f, known)
+                || !base_red
+                    .iter()
+                    .any(|b| b.classname == f.classname && b.name == f.name)
+        });
+    let mut proof = added.to_vec();
+    proof.push(marked.to_owned());
+    if !failed.is_empty() && !failed.iter().any(|f| named(f, &proof)) {
+        return Err(format!(
+            "CI fails neither on a test the reproduce commit added nor on `{marked}`."
+        ));
+    }
+    let mut ids = check_red_ci(&rest, known)?;
+    ids.extend(
+        tolerated
+            .iter()
+            .map(|f| format!("{}::{}", f.classname, f.name)),
+    );
+    Ok(ids)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -359,6 +410,63 @@ mod tests {
         assert!(check_red_ci(&[ft("tests.test_render", "test_vat")], &added).is_err());
         assert!(check_red_ci(&[ft("tests.test_model", "test_other")], &added).is_err());
         assert!(check_red_ci(&[], &added).is_err());
+    }
+
+    #[test]
+    fn sys54_passed_takes_only_that_test_run_and_passed() {
+        use TestOutcome::{Failed, Passed, Skipped};
+        let case = |classname: &str, name: &str, outcome| TestCase {
+            classname: classname.into(),
+            name: name.into(),
+            outcome,
+        };
+        let id = "tests/acceptance/3/test_a.py::test_x[1]";
+        let m = "tests.acceptance.3.test_a";
+        assert!(passed(&[case(m, "test_x[1]", Passed)], id));
+        assert!(passed(
+            &[case(&format!("{m}.TestA"), "test_x[1]", Passed)],
+            id
+        ));
+        assert!(!passed(&[], id));
+        assert!(!passed(&[case(m, "test_x[1]", Skipped)], id));
+        assert!(!passed(&[case(m, "test_x[1]", Failed)], id));
+        assert!(!passed(&[case(m, "test_x[2]", Passed)], id));
+        assert!(!passed(
+            &[case("tests.acceptance.4.test_a", "test_x[1]", Passed)],
+            id
+        ));
+        assert!(!passed(
+            &[
+                case(m, "test_x[1]", Passed),
+                case(&format!("{m}.TestA"), "test_x[1]", Failed)
+            ],
+            id
+        ));
+    }
+
+    #[test]
+    fn sys54_marked_red_proof_tolerates_only_tests_red_at_the_base() {
+        let marked = "tests/acceptance/3/test_a.py::test_x";
+        let added = vec!["tests/test_bug.py::test_new".to_string()];
+        let (acc, new, old) = (
+            ft("tests.acceptance.3.test_a", "test_x"),
+            ft("tests.test_bug", "test_new"),
+            ft("tests.test_story", "test_old"),
+        );
+        let base = [acc.clone(), old.clone()];
+        let known = [added[0].clone(), marked.to_string()];
+        let check = |failed: &[FailedTest], base: &[FailedTest]| {
+            check_marked_red_ci(failed, &known, &added, marked, base)
+        };
+        assert_eq!(
+            check(&[acc.clone(), old.clone()], &base).unwrap(),
+            [marked, "tests.test_story::test_old"]
+        );
+        assert!(check(&[new.clone(), old.clone()], &base).is_ok());
+        assert!(check(std::slice::from_ref(&old), &base).is_err());
+        assert!(check(&[acc.clone(), old.clone()], &[]).is_err());
+        assert!(check(&[acc, ft("tests.test_story", "test_other")], &base).is_err());
+        assert!(check(&[], &base).is_err());
     }
 
     #[test]

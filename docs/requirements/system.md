@@ -482,7 +482,18 @@ WHEN CI of the head of the default branch is red on a test under
 SHALL open one `bug` issue for that test, and none while an open issue carries
 its marker, and SHALL keep the feature's milestone open while that issue is
 open. THE SYSTEM SHALL count the marked test as red proof in the bug lane
-(SYS-3). (G4 Q8 A; owner decision 2026-12-25; ADR-0019.)
+(SYS-3), and SHALL tolerate there the tests that the report of CI at the commit
+the reproduce branch started from shows red. A red test that is neither marked,
+added by the reproduce commit nor red at that commit SHALL reject the proof, and
+so SHALL a run in which neither an added nor the marked test is red. WHILE CI of
+that commit is pending THE SYSTEM SHALL wait, up to the CI timeout; without a
+report it tolerates nothing. The fix still has to turn every test green (SYS-5).
+WHEN CI of the head of the default branch is green and its report shows
+the marked test passed, THE SYSTEM SHALL close the bug issue with a comment
+instead of running the reproduce step or the first fix step, and instead of the
+"cannot reproduce" rerun and exception. A test that is absent or skipped, or CI
+that is pending, red or without a readable report, is not green. A bug with a
+pushed fix goes on. (G4 Q8 A; owner decisions 2026-12-25; ADR-0019.)
 
 ### SYS-55 Milestones in the Plan tab
 

@@ -179,6 +179,8 @@ pub struct FakeState {
     /// Files by path on the default branch, when it differs from `files` (read with the ref
     /// `main`).
     pub main_files: HashMap<String, String>,
+    /// The head of the default branch.
+    pub main_head: String,
     /// The head `pr_head_sha` reports: the sha of the last push.
     pub pr_head: String,
     /// The head of the branch a Rebase run is asked to make available.
@@ -248,6 +250,7 @@ impl Default for Fake {
                 heads: HashMap::new(),
                 branch_heads: HashMap::new(),
                 main_files: HashMap::new(),
+                main_head: "main0".into(),
                 pr_head: "base0".into(),
                 merge_head: "main0".into(),
                 pr_files: vec![],
@@ -369,6 +372,10 @@ impl CodeHost for Fake {
             }
             sha
         }))
+    }
+
+    async fn main_head(&self, _repo: &RepoRef) -> Result<String> {
+        Ok(self.with(|s| s.main_head.clone()))
     }
 
     async fn pr_head_sha(&self, _repo: &RepoRef, _pr: i32) -> Result<String> {

@@ -470,6 +470,10 @@ impl CodeHost for GitHub {
             .to_owned())
     }
 
+    async fn main_head(&self, repo: &RepoRef) -> Result<String> {
+        b42_feature::monitor::MainWatch::head_sha(self, repo).await
+    }
+
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         self.ci(repo, sha).await
     }

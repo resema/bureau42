@@ -295,8 +295,73 @@ impl Lane {
         self.raise(bug, resume, "CI did not finish", text).await
     }
 
+    /// SYS-54: a bug for a red acceptance test is closed, without a fix, when CI at the head of
+    /// the default branch is green and its report shows that test passed. Anything that cannot
+    /// be read is not green. An Accept bug's test is on the unmerged `accept/<n>`: absent here.
+    async fn close_if_green(&self, bug: &mut Bug, repo: &RepoRef) -> Result<bool> {
+        let Some(test) = policy::marked_test(&bug.body) else {
+            return Ok(false);
+        };
+        let (sha, url) = match self.green_at_head(repo, &test).await {
+            Ok(Some(proof)) => proof,
+            Ok(None) => return Ok(false),
+            Err(e) => {
+                eprintln!(
+                    "b42: bug {}: cannot see whether {test} is green: {e:#}",
+                    bug.id
+                );
+                return Ok(false);
+            }
+        };
+        let comment = format!(
+            "Closed without a fix: the acceptance test `{test}` is already green on `{}` at {} \
+             (CI: {url}).",
+            repo.default_branch,
+            sha.chars().take(7).collect::<String>(),
+        );
+        self.ports
+            .forge
+            .close(repo, bug.issue_number, &comment)
+            .await?;
+        bug.detail = comment;
+        bug.input = None;
+        bug.set_state(State::Done);
+        Ok(true)
+    }
+
+    /// The head of the default branch and its CI run, when `test` ran and passed there.
+    async fn green_at_head(&self, repo: &RepoRef, test: &str) -> Result<Option<(String, String)>> {
+        let sha = self.ports.code.main_head(repo).await?;
+        let CiStatus::Success { url } = self.ports.code.main_ci_status(repo, &sha).await? else {
+            return Ok(None);
+        };
+        let green = matches!(
+            self.ports.code.ci_tests(repo, &sha).await?,
+            Ok(cases) if policy::passed(&cases, test)
+        );
+        Ok(green.then_some((sha, url)))
+    }
+
+    /// The reproduce step did not show the bug: close it if its test is green already, else one
+    /// rerun, then the exception.
+    async fn cannot_reproduce(
+        &self,
+        bug: &mut Bug,
+        repo: &RepoRef,
+        text: String,
+    ) -> Result<Outcome> {
+        if self.close_if_green(bug, repo).await? {
+            return Ok(Outcome::Stopped);
+        }
+        self.retry_or_raise(bug, State::Recorded, "cannot reproduce", text)
+            .await
+    }
+
     // recorded: run `reproduce`, check the commit, push the branch.
     async fn reproduce(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        if self.close_if_green(bug, repo).await? {
+            return Ok(Outcome::Stopped);
+        }
         let policy = self.policy(repo).await?;
         let hpath = handoff::path(Work::Bug, bug.issue_number, Step::Reproduce)
             .expect("reproduce has a handoff");
@@ -327,17 +392,13 @@ impl Lane {
         let red = match policy::check_reproduce(&policy, &commits) {
             Ok(r) => r,
             Err(m) => {
-                return self
-                    .retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
-                    .await;
+                return self.cannot_reproduce(bug, repo, m).await;
             }
         };
         let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
             Ok(t) => t,
             Err(m) => {
-                return self
-                    .retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
-                    .await;
+                return self.cannot_reproduce(bug, repo, m).await;
             }
         };
         store::set_handoff(&self.pool, bug.id, "reproduce", &brief).await?;
@@ -349,6 +410,7 @@ impl Lane {
             .push_branch(repo, &res.repo_dir, &branch, true)
             .await?;
         bug.branch = Some(branch);
+        bug.base_sha = Some(res.base_sha);
         bug.red_sha = Some(sha);
         bug.repro_files = red.files;
         bug.repro_tests = red.tests.iter().map(|t| t.id()).collect();
@@ -368,22 +430,48 @@ impl Lane {
             CiStatus::Success { .. } => {
                 let m =
                     "CI is green on the reproduce commit: the new tests do not fail.".to_string();
-                self.retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
-                    .await
+                self.cannot_reproduce(bug, repo, m).await
             }
             CiStatus::Failure { url, failed, log } => {
                 let text = failure_text(&failed, &log);
-                // A bug for a red acceptance test: the default branch is red on it already, and
-                // maybe on other marked tests (SYS-54, ADR-0019).
-                let mut known = bug.repro_tests.clone();
-                if policy::marked_test(&bug.body).is_some() {
-                    known.extend(store::marked_tests(&self.pool, bug.repo_id).await?);
-                }
-                match policy::check_red_ci(&failed, &known) {
+                let verdict = match policy::marked_test(&bug.body) {
+                    None => policy::check_red_ci(&failed, &bug.repro_tests),
+                    // A bug for a red acceptance test: the default branch is red on it already,
+                    // and maybe on other tests (SYS-54, ADR-0019).
+                    Some(marked) => {
+                        let mut known = bug.repro_tests.clone();
+                        known.extend(store::marked_tests(&self.pool, bug.repo_id).await?);
+                        let check = |base_red: &[FailedTest]| {
+                            policy::check_marked_red_ci(
+                                &failed,
+                                &known,
+                                &bug.repro_tests,
+                                &marked,
+                                base_red,
+                            )
+                        };
+                        let mut verdict = check(&[]);
+                        if verdict.is_err()
+                            && let Some(base) = bug.base_sha.clone()
+                        {
+                            match self.ports.code.main_ci_status(repo, &base).await? {
+                                CiStatus::Failure { failed, .. } => verdict = check(&failed),
+                                // Past the timeout nothing is tolerated.
+                                CiStatus::Pending
+                                    if !self.ci_wait_expired(bug, repo, &base).await? =>
+                                {
+                                    return Ok(Outcome::Waiting);
+                                }
+                                CiStatus::Pending | CiStatus::Success { .. } => {}
+                            }
+                        }
+                        verdict
+                    }
+                };
+                match verdict {
                     Err(m) => {
                         let m = format!("{m}\n\n{text}");
-                        self.retry_or_raise(bug, State::Recorded, "cannot reproduce", m)
-                            .await
+                        self.cannot_reproduce(bug, repo, m).await
                     }
                     Ok(ids) => {
                         bug.red_ci_url = Some(url);
@@ -400,6 +488,10 @@ impl Lane {
 
     // red: run `fix`, check the files, push.
     async fn fix(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        // Only while no fix is pushed: a bug in the middle of a fix or in the queue goes on.
+        if bug.green_sha.is_none() && self.close_if_green(bug, repo).await? {
+            return Ok(Outcome::Stopped);
+        }
         let policy = self.policy(repo).await?;
         let branch = bug.branch.clone().context("red without branch")?;
         let hpath =
