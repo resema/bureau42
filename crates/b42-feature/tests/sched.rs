@@ -25,6 +25,8 @@ struct FakeStepper {
     run_to: Mutex<Option<&'static str>>,
     /// Runs going on now, and the most there were at once.
     runs: Mutex<(usize, usize)>,
+    /// Plan usage a run reports when it ends.
+    run_usage: Mutex<Option<f64>>,
 }
 
 #[async_trait]
@@ -36,14 +38,17 @@ impl SliceStepper for FakeStepper {
         }
         let run_to = *self.run_to.lock().unwrap();
         if run_to.is_some() {
-            let ready: bool = sqlx::query_scalar(
-                "select state = 'ready' from slices where feature_id = $1 and slice_id = $2",
+            // A `queued` slice with no entry and an input is Resolve's.
+            let (ready, resolve): (bool, bool) = sqlx::query_as(
+                "select state = 'ready', coalesce(state = 'queued' and queue_entry_id is null \
+                 and input is not null, false) from slices \
+                 where feature_id = $1 and slice_id = $2",
             )
             .bind(feature_id)
             .bind(slice_id)
             .fetch_one(&self.pool)
             .await?;
-            if ready {
+            if ready || resolve {
                 {
                     let mut runs = self.runs.lock().unwrap();
                     runs.0 += 1;
@@ -51,6 +56,28 @@ impl SliceStepper for FakeStepper {
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 self.runs.lock().unwrap().0 -= 1;
+                let usage = *self.run_usage.lock().unwrap();
+                if let Some(pu) = usage {
+                    sqlx::query(
+                        "insert into step_runs (feature_id, step, input_hash, status, plan_usage) \
+                         values ($1, 'test', $2, 'succeeded', $3)",
+                    )
+                    .bind(feature_id)
+                    .bind(slice_id)
+                    .bind(pu)
+                    .execute(&self.pool)
+                    .await?;
+                }
+            }
+            if resolve {
+                sqlx::query(
+                    "update slices set input = null where feature_id = $1 and slice_id = $2",
+                )
+                .bind(feature_id)
+                .bind(slice_id)
+                .execute(&self.pool)
+                .await?;
+                return Ok(Outcome::Waiting);
             }
         }
         let r = sqlx::query(
@@ -120,6 +147,7 @@ async fn world(slices: &[(&str, &[&str])], refuse: bool) -> World {
         refuse,
         run_to: Mutex::default(),
         runs: Mutex::default(),
+        run_usage: Mutex::default(),
     });
     let sched = Scheduler::new(
         db.pool.clone(),
@@ -244,6 +272,54 @@ async fn sys37_the_cap_holds_while_runs_are_going_on() {
     assert_eq!(w.stepper.runs.lock().unwrap().1, 2);
     let s = w.states().await;
     assert!(s.iter().all(|(_, x)| x == "green"), "{s:?}");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_a_resolve_run_counts_against_the_cap() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[])], false).await;
+    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    sqlx::query("update slices set state = 'queued', input = 'conflict' where slice_id <> 'c'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    w.pass().await;
+    // Two Resolves and one Test want to run; one at a time.
+    assert_eq!(w.stepper.runs.lock().unwrap().1, 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys37_a_resolve_waits_while_the_cap_is_taken_by_a_building_slice() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    sqlx::query(
+        "update slices set state = case slice_id when 'a' then 'testing' else 'queued' end, \
+         input = 'conflict'",
+    )
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    w.pass().await;
+    assert_eq!(*w.stepper.ticks.lock().unwrap(), ["a"]);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_a_window_that_closes_during_a_pass_starts_no_further_run() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    w.fake.with(|s| s.config = Some("slice_cap = 1\n".into()));
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    *w.stepper.run_usage.lock().unwrap() = Some(1.9);
+    w.pass().await;
+    let s = w.states().await;
+    assert_eq!(
+        (st(&s, "a").as_str(), st(&s, "b").as_str()),
+        ("green", "ready")
+    );
+    assert!(!w.stepper.ticks.lock().unwrap().contains(&"b".to_owned()));
     w.db.drop().await;
 }
 

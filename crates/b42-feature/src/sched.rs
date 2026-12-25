@@ -8,11 +8,14 @@
 //! - an `exception` slice is ticked once first, which takes the owner's answer;
 //! - slices in `testing`, `building`, `green` or `queued` are ticked on (their runs and CI
 //!   waits), all of a feature's at once;
-//! - `ready` slices are started alongside them, oldest first, while fewer than the cap
-//!   (`slice_cap` in `bureau42.toml`, default 3, ASSUMPTION) are `testing`, `building` or just
-//!   started in the repository, and not while the plan window is held (SYS-38; nothing changes,
-//!   the next pass asks again). A slice that leaves those states frees its place in the same
-//!   pass;
+//! - `ready` slices are started alongside them, oldest first, under the cap (`slice_cap` in
+//!   `bureau42.toml`, default 3, ASSUMPTION);
+//! - before each step that starts a run (Test, Build, Resolve) the cap and the plan window are
+//!   read again (SYS-38). A slot is a slice that is `testing` or `building` in the repository,
+//!   or one with a run going on (so Resolve on a `queued` slice takes one); no more runs than
+//!   the cap go on at once. With no slot or a held window nothing changes and the next pass
+//!   asks again. ASSUMPTION: a run in flight adds no usage to the window until it reports it,
+//!   so runs started together can pass 85 % by their own usage;
 //! - when every slice is `shipped` or `satisfied` and CI on the default branch is green, the feature is
 //!   `built` (SYS-41).
 //!
@@ -37,6 +40,8 @@ use b42_store::usage;
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 pub const READY: &str = "ready";
@@ -172,14 +177,12 @@ impl Scheduler {
             .read_file(&repo, &repo.default_branch, "bureau42.toml")
             .await?;
         let cap = Policy::from_toml(toml.as_deref())?.slice_cap;
-        let window = usage::plan_window(&self.pool, self.window_pu).await?;
-        let mut pass = Pass {
+        let pass = Pass {
             cap,
-            held: window.held(),
-            logged: false,
+            logged: Arc::default(),
         };
         for id in ids {
-            if let Err(e) = self.feature(id, &repo, &mut pass).await {
+            if let Err(e) = self.feature(id, &repo, &pass).await {
                 eprintln!("b42d: scheduler, feature {id}: {e:#}");
             }
         }
@@ -199,7 +202,7 @@ impl Scheduler {
             .collect())
     }
 
-    async fn feature(&self, id: i64, repo: &RepoRef, pass: &mut Pass) -> Result<()> {
+    async fn feature(&self, id: i64, repo: &RepoRef, pass: &Pass) -> Result<()> {
         let mut f = store::get(&self.pool, id).await?.context("no feature")?;
         let mut slices = self.slices(id).await?;
         if slices.is_empty() {
@@ -255,7 +258,7 @@ impl Scheduler {
             slices = self.slices(id).await?;
         }
 
-        // Start ready slices while the window is open.
+        // Ready slices, to be started while there is a slot and the window is open.
         let mut ready: VecDeque<&str> = VecDeque::new();
         if self.stepper.enabled() {
             ready.extend(
@@ -265,40 +268,43 @@ impl Scheduler {
                     .map(|s| s.id.as_str()),
             );
         }
-        if pass.held && !ready.is_empty() {
-            ready.clear();
-            if !pass.logged {
-                pass.logged = true;
-                eprintln!(
-                    "b42d: repo {}: plan window held, no slice starts this pass (SYS-38)",
-                    repo.name
-                );
-            }
-        }
 
-        // In flight: their runs and waits go on whatever the window says; a step that needs a
-        // new run is refused by the runner's guard (PlanWindowHeld) and tried again next pass.
+        // In flight: their CI waits go on whatever the window says; a step that needs a new
+        // run waits for a slot and an open window (`Slots`).
         // Each slice is driven in its own task, so one slice's run does not hold up another's.
+        let slots = Arc::new(Slots {
+            pool: self.pool.clone(),
+            repo_id: repo.id,
+            repo: repo.name.clone(),
+            feature_id: id,
+            window_pu: self.window_pu,
+            cap: pass.cap,
+            running: Mutex::default(),
+            logged: pass.logged.clone(),
+        });
         let mut running = JoinSet::new();
+        let mut tasks = Vec::new();
         for s in slices.iter().filter(|s| {
             matches!(
                 s.state.as_str(),
                 "testing" | "building" | "green" | "queued"
             )
         }) {
-            running.spawn(drive(self.stepper.clone(), id, s.id.clone()));
+            let task = running.spawn(drive(self.stepper.clone(), slots.clone(), s.id.clone()));
+            tasks.push((task.id(), s.id.clone()));
         }
-        // Slices started here still read `ready` while their first run goes on, so the cap
-        // counts them by this list (task, slice), not by their state.
-        let mut starting = Vec::new();
         loop {
             while let Some(&slice) = ready.front() {
                 // No `?` in this loop: leaving it early would abort the runs in flight.
-                match self.start(repo.id, id, slice, &starting, pass.cap).await {
+                match self.start(&slots, slice).await {
                     Ok(true) => {
                         ready.pop_front();
-                        let task = running.spawn(drive(self.stepper.clone(), id, slice.to_owned()));
-                        starting.push((task.id(), slice.to_owned()));
+                        let task = running.spawn(drive(
+                            self.stepper.clone(),
+                            slots.clone(),
+                            slice.to_owned(),
+                        ));
+                        tasks.push((task.id(), slice.to_owned()));
                     }
                     Ok(false) => break,
                     Err(e) => {
@@ -315,40 +321,23 @@ impl Scheduler {
                 }
                 None => break,
             };
-            starting.retain(|(task, _)| *task != done);
+            if let Some((_, slice)) = tasks.iter().find(|(task, _)| *task == done) {
+                slots.free(slice).await;
+            }
         }
         Ok(())
     }
 
-    /// Mark `slice_id` as started if the cap has room for it (SYS-37). `starting` are the slices
-    /// of this feature already started and still driven.
-    async fn start(
-        &self,
-        repo_id: i64,
-        feature_id: i64,
-        slice_id: &str,
-        starting: &[(tokio::task::Id, String)],
-        cap: usize,
-    ) -> Result<bool> {
-        let ids: Vec<&str> = starting.iter().map(|(_, s)| s.as_str()).collect();
-        let others: i64 = sqlx::query_scalar(
-            "select count(*) from slices s join features f on f.id = s.feature_id \
-             where f.repo_id = $1 and s.state in ('testing', 'building') \
-             and not (s.feature_id = $2 and s.slice_id = any($3))",
-        )
-        .bind(repo_id)
-        .bind(feature_id)
-        .bind(&ids)
-        .fetch_one(&self.pool)
-        .await?;
-        if others as usize + ids.len() >= cap {
+    /// Take a slot for the `ready` slice `slice_id` and stamp its start (SYS-37).
+    async fn start(&self, slots: &Slots, slice_id: &str) -> Result<bool> {
+        if !slots.take(slice_id).await? {
             return Ok(false);
         }
         sqlx::query(
             "update slices set started_at = coalesce(started_at, now()) \
              where feature_id = $1 and slice_id = $2",
         )
-        .bind(feature_id)
+        .bind(slots.feature_id)
         .bind(slice_id)
         .execute(&self.pool)
         .await?;
@@ -463,9 +452,23 @@ async fn tick(stepper: &dyn SliceStepper, feature_id: i64, slice_id: &str) -> Op
     }
 }
 
-/// Tick one slice until it stops advancing.
-async fn drive(stepper: Arc<dyn SliceStepper>, feature_id: i64, slice_id: String) {
+/// Tick one slice until it stops advancing, or its next step is a run that has to wait.
+async fn drive(stepper: Arc<dyn SliceStepper>, slots: Arc<Slots>, slice_id: String) {
+    let feature_id = slots.feature_id;
     for _ in 0..MAX_TICKS_PER_SLICE {
+        let go = match slots.runs_next(&slice_id).await {
+            Ok(true) => slots.take(&slice_id).await,
+            Ok(false) => Ok(true),
+            Err(e) => Err(e),
+        };
+        match go {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => {
+                eprintln!("b42d: slice {feature_id}/{slice_id}: {e:#}");
+                break;
+            }
+        }
         if tick(stepper.as_ref(), feature_id, &slice_id).await != Some(Outcome::Advanced) {
             break;
         }
@@ -474,8 +477,81 @@ async fn drive(stepper: Arc<dyn SliceStepper>, feature_id: i64, slice_id: String
 
 struct Pass {
     cap: usize,
-    held: bool,
-    logged: bool,
+    /// The held window is logged once per pass.
+    logged: Arc<AtomicBool>,
+}
+
+/// The cap and the plan window, asked before each step that starts a run. The features of a
+/// repository are driven one after the other, so the runs going on are all of one feature.
+struct Slots {
+    pool: PgPool,
+    repo_id: i64,
+    repo: String,
+    feature_id: i64,
+    window_pu: f64,
+    cap: usize,
+    /// The slices with a slot taken in this pass, until their task ends.
+    running: Mutex<HashSet<String>>,
+    logged: Arc<AtomicBool>,
+}
+
+impl Slots {
+    /// True when the next tick of the slice starts a run: Test, Build or Resolve.
+    async fn runs_next(&self, slice_id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "select state = 'ready' \
+             or (state = 'building' and green_sha is null) \
+             or (state = 'queued' and queue_entry_id is null and input is not null) \
+             from slices where feature_id = $1 and slice_id = $2",
+        )
+        .bind(self.feature_id)
+        .bind(slice_id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Whether a run of the slice may start now (SYS-37, SYS-38); takes its slot if so.
+    async fn take(&self, slice_id: &str) -> Result<bool> {
+        // Held over the reads, so two tasks cannot take the last slot.
+        let mut running = self.running.lock().await;
+        if usage::plan_window(&self.pool, self.window_pu).await?.held() {
+            if !self.logged.swap(true, Ordering::Relaxed) {
+                eprintln!(
+                    "b42d: repo {}: plan window held, no slice run starts (SYS-38)",
+                    self.repo
+                );
+            }
+            return Ok(false);
+        }
+        if running.contains(slice_id) {
+            return Ok(true);
+        }
+        let ids: Vec<&str> = running.iter().map(String::as_str).collect();
+        // A `building` slice has its slot by its state; only the runs going on limit it (an
+        // owner's `retry` can leave more slices in these states than the cap).
+        let others: i64 = sqlx::query_scalar(
+            "select count(*) from slices s join features f on f.id = s.feature_id \
+             where f.repo_id = $1 and s.state in ('testing', 'building') \
+             and not (s.feature_id = $2 and s.slice_id = any($3)) \
+             and not exists (select 1 from slices me where me.feature_id = $2 \
+             and me.slice_id = $4 and me.state = 'building')",
+        )
+        .bind(self.repo_id)
+        .bind(self.feature_id)
+        .bind(&ids)
+        .bind(slice_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if others as usize + ids.len() >= self.cap {
+            return Ok(false);
+        }
+        running.insert(slice_id.to_owned());
+        Ok(true)
+    }
+
+    async fn free(&self, slice_id: &str) {
+        self.running.lock().await.remove(slice_id);
+    }
 }
 
 /// Unknown `after` ids and cycles (Kahn's algorithm); `Err` has the reason.

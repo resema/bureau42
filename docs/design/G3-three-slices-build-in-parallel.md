@@ -278,22 +278,26 @@ Left to the others:
 - `crates/b42-feature/src/sched.rs`: the scheduler, run per repository after the
   feature lane in `crates/b42-wire/src/features.rs`. `planned` with slices
   becomes `building`; `waiting` becomes `ready` when every `after` slice is
-  `shipped`; `ready` slices start while fewer than `slice_cap` slices
-  (`bureau42.toml`, default 3, `ASSUMPTION`) are `testing` or `building` in the
-  repository (`green` and `queued` do not count, `ASSUMPTION`); no start while
-  the plan window is held; the slices of one feature are driven at the same
-  time, one task each, and the features of a repository one after the other;
-  all slices `shipped` and CI green on `main` at the
-  merge commit of the last shipped slice's PR (`ASSUMPTION`) makes the feature
-  `built`; a red `main` there, a cycle or an unknown `after` raises a feature
-  exception.
+  `shipped`; `ready` slices start while a slot is free under `slice_cap`
+  (`bureau42.toml`, default 3, `ASSUMPTION`). A slot is a slice that is
+  `testing` or `building` in the repository, or one with a run going on, so
+  Resolve on a `queued` slice takes one (owner decision, 2026-12-25); a `green`
+  or `queued` slice with no run does not count (`ASSUMPTION`). The cap and the
+  plan window are read again before each Test, Build and Resolve run (SYS-38;
+  owner decision, 2026-12-25). `ASSUMPTION`: a run in flight adds nothing to
+  the window until it reports usage, so runs started together can pass 85 % by
+  their own usage; no margin is held back. The slices of one feature are driven
+  at the same time, one task each, and the features of a repository one after
+  the other; all slices `shipped` and CI green on `main` at the merge commit of
+  the last shipped slice's PR (`ASSUMPTION`) makes the feature `built`; a red
+  `main` there, a cycle or an unknown `after` raises a feature exception.
 - How B2 plugs in: implement `sched::SliceStepper` as a thin adapter over
   `SliceLane::tick(feature_id, slice_id)` and pass it to
   `FeatureLoop::with_stepper` in `b42d` (marked `TODO(B2)` in
   `FeatureLoop::new`, which uses a no-op stepper that starts nothing). The
   scheduler ticks `ready` slices (cap permitting) and every `testing` or
-  `building` slice until the tick stops advancing; a `PlanWindowHeld` error is
-  not a failure.
+  `building` slice until the tick stops advancing or its next run has to wait;
+  a `PlanWindowHeld` error is not a failure.
 - B3 must write `pr_number` and `shipped_at` when a slice ships (the `built`
   check reads them) and tick `green` and `queued` slices.
 
