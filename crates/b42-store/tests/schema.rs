@@ -33,6 +33,7 @@ async fn sys12_migrations_create_all_tables() {
             "feature_checks",
             "feature_ids",
             "features",
+            "goals",
             "inbox_items",
             "plan_usage_readings",
             "queue_entries",
@@ -245,5 +246,41 @@ async fn perm_the_kind_check_takes_permission_and_decision_but_not_others() {
         db.exec(&ins(kind)).await.unwrap();
     }
     assert!(db.exec(&ins("bogus")).await.is_err());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys50_goal_state_check_and_unique_name() {
+    let db = TestDb::migrated().await;
+    let ins = |name: &str, state: &str| {
+        format!("insert into goals (name, demo, state) values ('{name}', 'd', '{state}')")
+    };
+    db.exec(&ins("a", "open")).await.unwrap();
+    db.exec(&ins("b", "closed")).await.unwrap();
+    assert!(db.exec(&ins("c", "bogus")).await.is_err());
+    assert!(db.exec(&ins("a", "open")).await.is_err(), "name is unique");
+    assert!(
+        db.exec(&ins(" ", "open")).await.is_err(),
+        "name is not blank"
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys48_feature_state_check_knows_accepted_not_a_resume_state() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    let ins = |n: i32, state: &str, resume: &str| {
+        format!(
+            "insert into features (repo_id, issue_number, title, state, resume_state) \
+             select id, {n}, 't', '{state}', {resume} from repos"
+        )
+    };
+    db.exec(&ins(1, "accepted", "null")).await.unwrap();
+    assert!(db.exec(&ins(2, "done", "null")).await.is_err());
+    assert!(
+        db.exec(&ins(3, "exception", "'accepted'")).await.is_err(),
+        "accepted is never a resume state"
+    );
     db.drop().await;
 }

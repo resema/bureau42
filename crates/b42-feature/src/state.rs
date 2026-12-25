@@ -14,12 +14,13 @@ pub enum State {
     Planned,
     Building,
     Built,
+    Accepted,
     Exception,
     Dropped,
 }
 
 impl State {
-    pub const ALL: [State; 11] = [
+    pub const ALL: [State; 12] = [
         State::Idea,
         State::Shaped,
         State::IntentOk,
@@ -29,6 +30,7 @@ impl State {
         State::Planned,
         State::Building,
         State::Built,
+        State::Accepted,
         State::Exception,
         State::Dropped,
     ];
@@ -44,6 +46,7 @@ impl State {
             State::Planned => "planned",
             State::Building => "building",
             State::Built => "built",
+            State::Accepted => "accepted",
             State::Exception => "exception",
             State::Dropped => "dropped",
         }
@@ -56,7 +59,7 @@ impl State {
             .ok_or_else(|| anyhow::anyhow!("unknown feature state {s:?}"))
     }
 
-    /// The next state on the way to `built`; `None` from `built`,
+    /// The next state on the way to `accepted`; `None` from `accepted`,
     /// `exception` and `dropped`.
     pub fn next(self) -> Option<State> {
         Some(match self {
@@ -68,13 +71,14 @@ impl State {
             State::CutOk => State::Planned,
             State::Planned => State::Building,
             State::Building => State::Built,
-            State::Built | State::Exception | State::Dropped => return None,
+            State::Built => State::Accepted,
+            State::Accepted | State::Exception | State::Dropped => return None,
         })
     }
 
-    /// `built` and `dropped` are final (G3 B1: `planned` no longer is).
+    /// `accepted` and `dropped` are final (G4 B1: `built` no longer is; it goes to `accepted` or `dropped`).
     pub fn is_final(self) -> bool {
-        matches!(self, State::Built | State::Dropped)
+        matches!(self, State::Accepted | State::Dropped)
     }
 }
 
@@ -84,17 +88,21 @@ impl State {
 ///
 /// The rule:
 /// - one step forward along `idea -> shaped -> intent-ok -> designed -> cut
-///   -> cut-ok -> planned -> building -> built`, never a skip;
+///   -> cut-ok -> planned -> building -> built -> accepted`, never a skip;
 /// - the two send-backs of SYS-20: T1 `shaped -> idea` (Shape runs again)
 ///   and T2 `cut -> designed` (Cut runs again), and the Check step's revise round
 ///   (ADR-0011, SYS-31) that adds `cut -> intent-ok` (Design runs again); no other step
 ///   back;
 /// - from any state that is not final, to `exception` or `dropped`;
 /// - from `exception`, back to `resume` or to `dropped`;
-/// - nothing leaves `built` or `dropped`.
+/// - `built` goes to `accepted` or `dropped`, not to `exception` (G4 Q3 A; owner, 2026-12-25);
+/// - nothing leaves `accepted` or `dropped`.
 pub fn allowed(from: State, to: State, resume: Option<State>) -> bool {
     if from.is_final() {
         return false;
+    }
+    if from == State::Built {
+        return matches!(to, State::Accepted | State::Dropped);
     }
     match (from, to) {
         (State::Exception, State::Dropped) => true,
@@ -168,9 +176,22 @@ mod tests {
     }
 
     #[test]
+    fn sys48_built_goes_to_accepted_or_dropped_not_exception() {
+        assert!(allowed(Built, Accepted, None));
+        assert!(allowed(Built, Dropped, None));
+        for to in State::ALL
+            .into_iter()
+            .filter(|s| !matches!(s, Accepted | Dropped))
+        {
+            assert!(!allowed(Built, to, Some(to)), "built -> {to:?}");
+        }
+        assert!(!allowed(Building, Accepted, None));
+    }
+
+    #[test]
     fn sys16_final_states_have_no_way_out() {
         for to in State::ALL {
-            assert!(!allowed(Built, to, Some(to)), "built -> {to:?}");
+            assert!(!allowed(Accepted, to, Some(to)), "accepted -> {to:?}");
             assert!(!allowed(Dropped, to, Some(to)), "dropped -> {to:?}");
         }
     }

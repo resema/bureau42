@@ -92,7 +92,7 @@ a container, regrouped any time with no PR.
 
 | Option | Means |
 | --- | --- |
-| **A. It has at least one feature, every feature is `accepted` or `dropped` (at least one `accepted`), and `main` is green** | No touch. It reopens when a feature is added to it or a monitor bug opens on one of its features |
+| **A. It has at least one feature, every feature is `accepted` or `dropped` (at least one `accepted`), and `main` is green** | No touch. It reopens when a feature is added to it or a monitor bug opens on one of its features. Owner, 2026-12-25: a dropped feature has no goal link, so "every feature is `accepted` or `dropped`" reads as "every feature still in the goal is `accepted`"; a goal whose features were all dropped has none left and stays open |
 | B. As A, plus a T3 for you | A third touch; against "closes itself" |
 | C. As A, plus a goal-level scenario run | The goal's demo sentence is a test too. More to write, and goals are small in the demo |
 
@@ -180,7 +180,7 @@ owner's own herdr through the session's environment; nothing changed.
 | A rerun needs new input; identical reruns are refused | Principle 7, SYS-9 |
 | Monitor bugs carry the label `bug` and a marker line `monitor:<feature>:<test>` for the dedupe | The issue is the only record the bug lane reads |
 | A goal's state and tags are Postgres only; `b42 goal list` and the Plan tab read it | Decision 2 |
-| A dropped feature leaves its goal; the goal ignores it | Else one dropped idea blocks a goal for ever |
+| A dropped feature leaves its goal: the drop clears `goal_id` in the same write, so the goal no longer counts it (owner, 2026-12-25; it was an `ASSUMPTION` before) | Else one dropped idea blocks a goal for ever |
 
 ## 3. How it works
 

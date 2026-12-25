@@ -364,3 +364,28 @@ daemon pane on top, it SHALL move the daemon pane to the strip, and where that
 is not possible restart the daemon in a new pane of the strip; WHEN it finds a
 pane `cost-line` in the strip, it SHALL close it. ASSUMPTION: the
 columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
+
+## G4: a goal is reached and closes itself
+
+From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
+decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0018. SYS-47 to SYS-49 and
+SYS-52 to SYS-56 are added by the build step that implements them.
+
+### SYS-50 Goals in Postgres
+
+THE SYSTEM SHALL keep goals as tags in Postgres: a name, one demo sentence and
+a state (`open` or `closed`); a feature has at most one goal, and a feature
+without a goal is allowed. Goal names are unique across all repositories. A goal
+is addressed by its number; the name is a label. WHEN a feature is dropped, THE
+SYSTEM SHALL clear its goal link in the same write, and SHALL refuse to put a
+dropped feature into a goal. (Owner, 2026-12-25, G4 Q4 and B1 decisions 1, 3,
+4.)
+
+### SYS-51 Goal commands
+
+THE SYSTEM SHALL let the owner create a goal, rename it, list goals, put a
+feature into a goal and move a feature to another goal with `b42 goal`, with no
+pull request; `add`, `move` and `rename` take the goal's number, and `list`
+shows it. A built feature may go to `accepted` or `dropped`, not to
+`exception`. The Plan tab move is added with its own step (G4 B6). (Owner,
+2026-12-25, G4 Q5 and Q10, and B1 decisions 2 and 4.)

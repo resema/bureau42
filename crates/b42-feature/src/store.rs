@@ -106,7 +106,8 @@ pub async fn insert_new(
 pub async fn save(pool: &PgPool, f: &Feature) -> Result<()> {
     sqlx::query(
         "update features set state=$2, resume_state=$3, pr_number=$4, inbox_item_id=$5, \
-         retries=$6, input=$7, detail=$8, queue_entry_id=$9, rebased=$10, updated_at=now() where id=$1",
+         retries=$6, input=$7, detail=$8, queue_entry_id=$9, rebased=$10, \
+         goal_id = case when $2 = 'dropped' then null else goal_id end, updated_at=now() where id=$1",
     )
     .bind(f.id)
     .bind(&f.state)
