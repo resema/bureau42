@@ -235,6 +235,39 @@ async fn b6_report_a_feature_still_building_is_not_met() {
 }
 
 #[tokio::test]
+async fn b6_report_an_accepted_feature_is_measured_to_built() {
+    let e = Env::new().await;
+    e.feature(Some(35)).await;
+    e.runs().await;
+    // Accept ran after `built` and moved the feature on, which also moved `updated_at`.
+    e.exec(
+        "update features set state = 'accepted', updated_at = now(),
+                built_at = now() - interval '25 minutes'",
+    )
+    .await;
+    e.exec(
+        "insert into step_runs (feature_id, step, input_hash, status, plan_usage, started_at, ended_at)
+         values (1, 'accept', 'accept', 'succeeded', 0.6,
+                 now() - interval '20 minutes', now() - interval '15 minutes')",
+    )
+    .await;
+    let (ok, out) = e.report(3);
+    assert!(ok, "{out}");
+    assert!(out.contains("state: accepted"), "{out}");
+    assert!(
+        out.contains("planned to built: 35.0 min   plan usage: 0.480 pu"),
+        "{out}"
+    );
+    assert!(out.contains("after built: accept 1x 0.600 pu"), "{out}");
+    assert!(
+        out.contains("PASS  feature reached built  (state accepted)"),
+        "{out}"
+    );
+    assert!(out.contains("Demo bar: met."), "{out}");
+    e.drop().await;
+}
+
+#[tokio::test]
 async fn b6_report_unknown_feature_is_refused() {
     let e = Env::new().await;
     let (ok, out) = e.report(99);
