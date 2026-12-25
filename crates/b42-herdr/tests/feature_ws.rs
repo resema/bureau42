@@ -190,28 +190,36 @@ fn without_a_running_herdr_the_workspaces_are_skipped_silently() {
 }
 
 #[tokio::test]
-async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minutes() {
+async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minutes_also_accepted() {
     let db = test_db().await;
     let repo: i64 = sqlx::query_scalar("select id from repos where name = 'demo'")
         .fetch_one(&db.pool)
         .await
         .unwrap();
     let mut ids = vec![];
-    // (issue, state, minutes since the last change)
-    for (issue, state, ago) in [
-        (4, "building", 60),
-        (5, "built", 3),
-        (6, "built", 30),
-        (7, "planned", 0),
+    // (issue, state, minutes since the last change, minutes since `built`)
+    for (issue, state, ago, built) in [
+        (4, "building", 60, None),
+        (5, "built", 3, Some(3)),
+        (6, "built", 30, Some(30)),
+        (7, "planned", 0, None),
+        // Accept moved it on 2 minutes after `built`: it stays.
+        (8, "accepted", 1, Some(3)),
+        // Built 11 minutes ago: closes, however recent the last change.
+        (9, "accepted", 0, Some(11)),
+        (10, "built", 0, Some(11)),
+        (11, "dropped", 0, Some(2)),
     ] {
         let id: i64 = sqlx::query_scalar(
-            "insert into features (repo_id, issue_number, title, state, updated_at) \
-             values ($1, $2, 't', $3, now() - make_interval(mins => $4)) returning id",
+            "insert into features (repo_id, issue_number, title, state, updated_at, built_at) \
+             values ($1, $2, 't', $3, now() - make_interval(mins => $4), \
+                     now() - make_interval(mins => $5)) returning id",
         )
         .bind(repo)
         .bind(issue)
         .bind(state)
         .bind(ago)
+        .bind(built)
         .fetch_one(&db.pool)
         .await
         .unwrap();
@@ -245,7 +253,10 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
         .iter()
         .map(|w| (w.reference.as_str(), w.building))
         .collect();
-    assert_eq!(names, vec![("demo#4", true), ("demo#5", false)]);
+    assert_eq!(
+        names,
+        vec![("demo#4", true), ("demo#5", false), ("demo#8", false)]
+    );
     assert_eq!(wants[0].running.len(), 1);
     assert_eq!(wants[0].interactive, wants[0].running);
     assert_eq!(

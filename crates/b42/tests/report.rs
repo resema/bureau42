@@ -178,13 +178,14 @@ async fn b6_report_a_touch_a_miss_and_a_run_in_a_row_fail_openly() {
     .await;
     e.exec(
         "insert into inbox_items (kind, subject, title, options, answer, answered_at)
-         select 'permission', 'run ' || max(id), 'Bash(git push)?', '{allow,deny}', 'allow', now() - interval '10 minutes'
+         select 'permission', 'run ' || max(id), 'Bash(git push)?', '{allow,deny}', 'allow', now() - interval '15 minutes'
          from step_runs where slice_id = 'c'",
     )
     .await;
     e.exec(
-        "insert into inbox_items (kind, subject, title, options)
-         values ('exception', 'feature #3 slice c', 'c stopped', '{retry,drop}')",
+        "insert into inbox_items (kind, subject, title, options, created_at)
+         values ('exception', 'feature #3 slice c', 'c stopped', '{retry,drop}',
+                 now() - interval '20 minutes')",
     )
     .await;
     let (ok, out) = e.report(3);
@@ -264,6 +265,54 @@ async fn b6_report_an_accepted_feature_is_measured_to_built() {
         "{out}"
     );
     assert!(out.contains("Demo bar: met."), "{out}");
+    e.drop().await;
+}
+
+#[tokio::test]
+async fn b6_report_answers_after_built_are_not_touches() {
+    let e = Env::new().await;
+    e.feature(Some(35)).await;
+    e.runs().await;
+    e.exec("update features set state = 'accepted', built_at = now() - interval '25 minutes'")
+        .await;
+    // Raised and answered after `built`, and one raised after it that is still open.
+    e.exec(
+        "insert into inbox_items (kind, subject, title, options, answer, answered_at, created_at)
+         values ('exception', 'feature #3', 'accept stopped', '{retry,drop}', 'retry',
+                 now() - interval '10 minutes', now() - interval '12 minutes'),
+                ('exception', 'feature #3', 'accept stopped again', '{retry,drop}', null,
+                 null, now() - interval '5 minutes')",
+    )
+    .await;
+    let (ok, out) = e.report(3);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("PASS  zero touches  (0 answered, 0 open)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("after built: 1 answered, 1 open Inbox item(s), not counted as touches"),
+        "{out}"
+    );
+    assert!(out.contains("[exception] accept stopped again"), "{out}");
+    assert!(out.contains("Demo bar: met."), "{out}");
+    // One answered before `built` counts, and only that one.
+    e.exec(
+        "insert into inbox_items (kind, subject, title, options, answer, answered_at)
+         values ('exception', 'feature #3 slice a', 'a stopped', '{retry,drop}', 'retry',
+                 now() - interval '40 minutes')",
+    )
+    .await;
+    let (ok, out) = e.report(3);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("FAIL  zero touches  (1 answered, 0 open)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("touches: 1 answered from planned to built"),
+        "{out}"
+    );
     e.drop().await;
 }
 

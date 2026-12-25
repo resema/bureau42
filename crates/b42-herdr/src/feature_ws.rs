@@ -3,16 +3,18 @@
 //! in the centre the run panes of the feature's slices (closed 10 minutes after each run ends,
 //! as on the `runs` tab, SYS-29); right, the `spec` pane (`b42 feature <n> --spec`). The
 //! workspace opens when the feature turns `building` and closes 10 minutes after it turned
-//! `built`. The run panes of slice runs open here and not on the `runs` tab, which keeps the bug
-//! runs (see `panes::running_runs`).
+//! `built`, also when Accept makes it `accepted` sooner (`features.built_at`). The run
+//! panes of slice runs open here and not on the `runs` tab, which keeps the bug runs (see
+//! `panes::running_runs`).
 //!
 //! The run helpers (labels, expiry, commands) are `panes`'s; only the layout is new.
 //!
 //! `ASSUMPTION` (Q6 fixes the three parts, not these): the workspace label is `feature
 //! <repo>#<issue>`; the widths are 30 % rail, 40 % runs, 30 % spec; the `runs` pane keeps 10 %
 //! of the centre until the first run (as on the `runs` tab); a new run splits the largest run
-//! pane downwards, so the runs stack in the centre column; the time of `built` is the feature's
-//! `updated_at`, which nothing writes after `built`. A pane the owner closed stays closed.
+//! pane downwards, so the runs stack in the centre column; a feature in `exception` is not kept
+//! after `built` (`built` goes only to `accepted` or `dropped`, so the case does not arise). A
+//! pane the owner closed stays closed.
 
 use crate::Herdr;
 use crate::panes::{
@@ -63,7 +65,7 @@ pub struct Want {
     pub issue: i32,
     /// `owner/name`.
     pub repo: String,
-    /// `building`: the workspace is opened if missing. A `built` one is only kept.
+    /// `building`: the workspace is opened if missing. A `built` or `accepted` one is only kept.
     pub building: bool,
     /// The feature's slice runs that run now, ended less than 10 minutes ago, and are
     /// interactive.
@@ -78,14 +80,16 @@ impl Want {
     }
 }
 
-/// Features that are `building`, or `built` less than 10 minutes ago, with their slice runs.
+/// Features that are `building`, or turned `built` less than 10 minutes ago and are still
+/// `built` or `accepted`, with their slice runs.
 pub async fn load_wanted(pool: &PgPool) -> Result<Vec<Want>> {
     let features = sqlx::query(
         "select f.id, f.issue_number, f.state, r.name || '#' || f.issue_number as reference, \
                 r.github \
          from features f join repos r on r.id = f.repo_id \
          where f.state = 'building' \
-            or (f.state = 'built' and f.updated_at > now() - make_interval(mins => $1)) \
+            or (f.state in ('built', 'accepted') \
+                and f.built_at > now() - make_interval(mins => $1)) \
          order by f.id",
     )
     .bind(KEEP_BUILT_MIN as i32)
@@ -322,7 +326,7 @@ fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> 
 
 /// One pass over `wants`: open the workspace of a building feature that has none, keep the
 /// panes of the others, and close every feature workspace that nothing wants (a feature 10
-/// minutes `built`, or gone). `Ok(empty)` when the instance is not running.
+/// minutes past `built`, dropped, or gone). `Ok(empty)` when the instance is not running.
 pub fn reconcile(h: &Herdr, wants: &[Want], b42: &Path) -> Result<Report> {
     let mut rep = Report::default();
     if !h.running() {

@@ -21,7 +21,7 @@ none, as it did not reach `built`, and the rerun gave one (1.724 pu).
 | --- | --- |
 | Slices | three, merged |
 | At once | at least two slices at once |
-| Touches | zero (every Inbox answer from `planned` on counts, a permission prompt too) |
+| Touches | zero (every Inbox answer from `planned` to `built` counts, a permission prompt too; one given after `built` does not) (Owner, 2026-12-25.) |
 | Time | at most 45 minutes from `planned` to `built` |
 | Plan usage | at most 1.0 pu for three slices, from `planned` to `built` (changed 2026-12-25 by the owner after B6; was 0.6 pu) |
 
@@ -94,7 +94,8 @@ It reads Postgres only. It prints, for the feature:
   the exceptions raised, and the time from start to shipped;
 - the most slices with a run at the same time;
 - the touches: answered Inbox items (feature, slices and the permission
-  prompts of their runs) from `planned` on, and the open ones;
+  prompts of their runs) from `planned` to `built`, and the open ones; those
+  after `built` are listed on their own and not counted;
 - PASS or FAIL for each item of the bar.
 
 What the schema cannot show, and how the report stands in for it:
