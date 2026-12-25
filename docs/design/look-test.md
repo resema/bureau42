@@ -270,9 +270,9 @@ What changed:
   and the footer is the hint then the daemon line with no rule between them. The
   demo decision reads `1 of 3 open`.
 - `inbox` pane: no header line and no list (the board pane lists the items;
-  `j/k` picks), the first line is `T1 intent 4m · #21 · demo#21` (item number and reference;
-  just `#21` when the item has no reference, owner decision of 2026-12-25), the body is text
-  colour, there is no rule above the note line, which starts one cell in, the
+  `j/k` picks), the first line is `T1 intent 4m · #21 · demo#21` (item number
+  and reference; just `#21` when the item has no reference, owner decision of
+  2026-12-25), the body is text colour, there is no rule above the note line, which starts one cell in, the
   keys have two cells between them (first answer yellow, `drop` bold, the others
   dim) and the hint is right-aligned and always has the scroll keys. The demo
   body takes the drawing's words.
@@ -296,7 +296,8 @@ What stays different from the drawing, and why:
   follower's first line also says `session started (<model>)` where the drawing
   says `(container b42-run-35)`.
 - `inbox`: the first line ends with the item's number and reference (`#21 ·
-  demo#21`, owner decision of 2026-12-25), the drawing's `PR #22` (the pull request is not stored on the item).
+  demo#21`, owner decision of 2026-12-25), the
+  drawing's `PR #22` (the pull request is not stored on the item).
 - `prs`: the step of a pull request at the owner's gate is `T1` (the steps
   panel's name), the drawing says `design`; an exception waits for `you ·
   exception`, the drawing says `you · CI red`; the queue row says `queue`, the
