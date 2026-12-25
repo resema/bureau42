@@ -11,3 +11,4 @@ small: one module, one function or one printed line.
 | 2 | Work out the VAT inside a gross price | 119.00 at 0.19 gives net 100.00 and VAT 19.00; 10.00 at 0.07 gives 9.35 and 0.65 |
 | 3 | Show the percentage on a percent discount line | 10% off 50.00 prints "Discount 10%" with -5.00; a fixed discount keeps "Discount" |
 | 4 | Payment terms on an invoice: due date and early payment discount | 10.00 at 19% issued 2027-01-04, 14 days, 2% within 7 days: "Pay by" 2027-01-18; "Early payment" 2027-01-11 with 11.66; total stays 11.90 |
+| 5 | Export an invoice as CSV, count its items on the printout, reject impossible VAT rates | three separate parts in three files: `export.py`, `render.py`, `model.py`; Widget 2 x 10.00 at 0.19 exports "Widget,2,10.00,0.19,20.00"; "Items: 3" under the heading; VAT rate 19 refused |
