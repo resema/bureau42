@@ -163,7 +163,6 @@ pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
     Ok(())
 }
 
-/// Keep the newest handoff of bug `id` for the board (SYS-32, SYS-33).
 /// The acceptance tests that the unfinished `bug` issues of a repository mark as red.
 pub async fn marked_tests(pool: &PgPool, repo_id: i64) -> Result<Vec<String>> {
     let bodies: Vec<String> =
@@ -178,6 +177,7 @@ pub async fn marked_tests(pool: &PgPool, repo_id: i64) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Keep the newest handoff of bug `id` for the board (SYS-32, SYS-33).
 pub async fn set_handoff(pool: &PgPool, id: i64, step: &str, text: &str) -> Result<()> {
     sqlx::query("update bugs set handoff = $2, handoff_step = $3 where id = $1")
         .bind(id)
