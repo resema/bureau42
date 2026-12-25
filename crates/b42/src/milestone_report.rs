@@ -13,7 +13,7 @@
 //! Touches: SYS-43 counts up to `built`, which is G3's span. The G4 bar is about what comes after
 //! (features "from `built` to `accepted`", the monitor, the reopening "with no touch"), so an item
 //! of a feature counts from that feature's `built` on, and every item of a monitor or Accept bug
-//! counts. ASSUMPTION: that span.
+//! counts; earlier items are listed, not counted (Owner decision 2026-12-25).
 
 use crate::demo::BREAK_BRANCH;
 use anyhow::{Context, Result};
@@ -21,9 +21,10 @@ use b42_feature::names;
 use sqlx::{PgPool, Row};
 use std::fmt::Write;
 
-/// The Demo bar of design section 4. ASSUMPTION: the design's numbers, not measured yet.
+/// The Demo bar of design section 4. ASSUMPTION: the design's numbers, not measured yet; the
+/// Accept cost was raised from 0.15 by the owner (2026-12-25).
 pub const BAR_FEATURES: usize = 2;
-pub const BAR_ACCEPT_PU: f64 = 0.15;
+pub const BAR_ACCEPT_PU: f64 = 0.20;
 pub const BAR_ACCEPT_MINUTES: f64 = 20.0;
 pub const BAR_CLOSE_MINUTES: f64 = 2.0;
 pub const BAR_MONITOR_MINUTES: f64 = 15.0;
@@ -94,7 +95,7 @@ struct Report {
     monitored: bool,
     touches: Vec<Touch>,
     /// Items of a feature from before it was `built`: G2's and G3's, not counted.
-    before_built: usize,
+    before_built: Vec<Touch>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +259,7 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
     .fetch_all(pool)
     .await?;
     let mut touches = vec![];
-    let mut before_built = 0;
+    let mut before_built = vec![];
     for r in &items {
         let subject: String = r.try_get("subject")?;
         let repo_id: Option<i64> = r.try_get("repo_id")?;
@@ -276,23 +277,24 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
         let on_bug = run.is_some_and(|x| x.2.is_some())
             || bugs.iter().any(|b| subject == format!("bug #{}", b.issue));
         let counted = if let Some(f) = feature {
-            let after = f.built_s.is_some_and(|b| at > b);
-            before_built += usize::from(!after);
-            after
+            f.built_s.is_some_and(|b| at > b)
         } else {
             on_bug
                 // A design PR's decision items name their repository, not a feature.
                 || repo_id.is_some_and(|r| repos.contains(&r))
                     && first_built.is_some_and(|b| at > b)
         };
+        let touch = Touch {
+            subject,
+            kind: r.try_get("kind")?,
+            title: r.try_get("title")?,
+            answered: r.try_get("answered")?,
+            on_bug,
+        };
         if counted {
-            touches.push(Touch {
-                subject,
-                kind: r.try_get("kind")?,
-                title: r.try_get("title")?,
-                answered: r.try_get("answered")?,
-                on_bug,
-            });
+            touches.push(touch);
+        } else if feature.is_some() {
+            before_built.push(touch);
         }
     }
 
@@ -397,7 +399,7 @@ fn accept_cost_item(r: &Report) -> BarItem {
     });
     let (v, t): (Vec<_>, Vec<_>) = each.unzip();
     item(
-        "Accept cost at most 0.15 pu per feature",
+        "Accept cost at most 0.20 pu per feature",
         worst(v.into_iter()),
         t.join(", "),
     )
@@ -619,10 +621,13 @@ fn render(r: &Report) -> String {
         w,
         "touches: {} (from each feature's built on; {} earlier item(s) not counted)",
         r.touches.len(),
-        r.before_built
+        r.before_built.len()
     );
     for t in &r.touches {
         let _ = writeln!(w, "  - {} [{}] {}", t.subject, t.kind, t.title);
+    }
+    for t in &r.before_built {
+        let _ = writeln!(w, "  - not counted: {} [{}] {}", t.subject, t.kind, t.title);
     }
     let _ = writeln!(w);
     let items = bar(r);

@@ -310,12 +310,17 @@ as met: say so in the results and propose the change openly.
 | --- | --- |
 | Features | two, tagged with one goal, from `built` to `accepted` |
 | Touches | zero (every Inbox answer and permission prompt counts) |
-| Accept cost | at most 0.15 pu per feature (one Test run was about 0.07) |
+| Accept cost | at most 0.20 pu per feature (one Test run was about 0.07) |
 | Accept time | at most 20 minutes per feature, `built` to `accepted` |
 | Goal close | within 2 minutes of the last feature being `accepted` |
 | Monitor | one seeded break on `main` found within 15 minutes of its merge (daily run triggered by hand for the demo), one bug issue, no duplicate |
 | Reopen | the goal is `open` while the bug is open, `closed` after the fix merges, with no touch |
 | Regroup | one feature moved to another goal in the Plan tab; one row changed, no pull request, no commit |
+
+2026-12-25 (owner), before the B8 run: the Accept cost bar is raised from 0.15
+to 0.20 pu per feature, because the one real Accept run so far used 0.149 pu.
+Touches count from each feature's `built` on; earlier ones are listed, not
+counted.
 
 ## 5. Build plan
 
@@ -336,7 +341,8 @@ in parallel after it where noted.
 B8 does, in bureau42's own herdr (never the owner's):
 seeds the goal and the two features, lets G3 build them, and writes down
 `b42 goal report` as `docs/design/G4-results.md`. It starts the daily monitor
-run by hand once on a clean `main`, merges one seeded break through the queue,
+run by hand once on a clean `main`, pushes one seeded break to the demo's
+`main` (owner, 2026-12-25; see "B8: the run"),
 waits for the bug, lets the bug lane fix it, and records the goal reopening
 and closing. It counts touches. It then moves one feature between goals in
 the Plan tab. A missed item is reported as missed, with a proposed new bar.
@@ -367,8 +373,8 @@ the stories wrote the code. Limits:
   (else `b42 demo break` refuses, or the break changes nothing);
 - the baseline tests stay green, but story tests of idea 3 that check the same
   line fail along with its acceptance test;
-- **deviation from section 5 (owner confirmation pending):** it is pushed to
-  `main` directly, not merged through the queue, because the queue refuses a red
+- it is pushed to the demo's `main` directly, not merged through the queue
+  (owner decision 2026-12-25), because the queue refuses a red
   CI and the demo's CI runs `tests/acceptance/` too. The command notes the push
   in `queue_entries` (branch `demo/break`, PR 0).
 
@@ -398,10 +404,10 @@ b42 milestone list            # before and after the move
 
 **What counts as a touch.** Every Inbox answer and permission prompt, also one
 answered in the run's pane: of a feature from its `built` on, and of a monitor
-bug at any time. Answers before `built` (intent, cut, prompts of the story
-runs) belong to G2 and G3 and are not counted (`ASSUMPTION`: this span; SYS-43
-counts up to `built` for the G3 bar). The commands above are the script of the
-demo, not touches.
+bug at any time. Answers before `built` (intent, cut, prompts of the story runs)
+belong to G2 and G3: the report lists them and does not count them (owner
+decision 2026-12-25; SYS-43 counts up to `built` for the G3 bar). The commands
+above are the script of the demo, not touches.
 
 The monitor reads the head of `main` every 60 s, so it sees the direct push by
 itself; `b42 monitor --now` only makes the daily run due, and it needs the

@@ -472,8 +472,8 @@ agent and without plan usage. THE SYSTEM SHALL read the same commit once per CI
 run, SHALL start one run after a downtime, and SHALL say in one status line per
 repository when the run cannot be started, when a green run shows no passed
 acceptance test of an `accepted` feature, and when the head is red with no red
-acceptance test (`ASSUMPTION`: then no issue and no Inbox item). (G4 Q7 A,
-ADR-0019.)
+acceptance test (then no issue and no Inbox item; Owner decision 2026-12-25).
+(G4 Q7 A, ADR-0019.)
 
 ### SYS-54 A red acceptance test is a bug
 

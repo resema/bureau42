@@ -154,6 +154,7 @@ async fn a_full_run_passes_every_measured_item_and_is_not_called_met() {
         "{t}"
     );
     assert!(t.contains("1 earlier item(s) not counted"), "{t}");
+    assert!(t.contains("not counted: feature #3 [intent]"), "{t}");
     assert!(t.contains("Demo bar: not shown (3 not measured)."), "{t}");
 
     env.broken_and_fixed().await;
@@ -186,7 +187,7 @@ async fn touches_cost_time_and_duplicates_fail() {
     // After `built`: a permission prompt of an Accept run, and an answer for the monitor bug.
     env.item("run 1", "permission", 12.0).await;
     env.item("bug #9", "exception", 30.0).await;
-    env.exec("update step_runs set plan_usage = 0.2 where id = 1")
+    env.exec("update step_runs set plan_usage = 0.21 where id = 1")
         .await;
     env.exec(&format!(
         "update accepts set accepted_at = {} where feature_id = 2",

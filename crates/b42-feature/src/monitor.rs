@@ -8,7 +8,7 @@
 //!
 //! Only the head is read: merges between two passes, and all of a downtime, are judged once, at
 //! the head they left (`ASSUMPTION`). A red head with no red acceptance test opens nothing and
-//! raises nothing; it is said in the status line (`ASSUMPTION`).
+//! raises nothing; it is said in the status line (Owner decision 2026-12-25).
 
 use crate::accept::{bug_marker, check_accept_evidence, dir};
 use crate::story::test_file_of;
