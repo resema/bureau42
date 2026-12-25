@@ -206,8 +206,9 @@ where the text stands and what the sample data says:
   plan window bar is 40 cells wide, its headline reads
   `38% used (estimate) · resets 16:00` when the share is estimated and has no
   tag when it is read from Claude Code's rate limits (owner, 2026-12-25), the
-  kinds table has a `tokens / min` column and one `fix · reproduce` row, and the containers table has the
-  drawing's column positions (a long result such as `agent error` wraps).
+  kinds table has a `tokens / min` column and one `fix · reproduce` row, and the
+  containers table has the drawing's column positions (a long result such as
+  `agent error` wraps).
 - The db pane's first lines read `b42 @ host:port · migration N · size`, the
   watch count ends one cell before the edge, and the tables' columns start
   where the drawing's do.
