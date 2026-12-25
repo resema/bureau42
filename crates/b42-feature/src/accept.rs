@@ -268,10 +268,12 @@ pub struct AcceptRow {
     pub detail: String,
     pub queue_entry_id: Option<i64>,
     pub merge_sha: Option<String>,
+    pub queue_retries: i32,
 }
 
 const SELECT: &str = "select feature_id, state, branch, pr_number, head_sha, ci_url, test_files, \
-    inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha from accepts";
+    inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha, queue_retries \
+    from accepts";
 
 pub async fn get(pool: &PgPool, feature_id: i64) -> Result<Option<AcceptRow>> {
     Ok(
@@ -286,7 +288,7 @@ async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
     sqlx::query(
         "update accepts set state=$2, branch=$3, pr_number=$4, head_sha=$5, ci_url=$6, \
          test_files=$7, inbox_item_id=$8, retries=$9, input=$10, resume_state=$11, detail=$12, \
-         queue_entry_id=$13, merge_sha=$14, \
+         queue_entry_id=$13, merge_sha=$14, queue_retries=$15, \
          accepted_at = case when $2 = 'accepted' then coalesce(accepted_at, now()) else accepted_at end \
          where feature_id=$1",
     )
@@ -304,6 +306,7 @@ async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
     .bind(&a.detail)
     .bind(a.queue_entry_id)
     .bind(&a.merge_sha)
+    .bind(a.queue_retries)
     .execute(pool)
     .await
     .context("cannot save accept")?;
@@ -785,6 +788,12 @@ impl AcceptLane {
             QueueState::Failed | QueueState::Cancelled => {
                 let text = format!("The merge queue ended {:?}: {}", e.state, e.detail);
                 a.queue_entry_id = None;
+                // Owner decision 2026-12-25: one second entry by itself, then the owner.
+                if a.queue_retries < 1 {
+                    a.queue_retries += 1;
+                    a.state = state::GREEN.into();
+                    return Ok(Outcome::Advanced);
+                }
                 self.raise(a, n, state::QUEUED, "Merge queue failed", text)
                     .await
             }
@@ -810,6 +819,7 @@ impl AcceptLane {
                 // Only the step reads the text; the queue state needs none.
                 a.input = (resume == state::READY).then_some(text);
                 a.retries = 0;
+                a.queue_retries = 0;
                 a.inbox_item_id = None;
                 a.state = resume;
                 Ok(Outcome::Advanced)

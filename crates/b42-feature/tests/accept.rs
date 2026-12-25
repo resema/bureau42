@@ -452,3 +452,36 @@ async fn sys48_retry_after_a_red_main_rechecks_ci_and_does_not_enqueue_again() {
     assert_eq!(w.feature_state().await, "accepted");
     w.db.drop().await;
 }
+
+/// Owner decision 2026-12-25: a failed or cancelled queue entry is queued again once; the second
+/// failure is the owner's, and `retry` counts afresh.
+#[tokio::test]
+async fn sys48_a_failed_queue_entry_is_queued_again_once_then_an_exception() {
+    let w = world().await;
+    w.good();
+    w.ci(vec![ci_green()]);
+    let entry = |state| QueueEntryState {
+        state,
+        detail: "conflict".into(),
+    };
+    w.fake.with(|f| {
+        f.queue_outcomes.extend([
+            entry(QueueState::Failed),
+            entry(QueueState::Cancelled),
+            entry(QueueState::Failed),
+        ])
+    });
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 2);
+    assert_eq!(w.row().await.state, state::EXCEPTION);
+    let items = w.design.of_kind("exception");
+    assert_eq!(items.len(), 1);
+    // After `retry`: the third entry fails, the fourth merges, with no second item.
+    w.design.answer(items[0], "retry", None);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.fake.with(|f| f.enqueued.len()), 4);
+    assert_eq!(w.design.of_kind("exception").len(), 1);
+    assert_eq!(w.runs().len(), 1);
+    assert_eq!(w.feature_state().await, "accepted");
+    w.db.drop().await;
+}
