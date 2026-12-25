@@ -364,9 +364,10 @@ async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dro
     .await
     .unwrap();
     let plan = load_plan(&db.pool).await.unwrap();
-    let refs: Vec<_> = plan.epics.iter().map(|e| e.reference.as_str()).collect();
+    let epics: Vec<_> = plan.epics().collect();
+    let refs: Vec<_> = epics.iter().map(|e| e.reference.as_str()).collect();
     assert_eq!(refs, ["demo#20", "demo#21"]);
-    let vat = &plan.epics[0];
+    let vat = epics[0];
     assert_eq!(
         (vat.title.as_str(), vat.state.as_str()),
         ("VAT lines", "planned")
@@ -377,7 +378,13 @@ async fn u9_plan_lists_features_with_their_slices_in_written_order_and_skips_dro
     assert_eq!(vat.stories[1].paths, 3);
     assert_eq!(vat.stories[0].state, "shipped");
     assert_eq!(vat.shipped(), 1);
-    assert!(plan.epics[1].stories.is_empty());
+    assert!(epics[1].stories.is_empty());
+    assert_eq!(
+        plan.goals.len(),
+        1,
+        "no goal made yet: only the group no goal"
+    );
+    assert_eq!(plan.goals[0].id, None);
     db.drop().await;
 }
 

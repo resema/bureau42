@@ -368,3 +368,10 @@ was updated after it (steps rows `building` and `built`, footer legend, `demo#19
 runs strip without the cost-line column) and the export is not refreshed yet
 (needs the owner's Chrome). board 20.97 to 20.44 % (steps 23.4 to 18.8 %); runs,
 plan and data unchanged. Ratchet board 22 to 21.
+
+G4 B6 (2026-12-25): the plan tab shows goals, epics and stories (goal rows
+`◎ goal N`, epics indented one step, a `no goal` group), not the drawn epics and
+roadmap. The demo plan has 2 goals and 5 epics. Plan 22.73 to 23.96 % (plan
+pane 33.6 to 35.7 %), so the ratchet stays at 24, now 0.04 below it: the next
+plan change that adds a row must raise it or bring the drawing up to date. The
+drawing of the plan tab is not changed (needs the owner's canvas).

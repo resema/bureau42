@@ -357,6 +357,18 @@ free ones: SYS-47 and up, ADR-0017 and up. Other work must not take them.
 - A feature DAG across features (Q9 B) and a roadmap with time estimates.
 - A T3 touch for goals; a goal-level scenario run (Q6 B and C).
 - A merge policy beyond the demo project; owner approval stays for real repos.
+- Mouse drag in the Plan tab (B6 spike, 2026-12-25). Read from herdr 0.9.5's own
+  docs and binary; no live run, and the owner's herdr was not touched.
+  The docs say herdr is "mouse-native" and captures the mouse for its own UI by
+  default (`ui.mouse_capture = true`); it passes only right-click to a pane app
+  when `ui.right_click_passthrough_modifier` is set. The binary tracks a mouse
+  protocol mode and encoding per pane and has a client-to-pane mouse event
+  (`ClientPaneInputEvent::Mouse`), which fits forwarding to a pane that turns
+  mouse reporting on. So a drag may reach the Plan pane, but nothing confirms it
+  and it was not tried. `ASSUMPTION`: unconfirmed. Keys are the way (Q10 A);
+  the pane does not enable mouse reporting. A live check (a ratatui pane that
+  logs `EnableMouseCapture` events, in bureau42's own herdr) is the step
+  before any drag work.
 
 ## 9. Disagreements to settle
 
