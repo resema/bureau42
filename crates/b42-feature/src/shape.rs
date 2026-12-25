@@ -317,8 +317,9 @@ impl FeatureLane {
             State::Cut => self.t2(&mut f, &repo).await?,
             State::CutOk => self.merge_plan(&mut f, &repo).await?,
             State::Exception => self.exception(&mut f, &repo).await?,
-            // `planned` and `dropped` are final.
-            _ => Outcome::Stopped,
+            // `planned` on belongs to the scheduler, which runs at the same time: write nothing,
+            // or this copy could undo its change. `dropped` is final.
+            _ => return Ok(Outcome::Stopped),
         };
         store::save(&self.pool, &f).await?;
         Ok(out)
