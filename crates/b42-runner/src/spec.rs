@@ -37,6 +37,7 @@ loops.";
 pub const TEST_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
 Do your work in /work. When you are done, commit exactly one commit in /work with git: the \
 failing tests and the handoff file the prompt names. \
+Commit on the current branch; do not create or switch branches (the slice branch is created by the push). \
 Exception: if every acceptance point of the slice is already covered by existing tests on the \
 default branch, commit nothing; write `.b42/test.json` with \
 `{\"verdict\": \"satisfied\", \"tests\": [\"path/to/test_file.py::test_name\", ...]}` naming those \
