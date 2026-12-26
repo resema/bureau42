@@ -1,34 +1,35 @@
 name: ci
 
-# CI runs on pull requests (the rebased head is what gets merged, so a run on main after the
-# merge would test the same tree again). `main` is only built by the cache warm-up below.
+# The lanes of bureau42 wait for check runs on the commits they push (lanes.yml calls this
+# workflow for `bug/**`, `story/**` and `accept/**`) and on `main`.
 on:
   # A PR that only changes docs (`*.md`, `docs/`) does not run this workflow at all
   # (markdown.yml still does). playbooks/ and demo/ stay in: the binaries embed them with
   # include_str!. `paths`, not `paths-ignore`, because only `paths` takes `!` patterns; the
   # last matching pattern wins, so the two re-includes must stay below the excludes.
-  # scripts/mergechain.sh encodes the same rule: change both together.
+  # scripts/mergechain.sh and the `push` paths below encode the same rule: change them together.
   pull_request:
-    paths:
+    paths: &code
       - "**"
       - "!**.md"
       - "!docs/**"
       - "playbooks/**"
       - "demo/**"
-  workflow_dispatch:
-  # Cache warm-up: PR caches can only read what main saved, so main builds once a day and when
-  # the dependencies change (Cargo.lock, the toolchain).
-  schedule:
-    - cron: "17 3 * * *"
   push:
     branches: [main]
-    paths: [Cargo.lock, rust-toolchain.toml, .github/workflows/ci.yml]
+    paths: *code
+  workflow_call:
+  workflow_dispatch:
+  # Cache warm-up: PR caches can only read what main saved.
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
 
+# Every commit on main keeps its own run: the daemon reads a cancelled one as red.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -41,6 +42,13 @@ env:
 
 jobs:
   rust:
+    # A PR from a lane branch of this repository has its head tested by the push (lanes.yml).
+    # GitHub reports the skipped job as passed, so this must match exactly what lanes.yml runs.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !(startsWith(github.head_ref, 'bug/') || startsWith(github.head_ref, 'story/') ||
+      startsWith(github.head_ref, 'accept/'))
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -64,14 +72,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          # Only main (the warm-up) saves; a PR only restores what main saved.
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      # The warm-up (schedule, push to main) only compiles the tests; PRs and a manual run run them.
-      - run: cargo test ${{ (github.event_name == 'schedule' || github.event_name == 'push') && '--no-run' || '' }}
+          # Only main saves; a PR or a lane branch restores what main saved.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.154
+      # The warm-up only compiles.
+      - if: github.event_name == 'schedule'
+        run: cargo clippy --all-targets -- -D warnings && cargo nextest run --workspace --no-run
+      # Tests first: a red commit must show its failing tests even if fmt or clippy fail too.
+      - if: github.event_name != 'schedule'
+        run: cargo nextest run --workspace --profile ci
+      # The daemon reads `junit.xml` from the artifact `junit`.
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'schedule' && github.event_name != 'push'
+        if: always() && github.event_name != 'schedule'
+        with:
+          name: junit
+          path: target/nextest/ci/junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'schedule'
         with:
           name: look
           path: target/look/*.png
+      # nextest runs no doctests.
+      - if: ${{ !cancelled() && github.event_name != 'schedule' }}
+        run: cargo test --workspace --doc
+      - if: ${{ !cancelled() }}
+        run: cargo fmt --check
+      - if: ${{ !cancelled() && github.event_name != 'schedule' }}
+        run: cargo clippy --all-targets -- -D warnings
