@@ -1,0 +1,75 @@
+# Policy of this repository for its own lanes (G5, ADR-0021). bureau42 reads it from the
+# default branch only, never from a pull request. It has no effect until the repository is
+# registered (`b42 repo add`).
+
+# `b42-postgres` starts the run's own Postgres in the image; B42_TEST_DATABASE_URL is set there.
+test = "b42-postgres && cargo nextest run --workspace --profile ci"
+tests = ["crates/*/tests/**"]
+# ASSUMPTION: the acceptance crate comes with G5.B8.
+acceptance = "crates/b42-acceptance/tests/f<n>.rs"
+image = "b42-agent-rust:dev"
+allow = ["Bash(cargo:*)", "Bash(b42-postgres:*)"]
+story_cap = 2
+# A lane branch's commit is green only when these succeeded on it (SYS-63).
+checks = ["rust"]
+
+# ASSUMPTION: no path is closed to every change; `ask` covers what must not change unseen.
+never = []
+
+# Protected paths (G5.Q2 A, SYS-62): a change to one merges only on the owner's word.
+# ASSUMPTION: the list is the design's, made precise; the owner has not confirmed each entry.
+ask = [
+    # CI, the policy and the rules for agents.
+    ".github/**",
+    "bureau42.toml",
+    "**/AGENTS.md",
+    "**/CLAUDE.md",
+    "**/.claude/**",
+    "playbooks/**",
+    # What a run and the build are made of. A dependency change shows in a manifest or the
+    # lock file; a glob cannot tell it from another edit, so every edit of them asks.
+    "images/**",
+    "compose.yaml",
+    "scripts/**",
+    ".config/**",
+    "rust-toolchain.toml",
+    "**/Cargo.toml",
+    "Cargo.lock",
+    "**/build.rs",
+    ".cargo/**",
+    "crates/*/migrations/**",
+    # The merge queue and the owner's answer.
+    "crates/b42-queue/**",
+    "crates/b42-inbox/src/store.rs",
+    "crates/b42-wire/src/queue.rs",
+    # The proof rules and what reads CI for them.
+    "crates/b42-bug/src/policy.rs",
+    "crates/b42-bug/src/testid.rs",
+    "crates/b42-bug/src/junit.rs",
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/handoff.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-wire/src/github.rs",
+    # Isolation of the runs.
+    "crates/b42-confined/**",
+    "crates/b42-runner/src/trusted.rs",
+    "crates/b42-runner/src/runtime.rs",
+    "crates/b42-runner/src/workspace.rs",
+    "crates/b42-runner/src/permission.rs",
+    "crates/b42-agent-claude/src/launch.rs",
+    "crates/b42-agent-claude/src/permission.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-testdb/**",
+    # Deploy and supervisor (G5.B2).
+    "crates/b42/src/deploy*",
+    "crates/b42/src/release*",
+    "crates/b42/src/supervise*",
+    "crates/b42-wire/src/deploy*",
+    "crates/b42-store/src/hold.rs",
+    # The live database's password (G5.B1).
+    "crates/b42-store/src/database.rs",
+    "crates/b42-store/src/keychain.rs",
+    "crates/b42-store/src/rotate.rs",
+]

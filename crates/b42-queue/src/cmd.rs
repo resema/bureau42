@@ -188,7 +188,9 @@ impl QueueCmd {
                 .bind(id)
                 .execute(pool)
                 .await?;
-                if done.rows_affected() == 0 {
+                if done.rows_affected() > 0 {
+                    crate::protect::withdraw(pool, id, "the queue entry was cancelled").await?;
+                } else {
                     let state: Option<String> =
                         sqlx::query_scalar("select state from queue_entries where id = $1")
                             .bind(id)

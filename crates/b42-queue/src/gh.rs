@@ -2,14 +2,19 @@
 
 use crate::forge::*;
 use anyhow::{Context, Result, anyhow, bail};
-use b42_gh::{Gh, GhError};
+use b42_gh::{Gh, GhError, enc};
+use b42_inbox::Notifier;
+use base64::Engine;
 use serde_json::Value;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct GhCli {
     pub gh: Gh,
     /// How long `update_branch` waits for GitHub to move the head.
     pub update_wait: Duration,
+    /// Told when an entry waits for the owner (SYS-62).
+    pub notify: Option<Arc<dyn Notifier>>,
 }
 
 impl Default for GhCli {
@@ -17,6 +22,7 @@ impl Default for GhCli {
         GhCli {
             gh: Gh::default(),
             update_wait: Duration::from_secs(60),
+            notify: None,
         }
     }
 }
@@ -60,20 +66,35 @@ pub fn parse_pr(v: &Value) -> Result<PrInfo> {
     } else {
         PrState::Open
     };
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     Ok(PrInfo {
         state,
         head_sha,
+        head_ref: text(&v["head"]["ref"]),
+        title: text(&v["title"]),
+        body: text(&v["body"]),
         base,
         mergeable: v["mergeable"].as_bool(),
     })
 }
 
 /// Reduce a check-runs response. Any failed run fails; else any unfinished
-/// run (or none at all yet) is pending.
-pub fn parse_check_runs(v: &Value) -> CheckStatus {
+/// run (or none at all yet) is pending. Each of `required` needs a `success`
+/// of a check named like it, or ending in ` / <name>` (a called workflow):
+/// a skipped, neutral or missing one is pending (SYS-63).
+pub fn parse_check_runs(v: &Value, required: &[String]) -> CheckStatus {
     let runs = v["check_runs"].as_array().cloned().unwrap_or_default();
     let mut failed = Vec::new();
-    let mut pending = runs.is_empty();
+    let succeeded = |want: &String| {
+        let tail = format!(" / {want}");
+        runs.iter().any(|r| {
+            let name = r["name"].as_str().unwrap_or_default();
+            (name == want || name.ends_with(&tail))
+                && r["status"] == "completed"
+                && r["conclusion"] == "success"
+        })
+    };
+    let mut pending = runs.is_empty() || !required.iter().all(succeeded);
     for r in &runs {
         let name = r["name"].as_str().unwrap_or("?").to_string();
         if r["status"].as_str() != Some("completed") {
@@ -93,6 +114,31 @@ pub fn parse_check_runs(v: &Value) -> CheckStatus {
         CheckStatus::Success
     }
 }
+
+/// The files of a compare answer, which lists at most [`COMPARE_FILES`].
+pub fn parse_diff(v: &Value) -> Result<Diff> {
+    let files = v["files"]
+        .as_array()
+        .context("compare answer without files")?;
+    let complete = files.len() < COMPARE_FILES;
+    let files = files
+        .iter()
+        .map(|f| {
+            let status = f["status"].as_str().unwrap_or_default();
+            Ok(ChangedFile {
+                path: f["filename"].as_str().context("no filename")?.to_string(),
+                // A copy leaves its source as it was.
+                previous: (status == "renamed")
+                    .then(|| f["previous_filename"].as_str().map(str::to_string))
+                    .flatten(),
+                blob: (status != "removed").then(|| f["sha"].as_str().unwrap_or("?").to_string()),
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Diff { files, complete })
+}
+
+const COMPARE_FILES: usize = 300;
 
 impl QueueForge for GhCli {
     async fn pr(&self, repo: &str, pr: i32) -> Result<PrInfo> {
@@ -141,7 +187,7 @@ impl QueueForge for GhCli {
         }
     }
 
-    async fn checks(&self, repo: &str, sha: &str) -> Result<CheckStatus> {
+    async fn checks(&self, repo: &str, sha: &str, required: &[String]) -> Result<CheckStatus> {
         let v = self
             .api(
                 "GET",
@@ -149,7 +195,51 @@ impl QueueForge for GhCli {
                 &[("per_page", "100")],
             )
             .await?;
-        Ok(parse_check_runs(&v))
+        Ok(parse_check_runs(&v, required))
+    }
+
+    async fn read_file(&self, repo: &str, git_ref: &str, path: &str) -> Result<Option<String>> {
+        let p = format!("repos/{repo}/contents/{}?ref={}", enc(path), enc(git_ref));
+        let Some(v) = self.gh.api_opt(&p).await? else {
+            return Ok(None);
+        };
+        let b64: String = v["content"]
+            .as_str()
+            .context("contents answer without content")?
+            .split_whitespace()
+            .collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .context("contents are not base64")?;
+        Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
+    }
+
+    async fn diff(&self, repo: &str, base: &str, head: &str) -> Result<Diff> {
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{repo}/compare/{}...{head}", enc(base)),
+                &[],
+            )
+            .await?;
+        parse_diff(&v)
+    }
+
+    async fn close(&self, repo: &str, pr: i32) -> Result<()> {
+        self.api(
+            "PATCH",
+            &format!("repos/{repo}/pulls/{pr}"),
+            &[("state", "closed")],
+        )
+        .await?;
+        Ok(())
+    }
+
+    fn asked(&self, subject: &str, title: &str) {
+        if let Some(n) = self.notify.clone() {
+            let (head, title) = (format!("{subject} needs you"), title.to_owned());
+            tokio::task::spawn_blocking(move || n.notify(&head, &title));
+        }
     }
 
     async fn merge(&self, repo: &str, pr: i32, sha: &str) -> Result<MergeResult> {
@@ -184,14 +274,52 @@ mod tests {
             {"name": "a", "status": "completed", "conclusion": "success"},
             {"name": "b", "status": "in_progress", "conclusion": null},
             {"name": "c", "status": "completed", "conclusion": "failure"}]});
-        assert_eq!(parse_check_runs(&v), CheckStatus::Failure(vec!["c".into()]));
         assert_eq!(
-            parse_check_runs(&json!({"check_runs": []})),
+            parse_check_runs(&v, &[]),
+            CheckStatus::Failure(vec!["c".into()])
+        );
+        assert_eq!(
+            parse_check_runs(&json!({"check_runs": []}), &[]),
             CheckStatus::Pending
         );
         let ok = json!({"check_runs": [
             {"name": "a", "status": "completed", "conclusion": "skipped"}]});
-        assert_eq!(parse_check_runs(&ok), CheckStatus::Success);
+        assert_eq!(parse_check_runs(&ok, &[]), CheckStatus::Success);
+    }
+
+    #[test]
+    fn sys63_a_required_check_needs_a_real_success() {
+        let want = vec!["rust".to_string()];
+        let run = |name: &str, conclusion: &str| json!({"name": name, "status": "completed", "conclusion": conclusion});
+        let check = |runs: Vec<Value>| parse_check_runs(&json!({ "check_runs": runs }), &want);
+        for c in ["skipped", "neutral"] {
+            assert_eq!(check(vec![run("rust", c)]), CheckStatus::Pending, "{c}");
+        }
+        assert_eq!(check(vec![run("lint", "success")]), CheckStatus::Pending);
+        assert_eq!(check(vec![run("trust", "success")]), CheckStatus::Pending);
+        assert_eq!(check(vec![run("rust", "success")]), CheckStatus::Success);
+        // The push ran it; the pull request job of the same head was skipped.
+        assert_eq!(
+            check(vec![run("rust", "skipped"), run("ci / rust", "success")]),
+            CheckStatus::Success
+        );
+        assert_eq!(
+            check(vec![run("ci / rust", "failure")]),
+            CheckStatus::Failure(vec!["ci / rust".into()])
+        );
+    }
+
+    #[test]
+    fn sys62_a_diff_lists_both_paths_of_a_rename_and_no_blob_for_a_removal() {
+        let v = json!({"files": [
+            {"filename": "b", "previous_filename": "a", "status": "renamed", "sha": "1"},
+            {"filename": "c", "status": "removed", "sha": "2"}]});
+        let d = parse_diff(&v).unwrap();
+        assert!(d.complete);
+        assert_eq!(d.files[0].previous.as_deref(), Some("a"));
+        assert_eq!(d.files[1].blob, None);
+        let many = vec![json!({"filename": "x", "status": "added", "sha": "1"}); 300];
+        assert!(!parse_diff(&json!({ "files": many })).unwrap().complete);
     }
 
     #[test]

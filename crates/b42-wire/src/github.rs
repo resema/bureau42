@@ -4,6 +4,7 @@ use crate::gh::{Gh, enc};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use b42_bug::junit::{parse_junit, parse_junit_cases};
+use b42_bug::policy::Policy;
 use b42_bug::ports::*;
 use b42_bug::prompts::tail;
 use b42_queue::gh::{parse_check_runs, parse_pr};
@@ -106,7 +107,9 @@ impl GitHub {
 
     /// CI of `sha`: check-runs; on a failure, the workflow run's JUnit
     /// artifact and the tail of its failed log.
-    async fn ci(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
+    /// `lane`: `sha` is on a branch a lane pushed, where the repository's required checks
+    /// hold (SYS-63).
+    async fn ci(&self, repo: &RepoRef, sha: &str, lane: bool) -> Result<CiStatus> {
         let g = &repo.github;
         let v = self
             .api(
@@ -115,7 +118,14 @@ impl GitHub {
                 &[],
             )
             .await?;
-        match parse_check_runs(&v) {
+        let mut status = parse_check_runs(&v, &[]);
+        if lane && status == CheckStatus::Success {
+            let toml = self
+                .read_file(repo, &repo.default_branch, "bureau42.toml")
+                .await?;
+            status = parse_check_runs(&v, &Policy::from_toml(toml.as_deref())?.checks);
+        }
+        match status {
             CheckStatus::Pending => Ok(CiStatus::Pending),
             CheckStatus::Success => Ok(CiStatus::Success {
                 url: v["check_runs"][0]["html_url"].as_str().map_or_else(
@@ -481,7 +491,7 @@ impl CodeHost for GitHub {
     }
 
     async fn ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
-        self.ci(repo, sha).await
+        self.ci(repo, sha, true).await
     }
 
     async fn ci_tests(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>> {
@@ -499,7 +509,7 @@ impl CodeHost for GitHub {
                 &[],
             )
             .await?;
-        if parse_check_runs(&v) == CheckStatus::Pending {
+        if parse_check_runs(&v, &[]) == CheckStatus::Pending {
             return Ok(Report::Pending);
         }
         Ok(
@@ -607,7 +617,7 @@ impl CodeHost for GitHub {
     }
 
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
-        self.ci(repo, sha).await
+        self.ci(repo, sha, false).await
     }
 }
 

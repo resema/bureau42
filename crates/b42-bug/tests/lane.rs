@@ -1380,3 +1380,53 @@ async fn sys3_a_rust_bug_is_proved_by_names_new_since_the_base() {
     assert_eq!(b.failing_tests, ["invoice::model::zero_discount"]);
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys62_a_pull_request_sent_back_runs_fix_again_with_the_note_as_often_as_said() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    for _ in 0..3 {
+        w.script_fix(fix());
+    }
+    w.script_ci(red_on_new_test());
+    for _ in 0..3 {
+        w.script_ci(ci_green());
+    }
+    let back = |note: &str| QueueEntryState {
+        state: QueueState::SentBack,
+        detail: note.into(),
+    };
+    w.fake
+        .with(|f| f.queue_outcomes.extend([back("one"), back("two")]));
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_eq!(w.bug(id).await.state, "done");
+    w.fake.with(|f| {
+        assert!(f.runs[2].prompt.contains("sent the pull request back: one"));
+        assert!(f.runs[3].prompt.contains("sent the pull request back: two"));
+        assert!(f.inbox.is_empty(), "no retry is used up");
+        assert_eq!(f.prs.len(), 1);
+    });
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys62_a_dropped_pull_request_stops_the_bug() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_fix(fix());
+    w.script_ci(red_on_new_test());
+    w.script_ci(ci_green());
+    w.fake.with(|f| {
+        f.queue_outcomes.push_back(QueueEntryState {
+            state: QueueState::Dropped,
+            detail: String::new(),
+        })
+    });
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Stopped);
+    w.fake
+        .with(|f| assert!(f.inbox.is_empty() && f.closed.is_empty()));
+    w.db.drop().await;
+}

@@ -383,8 +383,8 @@ install in `images/agent/Dockerfile`.
 - `ASSUMPTION`: the event fixture is written from the docs' format, not
   recorded; usage per turn, `input_tokens` including the cached part;
   `CODEX_API_KEY` alone authenticates `exec` with no `codex login`; `medium` is
-  a valid `--effort`; `bureau42.toml` for the daemon is read from its working
-  directory or `$B42_CONFIG`; x86-64 Alpine.
+  a valid `--effort`; the daemon reads its `[agent]` table only from the
+  file `$B42_CONFIG` names (since G5.B5); x86-64 Alpine.
 - Not done (S4): the agent is not recorded per run, so a rerun of the same
   input on another agent is refused as the same input, and `b42 step follow`
   renders with Claude's decoder.

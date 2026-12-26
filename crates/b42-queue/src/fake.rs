@@ -17,6 +17,11 @@ pub struct FakePr {
     pub checks: VecDeque<CheckStatus>,
     /// The next n merge calls find a changed head.
     pub head_changes_on_merge: u32,
+    pub head_ref: String,
+    pub base: String,
+    /// What the pull request changes: what `diff` answers for its head.
+    pub files: Vec<ChangedFile>,
+    pub complete: bool,
 }
 
 impl FakePr {
@@ -29,6 +34,10 @@ impl FakePr {
             behind: true,
             checks: VecDeque::from([CheckStatus::Success]),
             head_changes_on_merge: 0,
+            head_ref: "topic".into(),
+            base: "main".into(),
+            files: Vec::new(),
+            complete: true,
         }
     }
 }
@@ -38,6 +47,8 @@ struct State {
     prs: BTreeMap<i32, FakePr>,
     calls: Vec<String>,
     counter: u32,
+    /// `bureau42.toml` of the default branch.
+    config: Option<String>,
 }
 
 #[derive(Default)]
@@ -48,6 +59,15 @@ impl FakeForge {
         let f = FakeForge::default();
         f.0.lock().unwrap().prs.extend(prs);
         f
+    }
+
+    /// Change a pull request behind the queue's back.
+    pub fn with_pr(&self, pr: i32, change: impl FnOnce(&mut FakePr)) {
+        change(self.0.lock().unwrap().prs.get_mut(&pr).unwrap());
+    }
+
+    pub fn set_config(&self, toml: &str) {
+        self.0.lock().unwrap().config = Some(toml.into());
     }
 
     pub fn calls(&self) -> Vec<String> {
@@ -78,7 +98,10 @@ impl FakeForge {
                 _ => PrState::Open,
             },
             head_sha: p.head.clone(),
-            base: "main".into(),
+            head_ref: p.head_ref.clone(),
+            title: format!("Change on {}", p.head_ref),
+            body: "What it does.".into(),
+            base: p.base.clone(),
             mergeable: Some(!p.conflict),
         }
     }
@@ -113,9 +136,13 @@ impl QueueForge for FakeForge {
         }
     }
 
-    async fn checks(&self, _repo: &str, sha: &str) -> Result<CheckStatus> {
+    async fn checks(&self, _repo: &str, sha: &str, required: &[String]) -> Result<CheckStatus> {
         let mut s = self.0.lock().unwrap();
-        s.calls.push(format!("checks {sha}"));
+        let required = required
+            .iter()
+            .map(|r| format!(" +{r}"))
+            .collect::<String>();
+        s.calls.push(format!("checks {sha}{required}"));
         let Some(p) = s.prs.values_mut().find(|p| p.head == sha) else {
             bail!("no pull request with head {sha}");
         };
@@ -124,6 +151,31 @@ impl QueueForge for FakeForge {
         } else {
             p.checks.front().cloned().unwrap_or(CheckStatus::Pending)
         })
+    }
+
+    async fn read_file(&self, _repo: &str, git_ref: &str, path: &str) -> Result<Option<String>> {
+        let mut s = self.0.lock().unwrap();
+        s.calls.push(format!("read {git_ref} {path}"));
+        Ok(s.config.clone())
+    }
+
+    async fn diff(&self, _repo: &str, base: &str, head: &str) -> Result<Diff> {
+        let mut s = self.0.lock().unwrap();
+        s.calls.push(format!("diff {base} {head}"));
+        let Some(p) = s.prs.values().find(|p| p.head == head) else {
+            bail!("no pull request with head {head}");
+        };
+        Ok(Diff {
+            files: p.files.clone(),
+            complete: p.complete,
+        })
+    }
+
+    async fn close(&self, _repo: &str, pr: i32) -> Result<()> {
+        let mut s = self.0.lock().unwrap();
+        s.calls.push(format!("close {pr}"));
+        s.prs.get_mut(&pr).unwrap().closed = true;
+        Ok(())
     }
 
     async fn merge(&self, _repo: &str, pr: i32, sha: &str) -> Result<MergeResult> {

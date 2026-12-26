@@ -301,9 +301,12 @@ name = "b42-queue"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-bug",
  "b42-gh",
+ "b42-inbox",
  "b42-store",
  "b42-testdb",
+ "base64",
  "clap",
  "serde_json",
  "sqlx",

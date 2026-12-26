@@ -111,6 +111,8 @@ pub fn allowed(from: State, to: State, resume: Option<State>) -> bool {
         (_, State::Exception | State::Dropped) => true,
         // Send-backs at T1 and T2 (SYS-20, ADR-0006), and the Check step's one revise round
         // (ADR-0011): at T2 it may rerun Design too.
+        // SYS-62: the owner sends the design pull request back from the merge queue.
+        (State::CutOk, State::Designed) => true,
         (State::Shaped, State::Idea) | (State::Cut, State::Designed | State::IntentOk) => true,
         (from, to) => from.next() == Some(to),
     }

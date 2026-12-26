@@ -883,6 +883,24 @@ impl AcceptLane {
         };
         let e = self.ports.queue.entry(id).await?;
         match e.state {
+            // SYS-62: the owner's note is the Accept step's new input.
+            QueueState::SentBack => {
+                a.queue_entry_id = None;
+                a.input = Some(format!(
+                    "The owner sent the pull request back: {}",
+                    e.detail
+                ));
+                a.retries = 0;
+                a.state = state::READY.into();
+                Ok(Outcome::Advanced)
+            }
+            QueueState::Dropped => {
+                if let Some(br) = &a.branch {
+                    self.ports.host.delete_branch(repo, br).await?;
+                }
+                a.state = state::DROPPED.into();
+                Ok(Outcome::Stopped)
+            }
             QueueState::Queued | QueueState::Updating | QueueState::Checking => {
                 Ok(Outcome::Waiting)
             }

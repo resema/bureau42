@@ -18,6 +18,7 @@ Rules for AI agents working in this repository.
 - Change through a branch and a pull request. Never push to `main` directly.
 - The owner approves every merge to `main`. No script or agent merges on its
   own until a merge policy that the owner approved says otherwise.
+  For bureau42's own lanes that policy is ADR-0021.
 - IDs are stable. Never renumber; deprecate instead. One exception: `b42 demo
   reset` restarts the `StR` and `SYS` numbers of the demo repository (owner,
   2026-12-25, ADR-0020).

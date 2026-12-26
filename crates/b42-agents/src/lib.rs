@@ -1,4 +1,4 @@
-//! Which agent CLI runs which step: the `[agent]` table of `bureau42.toml` (Q4 A of the design,
+//! Which agent CLI runs which step: the `[agent]` table of the file `$B42_CONFIG` (Q4 A of the design,
 //! `docs/design/codex-cli-adapter.md` §4) and the one place that maps a name to an adapter.
 //!
 //! ```toml
@@ -11,19 +11,20 @@
 //! effort = "medium"
 //! ```
 //!
-//! ASSUMPTION: the daemon and `b42` read `bureau42.toml` from their working directory, or the
-//! file `$B42_CONFIG` names; the key names are the design's (also `ASSUMPTION` there). Other
-//! keys of the file are ignored here.
+//! These are the daemon's own settings, for every repository: only `$B42_CONFIG` names them
+//! (G5), never a `bureau42.toml` found in the working directory, which is a repository's policy.
+//! ASSUMPTION: the key names are the design's (also `ASSUMPTION` there). Other keys of the file
+//! are ignored here.
 
 use anyhow::{Context, Result, bail};
 use b42_agent::AgentCli;
 use b42_runner::Step;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const CONFIG_ENV: &str = "B42_CONFIG";
-pub const CONFIG_FILE: &str = "bureau42.toml";
 pub const DEFAULT_AGENT: &str = "claude";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -57,28 +58,26 @@ pub struct StepChoice {
 }
 
 impl AgentTable {
-    /// The `[agent]` table of a `bureau42.toml` text; no table means the defaults.
+    /// The `[agent]` table of a config text; no table means the defaults.
     pub fn parse(text: &str) -> Result<AgentTable> {
         Ok(toml::from_str::<File>(text)
-            .context("bureau42.toml is not valid")?
+            .context("the config is not valid TOML")?
             .agent)
     }
 
-    /// `$B42_CONFIG` or `./bureau42.toml`; a missing file means the defaults (Claude).
+    /// The file `$B42_CONFIG` names; unset means the defaults (Claude).
     pub fn load() -> Result<AgentTable> {
-        let path = std::env::var(CONFIG_ENV).unwrap_or_else(|_| CONFIG_FILE.into());
-        match std::fs::read_to_string(&path) {
-            Ok(text) => AgentTable::parse(&text).with_context(|| format!("in {path}")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !is_set(CONFIG_ENV) => {
-                Ok(AgentTable::default())
-            }
-            Err(e) => Err(e).with_context(|| format!("cannot read {path}")),
-        }
+        AgentTable::load_from(std::env::var_os(CONFIG_ENV).map(PathBuf::from))
     }
-}
 
-fn is_set(key: &str) -> bool {
-    std::env::var_os(key).is_some()
+    fn load_from(path: Option<PathBuf>) -> Result<AgentTable> {
+        let Some(path) = path else {
+            return Ok(AgentTable::default());
+        };
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        AgentTable::parse(&text).with_context(|| format!("in {}", path.display()))
+    }
 }
 
 /// An adapter and the model and effort a step gets from it when the config names none (`None`:
@@ -125,18 +124,18 @@ impl Registry {
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
         for name in names {
             let Some((a, _)) = adapter(name) else {
-                bail!("unknown agent {name:?} in bureau42.toml (known: claude, codex)");
+                bail!("unknown agent {name:?} in $B42_CONFIG (known: claude, codex)");
             };
             agents.insert(name.clone(), a);
         }
         for step in table.steps.keys() {
             step.parse::<Step>()
-                .map_err(|e| anyhow::anyhow!("[agent.steps.{step}] in bureau42.toml: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("[agent.steps.{step}] in $B42_CONFIG: {e}"))?;
         }
         Ok(Registry { table, agents })
     }
 
-    /// The registry of `bureau42.toml` (see [`AgentTable::load`]).
+    /// The registry of `$B42_CONFIG` (see [`AgentTable::load`]).
     pub fn from_env() -> Result<Registry> {
         Registry::from_table(AgentTable::load()?)
     }
@@ -227,9 +226,11 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_is_the_default_and_a_named_missing_file_is_an_error() {
-        // Not touching the process env here: parse covers the file text.
-        assert_eq!(AgentTable::default().default, "claude");
+    fn only_a_named_file_is_read_and_a_named_missing_one_is_an_error() {
+        // Not touching the process env here. Tests run in the crate folder; the repository's
+        // own bureau42.toml is not looked for.
+        assert_eq!(AgentTable::load_from(None).unwrap(), AgentTable::default());
+        assert!(AgentTable::load_from(Some("no-such-file.toml".into())).is_err());
         assert!(AgentTable::parse("[agent\n").is_err());
     }
 }

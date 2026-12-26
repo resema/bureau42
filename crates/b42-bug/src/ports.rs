@@ -84,6 +84,11 @@ pub enum QueueState {
     Merged,
     Failed,
     Cancelled,
+    /// The owner sent the pull request back over its protected paths (SYS-62); the entry's
+    /// `detail` is their note.
+    SentBack,
+    /// The owner dropped it; the queue closed the pull request.
+    Dropped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

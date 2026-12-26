@@ -695,3 +695,30 @@ async fn sys49_a_bug_closed_before_the_bug_lane_took_it_in_is_dropped() {
     );
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys62_an_acceptance_sent_back_runs_accept_again_and_a_drop_stops_it() {
+    let w = world().await;
+    w.good();
+    w.good();
+    w.ci(vec![ci_green(), ci_green()]);
+    w.fake.with(|f| {
+        f.queue_outcomes.extend([
+            QueueEntryState {
+                state: QueueState::SentBack,
+                detail: "leave the config".into(),
+            },
+            QueueEntryState {
+                state: QueueState::Dropped,
+                detail: String::new(),
+            },
+        ])
+    });
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.row().await.state, state::DROPPED);
+    let runs = w.runs();
+    assert_eq!(runs.len(), 2);
+    assert!(runs[1].prompt.contains("leave the config"));
+    assert!(w.design.of_kind("exception").is_empty());
+    w.db.drop().await;
+}

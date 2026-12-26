@@ -1437,3 +1437,33 @@ fn tempfile_dir(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+
+#[tokio::test]
+async fn sys62_a_story_sent_back_builds_again_with_the_note_and_a_drop_drops_it() {
+    let w = world().await;
+    w.until_green().await;
+    let outcome = |state, detail: &str| QueueEntryState {
+        state,
+        detail: detail.into(),
+    };
+    w.fake.with(|f| {
+        f.queue_outcomes.extend([
+            outcome(QueueState::SentBack, "keep the workflow"),
+            outcome(QueueState::Dropped, ""),
+        ])
+    });
+    w.good_build();
+    w.ci(vec![ci_green()]);
+    assert_eq!(w.drive().await, Outcome::Stopped);
+    assert_eq!(w.story().await.state, state::DROPPED);
+    let runs = w.runs();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[2].step, Step::Build);
+    assert!(runs[2].prompt.contains("keep the workflow"));
+    assert!(w.design.of_kind("exception").is_empty());
+    assert_eq!(
+        w.design.with(|d| d.deleted_branches.clone()),
+        ["story/3/writer".to_string()]
+    );
+    w.db.drop().await;
+}
