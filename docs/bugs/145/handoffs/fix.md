@@ -12,7 +12,7 @@
 - `main` is merged in (PR #157): the limit is the setting
   `usage_limit_percent`, default 85. The guard, the error text and the panes
   use it against the usage read.
-- New migration `0040`: column `plan_usage_readings.read_error`.
+- New migration `0041`: column `plan_usage_readings.read_error`.
 - `.cargo/config.toml` sets `B42_USAGE_CLAUDE` to no program, so that nothing
   cargo runs starts the real `claude`. Tests with a fake set it to the fake.
 - The migration and `.cargo/config.toml` are protected paths, so the owner is
