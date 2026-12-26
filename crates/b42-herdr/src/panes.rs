@@ -824,9 +824,11 @@ fn program_is(argv: &[String], name: &str) -> bool {
         .is_some_and(|f| f == name)
 }
 
-/// The process is the daemon.
+/// The process is the daemon, or the supervisor that runs it (which has no `b42d` child while
+/// it pauses after a crash).
 pub fn is_daemon(argv: &[String]) -> bool {
     program_is(argv, "b42d")
+        || (program_is(argv, "b42") && argv.get(1).is_some_and(|a| a == "supervise"))
 }
 
 /// The process is `b42 step follow <run>`.

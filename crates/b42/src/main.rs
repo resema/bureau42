@@ -14,7 +14,15 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Apply database migrations
-    Migrate,
+    Migrate {
+        /// Another database of the same server (`b42 deploy` tries migrations on a copy)
+        #[arg(long)]
+        database: Option<String>,
+    },
+    /// Build a commit of bureau42's own repository, back up, switch to it, roll back if unhealthy
+    Deploy(b42::deploy::DeployArgs),
+    /// Run the daemon and restart it after a crash (what the daemon pane runs)
+    Supervise,
     /// Repositories
     #[command(subcommand)]
     Repo(b42_queue::RepoCmd),
@@ -277,12 +285,14 @@ fn up(attach: bool) -> anyhow::Result<i32> {
     use std::os::unix::process::CommandExt;
     let herdr = b42_herdr::Herdr::from_env()?;
     let exe = std::env::current_exe()?;
-    let bin_dir = exe.parent().map(std::path::Path::to_path_buf);
-    let b42d = bin_dir
-        .as_ref()
-        .map(|d| d.join("b42d"))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| "b42d".into());
+    // ADR-0022: with a release installed, everything goes through `current`.
+    let current = b42::release::current(&b42_herdr::home_dir());
+    let (exe, bin_dir) = if current.join("b42").exists() {
+        (current.join("b42"), Some(current))
+    } else {
+        let dir = exe.parent().map(std::path::Path::to_path_buf);
+        (exe, dir)
+    };
     let database_url = std::env::var(b42_store::DATABASE_URL_ENV).ok();
     // Without the URL, the daemon and the panes read the Keychain themselves.
     if let Err(e) = b42_store::database_options() {
@@ -291,7 +301,6 @@ fn up(attach: bool) -> anyhow::Result<i32> {
     let r = b42_herdr::instance::up(
         &herdr,
         &b42_herdr::instance::UpOpts {
-            b42d,
             b42: exe,
             bin_dir,
             database_url,
@@ -385,8 +394,21 @@ async fn cost_line(demo: bool, watch: bool) -> anyhow::Result<i32> {
 
 async fn run(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
-        Command::Migrate => {
-            let pool = b42_store::connect_from_env().await?;
+        Command::Deploy(args) => b42::deploy::command(args).await,
+        Command::Supervise => b42::supervise::command().await,
+        Command::Migrate { database } => {
+            let pool = match database {
+                None => b42_store::connect_from_env().await?,
+                Some(name) => {
+                    let options = b42_store::database_options()?.database(&name);
+                    let pool = b42_store::connect_with(options).await?;
+                    let got: String = sqlx::query_scalar("select current_database()")
+                        .fetch_one(&pool)
+                        .await?;
+                    anyhow::ensure!(got == name, "connected to {got}, not to {name}");
+                    pool
+                }
+            };
             b42_store::migrate(&pool).await?;
             println!("migrated");
             Ok(0)

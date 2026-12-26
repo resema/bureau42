@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod daemon;
 pub mod decisions;
+pub mod deploy;
 pub mod features;
 pub mod gh;
 pub mod github;

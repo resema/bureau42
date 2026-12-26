@@ -7,7 +7,7 @@ use crate::{Herdr, layout, panes};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -186,9 +186,7 @@ pub fn write_plugin(h: &Herdr) -> Result<PathBuf> {
 }
 
 pub struct UpOpts {
-    /// What the `bureau` workspace's first pane runs.
-    pub b42d: PathBuf,
-    /// The `b42` that the board panes run.
+    /// The `b42` that the board panes run, and that supervises the daemon.
     pub b42: PathBuf,
     /// Put on `PATH` of the server and its panes, so the plugin finds `b42`.
     pub bin_dir: Option<PathBuf>,
@@ -272,6 +270,11 @@ fn start_server(s: &Herdr) -> Result<()> {
     )
 }
 
+/// What the daemon pane runs: the supervisor, which starts `b42d` (ADR-0022).
+fn daemon_command(b42: &Path) -> String {
+    format!("{} supervise", shell_quote(&b42.display().to_string()))
+}
+
 /// Set up and start the instance: config, plugin, server, `bureau` workspace
 /// with the daemon pane. Safe to run again.
 pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
@@ -286,7 +289,7 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
         r.server_started = true;
     }
     s.run(&["plugin", "link", &plugin.display().to_string()])?;
-    let daemon = shell_quote(&o.b42d.display().to_string());
+    let daemon = daemon_command(&o.b42);
     match workspace_id(&s, WORKSPACE)? {
         None => {
             let out = s.run(&[

@@ -16,6 +16,7 @@ const PANES_EVERY: Duration = Duration::from_secs(5);
 const MILESTONE_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
 const MONITOR_EVERY: Duration = Duration::from_secs(60);
+const OFFER_EVERY: Duration = Duration::from_secs(60);
 
 /// `b42` next to this binary, else the one on `PATH`.
 fn b42_path() -> PathBuf {
@@ -117,7 +118,65 @@ async fn report_loop(pool: sqlx::PgPool) {
     }
 }
 
+/// SYS-65: one daemon per `B42_HOME`. The lock ends with the process.
+fn lock_home() -> anyhow::Result<std::fs::File> {
+    let home = b42_herdr::home_dir();
+    std::fs::create_dir_all(&home)?;
+    let file = std::fs::File::create(home.join("daemon.lock"))?;
+    file.try_lock()
+        .map_err(|e| anyhow::anyhow!("another b42d runs for {}: {e}", home.display()))?;
+    Ok(file)
+}
+
+/// Returns when the supervisor that started this daemon is gone, so that none is left behind.
+async fn orphaned() {
+    let Some(supervisor) = std::env::var("B42_SUPERVISED")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    else {
+        return std::future::pending().await;
+    };
+    while std::os::unix::process::parent_id() == supervisor {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    eprintln!("b42d: the supervisor is gone, stopping");
+}
+
+/// SYS-66: offer a green `main` of bureau42's own repository (`B42_SELF_REPO`) for deploy.
+async fn offer_loop(pool: sqlx::PgPool) {
+    let repo = std::env::var("B42_SELF_REPO").unwrap_or_default();
+    let (false, Some(running)) = (repo.is_empty(), b42_store::heartbeat::running_sha()) else {
+        return std::future::pending().await;
+    };
+    let hub = b42_wire::github::GitHub::default();
+    let notifier = b42_inbox::HerdrNotifier::from_env();
+    let b42 = b42_path();
+    let start = |sha: &str| -> anyhow::Result<()> {
+        let ok = std::process::Command::new(&b42)
+            .args(["deploy", sha, "--detach"])
+            .status()?
+            .success();
+        anyhow::ensure!(ok, "b42 deploy did not start");
+        Ok(())
+    };
+    let offers = b42_wire::deploy::Offers {
+        pool: &pool,
+        host: &hub,
+        notifier: &notifier,
+        repo: &repo,
+        running,
+        start: &start,
+    };
+    loop {
+        if let Err(e) = offers.pass().await {
+            eprintln!("b42d: deploy offer: {e:#}");
+        }
+        tokio::time::sleep(OFFER_EVERY).await;
+    }
+}
+
 async fn run() -> anyhow::Result<()> {
+    let _lock = lock_home()?;
     let pool = b42_store::connect_from_env().await?;
     b42_store::migrate(&pool).await?;
     // Runs still `running` belonged to an earlier daemon: they are gone (SYS-29's 10 minute rule
@@ -154,6 +213,8 @@ async fn run() -> anyhow::Result<()> {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
+        _ = orphaned() => {}
+        _ = offer_loop(pool.clone()) => {}
         // The queue loop: S2's, on its own.
         _ = async {
             loop {
