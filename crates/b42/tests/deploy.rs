@@ -227,15 +227,31 @@ impl World {
             None,
             "the hold is lifted"
         );
-        tokio::time::sleep(Duration::from_millis(900)).await;
-        let beats: bool = sqlx::query_scalar(
-            "select sha = $1 and at > now() - interval '3 seconds' from daemon_heartbeat",
-        )
-        .bind(sha)
-        .fetch_one(&self.pool)
-        .await
-        .unwrap();
-        assert!(beats, "the daemon of {sha} beats");
+        self.beats(sha).await;
+    }
+
+    /// Wait for a new heartbeat of `sha`; a fixed pause is too short on a busy CI machine.
+    async fn beats(&self, sha: &str) {
+        let since: String = sqlx::query_scalar("select now()::text")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        for _ in 0..300 {
+            let beats: bool = sqlx::query_scalar(
+                "select exists (select 1 from daemon_heartbeat \
+                 where sha = $1 and at > $2::timestamptz)",
+            )
+            .bind(sha)
+            .bind(&since)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            if beats {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the daemon of {sha} does not beat");
     }
 
     async fn exceptions(&self) -> i64 {
@@ -461,7 +477,7 @@ async fn sys64_a_deploy_that_died_is_finished_or_undone() {
     };
     rolling().await;
     w.b42("up");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    w.beats(&new).await;
     assert!(w.table("m9001").await);
     assert_eq!(w.deploy(&new).await, State::RolledBack);
     w.runs(&old).await;
