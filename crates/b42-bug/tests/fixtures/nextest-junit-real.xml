@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="5" skipped="0" failures="3" errors="0" uuid="357af0f9-8db6-4782-b4fb-db4d59082a69" timestamp="2026-12-26T09:52:48.112+00:00" time="0.009">
+    <testsuite name="b42-acceptance" tests="2" skipped="0" errors="0" failures="1">
+        <testcase name="tests::inline_red" classname="b42-acceptance" timestamp="2026-12-26T09:52:48.113+00:00" time="0.004">
+            <failure message="thread &apos;tests::inline_red&apos; (161) panicked at b42-acceptance/src/lib.rs:3:93" type="test failure with exit code 101">thread &apos;tests::inline_red&apos; (161) panicked at b42-acceptance/src/lib.rs:3:93:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test tests::inline_red ... FAILED
+
+failures:
+
+failures:
+    tests::inline_red
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::inline_red&apos; (161) panicked at b42-acceptance/src/lib.rs:3:93:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="tests::inline_ok" classname="b42-acceptance" timestamp="2026-12-26T09:52:48.112+00:00" time="0.008"/>
+    </testsuite>
+    <testsuite name="b42-acceptance::f61" tests="3" skipped="0" errors="0" failures="2">
+        <testcase name="export_writes_two_lines" classname="b42-acceptance::f61" timestamp="2026-12-26T09:52:48.112+00:00" time="0.008"/>
+        <testcase name="stub" classname="b42-acceptance::f61" timestamp="2026-12-26T09:52:48.113+00:00" time="0.008">
+            <failure message="thread &apos;stub&apos; (164) panicked at b42-acceptance/tests/f61.rs:3:21" type="test failure with exit code 101">thread &apos;stub&apos; (164) panicked at b42-acceptance/tests/f61.rs:3:21:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test stub ... FAILED
+
+failures:
+
+failures:
+    stub
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;stub&apos; (164) panicked at b42-acceptance/tests/f61.rs:3:21:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="zero_discount" classname="b42-acceptance::f61" timestamp="2026-12-26T09:52:48.113+00:00" time="0.008">
+            <failure message="thread &apos;zero_discount&apos; (163) panicked at b42-acceptance/tests/f61.rs:2:30" type="test failure with exit code 101">thread &apos;zero_discount&apos; (163) panicked at b42-acceptance/tests/f61.rs:2:30:
+no &lt;b&gt;discount&lt;/b&gt;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test zero_discount ... FAILED
+
+failures:
+
+failures:
+    zero_discount
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;zero_discount&apos; (163) panicked at b42-acceptance/tests/f61.rs:2:30:
+no &lt;b&gt;discount&lt;/b&gt;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+    </testsuite>
+</testsuites>

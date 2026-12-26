@@ -22,7 +22,20 @@ branch `bug/<issue>` whose first commit adds tests and changes nothing else.
 ### SYS-3 Red proof
 
 WHEN the reproduce commit is pushed, THE SYSTEM SHALL accept it only if the
-repository's CI fails on it and every failing test is one the commit added.
+repository's CI fails on it, every failing test is one the commit added, and it
+added at least one. An added test is a test case, by class name and name without
+the parametrization suffix, that the JUnit report of the commit has and the
+report of its base commit has not; no source is read. A test the base report
+could not collect is not added. WHILE CI of the base commit is pending THE
+SYSTEM SHALL wait, up to the CI timeout; IF the base commit has no readable
+report, THEN THE SYSTEM SHALL raise an Inbox exception and SHALL NOT take any
+test for added. (G5 Q3 A.)
+
+ASSUMPTION: the repository's CI runs on every commit of the default branch and
+its report names every test, red runs included (for `cargo nextest`,
+`--no-fail-fast`). The shape of a nextest report is taken from its
+documentation and not yet confirmed on a real one; an ignored test is not in it
+and counts as added once it runs.
 
 ### SYS-4 Fix
 
@@ -265,7 +278,9 @@ Decisions: ADR-0012 to ADR-0015.
 WHEN a story starts, THE SYSTEM SHALL run a Test step that writes the story's
 scenarios as tests only, and CI SHALL fail on exactly them; THEN THE SYSTEM
 SHALL run a Build step that writes the code, SHALL NOT let it change tests, and
-CI SHALL pass. The Test step MAY add tests, and of the existing tests it SHALL
+CI SHALL pass. Which tests the Test step added, and that a named test is still
+there, is read from the reports of its commit and of its base commit, as in
+SYS-3. The Test step MAY add tests, and of the existing tests it SHALL
 change only those the story plan names, keeping their file and name; in an
 existing test file that holds no named test it SHALL only add lines. CI SHALL
 fail on the named tests too. A rejected result reruns the step once with the
@@ -392,7 +407,10 @@ decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0017, ADR-0018 and ADR-0019.
 WHEN a feature is `built`, THE SYSTEM SHALL run an Accept step that writes
 acceptance tests from the feature's `## Acceptance demo` and the public
 interface of the code, with no story test or story diff in its context pack, one
-test per scenario, and only under `tests/acceptance/<n>/`. THE SYSTEM SHALL
+test per scenario, and only under `tests/acceptance/<n>/` (ASSUMPTION: the
+`acceptance` key of `bureau42.toml`, a folder or one file with `<n>` for the
+feature, names another place, such as `crates/b42-acceptance/tests/f<n>.rs`;
+SYS-48, SYS-49 and SYS-54 mean that place too). THE SYSTEM SHALL
 reject a result that changes any other file (the handoff excepted) or a `never:`
 path, or that leaves no test. THE SYSTEM SHALL also reject a green CI run
 whose JUnit report does not show at least one acceptance test that ran and
@@ -482,17 +500,18 @@ SHALL open one `bug` issue for that test, and none while an open issue carries
 its marker, and SHALL keep the feature's milestone open while that issue is
 open. THE SYSTEM SHALL count the marked test as red proof in the bug lane
 (SYS-3), and SHALL tolerate there the tests that the report of CI at the commit
-the reproduce branch started from shows red. A red test that is neither marked,
-added by the reproduce commit nor red at that commit SHALL reject the proof, and
-so SHALL a run in which neither an added nor the marked test is red. WHILE CI of
-that commit is pending THE SYSTEM SHALL wait, up to the CI timeout; without a
-report it tolerates nothing. The fix still has to turn every test green (SYS-5).
-WHEN CI of the head of the default branch is green and its report shows
-the marked test passed, THE SYSTEM SHALL close the bug issue with a comment
-instead of running the reproduce step or the first fix step, and instead of the
-"cannot reproduce" rerun and exception. A test that is absent or skipped, or CI
-that is pending, red or without a readable report, is not green. A bug with a
-pushed fix goes on. (G4 Q8 A; owner decisions 2026-12-25; ADR-0019.)
+the reproduce branch started from shows red. A marked test with a
+parametrization suffix stands for that case only. A red test that is neither
+marked, added by the reproduce commit nor red at that commit SHALL reject the
+proof, and so SHALL a run in which neither an added nor the marked test is red.
+For that commit's report, pending or missing, SYS-3 holds. The fix still has to
+turn every test green (SYS-5). WHEN CI of the head of the default branch is
+green and its report shows the marked test passed, THE SYSTEM SHALL close the
+bug issue with a comment instead of running the reproduce step or the first fix
+step, and instead of the "cannot reproduce" rerun and exception. A test that is
+absent or skipped, or CI that is pending, red or without a readable report, is
+not green. A bug with a pushed fix goes on. (G4 Q8 A; owner decisions
+2026-12-25; ADR-0019.)
 
 ### SYS-55 Milestones in the Plan tab
 

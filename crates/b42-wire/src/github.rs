@@ -149,9 +149,15 @@ impl GitHub {
         Ok(files)
     }
 
-    /// The test cases of the JUnit reports of the successful workflow runs of `sha`. One report
+    /// The test cases of the JUnit reports of the workflow runs of `sha` that ended with one of
+    /// `conclusions`. One report
     /// that cannot be read spoils the whole answer.
-    async fn report(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>> {
+    async fn report(
+        &self,
+        repo: &RepoRef,
+        sha: &str,
+        conclusions: &[&str],
+    ) -> Result<Result<Vec<TestCase>, String>> {
         let g = &repo.github;
         let v = self
             .api(
@@ -163,7 +169,7 @@ impl GitHub {
         let mut cases = Vec::new();
         let mut reports = 0;
         for run in v["workflow_runs"].as_array().into_iter().flatten() {
-            if run["conclusion"].as_str() != Some("success") {
+            if !conclusions.contains(&run["conclusion"].as_str().unwrap_or_default()) {
                 continue;
             }
             let id = run["id"]
@@ -195,8 +201,13 @@ impl GitHub {
             }
         }
         if reports == 0 {
+            let which = if conclusions == ["success"] {
+                "successful"
+            } else {
+                "finished"
+            };
             return Ok(Err(format!(
-                "no successful CI run of {sha} has a `{JUNIT_ARTIFACT}` artifact with a report"
+                "no {which} CI run of {sha} has a `{JUNIT_ARTIFACT}` artifact with a report"
             )));
         }
         Ok(Ok(cases))
@@ -479,7 +490,39 @@ impl CodeHost for GitHub {
     }
 
     async fn ci_tests(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>> {
-        self.report(repo, sha).await
+        self.report(repo, sha, &["success"]).await
+    }
+
+    async fn test_report(&self, repo: &RepoRef, sha: &str) -> Result<Report> {
+        let v = self
+            .api(
+                "GET",
+                &format!(
+                    "repos/{}/commits/{sha}/check-runs?per_page=100",
+                    repo.github
+                ),
+                &[],
+            )
+            .await?;
+        if parse_check_runs(&v) == CheckStatus::Pending {
+            return Ok(Report::Pending);
+        }
+        Ok(
+            match self.report(repo, sha, &["success", "failure"]).await? {
+                Ok(cases) => Report::Cases(cases),
+                Err(why) => Report::Missing(why),
+            },
+        )
+    }
+
+    async fn parent_sha(&self, repo: &RepoRef, sha: &str) -> Result<String> {
+        let v = self
+            .api("GET", &format!("repos/{}/commits/{sha}", repo.github), &[])
+            .await?;
+        Ok(v["parents"][0]["sha"]
+            .as_str()
+            .context("commit answer without a parent")?
+            .to_owned())
     }
 
     async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32> {

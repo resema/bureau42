@@ -4,7 +4,7 @@
 //!
 //! It is the story lane's loop for a row of `accepts`: the step writes tests only, from the
 //! feature's `## Acceptance demo` and the public interface, without the story tests in its
-//! context pack (G4 Q1 A). The daemon checks that only `tests/acceptance/<n>/` changed, that no
+//! context pack (G4 Q1 A). The daemon checks that only the feature's acceptance tests changed, that no
 //! `never:` path did, that CI on the pushed branch is green and that its JUnit report shows
 //! acceptance tests that ran and passed; the pull request then goes into
 //! the bug lane's merge queue on that proof (ADR-0013 for stories, ADR-0002 for bugs), and when
@@ -38,7 +38,7 @@ use crate::sched::AcceptStepper;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
 use crate::store as feature_store;
-use crate::story::{failure_text, test_file_of};
+use crate::story::failure_text;
 use anyhow::{Context, Result};
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -48,7 +48,7 @@ use b42_bug::ports::{
     StepRequest, StepStatus, TestCase, TestOutcome,
 };
 use b42_bug::prompts::tail;
-use globset::{Glob, GlobSetBuilder};
+use b42_bug::testid::{self, Acceptance};
 use sqlx::PgPool;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -71,11 +71,6 @@ pub mod state {
 /// The branch of feature issue `n`'s acceptance tests.
 pub fn branch(n: i32) -> String {
     format!("accept/{n}")
-}
-
-/// The only folder the Accept step may write in (SYS-47).
-pub fn dir(n: i32) -> String {
-    format!("tests/acceptance/{n}/")
 }
 
 /// Where the Accept step writes its handoff (SYS-32).
@@ -117,7 +112,8 @@ pub fn acceptance_demo(feature_md: &str) -> Option<String> {
         .then(|| text.trim_end().to_owned())
 }
 
-/// SYS-47: every file the commits touch lies in `tests/acceptance/<n>/` and on no `never:` path,
+/// SYS-47: every file the commits touch is an acceptance test of `n` (the `acceptance` key of
+/// `bureau42.toml`, default `tests/acceptance/<n>/`) and on no `never:` path,
 /// and there is at least one. `Err` is the reason fed back as new input. The handoff is not in
 /// `commits` (strip it first).
 pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Result<(), String> {
@@ -127,16 +123,13 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
         .collect();
     files.sort_unstable();
     files.dedup();
+    let acceptance = policy.acceptance(n);
+    let dir = &acceptance.path;
     if files.is_empty() {
         return Err(format!(
-            "The Accept step left no acceptance test. Commit the tests, in {}, and the handoff.",
-            dir(n)
+            "The Accept step left no acceptance test. Commit the tests, in {dir}, and the handoff."
         ));
     }
-    let set = GlobSetBuilder::new()
-        .add(Glob::new(&format!("{}**", dir(n))).map_err(|e| e.to_string())?)
-        .build()
-        .map_err(|e| e.to_string())?;
     let never: Vec<&str> = files
         .iter()
         .copied()
@@ -145,7 +138,7 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
     let outside: Vec<&str> = files
         .iter()
         .copied()
-        .filter(|f| !set.is_match(f) && !never.contains(f))
+        .filter(|f| !acceptance.owns_path(f) && !never.contains(f))
         .collect();
     let mut reasons = Vec::new();
     if !never.is_empty() {
@@ -156,9 +149,8 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
     }
     if !outside.is_empty() {
         reasons.push(format!(
-            "The commit touches files outside the acceptance folder ({}): {}. The Accept step \
+            "The commit touches files outside the acceptance folder ({dir}): {}. The Accept step \
              writes acceptance tests there and nothing else.",
-            dir(n),
             outside.join(", ")
         ));
     }
@@ -170,20 +162,19 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
 }
 
 /// SYS-47: a green run proves nothing unless its report shows that acceptance tests of `n` ran
-/// and passed: at least one, and one in every test file of `files` (pytest's `test_*.py` and
-/// `*_test.py`). `Err` is the reason fed back as new input.
-pub fn check_accept_evidence(n: i32, files: &[String], cases: &[TestCase]) -> Result<(), String> {
-    let prefix = dir(n);
-    let mut passed: Vec<String> = Vec::new();
+/// and passed: at least one, and one in every test file of `files`. `Err` is the reason fed
+/// back as new input.
+pub fn check_accept_evidence(
+    acceptance: &Acceptance,
+    files: &[String],
+    cases: &[TestCase],
+) -> Result<(), String> {
+    let mut passed: Vec<&str> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
-    for c in cases {
-        let file = test_file_of(&c.classname);
-        if !file.starts_with(&prefix) {
-            continue;
-        }
+    for c in cases.iter().filter(|c| acceptance.owns(&c.classname)) {
         match c.outcome {
-            TestOutcome::Passed => passed.push(file),
-            TestOutcome::Failed => failed.push(format!("{file}::{}", c.name)),
+            TestOutcome::Passed => passed.push(&c.classname),
+            TestOutcome::Failed => failed.push(testid::test_id(&c.classname, &c.name)),
             TestOutcome::Skipped => {}
         }
     }
@@ -195,17 +186,15 @@ pub fn check_accept_evidence(n: i32, files: &[String], cases: &[TestCase]) -> Re
     }
     if passed.is_empty() {
         return Err(format!(
-            "CI is green, but its report shows no test in {prefix} that ran and passed (a \
-             skipped test did not run)."
+            "CI is green, but its report shows no test in {} that ran and passed (a skipped \
+             test did not run).",
+            acceptance.path
         ));
     }
     let empty: Vec<&str> = files
         .iter()
-        .filter(|f| {
-            let name = f.rsplit('/').next().unwrap_or_default();
-            name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
-        })
-        .filter(|f| !passed.contains(f))
+        .filter(|f| testid::is_test_file(f))
+        .filter(|f| !passed.iter().any(|c| testid::holds(f, c)))
         .map(String::as_str)
         .collect();
     if !empty.is_empty() {
@@ -232,7 +221,7 @@ pub fn accept_prompt(
     policy: &Policy,
     input: Option<&str>,
 ) -> (String, Vec<(String, String)>) {
-    let accept_dir = dir(n);
+    let accept_dir = policy.acceptance(n).path;
     let hpath = handoff_path(n);
     let nn = n.to_string();
     let prev = input.map(tail);
@@ -644,7 +633,10 @@ impl AcceptLane {
             }
             CiStatus::Success { url } => {
                 let evidence = match self.ports.code.ci_tests(repo, &sha).await? {
-                    Ok(cases) => check_accept_evidence(n, &a.test_files, &cases),
+                    Ok(cases) => {
+                        let acceptance = self.policy(repo).await?.acceptance(n);
+                        check_accept_evidence(&acceptance, &a.test_files, &cases)
+                    }
                     Err(why) => Err(format!(
                         "CI is green, but there is no evidence that a test ran: {why}."
                     )),
@@ -661,11 +653,11 @@ impl AcceptLane {
             }
             CiStatus::Failure { url, failed, log } => {
                 let text = failure_text(&failed, &log);
-                let prefix = dir(n);
+                let acceptance = self.policy(repo).await?.acceptance(n);
                 let outside: Vec<String> = failed
                     .iter()
-                    .map(|t| format!("{}::{}", test_file_of(&t.classname), t.name))
-                    .filter(|id| !id.starts_with(&prefix))
+                    .filter(|t| !acceptance.owns(&t.classname))
+                    .map(|t| testid::test_id(&t.classname, &t.name))
                     .collect();
                 if failed.is_empty() || !outside.is_empty() {
                     // CI is red, but not on a scenario: a test file that is not collected, a
@@ -676,7 +668,8 @@ impl AcceptLane {
                             .to_owned()
                     } else {
                         format!(
-                            "CI is red on tests outside {prefix}: {}.",
+                            "CI is red on tests outside {}: {}.",
+                            acceptance.path,
                             outside.join(", ")
                         )
                     };
@@ -717,7 +710,7 @@ impl AcceptLane {
         let n = f.issue_number;
         let tests: BTreeMap<String, &FailedTest> = failed
             .iter()
-            .map(|t| (format!("{}::{}", test_file_of(&t.classname), t.name), t))
+            .map(|t| (testid::test_id(&t.classname, &t.name), t))
             .collect();
         let path = format!("docs/features/{n}/feature.md");
         let demo = self
@@ -898,15 +891,14 @@ impl AcceptLane {
                 let Some(sha) = self.ports.code.pr_merge_sha(repo, pr).await? else {
                     return Ok(Outcome::Waiting);
                 };
+                let policy = self.policy(repo).await?;
                 match self.ports.code.main_ci_status(repo, &sha).await? {
                     CiStatus::Pending => Ok(Outcome::Waiting),
                     CiStatus::Success { .. } => self.accepted(a, f, sha).await,
                     // Owner decision 2026-12-25: a bug, not an exception. The monitor opens it
                     // (SYS-54); the feature is accepted once `main` is green again.
                     CiStatus::Failure { failed, .. }
-                        if failed.iter().any(|t| {
-                            test_file_of(&t.classname).starts_with("tests/acceptance/")
-                        }) =>
+                        if failed.iter().any(|t| policy.is_acceptance(&t.classname)) =>
                     {
                         let head = &repo.default_branch;
                         match self.ports.code.main_ci_status(repo, head).await? {
@@ -1064,16 +1056,35 @@ mod tests {
             case("tests.acceptance.3.test_a", TestOutcome::Skipped),
             case("tests.acceptance.3.b_test", TestOutcome::Passed),
         ];
-        assert_eq!(check_accept_evidence(3, &files, &cases), Ok(()));
+        let acc = policy().acceptance(3);
+        assert_eq!(check_accept_evidence(&acc, &files, &cases), Ok(()));
         cases.pop();
-        let e = check_accept_evidence(3, &files, &cases).unwrap_err();
+        let e = check_accept_evidence(&acc, &files, &cases).unwrap_err();
         assert!(
             e.ends_with("passed in: tests/acceptance/3/b_test.py."),
             "{e}"
         );
         // Another feature's acceptance tests are no evidence.
         let other = [case("tests.acceptance.33.test_a", TestOutcome::Passed)];
-        assert!(check_accept_evidence(3, &[], &other).is_err());
+        assert!(check_accept_evidence(&acc, &[], &other).is_err());
+        // A Rust crate: one file per feature, one test binary.
+        let rust = Policy::from_toml(Some("acceptance = \"crates/a/tests/f<n>.rs\""))
+            .unwrap()
+            .acceptance(3);
+        let files = ["crates/a/tests/f3.rs".to_string()];
+        let c = commit("m", &[("crates/a/tests/f3.rs", &["x"])]);
+        assert!(
+            check_accept_paths(
+                &Policy::from_toml(Some("acceptance = \"crates/a/tests/f<n>.rs\"")).unwrap(),
+                3,
+                &[c]
+            )
+            .is_ok()
+        );
+        let ran = [case("a::f3", TestOutcome::Passed)];
+        assert_eq!(check_accept_evidence(&rust, &files, &ran), Ok(()));
+        let ran = [case("a::f33", TestOutcome::Passed)];
+        assert!(check_accept_evidence(&rust, &files, &ran).is_err());
     }
 
     #[test]

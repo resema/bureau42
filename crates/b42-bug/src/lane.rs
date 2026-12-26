@@ -7,6 +7,7 @@ use crate::policy::{self, FixVerdict, Policy};
 use crate::ports::*;
 use crate::prompts;
 use crate::store::{self, Bug, State};
+use crate::testid;
 use anyhow::{Context, Result};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -389,7 +390,7 @@ impl Lane {
         }
         // The handoff is the step's own output (SYS-32), not part of the red commit.
         let commits = handoff::strip(&res.commits, &hpath);
-        let red = match policy::check_reproduce(&policy, &commits) {
+        let red = match policy::check_test_commit(&policy, &commits) {
             Ok(r) => r,
             Err(m) => {
                 return self.cannot_reproduce(bug, repo, m).await;
@@ -413,7 +414,7 @@ impl Lane {
         bug.base_sha = Some(res.base_sha);
         bug.red_sha = Some(sha);
         bug.repro_files = red.files;
-        bug.repro_tests = red.tests.iter().map(|t| t.id()).collect();
+        bug.repro_tests = Vec::new();
         bug.input = None;
         bug.set_state(State::Reproducing);
         Ok(Outcome::Advanced)
@@ -434,46 +435,74 @@ impl Lane {
             }
             CiStatus::Failure { url, failed, log } => {
                 let text = failure_text(&failed, &log);
+                if failed.is_empty() {
+                    let m = policy::check_red_ci(&failed, &[], &[])
+                        .err()
+                        .unwrap_or_default();
+                    return self
+                        .cannot_reproduce(bug, repo, format!("{m}\n\n{text}"))
+                        .await;
+                }
+                // What is new is what the report of the base commit does not have (SYS-3).
+                let base_sha = bug
+                    .base_sha
+                    .clone()
+                    .context("reproducing without base_sha")?;
+                let base = match self.ports.code.test_report(repo, &base_sha).await? {
+                    Report::Cases(c) => c,
+                    Report::Pending => {
+                        return self
+                            .ci_pending(bug, repo, &base_sha, State::Recorded, "base")
+                            .await;
+                    }
+                    Report::Missing(why) => {
+                        let m = format!(
+                            "there is no test report of the base commit {base_sha}, so no test \
+                             can be told to be new: {why}"
+                        );
+                        return self
+                            .raise(bug, State::Recorded, "no base test report", m)
+                            .await;
+                    }
+                };
+                let head = match self.ports.code.test_report(repo, &sha).await? {
+                    Report::Cases(c) => c,
+                    Report::Pending => return Ok(Outcome::Waiting),
+                    Report::Missing(why) => {
+                        let m = format!(
+                            "there is no test report of the reproduce commit: {why}\n\n{text}"
+                        );
+                        return self.cannot_reproduce(bug, repo, m).await;
+                    }
+                };
+                let added = testid::added(&head, &base);
                 let verdict = match policy::marked_test(&bug.body) {
-                    None => policy::check_red_ci(&failed, &bug.repro_tests),
+                    None => policy::check_red_ci(&failed, &[], &base),
                     // A bug for a red acceptance test: the default branch is red on it already,
                     // and maybe on other tests (SYS-54, ADR-0019).
                     Some(marked) => {
-                        let mut known = bug.repro_tests.clone();
-                        known.extend(store::marked_tests(&self.pool, bug.repo_id).await?);
-                        let check = |base_red: &[FailedTest]| {
-                            policy::check_marked_red_ci(
-                                &failed,
-                                &known,
-                                &bug.repro_tests,
-                                &marked,
-                                base_red,
-                            )
-                        };
-                        let mut verdict = check(&[]);
-                        if verdict.is_err()
-                            && let Some(base) = bug.base_sha.clone()
-                        {
-                            match self.ports.code.main_ci_status(repo, &base).await? {
-                                CiStatus::Failure { failed, .. } => verdict = check(&failed),
-                                // Past the timeout nothing is tolerated.
-                                CiStatus::Pending
-                                    if !self.ci_wait_expired(bug, repo, &base).await? =>
-                                {
-                                    return Ok(Outcome::Waiting);
-                                }
-                                CiStatus::Pending | CiStatus::Success { .. } => {}
-                            }
-                        }
-                        verdict
+                        let known = store::marked_tests(&self.pool, bug.repo_id).await?;
+                        policy::check_marked_red_ci(&failed, &known, &marked, &base)
                     }
                 };
+                let verdict = verdict.and_then(|ids| {
+                    if added.is_empty() {
+                        Err(
+                            "The reproduce commit adds no test (its CI report has no test that \
+                             the report of the base commit lacks)."
+                                .into(),
+                        )
+                    } else {
+                        Ok(ids)
+                    }
+                });
                 match verdict {
                     Err(m) => {
                         let m = format!("{m}\n\n{text}");
                         self.cannot_reproduce(bug, repo, m).await
                     }
                     Ok(ids) => {
+                        bug.repro_tests = added;
                         bug.red_ci_url = Some(url);
                         bug.failing_tests = ids;
                         bug.input = Some(text);
