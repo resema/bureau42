@@ -3,10 +3,16 @@ name: bureau42-v2
 services:
   db:
     image: postgres:17
+    # This Mac only. A container still reaches it (host.docker.internal), so the password
+    # is what closes it (SYS-67).
     ports:
-      - "5442:5432"
+      - "127.0.0.1:5442:5432"
+    # From B42_DB_PASSWORD, which `up db` needs; a secret, so that `up test-db` does not.
+    # Only an empty volume takes it: later `b42 db rotate-password` changes the password.
     environment:
-      POSTGRES_PASSWORD: ${B42_DB_PASSWORD:-b42dev}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-password
+    secrets:
+      - db-password
     volumes:
       - b42-pgdata:/var/lib/postgresql/data
 
@@ -16,7 +22,7 @@ services:
     image: postgres:17
     profiles: [test]
     ports:
-      - "5443:5432"
+      - "127.0.0.1:5443:5432"
     environment:
       POSTGRES_PASSWORD: b42test
     tmpfs:
@@ -24,3 +30,7 @@ services:
 
 volumes:
   b42-pgdata:
+
+secrets:
+  db-password:
+    environment: B42_DB_PASSWORD

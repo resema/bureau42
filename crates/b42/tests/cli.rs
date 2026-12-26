@@ -21,6 +21,8 @@ fn sys12_b42_migrate_without_database_url_exits_1() {
     let out = Command::new(env!("CARGO_BIN_EXE_b42"))
         .arg("migrate")
         .env_remove("B42_DATABASE_URL")
+        // Never the owner's Keychain item: it opens the live database.
+        .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));

@@ -3,8 +3,10 @@
 bureau42 runs its own herdr instance. The owner's herdr, with its config,
 plugins and sessions under `~/.config/herdr`, is never read or changed.
 
+The database password is read from the Keychain (SYS-67); set
+`B42_DATABASE_URL` only for another database.
+
 ```sh
-export B42_DATABASE_URL=postgres://...
 b42 up            # set up and start bureau42's herdr, with the daemon in it
 b42 up --attach   # the same, then open it in this terminal
 b42 down          # stop that herdr (and the daemon in it)
@@ -30,8 +32,8 @@ All of it under `$B42_HOME/herdr` (default
   `prefix+i` focuses an open Inbox instead of opening another, and closes an
   Inbox pane that a herdr restart left as a plain shell.
 - Starts the instance's server when it is not running, with
-  `B42_DATABASE_URL`, `B42_HOME` and the folder of `b42` on `PATH`, so
-  the plugin pane finds `b42` and the database.
+  `B42_DATABASE_URL` (when set), `B42_HOME` and the folder of `b42` on
+  `PATH`, so the plugin pane finds `b42` and the database.
 - Makes a workspace `bureau` and lays out its tab, renamed `board`
   (UI-board-in-herdr §2); each pane is found by its label:
 

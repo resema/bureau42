@@ -583,3 +583,18 @@ whose `.git` is not a plain directory or leads to another place (symlink,
 write (the clone, the run's home), THE SYSTEM SHALL follow no symlink in any
 part of its path, read only a regular file up to a size limit, and never block
 on it. (`ASSUMPTION`, to be confirmed by the owner.)
+
+## G5: bureau42 builds itself
+
+### SYS-67 The live database is closed to the agents
+
+THE SYSTEM SHALL publish the database ports on 127.0.0.1 only and SHALL keep the
+password of the live database in the Keychain, in no file of the repository.
+WHEN `B42_DATABASE_URL` is not set, `b42` and `b42d` SHALL connect with the
+password of that item. THE SYSTEM SHALL put the password in no command line,
+log, error text, pane or container of a run. WHEN `b42 db rotate-password` runs,
+THE SYSTEM SHALL give the role a new random password, sent as a SCRAM verifier,
+and SHALL prove a new login with it before it replaces the old item; WHEN a step
+fails, the database SHALL stay reachable with the old password or with one kept
+in the Keychain. (G5.Q6 A. `ASSUMPTION`: the port alone does not keep a
+container out, so the password does.)
