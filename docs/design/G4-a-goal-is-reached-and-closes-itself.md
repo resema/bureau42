@@ -6,6 +6,7 @@ Names: see [ADR-0020](../arc42/09-decisions/ADR-0020-names-levels-and-ids.md)
 Status: decided, 2026-12-25. The owner took every recommendation ("go with
 recommendations"): Q1 to Q13 are A, and no choice in section 2 was vetoed.
 Numbers marked `ASSUMPTION` (the demo bar) stay assumptions until measured.
+Measured on 2026-12-26, bar met: [G4 results](G4-results.md).
 Goal G4 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6), with the flow
 of Part 4.2 (the Accept and monitor line), principles 4.1 (1, 6) and the Plan
