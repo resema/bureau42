@@ -1,8 +1,10 @@
 # G5 design: bureau42 builds itself
 
-Status: proposed, 2026-12-26. Q1, Q2, Q4 and Q6 wait for the owner. Q3, Q5 and
-Q7 are technical and can be changed later: the recommendation is taken
-(`ASSUMPTION`), for the owner to veto. Goal G5 of the
+Status: decided, 2026-12-26. The owner answered Q1 A, Q2 A, Q4 A and Q6 A, and
+with Q6 allowed one backup and restart of the live database while nothing runs.
+Q3, Q5 and Q7 are technical and can be changed later: the recommendation (A) is
+taken (`ASSUMPTION`), for the owner to veto.
+Goal G5 of the
 [proposal](../proposals/2026-12-22-bureau42-next.md) (Part 6): "only now point
 bureau42-next at its own repo". It builds on
 [G4](G4-a-goal-is-reached-and-closes-itself.md) and its
@@ -53,7 +55,7 @@ Two isolation gaps were confirmed by a harmless probe on 2026-12-26:
 
 ## 1. What you decide
 
-The **bold** option is recommended.
+The **bold** option was recommended and is taken.
 
 ### Q1 - What may bureau42 build in its own repository?
 
