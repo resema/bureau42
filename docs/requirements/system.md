@@ -674,3 +674,51 @@ cannot be stubbed.
 WHERE the default branch's `bureau42.toml` has `notes`, THE SYSTEM SHALL end the
 prompt of every agent step of that repository with them. THE SYSTEM SHALL refuse
 `notes` of more than 2000 characters (`ASSUMPTION`). (G5.B8.)
+
+## Feature 141: show when the factory is stuck
+
+From [the feature](../features/141/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. The limits are first guesses and
+may be constants.
+
+### SYS-70 The stuck command
+
+WHEN `b42 stuck` is run, THE SYSTEM SHALL read Postgres once, print one line for
+each thing that is stuck with what it is and since when, and end with exit code
+1, or, when nothing is stuck, print only `nothing is stuck` and end with exit
+code 0. (StR-1.)
+
+### SYS-71 A silent daemon
+
+WHILE no deploy is under way, WHEN `b42 stuck` finds no daemon heartbeat for 2
+minutes, THE SYSTEM SHALL report the daemon as stuck. (StR-1. `ASSUMPTION`: a
+deploy is under way while its hold is at most 60 minutes old; no heartbeat ever
+counts as silent.)
+
+### SYS-72 An unanswered Inbox item
+
+WHEN `b42 stuck` finds an Inbox item without an answer for 10 minutes, THE
+SYSTEM SHALL report that item as stuck since it was raised. (StR-1.)
+
+### SYS-73 A long-running step
+
+WHEN `b42 stuck` finds a step run that has been running for 30 minutes, THE
+SYSTEM SHALL report that step as stuck since it started. (StR-1.)
+
+### SYS-74 A queue entry that does not move
+
+WHEN `b42 stuck` finds a pull request that has been in the merge queue for 30
+minutes without a change, THE SYSTEM SHALL report it as stuck since its last
+change. (StR-1. `ASSUMPTION`: the states `queued`, `updating` and `checking`,
+and the entry's `updated_at`.)
+
+### SYS-75 An unreadable database is not "nothing is stuck"
+
+IF `b42 stuck` cannot read the database, THEN THE SYSTEM SHALL say so and end
+with exit code 1. (StR-1. `ASSUMPTION`: also when it does not answer within 10
+seconds.)
+
+### SYS-76 The stuck command only reads
+
+THE SYSTEM SHALL change nothing, neither in Postgres nor elsewhere, when `b42
+stuck` runs. (StR-1.)
