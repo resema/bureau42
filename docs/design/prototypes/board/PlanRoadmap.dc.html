@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bureau42 in herdr: plan tab with roadmap and planning</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F16}
+button{font:inherit;cursor:pointer;color:inherit;background:none;border:none;padding:0;text-align:left}
+button:focus-visible{outline:1px solid #C0CAF5}
+.pane{position:relative;box-sizing:border-box;min-width:0;padding:var(--r) 1ch;background:#1A1B26}
+.pane::before{content:"";position:absolute;left:calc(0.5ch - 0.5px);right:calc(0.5ch - 0.5px);top:calc(var(--r) / 2 - 0.5px);bottom:calc(var(--r) / 2 - 0.5px);border:1px solid var(--c);pointer-events:none}
+.pane>.t{position:absolute;top:0;left:2ch;height:var(--r);padding:0 1ch;white-space:nowrap;background:#1A1B26}
+.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="width: {{ rootW }}; height: {{ rootH }}; --r: {{ row }}; box-sizing: border-box; background: #1A1B26; border: {{ rootB }}; border-radius: {{ rootRad }}; overflow: hidden; position: relative; display: flex; flex-direction: column; font-family: 'JetBrains Mono', monospace; font-size: calc(var(--r) * 13 / 18); line-height: var(--r); color: #C0CAF5">
+<sc-if value="{{ alone }}" hint-placeholder-val="{{ true }}">
+<div style="flex: none; height: 28px; display: flex; align-items: center; padding: 0 12px; gap: 8px; border-bottom: 1px solid #24283B">
+<span style="width: 11px; height: 11px; border-radius: 50%; background: #F7768E"></span><span style="width: 11px; height: 11px; border-radius: 50%; background: #E0AF68"></span><span style="width: 11px; height: 11px; border-radius: 50%; background: #9ECE6A"></span>
+<span style="flex: 1; text-align: center; font-family: Inter, sans-serif; font-size: 12px; color: #A9B1D6">herdr — bureau42</span>
+</div>
+<div style="flex: none; display: flex; height: var(--r); padding-left: 4ch; color: #7A82A8">
+<span style="padding: 0 3ch">1 board</span><span style="padding: 0 3ch">2 runs</span><span style="padding: 0 3ch; background: #7AA2F7; color: #16161E">3 plan</span><span style="padding: 0 3ch">4 data</span>
+<span style="flex: 1"></span>
+<span style="padding-right: 1ch">daemon <span style="color: #9ECE6A">●</span> 18:29 · <span style="color: #E0AF68">1 needs you</span></span>
+</div>
+</sc-if>
+
+<div class="pane" style="--c: #7AA2F7; flex: 1; min-height: 0; display: flex; flex-direction: column">
+<span class="t" style="color: #7AA2F7">roadmap</span>
+<div style="flex: none; display: grid; grid-template-columns: minmax(0, 27fr) minmax(0, 28fr) minmax(0, 42fr) minmax(0, 42fr) minmax(0, 34fr); column-gap: 1ch; padding: 0 1ch">
+<span style="color: #7A82A8">milestone</span>
+<span><b style="color: #9ECE6A">done</b><span style="color: #7A82A8"> · real dates</span></span>
+<span><b style="color: #7AA2F7">now</b><span style="color: #7A82A8"> · bureau42 works on it</span></span>
+<span><b style="color: #C0CAF5">next</b><span style="color: #7A82A8"> · starts by itself, in this order</span></span>
+<span><b style="color: #7A82A8">later</b><span style="color: #7A82A8"> · waits for you</span></span>
+</div>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 0 1ch">
+<sc-for list="{{ lanes }}" as="l" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: minmax(0, 27fr) minmax(0, 28fr) minmax(0, 42fr) minmax(0, 42fr) minmax(0, 34fr); column-gap: 1ch; border-top: 1px solid #2F3349; padding: 8px 0 9px">
+<div style="min-width: 0"><div class="cut"><span style="color: {{ l.color }}">{{ l.ref }}</span> <b>{{ l.name }}</b></div><div style="color: #7A82A8">{{ l.count }}</div><div style="color: #A9B1D6">{{ l.demo }}</div></div>
+<sc-for list="{{ l.cols }}" as="c" hint-placeholder-count="4">
+<div style="min-width: 0; display: flex; flex-direction: column; gap: 9px">
+<sc-for list="{{ c.cards }}" as="f" hint-placeholder-count="1">
+<button onClick="{{ f.pick }}" style="display: block; width: 100%; box-sizing: border-box; padding: 0 1ch; background: {{ f.bg }}; box-shadow: inset 0 0 0 1px {{ f.edge }}">
+<span class="cut" style="display: block"><span style="color: {{ f.color }}">{{ f.pos }}{{ f.ref }}</span> {{ f.title }}</span>
+<span class="cut" style="display: block; color: {{ f.subColor }}">{{ f.sub }}</span>
+<sc-for list="{{ f.stories }}" as="s" hint-placeholder-count="2"><span class="cut" style="display: block; color: {{ s.color }}">{{ s.mark }} {{ s.text }}</span></sc-for>
+</button>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="flex: none; height: calc(var(--r) * 14); display: grid; grid-template-columns: minmax(0, 107fr) minmax(0, 71fr)">
+<div class="pane" style="--c: #3B4261; display: flex; flex-direction: column">
+<span class="t" style="color: #7A82A8">selected</span>
+<div style="padding: 0 1ch"><span style="color: #E0AF68">{{ sel.ref }}</span> <b>{{ sel.title }}</b><span style="color: #7A82A8"> · {{ sel.where }}</span></div>
+<div style="padding: 0 1ch; color: #A9B1D6; min-height: var(--r)">{{ sel.about }}</div>
+<div style="padding: 0 1ch; display: flex; gap: 1ch"><span style="flex: none; width: 12ch; color: #7A82A8">stakeholder</span><sc-if value="{{ noStr }}" hint-placeholder-val="{{ false }}"><span style="color: #7A82A8">none yet: its draft writes them</span></sc-if><sc-for list="{{ strs }}" as="q" hint-placeholder-count="2"><button onClick="{{ q.open }}" class="cut" style="min-width: 0; color: #C0CAF5; text-decoration: underline; text-decoration-color: #565F89; text-underline-offset: 3px"><span style="color: #BB9AF7">{{ q.id }}</span> {{ q.title }}</button></sc-for></div>
+<div style="padding: 0 1ch; display: flex; gap: 1ch"><span style="flex: none; width: 12ch; color: #7A82A8">system</span><sc-if value="{{ noSys }}" hint-placeholder-val="{{ false }}"><span style="color: #7A82A8">none yet: its draft writes them</span></sc-if><sc-for list="{{ syss }}" as="q" hint-placeholder-count="2"><button onClick="{{ q.open }}" class="cut" style="min-width: 0; color: #C0CAF5; text-decoration: underline; text-decoration-color: #565F89; text-underline-offset: 3px"><span style="color: #7AA2F7">{{ q.id }}</span> {{ q.title }}</button></sc-for></div>
+<div style="padding: 9px 1ch 0; display: flex; flex-wrap: wrap; gap: 9px 1ch">
+<sc-for list="{{ actions }}" as="a" hint-placeholder-count="7">
+<button onClick="{{ a.go }}" disabled="{{ a.off }}" style="padding: 4px 1ch; background: {{ a.bg }}; color: {{ a.fg }}"><b style="color: {{ a.keyColor }}">{{ a.key }}</b> {{ a.label }}</button>
+</sc-for>
+</div>
+<span style="flex: 1"></span>
+<div role="status" style="padding: 0 1ch; color: #9ECE6A">{{ msg }}</div>
+<div style="padding: 0 1ch; color: #7A82A8">j/k h/l select · every key above also works as a click · nothing here is estimated</div>
+</div>
+<div class="pane" style="--c: #3B4261; display: flex; flex-direction: column">
+<span class="t" style="color: #7A82A8">chat · plan</span>
+<div style="padding: 0 1ch; white-space: pre-wrap">› gift orders matter more than discounts. What would you change?</div>
+<div style="padding: 0 1ch; white-space: pre-wrap; color: #A9B1D6">  I would do two things:
+  1  F23 gift message moves to place 1 in next
+  2  F25 discount percentage goes to later
+  Shall I do both?</div>
+<div style="padding: 9px 1ch 0; display: flex; gap: 1ch"><button onClick="{{ chatYes }}" style="padding: 4px 1ch; background: #283457"><b style="color: #7AA2F7">y</b> do both</button></div>
+<span style="flex: 1"></span>
+<div style="margin: 0 1ch; background: #24283B; padding: 0 1ch">› <span style="color: #7A82A8">plan with me: it changes nothing before your yes</span></div>
+</div>
+</div>
+<sc-if value="{{ hasReq }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(14, 15, 22, 0.72); display: flex; align-items: center; justify-content: center">
+<div class="pane" role="dialog" aria-label="Requirement" style="--c: #7AA2F7; width: 92ch; max-width: 92%; max-height: 90%; overflow: auto; padding: calc(var(--r) * 2) 3ch">
+<span class="t" style="color: #7AA2F7">{{ req.kind }}</span>
+<div style="display: flex; gap: 2ch"><b style="flex: 1"><span style="color: {{ req.color }}">{{ req.id }}</span> {{ req.title }}</b><button onClick="{{ closeReq }}" style="padding: 0 1ch; background: #24283B"><b style="color: #7AA2F7">esc</b> close</button></div>
+<div style="color: {{ req.stateColor }}">{{ req.state }}</div>
+<div style="padding: var(--r) 0; color: #C0CAF5; text-wrap: pretty">{{ req.text }}</div>
+<div style="color: #7A82A8">{{ req.linkLabel }}</div>
+<sc-for list="{{ req.links }}" as="q" hint-placeholder-count="2"><button onClick="{{ q.open }}" class="cut" style="display: block; max-width: 100%; text-decoration: underline; text-decoration-color: #565F89; text-underline-offset: 3px"><span style="color: {{ q.color }}">{{ q.id }}</span> {{ q.title }}</button></sc-for>
+<div style="margin-top: var(--r); color: #7A82A8">built by</div>
+<sc-for list="{{ req.builds }}" as="b" hint-placeholder-count="1"><div class="cut" style="color: {{ b.color }}">{{ b.mark }} {{ b.text }}</div></sc-for>
+<div style="margin-top: var(--r); color: #7A82A8">{{ req.source }}</div>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"inDummy":{"editor":null},"row":{"editor":null},"h":{"editor":null},"$preview":{"width":1422,"height":942}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const st = (id, text, state) => ({ id, text, state });
+    this.reqs = [
+      { id: 'StR-1', f: 'F12', title: 'Know what an order costs', text: 'The customer sees one total for the whole order.' },
+      { id: 'SYS-10', f: 'F12', of: 'StR-1', by: ['F12.1'], title: 'Total of the lines', text: 'WHEN an invoice is made, THE SYSTEM SHALL add up its lines to one total.' },
+      { id: 'StR-2', f: 'F20', title: 'See the VAT per rate', text: 'The accountant sees on the invoice how much VAT each rate adds, without a calculator.' },
+      { id: 'SYS-20', f: 'F20', of: 'StR-2', by: ['F20.1'], title: 'Amount per rate', text: 'THE SYSTEM SHALL compute the VAT amount of each rate on the invoice.' },
+      { id: 'SYS-21', f: 'F20', of: 'StR-2', by: ['F20.2', 'F20.4'], title: 'One line per rate', text: 'WHEN an invoice has more than one VAT rate, THE SYSTEM SHALL print one line per rate with its amount.' },
+      { id: 'SYS-22', f: 'F20', of: 'StR-2', by: ['F20.3'], title: 'Rounding per line', text: 'THE SYSTEM SHALL round each VAT line to the cent, not only the total.' },
+      { id: 'StR-3', f: 'F21', title: 'Send an order as a gift', text: 'The customer can have an order wrapped before it is sent.' },
+      { id: 'SYS-30', f: 'F21', of: 'StR-3', by: [], title: 'Wrapping fee', text: 'WHEN gift wrapping is chosen, THE SYSTEM SHALL add a fixed fee of 14.28 to the gross total.' }];
+    this.state = { sel: 'F20', req: '', msg: '', ideas: 0, miles: [
+      { ref: 'M1', name: 'VAT on the invoice', demo: 'An invoice shows the VAT per rate.' },
+      { ref: 'M2', name: 'gift orders', demo: 'A customer can send an order as a gift.' }],
+      // The order of this list is the order of the roadmap.
+      feats: [
+        { ref: 'F12', title: 'invoice total', m: 'M1', col: 'done', sub: 'accepted We 23 Dec', about: 'The invoice adds up its lines.', stories: [st('F12.1', 'sum of the lines', 'shipped')] },
+        { ref: 'F20', title: 'VAT lines on the invoice', m: 'M1', col: 'now', sub: 'building · 1 of 4 stories shipped', about: 'One line per VAT rate, with its amount.', stories: [
+          st('F20.1', 'VAT amount per rate', 'shipped'), st('F20.2', 'one line per rate', 'building'), st('F20.3', 'rounding per line', 'ready'), st('F20.4', 'demo: two rates on one invoice', 'waiting')] },
+        { ref: 'F21', title: 'gift wrapping', m: 'M2', col: 'now', sub: '◆ waits for you: approve the draft', about: 'Gift wrapping at checkout for a fixed fee.', stories: [] },
+        { ref: 'F24', title: 'VAT inside a gross price', m: 'M1', col: 'next', sub: 'idea · stories come after its design', about: 'Split a gross price into net and VAT.', stories: [] },
+        { ref: 'F25', title: 'discount percentage', m: '', col: 'next', sub: 'idea · stories come after its design', about: 'Show how many percent a discount is.', stories: [] },
+        { ref: 'F23', title: 'gift message', m: 'M2', col: 'next', sub: 'idea · stories come after its design', about: 'A short text printed on a card.', stories: [] },
+        { ref: 'F26', title: 'gift receipt without prices', m: 'M2', col: 'later', sub: 'idea · parked', about: 'A receipt the receiver may see.', stories: [] },
+        { ref: 'F27', title: 'export to CSV', m: '', col: 'later', sub: 'idea · parked', about: 'All invoices of a month as one file.', stories: [] }] };
+  }
+  renderVals() {
+    const s = this.state, Y = '#E0AF68', G = '#9ECE6A', B = '#7AA2F7', D = '#7A82A8', T = '#A9B1D6';
+    const cols = ['done', 'now', 'next', 'later'], tone = { done: G, now: B, next: '#C0CAF5', later: D };
+    const mark = { shipped: ['■', G], building: ['●', B], ready: ['○', T], waiting: ['·', D] };
+    const rank = (f) => s.feats.filter((x) => x.col === 'next').indexOf(f) + 1;
+    const card = (f) => ({ ...f, pos: f.col === 'next' ? rank(f) + ' · ' : '', color: tone[f.col], subColor: f.sub[0] === '◆' ? Y : D,
+      bg: f.ref === s.sel ? '#283457' : '#1F2130', edge: f.ref === s.sel ? B : '#2F3349', pick: () => this.setState({ sel: f.ref, req: '', msg: '' }),
+      stories: f.stories.map((x) => ({ mark: mark[x.state][0], color: mark[x.state][1], text: x.id + ' ' + x.text })) });
+    const lane = (m) => { const mine = s.feats.filter((f) => f.m === m.ref);
+      return { ref: m.ref, name: m.name, demo: m.demo, color: m.ref ? '#BB9AF7' : D,
+        count: m.ref ? mine.filter((f) => f.col === 'done').length + ' of ' + mine.length + ' accepted' : mine.length + ' features',
+        cols: cols.map((c) => ({ cards: mine.filter((f) => f.col === c).map(card) })) }; };
+    const f = s.feats.find((x) => x.ref === s.sel), i = s.feats.indexOf(f), next = s.feats.filter((x) => x.col === 'next');
+    const set = (patch, msg) => this.setState({ feats: s.feats.map((x) => x.ref === f.ref ? { ...x, ...patch } : x), msg });
+    const swap = (d) => { const o = next[next.indexOf(f) + d], a = s.feats.slice(), j = a.indexOf(o); a[i] = o; a[j] = f;
+      this.setState({ feats: a, msg: f.ref + ' is now number ' + (next.indexOf(f) + d + 1) + ' in next' }); };
+    const order = s.miles.map((m) => m.ref).concat(''), to = order[(order.indexOf(f.m) + 1) % order.length];
+    const act = (key, label, on, go) => ({ key, label, off: !on, go: on ? go : () => {}, bg: on ? '#24283B' : 'transparent', fg: on ? '#C0CAF5' : '#7A82A8', keyColor: on ? B : D });
+    const actions = [
+      act('K', 'earlier', f.col === 'next' && next.indexOf(f) > 0, () => swap(-1)),
+      act('J', 'later in the order', f.col === 'next' && next.indexOf(f) < next.length - 1, () => swap(1)),
+      f.col === 'later' ? act('p', 'release: put it in next', true, () => set({ col: 'next', sub: 'idea · stories come after its design' }, f.ref + ' starts by itself when its turn comes'))
+        : act('p', 'park: put it in later', f.col === 'next', () => set({ col: 'later', sub: 'idea · parked' }, f.ref + ' does not start before you release it')),
+      act('m', 'move to ' + (to || 'no milestone'), f.col !== 'done', () => set({ m: to }, f.ref + ' moved to ' + (to || 'no milestone'))),
+      act('n', 'new milestone', true, () => { const ref = 'M' + (s.miles.length + 1);
+        this.setState({ miles: s.miles.concat({ ref, name: 'new milestone', demo: 'What is true when it is reached?' }), msg: ref + ' added: give it a name and one sentence' }); }),
+      act('i', 'new idea', true, () => { const ref = 'F' + (28 + s.ideas);
+        this.setState({ ideas: s.ideas + 1, sel: ref, feats: s.feats.concat({ ref, title: 'new idea', m: f.m, col: 'later', sub: 'idea · parked', about: 'Write it in a sentence or more.', stories: [] }), msg: ref + ' added to later: it does not start before you release it' }); })];
+    const open = (id) => () => this.setState({ req: id });
+    const link = (q) => ({ id: q.id, title: q.title, color: q.of ? B : '#BB9AF7', open: open(q.id) });
+    const mine = this.reqs.filter((q) => q.f === f.ref), strs = mine.filter((q) => !q.of).map(link), syss = mine.filter((q) => q.of).map(link);
+    const r = this.reqs.find((q) => q.id === s.req) || this.reqs[0], owner = s.feats.find((x) => x.ref === r.f);
+    const kids = this.reqs.filter((q) => q.of === r.id), ids = r.of ? r.by : [].concat(...kids.map((q) => q.by));
+    const work = owner.stories.filter((x) => ids.includes(x.id)), shipped = work.filter((x) => x.state === 'shipped').length;
+    const full = work.length > 0 && shipped === work.length;
+    const req = { id: r.id, title: r.title, text: r.text, color: r.of ? B : '#BB9AF7', kind: r.of ? 'system requirement' : 'stakeholder requirement',
+      state: !work.length ? 'proposed: waits for your answer on the draft' : full ? 'fulfilled' : 'not yet fulfilled · ' + shipped + ' of ' + work.length + ' stories shipped',
+      stateColor: !work.length ? Y : full ? G : T, linkLabel: r.of ? 'serves the stakeholder requirement' : 'system requirements that serve it',
+      links: (r.of ? this.reqs.filter((q) => q.id === r.of) : kids).map(link),
+      builds: work.length ? work.map((x) => ({ mark: mark[x.state][0], color: mark[x.state][1], text: x.id + ' ' + x.text + ' · ' + x.state })) : [{ mark: '·', color: D, text: 'no story yet: they come after its design' }],
+      source: 'from ' + owner.ref + ' ' + owner.title + ' · docs/requirements/' + (r.of ? 'system.md' : 'stakeholder.md') };
+    const none = { ref: '', name: 'no milestone', demo: '' };
+    const alone = !this.props.inDummy;
+    return { alone, rootW: alone ? '1422px' : '100%', rootH: alone ? '942px' : (this.props.h || '100%'), row: alone ? '18px' : (this.props.row || '18px'), rootB: alone ? '1px solid #2F3349' : 'none', rootRad: alone ? '10px' : '0', strs, syss, noStr: !strs.length, noSys: !syss.length, hasReq: !!s.req, req, closeReq: () => this.setState({ req: '' }), lanes: s.miles.concat(none).map(lane), actions, msg: s.msg,
+      sel: { ref: f.ref, title: f.title, about: f.about, where: f.col + (f.col === 'next' ? ', number ' + rank(f) : '') + ' · ' + (f.m || 'no milestone') },
+      chatYes: () => { const a = s.feats.filter((x) => x.ref !== 'F23' && x.ref !== 'F25'), g = s.feats.find((x) => x.ref === 'F23'), d = s.feats.find((x) => x.ref === 'F25');
+        const k = a.findIndex((x) => x.col === 'next'); a.splice(k < 0 ? a.length : k, 0, { ...g, col: 'next', sub: 'idea · stories come after its design' });
+        this.setState({ feats: a.concat({ ...d, col: 'later', sub: 'idea · parked' }), sel: 'F23', msg: 'Done: F23 is number 1 in next, F25 is in later' }); } };
+  }
+}
+</script>
+</body>
+</html>

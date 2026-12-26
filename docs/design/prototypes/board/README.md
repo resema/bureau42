@@ -7,8 +7,13 @@ private to the owner).
 - `Herdr.dc.html`: the accepted design. Three tabs (board, runs, plan), the
   herdr sidebar, the steps panel, the inbox, chat panes and the roadmap. The
   plan tab is the tree milestone, feature, story and its chat.
-- `Roadmap.dc.html`: the roadmap, **not built**, a wanted later idea. It is
-  not a tab of the layout and not a look-test reference.
+- `PlanRoadmap.dc.html`: the plan tab with the roadmap and the planning,
+  approved by the owner on 2026-12-26 and **not built yet**. The dummy shows
+  it under `3 plan`; `plan-tab.png` still shows the plan tab as it is built.
+  Pictures: [the tab](../plan-roadmap.png) and
+  [a requirement's window](../plan-roadmap-requirement.png).
+- `Roadmap.dc.html`: the older roadmap with estimated dates, replaced by
+  `PlanRoadmap.dc.html`.
 - `Main.dc.html`: the first web-style draft, which the owner did not want.
   Kept for the record.
 - `canvas.json`: the canvas layout (pages, frames, notes).
