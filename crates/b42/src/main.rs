@@ -543,7 +543,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
         Command::Step(StepCommand::Run(mut args)) => {
-            // The agent, model and effort of this step from `[agent]` of bureau42.toml; a flag wins.
+            // The agent, model and effort of this step from `[agent]` of $B42_CONFIG; a flag wins.
             let route = b42_agents::Registry::from_env()?.route(args.step.as_str());
             args.model = args.model.or(route.model);
             args.effort = args.effort.or(route.effort);

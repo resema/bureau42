@@ -26,10 +26,10 @@ pub struct StepRunArgs {
     pub pack_dir: PathBuf,
     #[arg(long, default_value_t = DEFAULT_BUDGET_TOKENS)]
     pub budget_tokens: u64,
-    /// Default: the `[agent]` config of bureau42.toml, else claude-sonnet-5-6
+    /// Default: the `[agent]` config of $B42_CONFIG, else claude-sonnet-5-6
     #[arg(long)]
     pub model: Option<String>,
-    /// Default: the `[agent]` config of bureau42.toml, else medium
+    /// Default: the `[agent]` config of $B42_CONFIG, else medium
     #[arg(long)]
     pub effort: Option<String>,
     #[arg(long, default_value = "b42-agent:dev")]
