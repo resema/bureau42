@@ -698,8 +698,10 @@ a database with no heartbeat ever counts as silent, and the wording for it.)
 
 ### SYS-72 An unanswered Inbox item
 
-WHEN `b42 stuck` finds an Inbox item without an answer for 10 minutes, THE
-SYSTEM SHALL report that item as stuck since it was raised. (StR-1.)
+WHEN `b42 stuck` finds an Inbox item, other than one the observer raised
+(SYS-79), without an answer for 10 minutes, THE SYSTEM SHALL report that item as
+stuck since it was raised. (StR-1. `ASSUMPTION`: the observer's own items do not
+count as stuck.)
 
 ### SYS-73 A long-running step
 

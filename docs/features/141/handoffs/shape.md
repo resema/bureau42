@@ -9,8 +9,14 @@
   changes nothing". `b42 stuck` itself still only reads.
 - Updated `docs/features/141/feature.md` (vision, assumptions, eleven demo
   scenarios).
-- Added StR-2, and SYS-77 to SYS-79. StR-1 and SYS-70 to SYS-76 are unchanged.
-  SYS-79 narrows SYS-72: the observer's own items do not count as stuck.
+- Added StR-2, and SYS-77 to SYS-79. StR-1, SYS-70, SYS-71 and SYS-73 to
+  SYS-76 are unchanged. SYS-72 now excepts the observer's own items, as SYS-79
+  does.
+- Second rerun, after the Check step: fixed that contradiction, and corrected
+  the claim that no Inbox answer restarts the daemon or takes an entry out of
+  the queue. `drop` and `send back` on a protected pull request and `approve` on
+  a `deploy` item do (read in `crates/b42-queue`, `crates/b42-wire` and
+  `crates/b42d`).
 - Reused SYS-10, SYS-11, SYS-30, SYS-60, SYS-65 and SYS-67.
 - No code, test or ADR changed. Nothing was run or tested.
 
@@ -53,8 +59,10 @@ For the owner, at T1:
   item". If you want to be told again, say how.
 - `b42 down` ends the observer too. A factory that is down on purpose, or by
   mistake, is reported only by `b42 stuck`.
-- No item offers a choice. "Restart the daemon" would be a new action, and a
-  hung daemon cannot carry out an answer itself.
+- No item of the observer offers a choice, since it repairs nothing. "Restart
+  the daemon" would be a new action, and a hung daemon cannot carry out an
+  answer itself. The items of protected pull requests and deploys keep their
+  own answers, which act.
 - A new green `main` replaces the open `deploy` item
   (`crates/b42-wire/src/deploy.rs`), so its 10 minutes start again.
 

@@ -61,8 +61,13 @@ The observer:
 - ASSUMPTION: when it starts, it shows a line for each thing that is stuck
   already, also one an earlier observer showed. It raises no second item.
 - ASSUMPTION: every item of this feature is information with the one answer
-  `ok`. No Inbox answer restarts the daemon, stops a step or takes an entry
-  out of the queue today, so no choice is offered.
+  `ok`. Some answers of other items do act: `drop` or `send back` on a
+  protected pull request fails its queue entry (`drop` also closes the pull
+  request), and `approve` on a `deploy` item starts a deploy, which restarts the
+  daemon. The observer's own items offer no choice because the observer repairs
+  nothing and writes only its own items, so it has nothing to carry out on an
+  answer. An action such as "restart the daemon" would be new work outside this
+  feature.
 - ASSUMPTION: "no new item about an item" also covers a step or queue entry
   that waits for an open Inbox item (a permission, a protected path): the pane
   shows it, and no item is raised.
