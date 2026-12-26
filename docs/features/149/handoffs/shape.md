@@ -2,8 +2,12 @@
 
 ## State
 
-- Wrote `docs/features/149/feature.md` (vision, assumptions, eight demo
+- Wrote `docs/features/149/feature.md` (vision, assumptions, nine demo
   scenarios).
+- Rerun on the owner's note: the scenario "the chat plans" now runs as a plain
+  test without an agent (ADR-0017). It reorders `next` with `b42` commands and
+  checks the command that starts `plan-chat`. Nothing else in `feature.md` or
+  the requirements changed.
 - Added StR-11 to StR-13, and SYS-80 to SYS-89.
 - Reused SYS-12, SYS-16, SYS-37, SYS-50, SYS-51, SYS-52, SYS-58 and SYS-60.
 - Rerun after the Check step: the section intro in `system.md` now says that the
@@ -39,7 +43,11 @@ The full list is in `feature.md`.
 
 ## Owner answers
 
-none
+- Note on the rerun: "replace the acceptance scenario "the chat plans" with one
+  that runs as a plain test without an agent (ADR-0017), for example the same
+  reordering through the b42 commands, plus a check that the plan chat is
+  started with the commands and the instruction to change something only after
+  the owner says yes. Leave everything else as it is."
 
 ## Next
 
@@ -53,6 +61,10 @@ For the owner, at T1:
 
 For Design and Cut:
 
+- Today `plan-chat` starts as bare `claude` (`crates/b42-herdr/src/layout.rs`).
+  The "chat plans" scenario needs the commands and the rule to be part of that
+  start command, where a test with a fake herdr can read them. It does not show
+  that the chat obeys the rule.
 - SYS-80 to SYS-83 and SYS-85 replace or narrow parts of SYS-17, SYS-51, SYS-55
   and SYS-60, as the section intro in `system.md` says. ADR-0019 (the tree, G4
   Q9 A) and the UI design's plan tab need a new ADR or a note.

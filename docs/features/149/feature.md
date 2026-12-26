@@ -159,6 +159,8 @@ Scenario: a requirement's window
 
 Scenario: the chat plans
 
-- Given the Plan tab with two features in `next`
-- When the owner asks the chat to put the second one first and says yes
-- Then the roadmap shows the new order, and nothing changed before the yes
+- Given F24 before F25 in `next`, a fake herdr and a fake `claude` on `PATH`
+- When `b42 up` builds the Plan tab and `b42 feature earlier F25` is run
+- Then `b42 feature list` shows F25 before F24 in `next`
+- And the command that starts `plan-chat` names the planning commands
+- And it says to change something only after the owner says yes
