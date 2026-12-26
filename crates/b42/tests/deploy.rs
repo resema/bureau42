@@ -265,16 +265,26 @@ async fn sys64_deploy_goes_live_or_goes_back() {
     let silent = w.commit(
         "silent",
         &w.migration(9002),
-        "#!/bin/sh\ndb=@DB@\n@MIGRATE@\nsleep 600\n",
+        "#!/bin/sh\ndb=@DB@\n@MIGRATE@\nexec sleep 600\n",
     );
     let badmig = w.commit("badmig", "echo 'bad migration' >&2; exit 1", HEALTHY);
     w.install_and_start(&first);
+    // Ten dumps of earlier deploys, older than any of this run.
+    let backups = w.settings.home.join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    for n in 0..10 {
+        std::fs::write(backups.join(format!("1000000000{n:03}-old.dump")), "").unwrap();
+    }
 
     // A good build goes live, its migration with it.
     assert_eq!(w.deploy(&good[..10]).await, State::Done);
     w.runs(&good).await;
     assert!(w.table("m9001").await);
     assert_eq!(w.exceptions().await, 0);
+    // The last ten dumps stay.
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 10);
+    assert!(!backups.join("1000000000000-old.dump").exists());
+    assert!(backups.join("1000000000001-old.dump").exists());
     assert_eq!(
         w.scalar("select count(*) from deploys where state = 'done' and migrates")
             .await,

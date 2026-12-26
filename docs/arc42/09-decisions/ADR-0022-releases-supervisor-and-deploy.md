@@ -62,4 +62,7 @@ Running `b42 deploy` again reads the journal. All steps can be repeated.
   intake and the heartbeat, which the old build reads again from GitHub.
 - A build that turns unhealthy after its first heartbeat is not rolled back;
   the supervisor gives up and the pane says why.
-- Dumps in `<B42_HOME>/backups/` are not removed.
+- After a deploy that went live, `<B42_HOME>/backups/` keeps the last 10
+  dumps.
+- Deploy reaches the database as `b42` does (SYS-67): the release's `b42`
+  reads the Keychain itself, and `pg_dump` logs in inside the container.

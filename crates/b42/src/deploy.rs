@@ -29,6 +29,8 @@ pub const DEFAULT_CONTAINER: &str = "bureau42-v2-db-1";
 pub const CARGO_ENV: &str = "B42_CARGO";
 /// Set on the process that does the work, in a session of its own.
 const WORKER_ENV: &str = "B42_DEPLOY_WORKER";
+/// How many dumps `backups` keeps after a deploy that went live.
+const KEEP_DUMPS: usize = 10;
 
 #[derive(clap::Args, Clone)]
 pub struct DeployArgs {
@@ -113,7 +115,7 @@ pub struct Source {
     pub default_branch: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Settings {
     pub home: PathBuf,
     pub database: PgConnectOptions,
@@ -461,7 +463,8 @@ impl Deploy<'_> {
 
     /// Run a program, its output into the log.
     fn run(&self, cmd: &mut Command) -> Result<()> {
-        let name = format!("{cmd:?}");
+        // Not `{cmd:?}`: that shows the environment.
+        let name = program(cmd);
         let log = self.log_file()?;
         let status = cmd
             .stdin(Stdio::null())
@@ -700,6 +703,9 @@ impl Deploy<'_> {
                 hold::lift(&self.pool().await?).await?;
                 self.save(State::Done).await?;
                 release::prune(&self.s.home, &[&self.j.sha, &self.j.prev])?;
+                if let Err(e) = prune_dumps(&self.s.home.join("backups")) {
+                    self.log(&format!("old dumps were not removed: {e:#}"));
+                }
                 Ok(())
             }
             Err(e) => {
@@ -824,6 +830,20 @@ impl Deploy<'_> {
             self.log(&format!("no Inbox item: {e:#}"));
         }
     }
+}
+
+/// Keep the last [`KEEP_DUMPS`] dumps; their names start with the deploy's time.
+fn prune_dumps(dir: &Path) -> Result<()> {
+    let mut dumps: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "dump"))
+        .collect();
+    dumps.sort();
+    for old in &dumps[..dumps.len().saturating_sub(KEEP_DUMPS)] {
+        std::fs::remove_file(old)?;
+    }
+    Ok(())
 }
 
 fn program(cmd: &Command) -> String {
