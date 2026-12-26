@@ -760,7 +760,11 @@ From [the feature](../features/149/feature.md). ASSUMPTION: not approved by the
 owner until its design pull request merges. Once it does, SYS-80 and SYS-81
 replace the tree and the marking of SYS-55, SYS-85 replaces its "no way to take
 a feature out of its milestone", and SYS-82 and SYS-83 replace the start of
-Shape on recording in SYS-17.
+Shape on recording in SYS-17. SYS-80 and SYS-81 also replace SYS-60's sentence
+that the Plan tab prints each story's level in the build order (`ASSUMPTION`:
+the drawing has no levels); the rest of SYS-60 holds. SYS-85 narrows SYS-51: a
+feature in `done` can no longer be put into or moved to a milestone
+(`ASSUMPTION`).
 
 ### SYS-80 The roadmap
 
@@ -800,15 +804,19 @@ rules.)
 
 THE SYSTEM SHALL let the owner, in the Plan tab, order, park or release the
 selected feature, move it to a milestone or to none, create a milestone and file
-a new idea, and SHALL offer no action that the feature's column does not allow.
-(StR-12. `ASSUMPTION`: a feature in `done` cannot be moved.)
+a new idea, and SHALL offer no action that the feature's column does not allow,
+moving a feature in `done` being refused also by `b42 milestone add`, `move` and
+`remove`. (StR-12. `ASSUMPTION`: a feature in `done` cannot be moved; this
+narrows SYS-51.)
 
 ### SYS-86 Every planning action is a command
 
 THE SYSTEM SHALL offer every planning action of the Plan tab also as a `b42`
-command with the same rules, and SHALL tell the plan chat these commands and to
-run one that changes something only after the owner's yes. (StR-12.
-`ASSUMPTION`: the yes is not enforced.)
+command with the same rules, where `b42 feature "<text>" --milestone M<n>` opens
+no issue for an unknown milestone and otherwise opens it, records the feature
+and puts it into that milestone before it ends, and SHALL tell the plan chat
+these commands and to run one that changes something only after the owner's yes.
+(StR-12. `ASSUMPTION`: the option and its steps; the yes is not enforced.)
 
 ### SYS-87 The requirements of the selected feature
 

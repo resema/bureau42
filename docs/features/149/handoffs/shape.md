@@ -6,6 +6,10 @@
   scenarios).
 - Added StR-11 to StR-13, and SYS-80 to SYS-89.
 - Reused SYS-12, SYS-16, SYS-37, SYS-50, SYS-51, SYS-52, SYS-58 and SYS-60.
+- Rerun after the Check step: the section intro in `system.md` now says that the
+  roadmap replaces SYS-60's sentence on story levels, and that SYS-85 narrows
+  SYS-51. A new idea gets its milestone by `b42 feature "<text>" --milestone`
+  (SYS-86).
 - Read the issue, the approved drawing and its source, the requirements, and
   parts of the code and design docs. No code, test or ADR changed. Nothing was
   run or tested.
@@ -23,8 +27,9 @@
 - ASSUMPTION: bugs are outside the roadmap, the order and the cap.
 - ASSUMPTION: order, park and release act only on unstarted features.
 - ASSUMPTION: marking with `space` and the printed story levels go away.
+- ASSUMPTION: an accepted feature cannot be moved, by key or by command.
 - ASSUMPTION: new commands are `b42 feature earlier|later|park|release` and
-  `b42 milestone remove`.
+  `b42 milestone remove`, and `b42 feature "<text>"` gets `--milestone`.
 - ASSUMPTION: fulfilled means every story that builds it is `shipped` or
   `satisfied`.
 - ASSUMPTION: the chat's wait for a yes is an instruction, not enforced.
@@ -48,9 +53,14 @@ For the owner, at T1:
 
 For Design and Cut:
 
-- SYS-80 to SYS-83 and SYS-85 replace parts of SYS-55 and SYS-17, as the section
-  intro in `system.md` says. ADR-0019 (the tree, G4 Q9 A) and the UI design's
-  plan tab need a new ADR or a note.
+- SYS-80 to SYS-83 and SYS-85 replace or narrow parts of SYS-17, SYS-51, SYS-55
+  and SYS-60, as the section intro in `system.md` says. ADR-0019 (the tree, G4
+  Q9 A) and the UI design's plan tab need a new ADR or a note.
+- `b42 feature "<text>"` takes no milestone today. `b42 demo seed-milestone`
+  already records its features itself (`crates/b42/src/demo.rs`), the same way
+  the new option would.
+- The refusal for accepted features is new: `add` and `move_to` in
+  `crates/b42-feature/src/milestone.rs` refuse only dropped ones.
 - "Started" cannot be read from the state `idea`: a send back at T1 returns a
   started feature to `idea` (SYS-20).
 - The column and order need a migration (`crates/*/migrations/**` is an `ask`

@@ -47,14 +47,17 @@ The roadmap:
   `no milestone` shows only while it has a feature, although the drawing's
   source always makes it.
 - ASSUMPTION: all accepted features stay on the roadmap; the pane scrolls.
-- ASSUMPTION: the story level in the build order (SYS-60) is no longer printed,
-  because the drawing has none.
+- ASSUMPTION: the story level in the build order is no longer printed in the
+  Plan tab, because the drawing has none. This replaces that one sentence of
+  SYS-60; its naming rules, reused here, hold.
 
 Planning:
 
 - ASSUMPTION: order, park and release act only on a feature that has not
   started. There is no way to stop a started feature, and no drop in the tab.
-- ASSUMPTION: an accepted feature cannot be moved to another milestone.
+- ASSUMPTION: an accepted feature cannot be moved, as the drawing's source
+  has it. This narrows SYS-51: `b42 milestone add`, `move` and `remove` refuse
+  such a feature too.
 - ASSUMPTION: `m` moves to the next milestone in number order, then to none,
   then to the first again, as the drawing's source does.
 - ASSUMPTION: marking features with `space` and making a milestone with them
@@ -62,11 +65,17 @@ Planning:
 - ASSUMPTION: `n` asks for the name and the demo sentence before it creates the
   milestone (SYS-50 needs both), not the placeholders of the drawing's source.
 - ASSUMPTION: `i` asks for one line of text, opens the issue on the selected
-  feature's repository and takes over that feature's milestone.
-- ASSUMPTION: the commands are `b42 feature earlier|later|park|release F<n>`,
-  `b42 milestone remove F<n>`, the existing `b42 milestone new|add|move` and the
-  existing `b42 feature "<text>"`. `b42 feature list` prints each feature's
-  column and place.
+  feature's repository and takes over that feature's milestone, if it has one.
+- ASSUMPTION: `b42 feature "<text>"` gets a new option `--milestone M<n>`, and
+  `i` does the same as that command. With a milestone, the command checks that
+  it exists, opens the issue, records the feature itself without waiting for
+  intake (which then finds it known) and puts it into the milestone. If the
+  write after the issue fails, it says so: intake records the feature without a
+  milestone, and `b42 milestone add` puts it in.
+- ASSUMPTION: the other commands are
+  `b42 feature earlier|later|park|release F<n>`, `b42 milestone remove F<n>` and
+  the existing `b42 milestone new|add|move`. `b42 feature list` prints each
+  feature's column and place.
 - ASSUMPTION: the plan chat is `claude` as today. It is told the commands and to
   run none that changes something before the owner's yes. Nothing enforces that
   yes. The `y do both` in the drawing is the owner answering in the chat.
@@ -111,6 +120,12 @@ Scenario: a new idea waits
 - Given the daemon runs and a repository is registered
 - When the owner runs `b42 feature "export to CSV"` and waits 3 minutes
 - Then the feature is in `later` and no Shape run has started
+
+Scenario: a new idea in a milestone
+
+- Given a milestone M1 and one registered repository
+- When the owner runs `b42 feature "export to PDF" --milestone M1`
+- Then the feature stands at once in M1's row under later
 
 Scenario: release
 
