@@ -2,9 +2,9 @@
 
 The owner learns that bureau42 is stuck without looking for it. `b42 stuck`
 reads Postgres once, prints one line for each thing that is stuck and since
-when, and says it with its exit code, so that a script can run it every minute.
-On 2026-12-26 a deploy question waited 3 h 45 min in the Inbox and nobody was
-told.
+when (where there is a time), and says it with its exit code, so that a script
+can run it every minute. On 2026-12-26 a deploy question waited 3 h 45 min in
+the Inbox and nobody was told.
 
 Serves: StR-1
 Reuses: SYS-60, SYS-67
@@ -22,7 +22,8 @@ Reuses: SYS-60, SYS-67
 - ASSUMPTION: a deploy excuses only the daemon's heartbeat. The other three
   checks go on during a deploy.
 - ASSUMPTION: a database where the daemon never wrote a heartbeat is stuck,
-  unless a deploy is under way.
+  unless a deploy is under way. There is no time to name then: the daemon's line
+  says `no heartbeat yet` and has no `since`.
 - ASSUMPTION: "an Inbox item" is every kind, `permission` and `deploy`
   included, and its age counts from when it was raised. A `deploy` item that a
   newer green `main` replaces starts again at zero.
@@ -36,8 +37,8 @@ Reuses: SYS-60, SYS-67
   request that waits for the owner (its Inbox item and its queue entry).
 - ASSUMPTION: each line names the thing as SYS-60 does (`demo F54`,
   `demo F54.2`, `demo#16`) and ends with `since YYYY-MM-DD HH:MM` in the host's
-  time zone. The daemon comes first, then Inbox items, steps and queue entries,
-  each oldest first.
+  time zone, except the line `no heartbeat yet`. The daemon comes first, then
+  Inbox items, steps and queue entries, each oldest first.
 - ASSUMPTION: a database that does not answer within 10 seconds cannot be read,
   so that a run every minute never piles up.
 - ASSUMPTION: the line about an unreadable database goes to standard output,
@@ -62,6 +63,12 @@ Scenario: the daemon is gone
 - Given no deploy is under way and `b42 down` was run over 2 minutes ago
 - When the owner runs `b42 stuck`
 - Then a line says since when the daemon is silent, and the exit code is 1
+
+Scenario: the daemon never ran
+
+- Given a database with no daemon heartbeat and no deploy under way
+- When the owner runs `b42 stuck`
+- Then a line says `no heartbeat yet`, with no time, and the exit code is 1
 
 Scenario: the database cannot be read
 

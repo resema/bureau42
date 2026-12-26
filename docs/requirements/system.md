@@ -684,16 +684,17 @@ may be constants.
 ### SYS-70 The stuck command
 
 WHEN `b42 stuck` is run, THE SYSTEM SHALL read Postgres once, print one line for
-each thing that is stuck with what it is and since when, and end with exit code
-1, or, when nothing is stuck, print only `nothing is stuck` and end with exit
-code 0. (StR-1.)
+each thing that is stuck with what it is and since when (except a daemon that
+never had a heartbeat, SYS-71), and end with exit code 1, or, when nothing is
+stuck, print only `nothing is stuck` and end with exit code 0. (StR-1.)
 
 ### SYS-71 A silent daemon
 
 WHILE no deploy is under way, WHEN `b42 stuck` finds no daemon heartbeat for 2
-minutes, THE SYSTEM SHALL report the daemon as stuck. (StR-1. `ASSUMPTION`: a
-deploy is under way while its hold is at most 60 minutes old; no heartbeat ever
-counts as silent.)
+minutes, THE SYSTEM SHALL report the daemon as stuck since its last heartbeat,
+or, when there never was one, as `no heartbeat yet` with no time. (StR-1.
+`ASSUMPTION`: a deploy is under way while its hold is at most 60 minutes old;
+a database with no heartbeat ever counts as silent, and the wording for it.)
 
 ### SYS-72 An unanswered Inbox item
 
