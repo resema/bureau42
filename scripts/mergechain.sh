@@ -1,7 +1,7 @@
 #!/bin/zsh
 # mergechain.sh: merge approved PRs one after the other, safely.
 # For each PR: rebase its branch onto main if it is behind, wait for green CI on
-# that exact head (every run on it: markdown always, ci unless the PR is
+# that exact head (no run on it failed: markdown always, ci unless the PR is
 # doc-only), refuse if main moved since, then merge only that head
 # (--match-head-commit). Stops at the first conflict, red or timed-out CI, or
 # moved main. After a merge it removes the PR's worktree, local and remote
@@ -29,14 +29,16 @@ for n in "$@"; do
   need=(markdown)
   files=$(gh pr view $n --json files,changedFiles -q 'if .changedFiles > (.files|length) then "truncated" else .files[].path end' 2>/dev/null)
   if [ -z "$files" ] || echo "$files" | grep -qE '^(playbooks|demo)/' || echo "$files" | grep -qvE '(\.md$|^docs/)'; then need+=(ci); fi
+  # A `skipped` run is the pull request side of a lane branch (ci.yml): not red, but not the
+  # success that `need` asks for either.
   for i in {1..90}; do
     runs=$(gh run list --commit $head --json databaseId,workflowName,status,conclusion -q '.[]|"\(.workflowName) \(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null)
-    red=$(echo "$runs" | grep ' completed ' | grep -v ' completed success$')
+    red=$(echo "$runs" | grep ' completed ' | grep -vE ' completed (success|skipped)$')
     [ -n "$red" ] && { echo "#$n CI RED ${red//$'\n'/, } head $head"; exit 1; }
-    # Green: every run is a success and each needed workflow has one.
+    # Green: every run is over and each needed workflow has a success.
     ok=1
-    echo "$runs" | grep -qv ' completed success$' && ok=0
-    for w in $need; do echo "$runs" | grep -q "^$w " || ok=0; done
+    echo "$runs" | grep -qvE ' completed (success|skipped)$' && ok=0
+    for w in $need; do echo "$runs" | grep -q "^$w .* completed success$" || ok=0; done
     (( ok )) && break
     sleep 20
   done

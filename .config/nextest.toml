@@ -1,0 +1,7 @@
+# CI: run every test (a red proof needs all failures) and write the JUnit report to
+# target/nextest/ci/junit.xml.
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"

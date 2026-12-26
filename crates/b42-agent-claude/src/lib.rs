@@ -80,6 +80,13 @@ impl AgentCli for ClaudeAgent {
         }
     }
 
+    /// Headless runs skip the permissions and have no list.
+    fn allow_tools(&self, command: &mut Vec<String>, tools: &[String]) {
+        if let Some(i) = command.iter().position(|a| a == "--allowedTools") {
+            command.splice(i + 1..i + 1, tools.iter().cloned());
+        }
+    }
+
     fn credential(&self) -> CredentialSpec {
         CredentialSpec {
             env: TOKEN_ENV,

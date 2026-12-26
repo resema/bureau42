@@ -93,3 +93,11 @@ fn sys44_every_footer_tells_the_agent_to_use_only_allowed_tools() {
         assert!(p.contains("no `;`, `&&`, pipes or loops"), "{p}");
     }
 }
+
+#[test]
+fn an_image_named_b42_is_never_pulled() {
+    let mut s = spec("t");
+    assert!(DockerCli::run_args(&s).contains(&"--pull=never".to_owned()));
+    s.image = "alpine".into();
+    assert!(!DockerCli::run_args(&s).contains(&"--pull=never".to_owned()));
+}

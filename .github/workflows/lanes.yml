@@ -1,0 +1,15 @@
+# The full checks of ci.yml on the branches the lanes push. Its own file because these pushes
+# must run whatever they change: the lane waits for a check run, and ci.yml skips the pull
+# request. ci.yml's `paths` rule is for `main`.
+name: ci
+
+on:
+  push:
+    branches: ["bug/**", "story/**", "accept/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml

@@ -139,6 +139,8 @@ pub struct StepSpec {
     pub mode: RunMode,
     /// Interactive: how long after the last turn ended, with no new session line, the run is over.
     pub idle_grace: Duration,
+    /// The repository's `allow` of `bureau42.toml`.
+    pub allow: Vec<String>,
 }
 
 impl StepSpec {
@@ -156,6 +158,7 @@ impl StepSpec {
             pack: BTreeMap::new(),
             mode: RunMode::from_env(),
             idle_grace: idle_grace_from_env(),
+            allow: Vec::new(),
         }
     }
 

@@ -206,8 +206,12 @@ impl DockerCli {
             format!("{}:{AGENT_HOME}", spec.home_dir.display()),
             "-w".into(),
             "/work".into(),
-            spec.image.clone(),
         ]);
+        // A repository's image is one built on this host: never fetch one of that name.
+        if spec.image.starts_with("b42-") {
+            a.push("--pull=never".into());
+        }
+        a.push(spec.image.clone());
         a.extend(spec.command.iter().cloned());
         a
     }

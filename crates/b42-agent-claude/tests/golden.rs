@@ -4,7 +4,7 @@
 //! the code moved. Kept until S1 is merged; the contract suite (S2) takes over.
 
 use b42_agent::{AgentCli, Launch, RunMode, SessionRef, StepRequest};
-use b42_agent_claude::ClaudeAgent;
+use b42_agent_claude::{ClaudeAgent, launch};
 use std::path::Path;
 
 const PROMPT: &str = "Fix the bug.\nSecond line with \"quotes\" and $VAR and 'single'.";
@@ -103,4 +103,21 @@ fn the_headless_home_has_only_the_config() {
     assert_eq!(t, "d .claude 111\nf .claude.json 0\n");
     let c = std::fs::read_to_string(home.path().join(".claude.json")).unwrap();
     assert_eq!(c, golden("claude.json"));
+}
+
+#[test]
+fn allowed_tools_of_the_repository_join_the_interactive_list_only() {
+    let tools = ["Bash(cargo:*)".to_string()];
+    let mut interactive = launch::claude_interactive_command("p", "m", "medium", "sid");
+    ClaudeAgent.allow_tools(&mut interactive, &tools);
+    let flag = interactive
+        .iter()
+        .position(|a| a == "--allowedTools")
+        .unwrap();
+    assert_eq!(interactive[flag + 1], "Bash(cargo:*)");
+    assert_eq!(interactive[flag + 2], "Read");
+    let headless = launch::claude_command("p", "m", "medium");
+    let mut same = headless.clone();
+    ClaudeAgent.allow_tools(&mut same, &tools);
+    assert_eq!(same, headless);
 }
