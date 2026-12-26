@@ -350,7 +350,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     }
     // What the CLI needs in its home (config, hook and status line scripts) is the adapter's.
     let session = session_id.map(|s| SessionRef(s.to_owned()));
-    let launch = agent.launch(
+    let mut launch = agent.launch(
         &StepRequest {
             prompt: spec.full_prompt(),
             model: spec.model.clone(),
@@ -363,6 +363,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             RunMode::Headless
         },
     )?;
+    agent.allow_tools(&mut launch.command, &spec.allow);
     launch.install(&home_dir)?;
 
     let token = tokens.token()?;

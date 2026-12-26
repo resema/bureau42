@@ -202,6 +202,10 @@ pub trait AgentCli: Send + Sync {
     fn id(&self) -> AgentId;
     fn capabilities(&self) -> Capabilities;
 
+    /// Let an interactive run use `tools` without asking, besides the adapter's own list. A CLI
+    /// without such a list ignores them.
+    fn allow_tools(&self, _command: &mut Vec<String>, _tools: &[String]) {}
+
     /// The argv and home files for one step. An adapter without `interactive` refuses
     /// [`RunMode::Interactive`].
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch>;

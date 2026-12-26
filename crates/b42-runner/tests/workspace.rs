@@ -24,7 +24,12 @@ fn sys2_clone_is_depth_1_without_tags_single_branch() {
             "refs/tags",
         ],
     );
-    assert_eq!(refs, "refs/remotes/origin/main", "{refs}");
+    // git before 2.48 also writes the symref `origin/HEAD` here.
+    let branches: Vec<_> = refs
+        .lines()
+        .filter(|r| *r != "refs/remotes/origin/HEAD")
+        .collect();
+    assert_eq!(branches, ["refs/remotes/origin/main"], "{refs}");
 }
 
 #[test]

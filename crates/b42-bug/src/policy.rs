@@ -31,6 +31,8 @@ struct RawConfig {
     /// Minutes.
     ci_timeout_minutes: Option<u64>,
     story_cap: Option<usize>,
+    image: Option<String>,
+    allow: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +44,10 @@ pub struct Policy {
     pub story_cap: usize,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
+    /// The agent image of the repository's runs; `None`: the runner's own.
+    pub image: Option<String>,
+    /// Tools an interactive run may use without asking, besides the adapter's list.
+    pub allow: Vec<String>,
     tests: GlobSet,
     never_set: GlobSet,
 }
@@ -70,7 +76,21 @@ impl Policy {
             "story_cap in bureau42.toml must be at least 1"
         );
         let never = raw.never.unwrap_or_default();
+        if let Some(image) = &raw.image {
+            anyhow::ensure!(
+                is_local_image(image),
+                "image in bureau42.toml must be a local image `b42-<name>[:<tag>]`, got {image:?}"
+            );
+        }
+        let allow = raw.allow.unwrap_or_default();
+        // They go on the CLI's command line, where a leading `-` would be a flag.
+        anyhow::ensure!(
+            !allow.iter().any(|t| t.starts_with('-')),
+            "allow in bureau42.toml names tools, not flags: {allow:?}"
+        );
         Ok(Policy {
+            image: raw.image,
+            allow,
             test_command: raw.test.unwrap_or_else(|| DEFAULT_TEST_COMMAND.into()),
             ci_timeout: raw
                 .ci_timeout_minutes
@@ -90,6 +110,17 @@ impl Policy {
     pub fn is_never_path(&self, path: &str) -> bool {
         self.never_set.is_match(path)
     }
+}
+
+/// `b42-<name>[:<tag>]`: no registry, no namespace, no digest.
+fn is_local_image(image: &str) -> bool {
+    let (name, tag) = image.split_once(':').unwrap_or((image, "latest"));
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    name.starts_with("b42-") && ok(name) && ok(tag)
 }
 
 /// A test the reproduce commit added.
@@ -341,6 +372,30 @@ mod tests {
             2
         );
         assert!(Policy::from_toml(Some("story_cap = 0")).is_err());
+    }
+
+    #[test]
+    fn image_and_allow_default_to_nothing_and_take_only_local_images() {
+        let p = Policy::from_toml(None).unwrap();
+        assert!(p.image.is_none() && p.allow.is_empty());
+        let p = Policy::from_toml(Some(
+            "image = \"b42-agent-rust:dev\"\nallow = [\"Bash(cargo:*)\"]",
+        ))
+        .unwrap();
+        assert_eq!(p.image.as_deref(), Some("b42-agent-rust:dev"));
+        assert_eq!(p.allow, ["Bash(cargo:*)"]);
+        for bad in [
+            "rust:1",
+            "ghcr.io/x/b42-a",
+            "b42-a/b",
+            "b42-a@sha256:00",
+            "b42-a:",
+            "-v",
+        ] {
+            let toml = format!("image = \"{bad}\"");
+            assert!(Policy::from_toml(Some(&toml)).is_err(), "{bad}");
+        }
+        assert!(Policy::from_toml(Some("allow = [\"--x\"]")).is_err());
     }
 
     fn commit(files: &[(&str, &[&str])]) -> CommitInfo {

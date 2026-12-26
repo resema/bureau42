@@ -3,9 +3,10 @@
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_agent::AgentCli;
+use b42_bug::policy::Policy;
 use b42_bug::ports as p;
 use b42_runner::runtime::{ContainerRuntime, DockerCli, Keychain, TokenSource};
-use b42_runner::{RunRequest, RunnerError, StepSpec, run_step};
+use b42_runner::{RunRequest, RunnerError, StepSpec, run_step, workspace};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,19 @@ pub(crate) fn spec_step(s: p::Step) -> b42_runner::Step {
         p::Step::Resolve => b42_runner::Step::Resolve,
         p::Step::Accept => b42_runner::Step::Accept,
     }
+}
+
+/// `bureau42.toml` as the default branch has it, from a clone of its own: the step's work folder
+/// and branch are the agent's to write, and they must not choose its image or tools.
+fn default_policy(repo_url: &str, branch: &str) -> Result<Policy> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("repo");
+    workspace::prepare(repo_url, branch, &dir)?;
+    let toml = match workspace::git(&dir, &["ls-tree", "HEAD", "--", "bureau42.toml"])? {
+        s if s.is_empty() => None,
+        _ => Some(workspace::git(&dir, &["show", "HEAD:bureau42.toml"])?),
+    };
+    Policy::from_toml(toml.as_deref())
 }
 
 /// The files, the added lines and the removed lines.
@@ -251,12 +265,15 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         }
         spec.wall_timeout = self.timeout;
         spec.pack = req.context_pack.iter().cloned().collect();
+        let repo_url = format!("{}/{}.git", self.git_base, req.repo.github);
+        let policy = default_policy(&repo_url, &req.repo.default_branch)?;
+        spec.allow = policy.allow;
         let run = RunRequest {
             spec,
-            repo_url: format!("{}/{}.git", self.git_base, req.repo.github),
+            repo_url,
             base_branch: req.base_branch.clone(),
             merge_branch: req.merge_branch.clone(),
-            image: self.image.clone(),
+            image: policy.image.unwrap_or_else(|| self.image.clone()),
             runs_dir: self.runs_dir.clone(),
         };
         let failed = |reason, detail: String| p::StepResult {

@@ -337,3 +337,24 @@ async fn a_rebase_step_gets_the_default_branch_head_and_returns_its_merge_commit
     assert_eq!(c.added["a.txt"], ["feature"]);
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn image_comes_from_bureau42_toml_of_the_default_branch_only() {
+    let mut w = world("agent-image").await;
+    let clone = w.root.join("clone");
+    let bare = w.root.join("remote/o/r.git").display().to_string();
+    let push = |branch: &str, toml: &str| {
+        std::fs::write(clone.join("bureau42.toml"), toml).unwrap();
+        git(&clone, &["add", "bureau42.toml"]);
+        git(&clone, &["commit", "-m", "config"]);
+        git(&clone, &["push", &bare, &format!("HEAD:{branch}")]);
+    };
+    push("main", "image = \"b42-rust:dev\"");
+    // A branch an agent wrote: its file must not count.
+    push("bug/7", "image = \"b42-evil\"");
+    w.req.base_branch = "bug/7".into();
+    let rt = FakeRuntime::with_lines(vec![r#"{"type":"result","subtype":"success"}"#.into()]);
+    runner(&w, rt.clone()).execute(&w.req).await.unwrap();
+    assert_eq!(rt.specs.lock().unwrap()[0].image, "b42-rust:dev");
+    w.db.drop().await;
+}
