@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+b42-confined.workspace = true
 async-trait.workspace = true
 globset.workspace = true
 quick-xml.workspace = true

@@ -188,16 +188,16 @@ impl Remote {
             &["clone", "--quiet", "--branch", "main", &self.url, p],
             None,
         )?;
-        let target = path.join(file);
-        let text =
-            std::fs::read_to_string(&target).with_context(|| format!("no {file} on main"))?;
+        // What is on `main` was written by agents too: no symlink out of the clone (SYS-61).
+        let text = b42_confined::read_to_string(&path, file)
+            .with_context(|| format!("no {file} on main"))?;
         if !text.contains(needle) {
             return crate::refuse(format!("{file} on main has no `{needle}`"));
         }
         if text.ends_with(block) {
             return crate::refuse(format!("{file} on main already has the change"));
         }
-        std::fs::write(&target, text + block)?;
+        b42_confined::write(&path, file, (text + block).as_bytes())?;
         let d = Some(path.as_path());
         self.run(d, &["add", "--", file], None)?;
         self.run(

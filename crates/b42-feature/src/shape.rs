@@ -274,7 +274,7 @@ fn intent_text(
             sys_block,
         ),
     ] {
-        let text = std::fs::read_to_string(dir.join(path)).unwrap_or_else(|_| added(path));
+        let text = b42_confined::read_to_string(dir, path).unwrap_or_else(|_| added(path));
         let sections = ids::sections_in(&text, kind, block);
         if !sections.is_empty() {
             out.push_str(&format!("\n{title}:\n\n{}\n", sections.join("\n\n")));
@@ -504,14 +504,14 @@ impl FeatureLane {
                 _ => self.raise(f, "Shape", title, detail).await,
             };
         }
-        let file = std::fs::read_to_string(res.repo_dir.join(feature_md(n))).ok();
+        let file = b42_confined::read_to_string(&res.repo_dir, feature_md(n)).ok();
         // The handoff is the step's own output (SYS-32), not part of what Shape may touch.
         let commits = handoff::strip(&res.commits, &hpath);
         let intent = intent_text(&res.repo_dir, &commits, n, file.clone(), blocks);
         // The branch's stakeholder.md as the clone holds it; else what was there before and
         // what the commits added.
         let stakeholder =
-            std::fs::read_to_string(res.repo_dir.join(&layout_str)).unwrap_or_else(|_| {
+            b42_confined::read_to_string(&res.repo_dir, &layout_str).unwrap_or_else(|_| {
                 let mut text = docs.get(&layout_str).cloned().unwrap_or_default();
                 for line in commits
                     .iter()

@@ -846,7 +846,7 @@ impl FeatureLane {
                 reason = Some(format!("{title}: {detail}"));
                 continue;
             }
-            let file = std::fs::read_to_string(res.repo_dir.join(REPORT_PATH)).ok();
+            let file = b42_confined::read_to_string(&res.repo_dir, REPORT_PATH).ok();
             previous = file.clone();
             match check_run(&res.commits, file) {
                 Ok(r) => {
