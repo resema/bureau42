@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 
 /// The repository named `slow` waits at the gate before its step runs.
 struct SlowRunner {
@@ -160,6 +161,106 @@ async fn sys14_a_long_step_of_one_repo_does_not_block_another_and_is_not_started
     assert!(!w.bugs.is_running(w.slow));
     assert_eq!(w.fake.with(|f| f.runs.len()), 2);
     w.db.drop().await;
+}
+
+impl World {
+    async fn issue_state(&self, repo: i64, issue: i32) -> Option<String> {
+        sqlx::query_scalar("select state from bugs where repo_id = $1 and issue_number = $2")
+            .bind(repo)
+            .bind(issue)
+            .fetch_optional(&self.db.pool)
+            .await
+            .unwrap()
+    }
+
+    /// One pass; returns once the reproduce step of issue 7 of the slow repo
+    /// waits at the gate.
+    async fn hold_the_slow_step(&self) -> Vec<JoinHandle<()>> {
+        let handles = self.bugs.pass().await.unwrap();
+        for _ in 0..200 {
+            if self.entered.load(Ordering::SeqCst) == 1 {
+                return handles;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the slow step never started");
+    }
+
+    /// Passes go on, the gate stays shut, until `done` holds or 5 s are over.
+    async fn passes_until(
+        &self,
+        repo: i64,
+        issue: i32,
+        handles: &mut Vec<JoinHandle<()>>,
+        done: impl Fn(Option<&str>) -> bool,
+    ) -> Option<String> {
+        let mut state = self.issue_state(repo, issue).await;
+        for _ in 0..200 {
+            if done(state.as_deref()) {
+                break;
+            }
+            handles.extend(self.bugs.pass().await.unwrap());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            state = self.issue_state(repo, issue).await;
+        }
+        state
+    }
+
+    async fn open_the_gate(self, handles: Vec<JoinHandle<()>>) {
+        self.gate.add_permits(100);
+        for h in handles {
+            h.await.unwrap();
+        }
+        self.db.drop().await;
+    }
+}
+
+#[tokio::test]
+async fn bug143_a_green_fix_moves_on_while_another_bug_of_the_repo_runs_a_step() {
+    let w = world().await;
+    // Recorded before issue 7, its fix pushed, CI still running.
+    sqlx::query(
+        "insert into bugs (repo_id, issue_number, title, body, state, branch, green_sha) \
+         values ($1, 8, 't', 'b', 'fixing', 'bug/8', 'fix8')",
+    )
+    .bind(w.slow)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    let mut handles = w.hold_the_slow_step().await;
+    assert_eq!(w.issue_state(w.slow, 8).await.as_deref(), Some("fixing"));
+
+    w.fake.with(|f| f.ci.insert("fix8".into(), ci_green()));
+    let state = w
+        .passes_until(w.slow, 8, &mut handles, |s| s != Some("fixing"))
+        .await;
+    assert_ne!(
+        state.as_deref(),
+        Some("fixing"),
+        "the green fix waits for the other bug's step"
+    );
+    assert_eq!(w.entered.load(Ordering::SeqCst), 1, "one step at a time");
+    w.open_the_gate(handles).await;
+}
+
+#[tokio::test]
+async fn bug143_a_new_issue_is_recorded_while_a_step_of_the_repo_runs() {
+    let w = world().await;
+    let mut handles = w.hold_the_slow_step().await;
+
+    w.fake.with(|f| {
+        f.issues.push(Issue {
+            number: 9,
+            title: "t".into(),
+            body: "b".into(),
+        })
+    });
+    let state = w
+        .passes_until(w.slow, 9, &mut handles, |s| s.is_some())
+        .await;
+    assert_eq!(state.as_deref(), Some("recorded"), "SYS-1: no intake");
+    assert_eq!(w.entered.load(Ordering::SeqCst), 1, "one step at a time");
+    w.open_the_gate(handles).await;
 }
 
 #[tokio::test]
