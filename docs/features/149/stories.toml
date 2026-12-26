@@ -18,7 +18,7 @@ ranks, and the tables plan_view (one row: selected feature, link in focus, open
 window), requirements (repo, feature or null, id, title, text, the file it is
 from, and for a SYS the StR its entry names), feature_requirements and
 requirement_heads. Rows of a feature go with the feature.
-The switch (ADR-0028 point 6): started_at is set for every feature that has
+The switch (ADR-0030 point 6): started_at is set for every feature that has
 left `idea`, has a pull request or has a Shape run; no feature gets a rank.
 Done when: the table list test includes the new tables, a feature inserted
 afterwards has both columns null, and a test shows the switch rule on rows
@@ -37,7 +37,7 @@ paths = [
     "crates/b42-feature/tests/roadmap.rs",
 ]
 spec = """
-roadmap.rs (ADR-0028): the column of a feature (dropped is not shown; accepted
+roadmap.rs (ADR-0030): the column of a feature (dropped is not shown; accepted
 is done; started or not `idea` is now; ranked is next; else later), the place
 in next, release (goes last, one order over all repositories), park, earlier,
 later (swap with the neighbour in next), claim (first of next of one
@@ -133,16 +133,20 @@ paths = [
     "crates/b42-wire/tests/lane_order.rs",
 ]
 spec = """
-arc42 06 "The lane takes the next feature". policy.rs reads `feature_cap`
-(default 2, at least 1; `ASSUMPTION`). run_lane ticks no `idea` that has not
-started; then, while the repository has fewer features in `now` than the cap,
-it claims the first of its `next` and ticks it. A tick that fails with no
-Shape run recorded, or a held plan window, undoes the claim; a held window
-ends the run. An unreadable or invalid bureau42.toml claims nothing and the
-log says why. Bugs are not touched.
+arc42 06 "The lane takes the next feature" and ADR-0030. policy.rs reads
+`feature_cap` (default 2, at least 1; `ASSUMPTION`). run_lane ticks no `idea`
+that has not started; then, while the repository has fewer features in `now`
+than the cap, it claims the first of its `next` and ticks it. If that tick
+fails and the feature has no Shape run (held plan window or any other error),
+the claim is undone and this lane run claims nothing more. An unreadable or
+invalid bureau42.toml claims nothing and the log says why. Bugs are not
+touched.
 Done when: tests on a TestSchema with fake ports show: an unreleased feature
 gets no Shape run; a released one does; with two in `now` none is claimed;
-F25 moved before F24 starts first; a parked one does not start.
+F25 moved before F24 starts first; a parked one does not start; and, when the
+first of `next` fails before its Shape run with an error other than a held
+window, the lane run ends, it has its place again and no other was claimed
+(arc42 08 "Tests of the roadmap").
 """
 
 [[story]]
@@ -150,7 +154,7 @@ id = "chat-prompt"
 n = 7
 builds = ["SYS-86"]
 title = "The plan chat is told the planning commands and to wait for a yes"
-after = ["new-idea"]
+after = ["planning-commands"]
 paths = [
     "crates/b42-herdr/src/layout.rs",
     "crates/b42-herdr/tests/herdr.rs",
@@ -176,7 +180,7 @@ id = "roadmap-tab"
 n = 8
 builds = ["SYS-80", "SYS-81", "SYS-89"]
 title = "The Plan tab is the roadmap in three panes"
-after = ["chat-prompt"]
+after = ["new-idea", "chat-prompt"]
 paths = [
     "crates/b42-board/src/plan.rs",
     "crates/b42-board/src/plan_render.rs",
@@ -212,7 +216,8 @@ title, column and milestone, first line of the issue body, hint line without
 the word on clicks. `j`/`k`, `h`/`l` select, in either pane, through
 `plan_view`, seen by the other within 250 ms. The old tree, fold, mark and
 grab go. Keep the names `PlanApp::new`, `plan_render::Screen`, `demo::plan()`,
-`PlanView::features()`, `Kind::Plan` (label `roadmap`), `Kind::PlanChat`.
+`PlanView::features()`, `PlanView.milestones`, `MilestoneNode.features`,
+`layout::ensure_plan_tab`, `Kind::Plan` (label `roadmap`), `Kind::PlanChat`.
 `demo::plan()` is the drawing's data.
 Layout: split down keeping 0.72 (roadmap), the lower part split right keeping
 0.6 (`plan-selected`, then `plan-chat` in the checkout). `b42 up` replaces a
@@ -222,7 +227,9 @@ Look: the reference is rendered from the drawing at 2x, 2840 x 1880. The
 agent image has no browser; then (`ASSUMPTION`) use plan-roadmap.png scaled
 2x and cropped, and say so in look-test.md.
 Test step: rewrite the plurals test from `demo::plan()` without struct
-literals, asserting the four columns and `1 feature`. In the look test assert
+literals. The drawing's data has no count of one, so cut the features of the
+last row (`no milestone`) to one, then assert the four column names,
+`1 feature` and no `1 features`. In the look test assert
 the plan tab's panes `roadmap`, `plan-selected`, `plan-chat` and set its bound
 to 40 (`ASSUMPTION`, reset openly in look-test.md); in compose.rs only add
 lines. Demo "the roadmap".
@@ -279,7 +286,10 @@ a dropped feature. A failed read keeps rows and head.
 One public read: for a requirement its title, text, linked requirements,
 stories with states, source feature and file, and the status: fulfilled, not
 yet (`k of n stories shipped`), `proposed`, or `no story yet`.
-Done when: tests on a TestSchema with a fake code host show each rule.
+Done when: tests on a TestSchema with a fake code host show each rule, and
+read `proposed` for a requirement without a story in each state before
+`cut-ok`, after a send-back and in an `exception` raised before T2, and
+`no story yet` from `cut-ok` on (arc42 08).
 """
 
 [[story]]
