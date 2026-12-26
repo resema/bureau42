@@ -6,6 +6,7 @@ pub mod hold;
 pub mod keychain;
 pub mod refs;
 pub mod rotate;
+pub mod settings;
 pub mod shipped;
 pub mod usage;
 

@@ -328,6 +328,7 @@ async fn run() -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() {
+    b42_store::settings::enable();
     Cli::parse();
     if let Err(e) = run().await {
         eprintln!("b42d: {e:#}");

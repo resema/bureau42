@@ -1,4 +1,4 @@
-//! Draws the cost pane (SYS-45): the totals, the plan window with the guard's mark at 85 %,
+//! Draws the cost pane (SYS-45): the totals, the plan window with the guard's mark at the limit,
 //! today by step kind, then one row per container (step run), newest first, and under the list
 //! the selected run's detail. Colours and layout follow the other board panes and the
 //! drawing of the data tab (`docs/design/prototypes/board/data-tab.png`).
@@ -11,7 +11,6 @@ use crate::prs_render::wrap;
 use crate::render::{
     BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, counted, put,
 };
-use b42_store::usage::GUARD_SHARE;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -273,12 +272,12 @@ fn run_lines(r: &RunRow, selected: bool, w: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// The window bar: used share in cells, the guard's mark at 85 %.
+/// The window bar: used share in cells, the guard's mark at the limit.
 fn bar(v: &CostView, width: usize) -> Line<'static> {
     let share = v.window.claude_pct.map_or(0.0, |pct| pct / 100.0);
     let colour = if v.window.held() { RED } else { GREEN };
     let used = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
-    let mark = ((GUARD_SHARE * width as f64).round() as usize).min(width.saturating_sub(1));
+    let mark = ((v.window.limit * width as f64).round() as usize).min(width.saturating_sub(1));
     Line::from(
         (0..width)
             .map(|i| {
@@ -405,7 +404,7 @@ impl Widget for Screen<'_> {
             let note = format!(
                 "New runs wait above {:.0} % (red mark) and start again after the reset. \
                  The share is read from Claude Code's rate limits.",
-                GUARD_SHARE * 100.0
+                win.limit * 100.0
             );
             for l in wrap(&note, w) {
                 row(Line::styled(l, dim()), None, &mut y);

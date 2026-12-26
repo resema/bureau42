@@ -46,7 +46,8 @@ async fn sys12_migrations_create_all_tables() {
             "repos",
             "step_runs",
             "stories",
-            "story_numbers"
+            "story_numbers",
+            "stuck_things"
         ]
     );
     db.drop().await;
@@ -351,5 +352,126 @@ async fn sys12_the_rename_to_milestones_and_stories_keeps_the_rows() {
     .await
     .unwrap();
     assert_eq!(old_names, 0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_an_item_of_kind_stuck_with_the_one_option_ok_can_be_inserted() {
+    let db = TestDb::migrated().await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('stuck', 'daemon', 't', '{ok}')",
+    )
+    .await
+    .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_the_kind_check_adds_stuck_keeps_the_others_and_refuses_unknown() {
+    let db = TestDb::migrated().await;
+    let ins = |kind: &str| {
+        format!(
+            "insert into inbox_items (kind, subject, title, options) \
+             values ('{kind}', 's', 't', '{{ok}}')"
+        )
+    };
+    for kind in [
+        "intent",
+        "cut",
+        "question",
+        "exception",
+        "decision",
+        "permission",
+        "deploy",
+        "stuck",
+    ] {
+        db.exec(&ins(kind)).await.unwrap();
+    }
+    assert!(db.exec(&ins("bogus")).await.is_err());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_a_stuck_thing_with_a_null_since_can_be_stored() {
+    let db = TestDb::migrated().await;
+    let item: i64 = sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('stuck', 'daemon', 't', '{ok}') returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into stuck_things (key, since, inbox_item_id) \
+         values ('daemon', null, $1)",
+    )
+    .bind(item)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let row: (String, bool, i64) =
+        sqlx::query_as("select key, since is null, inbox_item_id from stuck_things")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, ("daemon".into(), true, item));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_stuck_things_has_one_row_per_key_that_refers_to_an_inbox_item() {
+    let db = TestDb::migrated().await;
+    let columns: Vec<(String, String, String)> = sqlx::query_as(
+        "select column_name::text, data_type::text, is_nullable::text \
+         from information_schema.columns \
+         where table_schema = $1 and table_name = 'stuck_things' \
+         order by ordinal_position",
+    )
+    .bind(&db.schema)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let column = |name: &str, kind: &str, nullable: &str| {
+        (name.to_string(), kind.to_string(), nullable.to_string())
+    };
+    assert_eq!(
+        columns,
+        [
+            column("key", "text", "NO"),
+            column("since", "timestamp with time zone", "YES"),
+            column("inbox_item_id", "bigint", "NO"),
+        ]
+    );
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('stuck', 'demo#16', 't', '{ok}')",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into stuck_things (key, since, inbox_item_id) \
+         select 'run 1', now(), id from inbox_items",
+    )
+    .await
+    .unwrap();
+    assert!(
+        db.exec(
+            "insert into stuck_things (key, since, inbox_item_id) \
+             select 'run 1', null, id from inbox_items",
+        )
+        .await
+        .is_err(),
+        "key is the primary key"
+    );
+    assert!(
+        db.exec(
+            "insert into stuck_things (key, since, inbox_item_id) \
+             select 'run 2', now(), max(id) + 1 from inbox_items",
+        )
+        .await
+        .is_err(),
+        "inbox_item_id refers to inbox_items"
+    );
     db.drop().await;
 }

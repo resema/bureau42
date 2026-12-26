@@ -1,5 +1,6 @@
 //! The plan window (SYS-38): the actual usage of the plan's five hour window. The usage guard
-//! holds new runs while it is at [`GUARD_SHARE`] or more; the cost pane draws the same figures.
+//! holds new runs while it is at the limit ([`GUARD_SHARE`], or the settings file's) or more;
+//! the cost pane draws the same figures.
 //! What is already used is never estimated (owner decision, 2026-12-26).
 //!
 //! Readings come from two places, both in `plan_usage_readings`. Claude Code reports
@@ -14,7 +15,7 @@
 //! usage only when it ends, so runs started together could otherwise pass the limit. Every
 //! `running` row of `step_runs` holds the usage expected of its step, whatever repository or
 //! lane started it, and a new run starts only if the window, those and its own expected usage
-//! stay under [`GUARD_SHARE`]. With nothing in flight the window alone decides, so that one run
+//! stay under the limit. With nothing in flight the window alone decides, so that one run
 //! can always start under the limit. Judging and recording the run happen in one transaction
 //! under one lock.
 //!
@@ -42,7 +43,8 @@ pub const READ_RETRY_SECONDS: i32 = 60;
 /// Readings older than this are deleted when a new one is recorded (owner decision, 2026-12-24).
 pub const READING_KEEP_DAYS: i32 = 7;
 
-/// Share of the window at which new runs wait (owner decision, 2026-12-24).
+/// Share of the window at which new runs wait (owner decision, 2026-12-24), unless the
+/// settings file says otherwise ([`crate::settings`]).
 pub const GUARD_SHARE: f64 = 0.85;
 
 /// Environment variable with the window size in pu.
@@ -99,11 +101,6 @@ pub enum Source {
 }
 
 impl Source {
-    /// Deprecated name of [`Source::Unread`]; there is no estimate any more (#145). Kept while
-    /// tests use it.
-    #[allow(non_upper_case_globals)]
-    pub const Estimate: Source = Source::Unread;
-
     pub fn label(self) -> &'static str {
         match self {
             Source::Claude => "claude",
@@ -128,6 +125,8 @@ pub struct PlanWindow {
     pub used_pu: f64,
     /// The window size in pu, to convert the usage expected of runs.
     pub window_pu: f64,
+    /// Share of the window at which new runs wait: [`GUARD_SHARE`] or the settings file's.
+    pub limit: f64,
     /// When the window resets, from the reading: `HH:MM` in the host's time zone.
     pub frees_at: Option<String>,
     pub source: Source,
@@ -146,6 +145,7 @@ impl PlanWindow {
         PlanWindow {
             used_pu,
             window_pu,
+            limit: GUARD_SHARE,
             frees_at: None,
             source: Source::Unread,
             claude_pct: None,
@@ -172,7 +172,7 @@ impl PlanWindow {
     /// True while the usage read is at the limit or above. Without a reading it is false: the
     /// run's [`guard`] reads the usage and refuses without one.
     pub fn held(&self) -> bool {
-        self.share() >= GUARD_SHARE
+        self.share() >= self.limit
     }
 }
 
@@ -379,6 +379,7 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow
     .await
     .context("cannot read the plan window")?;
     let mut w = PlanWindow::unread(used_pu, window_pu);
+    w.limit = crate::settings::usage_limit()?.unwrap_or(GUARD_SHARE);
     w.seven_day = newest_valid(conn, "seven_day", "Dy HH24:MI").await?;
     if let Some(five) = newest_valid(conn, "five_hour", "HH24:MI").await? {
         w.source = Source::Claude;
@@ -405,14 +406,14 @@ pub struct Guard {
     /// What is used already.
     pub window: PlanWindow,
     /// Share of the window expected of the runs in flight and of the new one; 0 when nothing
-    /// is in flight.
+    /// is in flight or the limit is 100 %.
     pub reserved: f64,
 }
 
 impl Guard {
     /// True when the new run must wait (SYS-38): also when the usage is not known.
     pub fn held(&self) -> bool {
-        self.window.claude_pct.is_none() || self.window.share() + self.reserved >= GUARD_SHARE
+        self.window.claude_pct.is_none() || self.window.share() + self.reserved >= self.window.limit
     }
 }
 
@@ -447,7 +448,8 @@ pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Resul
     .fetch_one(&mut *conn)
     .await
     .context("cannot read the runs in flight")?;
-    let reserved = if in_flight == 0 {
+    // At a limit of 100 % nothing is kept free for the runs in flight: the window may be used up.
+    let reserved = if in_flight == 0 || window.limit >= 1.0 {
         0.0
     } else {
         (in_flight_pu + next_pu) / window_pu

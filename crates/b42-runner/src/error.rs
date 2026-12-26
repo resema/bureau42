@@ -15,9 +15,9 @@ pub enum RunnerError {
     /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
     #[error("waiting: the deploy of {sha} holds new steps")]
     Held { sha: String },
-    /// SYS-38: the plan window is at 85 % or more, or its usage cannot be read; no run
-    /// starts, nothing is recorded. The share is always Claude Code's own figure.
-    #[error("{}", usage_guard_text(*share, *basis, unread.as_deref(), *reserved, frees_at.as_deref()))]
+    /// SYS-38: the plan window is at its limit (85 % by default) or more, or its usage cannot be
+    /// read; no run starts, nothing is recorded. The share is always Claude Code's own figure.
+    #[error("{}", usage_guard_text(*share, *basis, unread.as_deref(), *reserved, *limit, frees_at.as_deref()))]
     UsageGuard {
         /// See `PlanWindow::used_pu`.
         used_pu: f64,
@@ -29,6 +29,8 @@ pub enum RunnerError {
         basis: Source,
         /// Share expected of the runs in flight and of the refused one (0: none in flight).
         reserved: f64,
+        /// Share from which on new runs wait.
+        limit: f64,
         frees_at: Option<String>,
     },
 }
@@ -38,6 +40,7 @@ fn usage_guard_text(
     source: Source,
     unread: Option<&str>,
     reserved: f64,
+    limit: f64,
     frees_at: Option<&str>,
 ) -> String {
     if source == Source::Unread {
@@ -58,7 +61,7 @@ fn usage_guard_text(
         "waiting: plan window at {:.0} % ({}){expected}, new runs wait from {:.0} %{}",
         share * 100.0,
         source.label(),
-        b42_store::usage::GUARD_SHARE * 100.0,
+        limit * 100.0,
         frees_at.map_or(String::new(), |t| format!("; frees from {t}"))
     )
 }
