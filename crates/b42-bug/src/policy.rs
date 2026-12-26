@@ -4,7 +4,7 @@
 use crate::ports::{CommitInfo, FailedTest, TestCase, TestOutcome};
 use crate::testid::{self, Acceptance};
 use anyhow::{Context, Result};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -66,10 +66,12 @@ pub struct Policy {
     pub checks: Vec<String>,
 }
 
-fn globs(patterns: &[String]) -> Result<GlobSet> {
+/// `fold`: ignore case, as the file system a release is built on does (`never`, `ask`).
+fn globs(patterns: &[String], fold: bool) -> Result<GlobSet> {
     let mut b = GlobSetBuilder::new();
     for p in patterns {
-        b.add(Glob::new(p).with_context(|| format!("bad glob {p:?} in bureau42.toml"))?);
+        let glob = GlobBuilder::new(p).case_insensitive(fold).build();
+        b.add(glob.with_context(|| format!("bad glob {p:?} in bureau42.toml"))?);
     }
     Ok(b.build()?)
 }
@@ -120,9 +122,9 @@ impl Policy {
                 .ci_timeout_minutes
                 .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
             story_cap,
-            tests: globs(&test_paths)?,
-            never_set: globs(&never)?,
-            ask_set: globs(&ask)?,
+            tests: globs(&test_paths, false)?,
+            never_set: globs(&never, true)?,
+            ask_set: globs(&ask, true)?,
             ask,
             checks: raw.checks.unwrap_or_default(),
             test_paths,
@@ -141,8 +143,11 @@ impl Policy {
 
     /// A protected path (G5.Q2 A, SYS-62): a change to it merges only after the owner's word.
     /// `never` wins, so check [`Policy::is_never_path`] first.
+    /// Where `ask` or `never` is set, a path with non-ASCII characters is protected too: the
+    /// same file has more than one Unicode form, and no glob is matched against them all.
     pub fn is_ask_path(&self, path: &str) -> bool {
-        self.ask_set.is_match(path)
+        let guarded = !(self.ask.is_empty() && self.never.is_empty());
+        self.ask_set.is_match(path) || (guarded && !path.is_ascii())
     }
 
     /// Where the acceptance tests of feature issue `n` are.
@@ -364,6 +369,30 @@ pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// A release is built on a file system that ignores case and Unicode normal form.
+    #[test]
+    fn sys62_ask_and_never_ignore_case_and_distrust_non_ascii_paths() {
+        let p = Policy::from_toml(Some(
+            "ask = [\"crates/q/**\"]\nnever = [\"Secret/**\"]\ntests = [\"tests/**\"]",
+        ))
+        .unwrap();
+        assert!(p.is_ask_path("crates/q/SRC/engine.rs") && p.is_ask_path("Crates/Q/a"));
+        assert!(p.is_never_path("secret/k") && p.is_never_path("SECRET/k"));
+        assert!(!p.is_test_path("Tests/a.py"));
+        // Kelvin sign, and `e` with a combining accent.
+        for path in ["crates/\u{212a}/a", "src/e\u{301}.rs"] {
+            assert!(p.is_ask_path(path), "{path}");
+        }
+        assert!(!p.is_ask_path("src/a.rs"));
+        let only_never = Policy::from_toml(Some("never = [\"x/**\"]")).unwrap();
+        assert!(only_never.is_ask_path("src/\u{e9}.rs"));
+        assert!(
+            !Policy::from_toml(None)
+                .unwrap()
+                .is_ask_path("src/\u{e9}.rs")
+        );
+    }
 
     #[test]
     fn sys37_story_cap_defaults_to_three_and_refuses_zero() {

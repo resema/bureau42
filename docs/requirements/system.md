@@ -595,7 +595,9 @@ paths, the pull request's link and a summary, and the options `approve`, `send
 back` (note needed, the step's new input) and `drop` (closes the pull request).
 THE SYSTEM SHALL ask again when the protected files' content at the head to be
 merged differs from what was approved. WHEN a pull request touches a `never`
-path, THE SYSTEM SHALL NOT merge it. (G5.Q2 A; ADR-0021.)
+path, THE SYSTEM SHALL NOT merge it. THE SYSTEM SHALL match `ask` and `never`
+without regard to case, and WHERE either is set SHALL count a path with
+non-ASCII characters as protected. (G5.Q2 A; ADR-0021.)
 
 ### SYS-63 Required checks succeed
 
