@@ -15,7 +15,7 @@
 //! board chat) are not recorded yet; their rows say so. The merge queue costs no tokens itself.
 
 use crate::model::Key;
-use b42_store::usage::{GUARD_SHARE, PlanWindow, Source};
+use b42_store::usage::{PlanWindow, Source};
 
 /// Dollars per pu (owner, 2026-12-24).
 pub const USD_PER_PU: f64 = 4.0;
@@ -370,7 +370,7 @@ pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
             (Source::Claude, Some(t)) => format!(" · frees {t}"),
             _ => String::new(),
         };
-        format!("{pct}{frees} · runs wait at {:.0} %", GUARD_SHARE * 100.0)
+        format!("{pct}{frees} · runs wait at {:.0} %", w.limit * 100.0)
     };
     format!(
         "cost  today {today_pu:.2} pu · ${:.2}   plan window {win}   running now {running_pu:.2} pu   4 data ›",

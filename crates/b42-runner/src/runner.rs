@@ -119,13 +119,14 @@ fn refused(g: usage::Guard) -> anyhow::Error {
         share: g.window.share(),
         basis: g.window.source,
         reserved: g.reserved,
+        limit: g.window.limit,
         frees_at: g.window.frees_at,
     }
     .into()
 }
 
 /// `run_step` with the plan window size given (SYS-38). A window that the runs in flight and
-/// this one would take to 85 % or more refuses the run with [`RunnerError::UsageGuard`]
+/// this one would take to its limit (85 % by default) or more refuses the run with [`RunnerError::UsageGuard`]
 /// ([`usage::guard`]): before anything is cloned, and again, atomically, when the run is
 /// recorded. Runs already in flight are not touched.
 pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(

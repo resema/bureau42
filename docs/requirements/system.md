@@ -327,6 +327,11 @@ under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
 usage is the 0.75 quantile of its last 20 runs with usage, 0.25 pu when it has
 none; a run still `running` after 120 minutes counts no more.
 
+The 85 % is the default: `usage_limit_percent` (1 to 100) in the host's settings
+file `~/.config/bureau42/config.toml` replaces it from the next pass on, without
+a restart. At 100, runs in flight keep nothing free. While the file is not
+valid, no new run starts and the daemon log says why. (Owner, 2026-12-26.)
+
 ### SYS-39 Story paths
 
 IF a story diff changes a file outside the story's `paths`, or a `never:`

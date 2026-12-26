@@ -43,7 +43,8 @@ pub const READING_TTL_MINUTES: i32 = 30;
 /// Readings older than this are deleted when a new one is recorded (owner decision, 2026-12-24).
 pub const READING_KEEP_DAYS: i32 = 7;
 
-/// Share of the window at which new runs wait (owner decision, 2026-12-24).
+/// Share of the window at which new runs wait (owner decision, 2026-12-24), unless the
+/// settings file says otherwise ([`crate::settings`]).
 pub const GUARD_SHARE: f64 = 0.85;
 
 /// Environment variable with the window size in pu.
@@ -125,6 +126,8 @@ pub struct PlanWindow {
     pub used_pu: f64,
     /// The window size in pu (the estimate's setting).
     pub window_pu: f64,
+    /// Share of the window at which new runs wait: [`GUARD_SHARE`] or the settings file's.
+    pub limit: f64,
     /// When the window frees: the reading's reset time (`Claude`) or when the oldest
     /// run in the window leaves it (`Estimate`), `HH:MM` in the host's time zone;
     /// `None` when nothing is in the window.
@@ -143,6 +146,7 @@ impl PlanWindow {
         PlanWindow {
             used_pu,
             window_pu,
+            limit: GUARD_SHARE,
             frees_at,
             source: Source::Estimate,
             claude_pct: None,
@@ -160,7 +164,7 @@ impl PlanWindow {
 
     /// True while new runs must wait (SYS-38).
     pub fn held(&self) -> bool {
-        self.share() >= GUARD_SHARE
+        self.share() >= self.limit
     }
 }
 
@@ -276,6 +280,7 @@ pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
 
 async fn window_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow> {
     let mut w = estimate_on(conn, window_pu).await?;
+    w.limit = crate::settings::usage_limit()?.unwrap_or(GUARD_SHARE);
     w.seven_day = newest_valid(conn, "seven_day", "Dy HH24:MI").await?;
     if let Some(five) = newest_valid(conn, "five_hour", "HH24:MI").await? {
         w.source = Source::Claude;
@@ -311,14 +316,14 @@ pub struct Guard {
     /// What is used already.
     pub window: PlanWindow,
     /// Share of the window expected of the runs in flight and of the new one; 0 when nothing
-    /// is in flight.
+    /// is in flight or the limit is 100 %.
     pub reserved: f64,
 }
 
 impl Guard {
     /// True when the new run must wait (SYS-38).
     pub fn held(&self) -> bool {
-        self.window.share() + self.reserved >= GUARD_SHARE
+        self.window.share() + self.reserved >= self.window.limit
     }
 }
 
@@ -365,7 +370,8 @@ pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Resul
         .context("cannot read the runs since the last reading")?;
         window.claude_pct = Some(pct + unread / window_pu * 100.0);
     }
-    let reserved = if in_flight == 0 {
+    // At a limit of 100 % nothing is kept free for the runs in flight: the window may be used up.
+    let reserved = if in_flight == 0 || window.limit >= 1.0 {
         0.0
     } else {
         (in_flight_pu + next_pu) / window_pu
