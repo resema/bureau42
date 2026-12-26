@@ -1,0 +1,34 @@
+[package]
+name = "b42-acceptance"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The acceptance tests (SYS-47): `tests/f<n>.rs` for feature <n>. All they may use is listed
+# here, because the Accept step writes its own file and nothing else.
+[dev-dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+b42-agent.workspace = true
+b42-agent-claude.workspace = true
+b42-agent-codex.workspace = true
+b42-agents.workspace = true
+b42-board.workspace = true
+b42-bug.workspace = true
+b42-confined.workspace = true
+b42-feature.workspace = true
+b42-gh.workspace = true
+b42-herdr.workspace = true
+b42-inbox.workspace = true
+b42-pack.workspace = true
+b42-queue.workspace = true
+b42-runner.workspace = true
+b42-store.workspace = true
+b42-testdb.workspace = true
+b42-wire.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+toml.workspace = true
