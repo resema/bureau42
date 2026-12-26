@@ -6,10 +6,12 @@ pub mod feature;
 pub mod forge;
 pub mod git;
 pub mod milestone_report;
+pub mod observer;
 pub mod release;
 pub mod report;
 pub mod seeds;
 pub mod status;
+pub mod stuck;
 pub mod supervise;
 
 /// A refusal: the command was not run because a precondition does not hold.

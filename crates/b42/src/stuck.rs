@@ -1,0 +1,265 @@
+//! The look for what is stuck (SYS-70 to SYS-76, ADR-0023): the rules, the limits and the
+//! lines of `b42 stuck`. The observer uses the same look.
+
+use anyhow::{Context, Result};
+use b42_store::{heartbeat, refs};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, PgConnection};
+use std::time::Duration;
+
+/// A daemon is stuck with a heartbeat this old.
+pub const DAEMON_SILENT: Duration = Duration::from_secs(2 * 60);
+/// A deploy excuses a silent daemon while its hold is at most this old.
+pub const DEPLOY_EXCUSES: Duration = Duration::from_secs(60 * 60);
+/// An Inbox item is stuck when open this long.
+pub const ITEM_OPEN: Duration = Duration::from_secs(10 * 60);
+/// A step run is stuck when running this long.
+pub const STEP_RUNNING: Duration = Duration::from_secs(30 * 60);
+/// A queue entry is stuck after this long without a change.
+pub const QUEUE_STILL: Duration = Duration::from_secs(30 * 60);
+/// How long a look may take to read the database, the Keychain included.
+const BUDGET: Duration = Duration::from_secs(10);
+
+/// What kind of thing is stuck, in the order the kinds are printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Daemon,
+    Item,
+    Step,
+    Queue,
+}
+
+/// One stuck thing.
+#[derive(Debug, Clone)]
+pub struct Stuck {
+    pub kind: Kind,
+    /// `daemon`, `item <id>`, `run <id>` or `queue <id>`.
+    pub key: String,
+    /// The SYS-60 reference; `daemon` for the daemon.
+    pub reference: String,
+    /// The line as printed, without a newline.
+    pub line: String,
+    /// The database's text of the `timestamptz`, exact, so that `$1::timestamptz` gives it
+    /// back; `None` for `no heartbeat yet`.
+    pub since: Option<String>,
+    /// Whether it waits for an open Inbox item.
+    pub waits: bool,
+}
+
+/// The result of one look.
+#[derive(Debug, Clone)]
+pub struct Look {
+    /// The database's time of the look, as its text of a `timestamptz`.
+    pub at: String,
+    /// The same time as a line shows it.
+    pub at_shown: String,
+    /// Daemon, Inbox items, steps, queue entries, each oldest first.
+    pub stuck: Vec<Stuck>,
+    /// Whether a deploy excuses the daemon.
+    pub deploy_excuses: bool,
+}
+
+/// A row of a stuck item, step or queue entry: id, reference, what is the matter, the exact
+/// `since`, the shown `since`, whether it waits.
+type Row = (i64, String, String, String, String, bool);
+
+/// The column of `column` as shown on a line, in the zone bound as `$2`.
+fn shown(column: &str) -> String {
+    format!("to_char({column} at time zone $2, 'YYYY-MM-DD HH24:MI')")
+}
+
+/// One line without control characters.
+pub(crate) fn line(text: String) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// The rows of `sql`, which takes the limit in seconds as `$1` and the zone as `$2`.
+async fn rows(
+    conn: &mut PgConnection,
+    kind: Kind,
+    sql: &str,
+    limit: Duration,
+    zone: &str,
+) -> Result<Vec<Stuck>> {
+    let rows: Vec<Row> = sqlx::query_as(sql)
+        .bind(limit.as_secs_f64())
+        .bind(zone)
+        .fetch_all(conn)
+        .await?;
+    let prefix = match kind {
+        Kind::Daemon => "daemon",
+        Kind::Item => "item",
+        Kind::Step => "run",
+        Kind::Queue => "queue",
+    };
+    Ok(rows
+        .into_iter()
+        .map(|(id, reference, what, since, at, waits)| Stuck {
+            kind,
+            key: format!("{prefix} {id}"),
+            line: line(format!("{reference}: {what} since {at}")),
+            reference,
+            since: Some(since),
+            waits,
+        })
+        .collect())
+}
+
+/// Look once, in one read only transaction. Writes nothing and runs no migration.
+pub async fn look(conn: &mut PgConnection) -> Result<Look> {
+    let mut tx = conn.begin().await?;
+    sqlx::query("set transaction isolation level repeatable read, read only")
+        .execute(&mut *tx)
+        .await?;
+    let (at, zone): (String, String) = sqlx::query_as(
+        "select now()::text, \
+                coalesce((select name from pg_timezone_names where name = $1), 'UTC')",
+    )
+    .bind(heartbeat::local_zone())
+    .fetch_one(&mut *tx)
+    .await?;
+    let at_shown: String = sqlx::query_scalar(&format!("select {}", shown("$1::timestamptz")))
+        .bind(&at)
+        .bind(&zone)
+        .fetch_one(&mut *tx)
+        .await?;
+    let mut stuck = vec![];
+
+    let beat: Option<(bool, String, String)> = sqlx::query_as(&format!(
+        "select at <= now() - make_interval(secs => $1), at::text, {shown} \
+         from daemon_heartbeat where id = 1",
+        shown = shown("at")
+    ))
+    .bind(DAEMON_SILENT.as_secs_f64())
+    .bind(&zone)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let silent = match beat {
+        None => Some((None, "daemon: no heartbeat yet".to_owned())),
+        Some((true, since, at)) => Some((Some(since), format!("daemon: no heartbeat since {at}"))),
+        Some((false, ..)) => None,
+    };
+    let held: bool = sqlx::query_scalar(
+        "select exists(select 1 from deploy_hold \
+         where id = 1 and since >= now() - make_interval(secs => $1))",
+    )
+    .bind(DEPLOY_EXCUSES.as_secs_f64())
+    .fetch_one(&mut *tx)
+    .await?;
+    let deploy_excuses = held && silent.is_some();
+    if let Some((since, text)) = silent.filter(|_| !deploy_excuses) {
+        stuck.push(Stuck {
+            kind: Kind::Daemon,
+            key: "daemon".to_owned(),
+            reference: "daemon".to_owned(),
+            line: line(text),
+            since,
+            waits: false,
+        });
+    }
+
+    let items = format!(
+        "select i.id, {reference}, i.kind || ' item unanswered', i.created_at::text, {shown}, \
+                false \
+         from inbox_items i \
+         where i.answer is null and i.kind <> 'stuck' \
+           and i.created_at <= now() - make_interval(secs => $1) \
+         order by i.created_at, i.id",
+        reference = refs::of_item("i"),
+        shown = shown("i.created_at"),
+    );
+    stuck.extend(rows(&mut tx, Kind::Item, &items, ITEM_OPEN, &zone).await?);
+
+    let steps = format!(
+        "select s.id, coalesce({reference}, 'run ' || s.id), s.step || ' step running', \
+                s.started_at::text, {shown}, \
+                exists(select 1 from inbox_items p where p.kind = 'permission' \
+                       and p.answer is null and p.subject = 'run ' || s.id) \
+         from step_runs s \
+         where s.status = 'running' and s.started_at <= now() - make_interval(secs => $1) \
+         order by s.started_at, s.id",
+        reference = refs::of_run("s"),
+        shown = shown("s.started_at"),
+    );
+    stuck.extend(rows(&mut tx, Kind::Step, &steps, STEP_RUNNING, &zone).await?);
+
+    let entries = format!(
+        "select q.id, {reference}, q.state || ' in the merge queue, unchanged', \
+                q.updated_at::text, {shown}, \
+                exists(select 1 from inbox_items a where a.id = q.ask_item_id \
+                       and a.answer is null) \
+         from queue_entries q \
+         where q.state in ('queued', 'updating', 'checking') \
+           and q.updated_at <= now() - make_interval(secs => $1) \
+         order by q.updated_at, q.id",
+        reference = refs::of_queue_entry("q"),
+        shown = shown("q.updated_at"),
+    );
+    stuck.extend(rows(&mut tx, Kind::Queue, &entries, QUEUE_STILL, &zone).await?);
+
+    tx.rollback().await?;
+    Ok(Look {
+        at,
+        at_shown,
+        stuck,
+        deploy_excuses,
+    })
+}
+
+/// Connect as `connect` says and look once. The connection is returned still open.
+pub(crate) async fn read<C>(connect: C) -> Result<(PgConnection, Look)>
+where
+    C: FnOnce() -> Result<PgConnectOptions> + Send + 'static,
+{
+    // The Keychain is read by a process that is waited for: off the async thread, so that
+    // the budget holds.
+    let options = tokio::task::spawn_blocking(connect).await??;
+    let mut conn = PgConnection::connect_with(&options)
+        .await
+        .context("cannot reach the database")?;
+    let look = look(&mut conn).await?;
+    Ok((conn, look))
+}
+
+/// The result of `work`, or an error when it takes longer than [`BUDGET`].
+pub(crate) async fn within<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    match tokio::time::timeout(BUDGET, work).await {
+        Ok(result) => result,
+        Err(_) => Err(anyhow::anyhow!(
+            "no answer within {} seconds",
+            BUDGET.as_secs()
+        )),
+    }
+}
+
+/// The text of `e` as part of one line.
+pub(crate) fn why(e: &anyhow::Error) -> String {
+    format!("{e:#}").replace(char::is_control, " ")
+}
+
+/// `b42 stuck`: print what is stuck and return the exit code. After a timeout the caller must
+/// end the process: the thread that reads the Keychain may still be waiting.
+pub async fn command() -> i32 {
+    let result = within(async {
+        let (conn, look) = read(b42_store::database_options).await?;
+        conn.close().await?;
+        Ok(look)
+    })
+    .await;
+    match result {
+        Ok(look) if look.stuck.is_empty() => {
+            println!("nothing is stuck");
+            0
+        }
+        Ok(look) => {
+            for thing in &look.stuck {
+                println!("{}", thing.line);
+            }
+            1
+        }
+        Err(e) => {
+            println!("cannot read the database: {}", why(&e));
+            1
+        }
+    }
+}
