@@ -588,6 +588,40 @@ async fn satisfied_a_dropped_story_still_blocks_built() {
 }
 
 #[tokio::test]
+async fn bug155_a_dropped_story_asks_once_and_go_on_without_builds_the_feature() {
+    let w = world(
+        &[("alpha", &[]), ("beta", &["alpha"]), ("gamma", &[])],
+        false,
+    )
+    .await;
+    w.fake.with(|s| s.main_ci = ci_green());
+    w.pass().await;
+    w.set("alpha", "dropped").await;
+    w.pass().await;
+    assert!(
+        w.design.with(|d| d.items.is_empty()),
+        "gamma can still move on"
+    );
+
+    w.set("gamma", "shipped").await;
+    w.pass().await;
+    w.pass().await;
+    let items = w.design.with(|d| d.items.clone());
+    assert_eq!(items.len(), 1, "one item for the feature: {items:?}");
+    let (_, _, title, body, options) = &items[0];
+    let text = format!("{title}\n{body}");
+    assert!(text.contains("alpha") && text.contains("beta"), "{text}");
+    assert_eq!(options, &["go on without", "drop"]);
+
+    w.design.answer(1, "go on without", None);
+    w.pass().await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "beta"), "dropped");
+    assert_eq!(w.feature_state().await, "built");
+    w.db.drop().await;
+}
+
+#[tokio::test]
 async fn sys37_a_long_run_does_not_hold_up_the_next_pass() {
     let w = world(&[("a", &[]), ("b", &[])], false).await;
     *w.stepper.run_to.lock().unwrap() = Some("green");
