@@ -10,6 +10,7 @@ pub mod release;
 pub mod report;
 pub mod seeds;
 pub mod status;
+pub mod stuck;
 pub mod supervise;
 
 /// A refusal: the command was not run because a precondition does not hold.
