@@ -4,7 +4,7 @@
 
 use crate::feature::depths;
 use crate::plan::{Feature, MilestoneNode, PlanApp, Row, Story};
-use crate::render::{BLUE, DIM, GREEN, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
+use crate::render::{BLUE, DIM, GREEN, SELECTED, TEXT, YELLOW, buffer_text, clip, counted, put};
 use b42_feature::names;
 use ratatui::{
     buffer::Buffer,
@@ -38,9 +38,9 @@ fn feature_line(e: &Feature, folded: bool, marked: bool, width: usize) -> Line<'
         e.stage().to_owned()
     } else {
         format!(
-            "{} · {} stories · {} shipped",
+            "{} · {} · {} shipped",
             e.stage(),
-            e.stories.len(),
+            counted(e.stories.len(), "story", "stories"),
             e.shipped()
         )
     };
@@ -87,7 +87,7 @@ fn milestone_line(g: &MilestoneNode, folded: bool, width: usize) -> Line<'static
         "▾"
     };
     let Some(id) = g.id else {
-        let sub = format!("{} features", g.features.len());
+        let sub = counted(g.features.len(), "feature", "features");
         return Line::from(vec![
             Span::styled(format!(" {fold} "), dim()),
             Span::styled("no milestone", dim().add_modifier(Modifier::BOLD)),
@@ -162,8 +162,10 @@ impl Widget for Screen<'_> {
                 ),
                 Span::styled(
                     format!(
-                        " · {milestones} milestones · {} features · {stories} stories",
-                        app.view.features().count()
+                        " · {} · {} · {}",
+                        counted(milestones, "milestone", "milestones"),
+                        counted(app.view.features().count(), "feature", "features"),
+                        counted(stories, "story", "stories")
                     ),
                     dim(),
                 ),
