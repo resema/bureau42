@@ -1,8 +1,11 @@
 use b42::forge::GhCli;
 use b42::git::Remote;
 use b42::{Refused, demo};
+use b42_board::link::{HerdrLink, Role};
 use b42_feature::names;
 use clap::{Args, Parser, Subcommand};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 #[derive(Parser)]
 #[command(name = "b42", version, about = "bureau42 command line")]
@@ -440,7 +443,10 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             } else {
                 let pool = b42_store::connect_from_env().await?;
                 // A first read that fails is an error; later ones show in the pane.
-                let app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
+                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
+                if let Some(link) = HerdrLink::from_env(Role::Panel) {
+                    app = app.with_link(Rc::new(RefCell::new(link)));
+                }
                 b42_board::tui::run(app, || block(b42_board::db::load_board(&pool)))?;
             }
             Ok(0)
@@ -536,7 +542,10 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let answer: Answerer = Box::new(move |id, option, note| {
                     block_answer(b42_inbox::store::answer(&p, id, option, note))
                 });
-                let pane = InboxPane::new(items, answer);
+                let mut pane = InboxPane::new(items, answer);
+                if let Some(link) = HerdrLink::from_env(Role::Inbox) {
+                    pane = pane.with_link(Rc::new(RefCell::new(link)));
+                }
                 b42_board::tui::run(pane, || block(b42_board::db::load_inbox(&pool)))?;
             }
             Ok(0)

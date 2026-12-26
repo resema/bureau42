@@ -28,6 +28,15 @@ pub trait Pane {
     type Data;
     fn draw(&self, area: Rect, buf: &mut Buffer);
     fn set_data(&mut self, data: Self::Data);
+    /// Take what another pane changed; `true` to reload the data now.
+    fn sync(&mut self) -> bool {
+        false
+    }
+    /// `true` once when what the keys act on was replaced under them: keys
+    /// typed before the new screen is drawn are then dropped.
+    fn take_replaced(&mut self) -> bool {
+        false
+    }
     /// `true` to quit.
     fn key(&mut self, key: Key) -> bool;
     /// Shown in the pane when a refresh failed.
@@ -49,6 +58,9 @@ impl Pane for App {
     }
     fn set_data(&mut self, data: BoardView) {
         App::set_data(self, data);
+    }
+    fn sync(&mut self) -> bool {
+        App::sync(self)
     }
     fn key(&mut self, key: Key) -> bool {
         App::key(self, key)
@@ -233,12 +245,22 @@ fn event_loop<P: Pane>(
             }
             last = Instant::now();
         }
+        let reload = pane.sync();
+        if pane.take_replaced() {
+            // Typed while the old screen was up: never for what is drawn next.
+            while event::poll(Duration::ZERO)? {
+                event::read()?;
+            }
+        }
         terminal.draw(|f| {
             let area = f.area();
             pane.draw(area, f.buffer_mut());
         })?;
+        if reload {
+            last = Instant::now() - REFRESH;
+        }
         let wait = REFRESH.saturating_sub(last.elapsed());
-        if event::poll(wait.min(Duration::from_millis(250)))?
+        if event::poll(wait.min(Duration::from_millis(100)))?
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
             && let Some(k) = map_key(key.code, pane.editing(), pane.letters())

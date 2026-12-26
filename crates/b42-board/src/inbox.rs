@@ -2,12 +2,14 @@
 //! through a function the caller hands in, which is `b42_inbox::store::answer`
 //! in the binary, the same code path as `b42 inbox answer`.
 
+use crate::link::{Back, Link, Shared};
 use crate::model::Key;
 use crate::tui::Pane;
 use b42_inbox::AnswerError;
 use b42_inbox::store::SEND_BACK;
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// One open inbox item, as the pane shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,15 @@ pub struct InboxPane {
     pub body_rows: Cell<usize>,
     pub max_scroll: Cell<usize>,
     answer: Answerer,
+    /// The selection shared with the panel; `None` when the pane works alone.
+    shared: Option<Shared>,
+    /// The last hand-over from the panel that this pane has seen.
+    entered: Option<String>,
+    /// The item in view changed by something other than a move here.
+    replaced: bool,
+    /// The note line was opened by `send back`: a first `n` is the key that
+    /// used to open it, not text.
+    skip_n: bool,
 }
 
 impl InboxPane {
@@ -73,9 +84,57 @@ impl InboxPane {
             body_rows: Cell::new(0),
             max_scroll: Cell::new(0),
             answer,
+            shared: None,
+            entered: None,
+            replaced: false,
+            skip_n: false,
         };
         pane.apply(items);
         pane
+    }
+
+    /// Share the selection with the panel.
+    pub fn with_link(mut self, link: Rc<RefCell<dyn Link>>) -> InboxPane {
+        let mut shared = Shared::new(link);
+        self.entered = shared.entered();
+        shared.pull();
+        self.shared = Some(shared);
+        if !self.follow()
+            && let Some(id) = self.selected_id
+        {
+            self.publish(id);
+        }
+        self
+    }
+
+    fn publish(&mut self, id: i64) {
+        if let Some(s) = self.shared.as_mut() {
+            s.publish(id);
+        }
+    }
+
+    /// Show the panel's pick, if this list has it.
+    fn follow(&mut self) -> bool {
+        let Some(shared) = self.shared.as_mut() else {
+            return false;
+        };
+        let Some(index) = shared
+            .want
+            .and_then(|id| self.items.iter().position(|i| i.id == id))
+        else {
+            return false;
+        };
+        shared.want = None;
+        let id = Some(self.items[index].id);
+        self.selected = index;
+        if id != self.selected_id {
+            self.selected_id = id;
+            self.note.clear();
+            self.draft = None;
+            self.scroll = 0;
+            self.replaced = true;
+        }
+        true
     }
 
     pub fn current(&self) -> Option<&InboxItem> {
@@ -84,20 +143,32 @@ impl InboxPane {
 
     /// Take a new item list. The selection stays on the same item id; when
     /// that item is gone, it stays at its place (clamped) and the note goes.
+    /// A note line being typed stays open, empty: the next letters must not
+    /// answer the item that took its place.
     fn apply(&mut self, items: Vec<InboxItem>) {
         let kept = self
             .selected_id
             .and_then(|id| items.iter().position(|i| i.id == id));
         self.items = items;
+        if let Some(s) = self.shared.as_mut() {
+            s.pull();
+        }
+        if self.follow() {
+            return;
+        }
         self.selected =
             kept.unwrap_or_else(|| self.selected.min(self.items.len().saturating_sub(1)));
         let id = self.current().map(|i| i.id);
         if id != self.selected_id {
             self.note.clear();
-            self.draft = None;
+            self.draft = self.draft.take().and(id).map(|_| String::new());
             self.scroll = 0;
+            self.replaced = true;
+            self.selected_id = id;
+            if let Some(id) = id {
+                self.publish(id);
+            }
         }
-        self.selected_id = id;
     }
 
     fn move_to(&mut self, index: usize) {
@@ -108,13 +179,21 @@ impl InboxPane {
             self.note.clear();
             self.scroll = 0;
         }
+        if let Some(id) = self.selected_id {
+            self.publish(id);
+        }
     }
 
     fn edit_key(&mut self, key: Key) {
+        let skip_n = std::mem::take(&mut self.skip_n);
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
+        if matches!(key, Key::Enter | Key::Esc) {
+            self.message = None;
+        }
         match key {
+            Key::Char('n') if skip_n => {}
             Key::Enter => self.note = self.draft.take().unwrap_or_default(),
             Key::Esc => self.draft = None,
             Key::Backspace => {
@@ -142,7 +221,9 @@ impl InboxPane {
                 format!("answered #{id}: {option}")
             }
             Err(AnswerError::NoteRequired) => {
-                format!("'{option}' needs a note: press n, type, enter")
+                self.draft = Some(String::new());
+                self.skip_n = true;
+                format!("'{option}' needs a note: type, enter, {option} again")
             }
             Err(AnswerError::AlreadyAnswered) => format!("#{id} was already answered"),
             Err(AnswerError::UnknownId) => format!("no item #{id}"),
@@ -182,6 +263,28 @@ impl Pane for InboxPane {
         self.apply(data);
     }
 
+    fn sync(&mut self) -> bool {
+        let Some(shared) = self.shared.as_mut() else {
+            return false;
+        };
+        let news = shared.pull();
+        let entered = shared.entered();
+        if entered != self.entered {
+            // The panel handed the keyboard over: the pane has the keys, not
+            // its note line.
+            self.entered = entered;
+            if let Some(draft) = self.draft.take() {
+                self.note = draft;
+            }
+        }
+        // A pick this list lacks may be newer than the list: reload once.
+        !self.follow() && news
+    }
+
+    fn take_replaced(&mut self) -> bool {
+        std::mem::take(&mut self.replaced)
+    }
+
     fn key(&mut self, key: Key) -> bool {
         if self.draft.is_some() {
             self.edit_key(key);
@@ -189,7 +292,14 @@ impl Pane for InboxPane {
         }
         self.message = None;
         match key {
-            Key::Quit | Key::Esc => return true,
+            Key::Quit => return true,
+            Key::Esc => match self.shared.as_ref().map_or(Back::Alone, Shared::back) {
+                Back::Alone => return true,
+                Back::Moved => {}
+                Back::Stuck => {
+                    self.message = Some("cannot move to the panel; q quits".into());
+                }
+            },
             Key::Down => self.move_to(self.selected + 1),
             Key::Up => self.move_to(self.selected.saturating_sub(1)),
             Key::PageDown => {
@@ -203,6 +313,7 @@ impl Pane for InboxPane {
             Key::Char('n') => {
                 if self.current().is_some() {
                     self.draft = Some(self.note.clone());
+                    self.skip_n = false;
                 }
             }
             Key::Char(_) | Key::Digit(_) => self.answer_key(key),
