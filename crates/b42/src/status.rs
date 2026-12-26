@@ -2,6 +2,7 @@
 //! It runs every few seconds, so it must be quick and must never fail loudly.
 
 use anyhow::Result;
+use b42_store::shipped;
 use sqlx::PgPool;
 use std::time::Duration;
 
@@ -16,10 +17,9 @@ const BUDGET: Duration = Duration::from_secs(2);
 pub struct Status {
     /// Inbox items without an answer.
     pub needs_you: i64,
-    /// Bugs done today. Features ship only from G3 on (a planned feature is
-    /// designed, not shipped).
+    /// Bugs done and stories shipped today.
     pub shipped_today: i64,
-    /// Plan usage of the step runs of today's shipped bugs, in pu.
+    /// Plan usage of the step runs of those bugs and stories, in pu.
     pub cost_pu: f64,
     /// The daemon's heartbeat is under two passes old.
     pub daemon_fresh: bool,
@@ -49,24 +49,21 @@ pub async fn read(pool: &PgPool) -> Result<Status> {
         sqlx::query_scalar("select count(*) from inbox_items where answer is null")
             .fetch_one(pool)
             .await?;
-    let bugs: i64 = sqlx::query_scalar(
-        "select count(*) from bugs where state = 'done' and updated_at >= date_trunc('day', now())",
-    )
+    let shipped_today: i64 = sqlx::query_scalar(&format!(
+        "select (select count(*) from bugs b where {bug}) \
+              + (select count(*) from stories t where {story})",
+        bug = shipped::bug_today("b"),
+        story = shipped::story_today("t"),
+    ))
     .fetch_one(pool)
     .await?;
-    let cost_pu: f64 = sqlx::query_scalar(
-        "select coalesce(sum(r.plan_usage), 0)::float8 from step_runs r
-         join bugs b on b.id = r.bug_id
-         where b.state = 'done' and b.updated_at >= date_trunc('day', now())",
-    )
-    .fetch_one(pool)
-    .await?;
+    let cost_pu = shipped::cost(pool).await?;
     let daemon_fresh = b42_store::heartbeat::read(pool)
         .await?
         .is_some_and(|h| h.fresh());
     Ok(Status {
         needs_you,
-        shipped_today: bugs,
+        shipped_today,
         cost_pu,
         daemon_fresh,
     })

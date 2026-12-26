@@ -101,6 +101,49 @@ async fn u2_status_line_counts_inbox_and_todays_shipped_with_cost() {
 }
 
 #[tokio::test]
+async fn bug137_status_line_counts_todays_shipped_stories_and_their_cost() {
+    let e = Env::new().await;
+    // One bug done today; stories `a` and `b` shipped today, `old` two days
+    // ago, `open` not yet. The run without a story belongs to none of them.
+    sqlx::raw_sql(
+        "insert into repos (name, github) values ('demo', 'o/demo');
+         insert into bugs (repo_id, issue_number, title, state)
+             select id, 1, 'b', 'done' from repos;
+         insert into features (repo_id, issue_number, title, state)
+             select id, 4, 'f', 'building' from repos;
+         insert into stories (feature_id, story_id, position, title, after, paths, spec,
+                              state, shipped_at)
+             select f.id, v.sid, v.pos, v.sid, '{}', '{x.rs}', 's', v.st, v.at
+             from features f, (values
+                 ('a', 0, 'shipped', now()),
+                 ('b', 1, 'shipped', now()),
+                 ('old', 2, 'shipped', now() - interval '2 days'),
+                 ('open', 3, 'building', null)) v(sid, pos, st, at);
+         insert into step_runs (bug_id, step, input_hash, status, plan_usage)
+             select id, 'fix', 'h', 'succeeded', 0.11 from bugs;
+         insert into step_runs (feature_id, story_id, step, input_hash, status, plan_usage)
+             select f.id, v.sid, v.step, v.hash, 'succeeded', v.pu
+             from features f, (values
+                 ('a', 'test', 'a-test', 0.05),
+                 ('a', 'build', 'a-build', 0.07),
+                 ('b', 'build', 'b-build', 0.14),
+                 ('old', 'build', 'old-build', 5.0),
+                 ('open', 'build', 'open-build', 3.0),
+                 (null, 'shape', 'shape', 2.0)) v(sid, step, hash, pu);",
+    )
+    .execute(&e.pool)
+    .await
+    .unwrap();
+    let out = e.line(&e.url);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        stdout(&out),
+        "daemon ○ stale · 0 need you · 3 shipped 0.37 pu\n"
+    );
+    e.drop().await;
+}
+
+#[tokio::test]
 async fn u2_status_line_never_fails_loudly() {
     let e = Env::new().await;
     // Unreachable database, and no URL at all.

@@ -215,6 +215,63 @@ async fn u4_shipped_today_has_pr_sha_duration_and_total_cost() {
 }
 
 #[tokio::test]
+async fn bug137_shipped_today_has_todays_shipped_stories_and_their_cost() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    bug(&db, 10, "done").await;
+    db.exec(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, 4, 'f', 'building' from repos",
+    )
+    .await
+    .unwrap();
+    // Stories `a` and `b` shipped today, `old` two days ago, `open` not yet.
+    db.exec(
+        "insert into stories (feature_id, story_id, position, title, after, paths, spec, \
+                              state, shipped_at) \
+         select f.id, v.sid, v.pos, 'story ' || v.sid, '{}', '{x.rs}', 's', v.st, v.at \
+         from features f, (values \
+           ('a', 0, 'shipped', now()), \
+           ('b', 1, 'shipped', now()), \
+           ('old', 2, 'shipped', now() - interval '2 days'), \
+           ('open', 3, 'building', null)) v(sid, pos, st, at)",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status, plan_usage) \
+         select id, 'fix', 'h', 'succeeded', 0.11 from bugs",
+    )
+    .await
+    .unwrap();
+    // The run without a story belongs to no shipped item.
+    db.exec(
+        "insert into step_runs (feature_id, story_id, step, input_hash, status, plan_usage) \
+         select f.id, v.sid, v.step, v.hash, 'succeeded', v.pu \
+         from features f, (values \
+           ('a', 'test', 'a-test', 0.05), \
+           ('a', 'build', 'a-build', 0.07), \
+           ('b', 'build', 'b-build', 0.14), \
+           ('old', 'build', 'old-build', 5.0), \
+           ('open', 'build', 'open-build', 3.0), \
+           (null, 'shape', 'shape', 2.0)) v(sid, step, hash, pu)",
+    )
+    .await
+    .unwrap();
+
+    let v = load_board(&db.pool).await.unwrap();
+    let mut titles: Vec<_> = v.shipped_today.iter().map(|s| s.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["bug 10", "story a", "story b"]);
+    assert!(
+        (v.shipped_cost_pu - 0.37).abs() < 1e-9,
+        "{}",
+        v.shipped_cost_pu
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn u4_empty_database_gives_an_empty_panel() {
     let db = TestDb::migrated().await;
     let v = load_board(&db.pool).await.unwrap();

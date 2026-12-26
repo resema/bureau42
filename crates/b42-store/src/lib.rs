@@ -6,6 +6,7 @@ pub mod hold;
 pub mod keychain;
 pub mod refs;
 pub mod rotate;
+pub mod shipped;
 pub mod usage;
 
 use anyhow::{Context, Result};

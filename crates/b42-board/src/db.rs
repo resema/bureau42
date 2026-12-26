@@ -9,7 +9,7 @@ use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
-use b42_store::{refs, usage};
+use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
 
 /// The panel's data, as of now.
@@ -18,7 +18,7 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         needs_you: needs_you(pool).await?,
         running: running(pool).await?,
         shipped_today: shipped_today(pool).await?,
-        shipped_cost_pu: shipped_cost(pool).await?,
+        shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
     })
 }
@@ -500,19 +500,35 @@ async fn running(pool: &PgPool) -> anyhow::Result<Vec<Running>> {
     Ok(out)
 }
 
-/// Bugs that reached `done` today, newest first. Duration is from the
-/// bug's creation to its last update (the merge).
+/// Bugs that reached `done` and stories that shipped today, newest first.
+/// Duration is from a bug's creation to its last update (the merge), and from
+/// a story's `started_at` to its `shipped_at`.
 async fn shipped_today(pool: &PgPool) -> anyhow::Result<Vec<Shipped>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "select r.name || '#' || b.issue_number as reference, b.title, \
                 (extract(epoch from b.updated_at - b.created_at) / 60)::float8 as minutes, \
                 coalesce(b.pr_number, 0) as pr, coalesce(b.merge_sha, '') as sha, \
                 exists (select 1 from step_runs s where s.bug_id = b.id and s.typed_into) \
-                    as typed_into \
+                    as typed_into, \
+                b.updated_at as done_at \
          from bugs b join repos r on r.id = b.repo_id \
-         where b.state = 'done' and b.updated_at >= date_trunc('day', now()) \
-         order by b.updated_at desc, b.id desc",
-    )
+         where {bug} \
+         union all \
+         select r.name || ' F' || f.issue_number || '.' || coalesce(t.n, t.position + 1), \
+                t.title, \
+                (extract(epoch from t.shipped_at - coalesce(t.started_at, t.shipped_at)) \
+                    / 60)::float8, \
+                coalesce(t.pr_number, 0), coalesce(t.merge_sha, ''), \
+                exists (select 1 from step_runs s where s.feature_id = t.feature_id \
+                        and s.story_id = t.story_id and s.typed_into), \
+                t.shipped_at \
+         from stories t join features f on f.id = t.feature_id \
+         join repos r on r.id = f.repo_id \
+         where {story} \
+         order by done_at desc, reference desc",
+        bug = shipped::bug_today("b"),
+        story = shipped::story_today("t"),
+    ))
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -529,17 +545,6 @@ async fn shipped_today(pool: &PgPool) -> anyhow::Result<Vec<Shipped>> {
             })
         })
         .collect()
-}
-
-/// Plan usage of every step run of today's shipped bugs.
-async fn shipped_cost(pool: &PgPool) -> anyhow::Result<f64> {
-    Ok(sqlx::query_scalar(
-        "select coalesce(sum(s.plan_usage), 0)::float8 from step_runs s \
-         join bugs b on b.id = s.bug_id \
-         where b.state = 'done' and b.updated_at >= date_trunc('day', now())",
-    )
-    .fetch_one(pool)
-    .await?)
 }
 
 /// The daemon's heartbeat (U3): `alive` when it is under two passes old; the
