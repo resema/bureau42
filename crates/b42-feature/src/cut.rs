@@ -811,6 +811,16 @@ impl FeatureLane {
         };
         let e = self.ports.queue.entry(entry).await?;
         match e.state {
+            // SYS-62: as `send back` at T2: the note is Cut's new input.
+            QueueState::SentBack => {
+                f.input = Some(e.detail);
+                f.retries = 0;
+                f.queue_entry_id = None;
+                f.inbox_item_id = None;
+                f.transition(State::Designed)?;
+                Ok(Outcome::Advanced)
+            }
+            QueueState::Dropped => self.drop_feature(f, repo).await,
             QueueState::Queued | QueueState::Updating | QueueState::Checking => {
                 Ok(Outcome::Waiting)
             }

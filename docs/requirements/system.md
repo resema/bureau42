@@ -586,6 +586,25 @@ on it. (`ASSUMPTION`, to be confirmed by the owner.)
 
 ## G5: bureau42 builds itself
 
+### SYS-62 Protected paths ask the owner
+
+WHEN a pull request in the merge queue changes, adds, deletes or renames a file
+under an `ask` path of the default branch's `bureau42.toml`, THE SYSTEM SHALL
+NOT merge it before the owner approves, and SHALL raise one Inbox item with the
+paths, the pull request's link and a summary, and the options `approve`, `send
+back` (note needed, the step's new input) and `drop` (closes the pull request).
+THE SYSTEM SHALL ask again when the protected files' content at the head to be
+merged differs from what was approved. WHEN a pull request touches a `never`
+path, THE SYSTEM SHALL NOT merge it. (G5.Q2 A; ADR-0021.)
+
+### SYS-63 Required checks succeed
+
+WHERE `bureau42.toml` names `checks`, THE SYSTEM SHALL count a commit of a
+branch `bug/`, `story/` or `accept/` as green only when each named check (a
+check run of that name, or ending in ` / <name>`) succeeded on it; a skipped,
+neutral or missing one is pending. The merge queue and the lanes SHALL use the
+same rule. (G5.Q2 A; ADR-0021.)
+
 ### SYS-64 A deploy goes live or goes back
 
 WHEN `b42 deploy` is given a commit or `--main`, THE SYSTEM SHALL build it from

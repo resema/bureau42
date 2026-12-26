@@ -32,6 +32,8 @@ struct RawConfig {
     test: Option<String>,
     tests: Option<Vec<String>>,
     never: Option<Vec<String>>,
+    ask: Option<Vec<String>>,
+    checks: Option<Vec<String>>,
     /// Minutes.
     ci_timeout_minutes: Option<u64>,
     story_cap: Option<usize>,
@@ -57,6 +59,11 @@ pub struct Policy {
     acceptance: String,
     tests: GlobSet,
     never_set: GlobSet,
+    /// Globs of the protected paths (SYS-62).
+    pub ask: Vec<String>,
+    ask_set: GlobSet,
+    /// Checks that must succeed on a lane branch's commit (SYS-63); empty: none.
+    pub checks: Vec<String>,
 }
 
 fn globs(patterns: &[String]) -> Result<GlobSet> {
@@ -83,6 +90,7 @@ impl Policy {
             "story_cap in bureau42.toml must be at least 1"
         );
         let never = raw.never.unwrap_or_default();
+        let ask = raw.ask.unwrap_or_default();
         if let Some(image) = &raw.image {
             anyhow::ensure!(
                 is_local_image(image),
@@ -114,6 +122,9 @@ impl Policy {
             story_cap,
             tests: globs(&test_paths)?,
             never_set: globs(&never)?,
+            ask_set: globs(&ask)?,
+            ask,
+            checks: raw.checks.unwrap_or_default(),
             test_paths,
             never,
             acceptance,
@@ -126,6 +137,12 @@ impl Policy {
 
     pub fn is_never_path(&self, path: &str) -> bool {
         self.never_set.is_match(path)
+    }
+
+    /// A protected path (G5.Q2 A, SYS-62): a change to it merges only after the owner's word.
+    /// `never` wins, so check [`Policy::is_never_path`] first.
+    pub fn is_ask_path(&self, path: &str) -> bool {
+        self.ask_set.is_match(path)
     }
 
     /// Where the acceptance tests of feature issue `n` are.

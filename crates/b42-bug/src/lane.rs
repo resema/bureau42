@@ -729,6 +729,24 @@ impl Lane {
                         .await
                 }
             }
+            // SYS-62: the owner's note is the fix step's new input; no retry is used up.
+            QueueState::SentBack => {
+                bug.input = Some(format!(
+                    "The owner sent the pull request back: {}",
+                    e.detail
+                ));
+                bug.retries = 0;
+                bug.queue_entry_id = None;
+                bug.set_state(State::Red);
+                Ok(Outcome::Advanced)
+            }
+            QueueState::Dropped => {
+                bug.detail = DROPPED.into();
+                bug.resume_state = None;
+                bug.inbox_item_id = None;
+                bug.set_state(State::Exception);
+                Ok(Outcome::Stopped)
+            }
         }
     }
 

@@ -639,3 +639,23 @@ async fn sys32_cut_without_a_handoff_is_rejected_and_a_good_cut_rebuilds_the_bri
     });
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys62_a_design_pr_sent_back_goes_to_cut_again_with_the_note() {
+    let w = world().await;
+    w.fake
+        .with(|s| s.queue_outcomes.push_back(in_queue(QueueState::SentBack)));
+    w.script(good());
+    for _ in 0..10 {
+        if w.state().await == State::CutOk {
+            break;
+        }
+        w.lane.tick(w.id).await.unwrap();
+    }
+    w.lane.tick(w.id).await.unwrap();
+    w.lane.tick(w.id).await.unwrap();
+    let f = w.feature().await;
+    assert_eq!(f.state().unwrap(), State::Designed);
+    assert_eq!(f.input.as_deref(), Some("why"));
+    w.db.drop().await;
+}

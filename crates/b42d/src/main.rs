@@ -188,7 +188,7 @@ async fn run() -> anyhow::Result<()> {
     }
     println!("b42d ready");
 
-    // Which agent CLI runs which step: `[agent]` of bureau42.toml, Claude when absent.
+    // Which agent CLI runs which step: `[agent]` of $B42_CONFIG, Claude when absent.
     let agents = b42_agents::Registry::from_env()?;
     let notifier = Arc::new(b42_inbox::HerdrNotifier::from_env());
     let ports = b42_wire::live_ports(pool.clone(), notifier, &agents)?;
@@ -208,7 +208,10 @@ async fn run() -> anyhow::Result<()> {
     );
 
     let mut term = signal(SignalKind::terminate())?;
-    let forge = b42_queue::GhCli::default();
+    let forge = b42_queue::GhCli {
+        notify: Some(Arc::new(b42_inbox::HerdrNotifier::from_env())),
+        ..Default::default()
+    };
     let opts = b42_queue::RunOpts::default();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}

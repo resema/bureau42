@@ -2,7 +2,9 @@
 
 use crate::cmd::ExitError;
 use crate::forge::*;
+use crate::protect;
 use anyhow::Result;
+use b42_bug::policy::Policy;
 use sqlx::PgPool;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
@@ -33,11 +35,22 @@ impl Default for RunOpts {
 pub struct RunReport {
     pub merged: u32,
     pub failed: u32,
+    /// Entries that now wait for the owner (SYS-62).
+    pub asked: u32,
 }
 
 enum Outcome {
     Merged(String),
     Failed(String),
+    /// The entry stays `queued` until the owner answers its Inbox item.
+    Asked,
+}
+
+struct Repo {
+    id: i64,
+    name: String,
+    github: String,
+    default_branch: String,
 }
 
 /// Process the queue of repo `name` until it is empty (SYS-6). Errors with an
@@ -48,12 +61,12 @@ pub async fn run_repo<F: QueueForge>(
     name: &str,
     opts: &RunOpts,
 ) -> Result<RunReport> {
-    let repo: Option<(i64, String)> =
-        sqlx::query_as("select id, github from repos where name = $1")
+    let row: Option<(i64, String, String)> =
+        sqlx::query_as("select id, github, default_branch from repos where name = $1")
             .bind(name)
             .fetch_optional(pool)
             .await?;
-    let Some((repo_id, github)) = repo else {
+    let Some((repo_id, github, default_branch)) = row else {
         return Err(ExitError::new(2, format!("no repository named {name}")).into());
     };
 
@@ -65,7 +78,13 @@ pub async fn run_repo<F: QueueForge>(
     if !got {
         return Err(ExitError::new(5, format!("a run is already running for {name}")).into());
     }
-    let result = run_locked(pool, forge, repo_id, &github, opts).await;
+    let repo = Repo {
+        id: repo_id,
+        name: name.to_owned(),
+        github,
+        default_branch,
+    };
+    let result = run_locked(pool, forge, &repo, opts).await;
     let unlocked = sqlx::query_scalar::<_, bool>(&format!("select pg_advisory_unlock({LOCK_KEY})"))
         .bind(repo_id as i32)
         .fetch_one(&mut *lock)
@@ -80,18 +99,20 @@ pub async fn run_repo<F: QueueForge>(
 async fn run_locked<F: QueueForge>(
     pool: &PgPool,
     forge: &F,
-    repo_id: i64,
-    github: &str,
+    repo: &Repo,
     opts: &RunOpts,
 ) -> Result<RunReport> {
-    recover(pool, forge, repo_id, github).await?;
+    recover(pool, forge, repo).await?;
     let mut report = RunReport::default();
     loop {
         let next: Option<(i64, i32)> = sqlx::query_as(
-            "select id, pr_number from queue_entries
-             where repo_id = $1 and state = 'queued' order by id limit 1",
+            "select e.id, e.pr_number from queue_entries e
+             left join inbox_items i on i.id = e.ask_item_id
+             where e.repo_id = $1 and e.state = 'queued'
+               and (e.ask_item_id is null or i.answer is not null)
+             order by e.id limit 1",
         )
-        .bind(repo_id)
+        .bind(repo.id)
         .fetch_optional(pool)
         .await?;
         let Some((id, pr)) = next else {
@@ -100,7 +121,7 @@ async fn run_locked<F: QueueForge>(
         if !claim(pool, id).await? {
             return Ok(report);
         }
-        match process(pool, forge, github, id, pr, opts).await? {
+        match process(pool, forge, repo, id, pr, opts).await? {
             Outcome::Merged(sha) => {
                 sqlx::query(
                     "update queue_entries set state = 'merged', merged_sha = $2,
@@ -116,6 +137,7 @@ async fn run_locked<F: QueueForge>(
                 set_state(pool, id, "failed", &detail).await?;
                 report.failed += 1;
             }
+            Outcome::Asked => report.asked += 1,
         }
     }
 }
@@ -148,17 +170,39 @@ async fn claim(pool: &PgPool, id: i64) -> Result<bool> {
 }
 
 /// SYS-14: an entry left in flight is merged if GitHub says so, else requeued.
-async fn recover<F: QueueForge>(
-    pool: &PgPool,
-    forge: &F,
-    repo_id: i64,
-    github: &str,
-) -> Result<()> {
+async fn recover<F: QueueForge>(pool: &PgPool, forge: &F, repo: &Repo) -> Result<()> {
+    let github = &repo.github;
+    // A pull request merged or closed by hand while its entry waits for the owner.
+    let waiting: Vec<(i64, i32)> = sqlx::query_as(
+        "select e.id, e.pr_number from queue_entries e
+         join inbox_items i on i.id = e.ask_item_id
+         where e.repo_id = $1 and e.state = 'queued' and i.answer is null order by e.id",
+    )
+    .bind(repo.id)
+    .fetch_all(pool)
+    .await?;
+    for (id, pr) in waiting {
+        match forge.pr(github, pr).await?.state {
+            PrState::Merged { sha } => {
+                sqlx::query(
+                    "update queue_entries set state = 'merged', merged_sha = $2,
+                     detail = 'merged by hand', updated_at = now() where id = $1",
+                )
+                .bind(id)
+                .bind(sha)
+                .execute(pool)
+                .await?;
+            }
+            PrState::Closed => set_state(pool, id, "failed", "pull request is closed").await?,
+            PrState::Open => continue,
+        }
+        protect::withdraw(pool, id, "the pull request was merged or closed").await?;
+    }
     let stuck: Vec<(i64, i32)> = sqlx::query_as(
         "select id, pr_number from queue_entries
          where repo_id = $1 and state in ('updating', 'checking') order by id",
     )
-    .bind(repo_id)
+    .bind(repo.id)
     .fetch_all(pool)
     .await?;
     for (id, pr) in stuck {
@@ -182,11 +226,12 @@ async fn recover<F: QueueForge>(
 async fn process<F: QueueForge>(
     pool: &PgPool,
     forge: &F,
-    github: &str,
+    repo: &Repo,
     id: i64,
     pr: i32,
     opts: &RunOpts,
 ) -> Result<Outcome> {
+    let github = &repo.github;
     let mut head_changes = 0;
     loop {
         set_state(pool, id, "updating", "").await?;
@@ -196,10 +241,50 @@ async fn process<F: QueueForge>(
             PrState::Closed => return Ok(Outcome::Failed("pull request is closed".into())),
             PrState::Open => {}
         }
+        // The owner said no: nothing is touched, and a dropped pull request is closed.
+        match protect::refusal(pool, id).await? {
+            Some(protect::Refusal::SentBack(note)) => {
+                return Ok(Outcome::Failed(format!("sent back by the owner: {note}")));
+            }
+            Some(protect::Refusal::Dropped) => {
+                forge.close(github, pr).await?;
+                return Ok(Outcome::Failed("dropped by the owner".into()));
+            }
+            None => {}
+        }
         let head = match forge.update_branch(github, pr, &info).await? {
             UpdateResult::Conflict => return Ok(Outcome::Failed("conflict with main".into())),
             UpdateResult::Updated(h) | UpdateResult::UpToDate(h) => h,
         };
+
+        // The policy is the default branch's, never the pull request's (SYS-62).
+        let toml = forge
+            .read_file(github, &repo.default_branch, "bureau42.toml")
+            .await?;
+        let policy = match Policy::from_toml(toml.as_deref()) {
+            Ok(p) => p,
+            Err(e) => return Ok(Outcome::Failed(format!("{e:#}"))),
+        };
+        let protected = if policy.ask.is_empty() && policy.never.is_empty() {
+            None
+        } else if info.base != repo.default_branch {
+            return Ok(Outcome::Failed(format!(
+                "the pull request targets {}, not {}",
+                info.base, repo.default_branch
+            )));
+        } else {
+            let diff = forge.diff(github, &repo.default_branch, &head).await?;
+            match protect::judge(&policy, &diff, &head) {
+                Ok(p) => p,
+                Err(why) => return Ok(Outcome::Failed(why)),
+            }
+        };
+        // Required checks hold for the branches the lanes push: only those run CI whatever
+        // they change (SYS-63).
+        let lane = ["bug/", "story/", "accept/"]
+            .iter()
+            .any(|p| info.head_ref.starts_with(p));
+        let required: &[String] = if lane { &policy.checks } else { &[] };
 
         set_state(
             pool,
@@ -210,7 +295,7 @@ async fn process<F: QueueForge>(
         .await?;
         let deadline = Instant::now() + opts.timeout;
         loop {
-            match forge.checks(github, &head).await? {
+            match forge.checks(github, &head, required).await? {
                 CheckStatus::Success => break,
                 CheckStatus::Failure(names) => {
                     return Ok(Outcome::Failed(format!(
@@ -225,6 +310,15 @@ async fn process<F: QueueForge>(
                 }
                 CheckStatus::Pending => sleep(opts.poll).await,
             }
+        }
+
+        if let Some(p) = protected
+            && !protect::approved(pool, repo.id, pr, &p.fingerprint).await?
+        {
+            let (subject, title) =
+                protect::ask(pool, repo.id, &repo.name, github, id, pr, &info, &p).await?;
+            forge.asked(&subject, &title);
+            return Ok(Outcome::Asked);
         }
 
         match forge.merge(github, pr, &head).await? {

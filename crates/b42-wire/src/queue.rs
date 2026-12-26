@@ -57,15 +57,27 @@ impl Queue for DbQueue {
     }
 
     async fn entry(&self, id: i64) -> Result<QueueEntryState> {
-        let (state, detail): (String, String) =
-            sqlx::query_as("select state, detail from queue_entries where id = $1")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?
-                .with_context(|| format!("no queue entry {id}"))?;
-        Ok(QueueEntryState {
-            state: parse_state(&state)?,
-            detail,
+        let (state, detail, answer, note): (String, String, Option<String>, Option<String>) =
+            sqlx::query_as(
+                "select e.state, e.detail, i.answer, i.note from queue_entries e
+                 left join inbox_items i on i.id = e.ask_item_id where e.id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .with_context(|| format!("no queue entry {id}"))?;
+        let state = parse_state(&state)?;
+        // A failed entry whose item the owner refused is their word, not a failure.
+        Ok(match (state, answer.as_deref()) {
+            (QueueState::Failed, Some("send back")) => QueueEntryState {
+                state: QueueState::SentBack,
+                detail: note.unwrap_or_default(),
+            },
+            (QueueState::Failed, Some("drop")) => QueueEntryState {
+                state: QueueState::Dropped,
+                detail,
+            },
+            _ => QueueEntryState { state, detail },
         })
     }
 }

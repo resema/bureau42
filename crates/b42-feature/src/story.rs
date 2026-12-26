@@ -1468,6 +1468,24 @@ impl StoryLane {
         };
         let e = self.ports.queue.entry(id).await?;
         match e.state {
+            // SYS-62: the owner's note is Build's new input.
+            QueueState::SentBack => {
+                s.queue_entry_id = None;
+                s.green_sha = None;
+                s.green_ci_url = None;
+                s.input = Some(format!(
+                    "The owner sent the pull request back: {}",
+                    e.detail
+                ));
+                s.retries = 0;
+                s.state = state::BUILDING.into();
+                Ok(Outcome::Advanced)
+            }
+            QueueState::Dropped => {
+                self.close_dropped(s, repo).await?;
+                s.state = state::DROPPED.into();
+                Ok(Outcome::Stopped)
+            }
             QueueState::Queued | QueueState::Updating | QueueState::Checking => {
                 Ok(Outcome::Waiting)
             }

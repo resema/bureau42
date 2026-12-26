@@ -13,8 +13,29 @@ pub enum PrState {
 pub struct PrInfo {
     pub state: PrState,
     pub head_sha: String,
+    /// The head branch's name.
+    pub head_ref: String,
+    pub title: String,
+    pub body: String,
     pub base: String,
     pub mergeable: Option<bool>,
+}
+
+/// One file of a diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    /// The old path of a rename.
+    pub previous: Option<String>,
+    /// The blob at the head; `None` when the file is removed.
+    pub blob: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diff {
+    pub files: Vec<ChangedFile>,
+    /// False when GitHub cut the list: there may be more files.
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +67,15 @@ pub trait QueueForge {
     async fn pr(&self, repo: &str, pr: i32) -> Result<PrInfo>;
     /// Merge the base into the head, guarded by `info.head_sha`.
     async fn update_branch(&self, repo: &str, pr: i32, info: &PrInfo) -> Result<UpdateResult>;
-    async fn checks(&self, repo: &str, sha: &str) -> Result<CheckStatus>;
+    /// `required` must each have succeeded on `sha` (SYS-63).
+    async fn checks(&self, repo: &str, sha: &str, required: &[String]) -> Result<CheckStatus>;
+    /// A file at `git_ref`; `None` when it is not there.
+    async fn read_file(&self, repo: &str, git_ref: &str, path: &str) -> Result<Option<String>>;
+    /// What `head` changes since it left `base`.
+    async fn diff(&self, repo: &str, base: &str, head: &str) -> Result<Diff>;
+    async fn close(&self, repo: &str, pr: i32) -> Result<()>;
+    /// The queue waits for the owner: tell them. Silent by default.
+    fn asked(&self, _subject: &str, _title: &str) {}
     /// Merge with a merge commit, guarded by the expected head sha.
     async fn merge(&self, repo: &str, pr: i32, sha: &str) -> Result<MergeResult>;
 }

@@ -42,6 +42,33 @@ async fn sys6_enqueue_inserts_a_queued_entry_and_entry_reads_its_state() {
     assert_eq!(st.state, QueueState::Failed);
     assert_eq!(st.detail, "CI failed");
     assert!(q.entry(9999).await.is_err());
+
+    // SYS-62: a failed entry whose item the owner refused is their word.
+    let item: i64 = sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, options, answer, note)
+         values ('exception', 's', 't', '{approve,send back,drop}', 'send back', 'why not')
+         returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("update queue_entries set ask_item_id = $2 where id = $1")
+        .bind(e)
+        .bind(item)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let st = q.entry(e).await.unwrap();
+    assert_eq!(
+        (st.state, st.detail.as_str()),
+        (QueueState::SentBack, "why not")
+    );
+    sqlx::query("update inbox_items set answer = 'drop' where id = $1")
+        .bind(item)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(q.entry(e).await.unwrap().state, QueueState::Dropped);
     db.drop().await;
 }
 
