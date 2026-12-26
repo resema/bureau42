@@ -436,9 +436,16 @@ impl Lane {
             CiStatus::Failure { url, failed, log } => {
                 let text = failure_text(&failed, &log);
                 if failed.is_empty() {
-                    let m = policy::check_red_ci(&failed, &[], &[])
+                    let mut m = policy::check_red_ci(&failed, &[], &[])
                         .err()
                         .unwrap_or_default();
+                    // No stubs for a bug: its test calls code that is there.
+                    if self.policy(repo).await?.stubs {
+                        m.push_str(
+                            " A test that does not compile leaves no report: call only what \
+                             exists.",
+                        );
+                    }
                     return self
                         .cannot_reproduce(bug, repo, format!("{m}\n\n{text}"))
                         .await;

@@ -3,7 +3,7 @@
 {demo}
 
 Test command: {test}
-Acceptance test folder (the only place you may write): {accept_dir}
+Acceptance test {accept_kind} (the only place you may write): {accept_dir}
 
 You are the Accept step of feature #{n}, "{title}". Every story of the feature is merged and CI on the default branch is green. The working directory is a clone of the target repository on the default branch, branch `accept/{n}`. The feature's acceptance demo is above (and in /context). Write the acceptance tests for it: one test per scenario of the demo, named with that scenario's line, in `{accept_dir}`. Nothing else. Do not write or change production code, any file outside `{accept_dir}` except the handoff, any existing test, or the configuration.
 

@@ -16,3 +16,6 @@ You are the Build step of story `{id}` of feature #{n}. The working directory is
 Handoff (required): write `{handoff}` and commit it together with the code, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the reviewer or the next story needs to know). The step fails when the file is missing or lacks a section.
 
 Commit with message `Build {n}/{id}: {title}`. Include the handoff in that commit.
+<!-- section: stubs -->
+
+The Test step added empty stubs in: {stubs}. Write their bodies: you may and must change these files, although the Test step wrote them. When you are done, no `todo!()` or `unimplemented!()` that the Test step added is left.

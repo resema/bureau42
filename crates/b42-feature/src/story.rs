@@ -53,10 +53,11 @@ use b42_bug::ports::{
     Step, StepRequest, StepRunner, StepStatus, TestCase,
 };
 use b42_bug::prompts::tail;
+use b42_bug::stubs;
 use b42_bug::testid;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use sqlx::PgPool;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -555,6 +556,25 @@ fn outside_note_in(input: Option<&str>) -> Option<&str> {
         .then(|| t.split("\n\n").next().unwrap_or(t))
 }
 
+/// The files of the Test commit that hold stubs: `test_files` keeps the whole commit.
+fn stub_files(policy: &Policy, s: &StoryRow) -> Vec<String> {
+    let mut files = s.test_files.clone();
+    files.retain(|f| policy.stubs && !policy.is_test_path(f));
+    files
+}
+
+/// The files of the Test commit that hold its tests.
+fn proof_files(policy: &Policy, s: &StoryRow) -> Vec<String> {
+    let mut files = s.test_files.clone();
+    files.retain(|f| !policy.stubs || policy.is_test_path(f));
+    files
+}
+
+/// Said when CI fails and no test did (SYS-68).
+const NO_REPORT_HINT: &str = "A test that does not compile leaves no report. If a test needs \
+    something that does not exist yet, add an empty stub for it (`todo!()`), so that the test \
+    compiles and fails by name.";
+
 /// Prompt and pack of the Test step (`playbooks/test.md`). `feature_md` is the feature's design
 /// document (its acceptance demo), when the default branch has it.
 pub fn test_prompt(
@@ -575,6 +595,7 @@ pub fn test_prompt(
         ("test", policy.test_command.as_str()),
         ("test_paths", test_paths.as_str()),
         ("story_paths", story_paths.as_str()),
+        ("test_form", policy.test_id_form()),
         ("id", s.story_id.as_str()),
         ("n", n.as_str()),
         ("title", s.title.as_str()),
@@ -593,6 +614,15 @@ pub fn test_prompt(
         &vars,
     )
     .expect("test playbook renders");
+    if policy.stubs {
+        p.push_str(
+            &playbook::render(
+                playbook::section(TEST, "stubs").expect("test playbook"),
+                &vars,
+            )
+            .expect("test playbook renders"),
+        );
+    }
     if prev.is_some() {
         p.push_str(
             &playbook::render(
@@ -620,7 +650,7 @@ pub fn build_prompt(
     let story_paths = s.paths.join(", ");
     let max = MAX_LOG_LINES.to_string();
     let n = n.to_string();
-    let p = playbook::render(
+    let mut p = playbook::render(
         playbook::section(BUILD, "prompt").expect("build playbook"),
         &[
             ("story", &block),
@@ -636,6 +666,16 @@ pub fn build_prompt(
         ],
     )
     .expect("build playbook renders");
+    let stubbed = stub_files(policy, s);
+    if !stubbed.is_empty() {
+        p.push_str(
+            &playbook::render(
+                playbook::section(BUILD, "stubs").expect("build playbook"),
+                &[("stubs", &stubbed.join(", "))],
+            )
+            .expect("build playbook renders"),
+        );
+    }
     let pack = vec![
         ("00-story.md".to_string(), block),
         ("failing-tests.txt".to_string(), ids),
@@ -1064,7 +1104,9 @@ impl StoryLane {
         if res.commits.is_empty()
             && let Ok(text) = b42_confined::read_to_string(&res.repo_dir, TEST_VERDICT_PATH)
         {
-            return self.satisfied(s, n, &res.repo_dir, &hpath, &text).await;
+            return self
+                .satisfied(s, n, repo, &res.repo_dir, &hpath, &text)
+                .await;
         }
         // The handoff is the step's own output (SYS-32), not part of the red commit.
         let commits = handoff::strip(&res.commits, &hpath);
@@ -1073,7 +1115,7 @@ impl StoryLane {
                 .retry_or_raise(s, n, state::READY, "story paths violated", m)
                 .await;
         }
-        let red = match policy::check_test_commit(&policy, &commits) {
+        let red = match policy::check_story_test_commit(&policy, &commits) {
             Ok(r) => r,
             Err(m) => {
                 let mut m = as_test_step(m);
@@ -1118,6 +1160,21 @@ impl StoryLane {
                     .await;
             }
         };
+        let unlisted: Vec<&str> = red
+            .stubs
+            .iter()
+            .filter(|f| !brief.contains(f.as_str()))
+            .map(String::as_str)
+            .collect();
+        if !unlisted.is_empty() {
+            let m = format!(
+                "The handoff does not list the stubs: name {} in `## State`.",
+                unlisted.join(", ")
+            );
+            return self
+                .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                .await;
+        }
         set_handoff(&self.pool, s, Step::Test, &brief).await?;
         let br = branch(n, &s.story_id);
         // The branch may hold an earlier Test attempt: replace it.
@@ -1128,7 +1185,7 @@ impl StoryLane {
             .await?;
         s.branch = Some(br);
         s.red_sha = Some(sha);
-        s.test_files = red.files;
+        s.test_files = [red.files, red.stubs].concat();
         // The new tests are known once CI reports them.
         s.test_ids = named_ids(&s.changes_tests);
         s.input = None;
@@ -1142,6 +1199,7 @@ impl StoryLane {
         &self,
         s: &mut StoryRow,
         n: i32,
+        repo: &RepoRef,
         dir: &std::path::Path,
         hpath: &str,
         verdict: &str,
@@ -1149,6 +1207,8 @@ impl StoryLane {
         let tests = match check_satisfied(dir, verdict) {
             Ok(t) => t,
             Err(m) => {
+                let form = self.policy(repo).await?.test_id_form();
+                let m = m.replace("path/to/test_file.py::test_name", form);
                 return self
                     .retry_or_raise(s, n, state::READY, "Test rejected", m)
                     .await;
@@ -1187,9 +1247,12 @@ impl StoryLane {
                 let text = failure_text(&failed, &log);
                 let rejected = |m: String| format!("{}\n\n{text}", as_test_step(m));
                 if failed.is_empty() {
-                    let m = policy::check_red_ci(&failed, &[], &[])
+                    let mut m = policy::check_red_ci(&failed, &[], &[])
                         .err()
                         .unwrap_or_default();
+                    if self.policy(repo).await?.stubs {
+                        m = format!("{m} {NO_REPORT_HINT}");
+                    }
                     return self
                         .retry_or_raise(s, n, state::READY, "Test rejected", rejected(m))
                         .await;
@@ -1284,7 +1347,7 @@ impl StoryLane {
         }
         // Green proof, file rules: no change to a test file (SYS-35). `never` is already
         // rejected above; a rerun is the same for both (design §2).
-        match policy::check_fix(&policy, &commits, &s.test_files) {
+        match policy::check_fix(&policy, &commits, &proof_files(&policy, s)) {
             FixVerdict::Accept => {}
             FixVerdict::Reject(m) | FixVerdict::Never(m) => {
                 let mut m = m.replace("The fix step", "The Build step");
@@ -1293,6 +1356,19 @@ impl StoryLane {
                 if let Some(note) = outside_note_in(s.input.as_deref()) {
                     m = format!("{m}\n\n{note}");
                 }
+                return self
+                    .retry_or_raise(s, n, state::BUILDING, "Build rejected", m)
+                    .await;
+            }
+        }
+        if policy.stubs {
+            let left = self.stubs_left(repo, &policy, s, &br, &commits).await?;
+            if !left.is_empty() {
+                let m = format!(
+                    "The Build step leaves a `todo!()` or `unimplemented!()` that the default \
+                     branch does not have, in: {}. Replace every stub.",
+                    left.join(", ")
+                );
                 return self
                     .retry_or_raise(s, n, state::BUILDING, "Build rejected", m)
                     .await;
@@ -1315,6 +1391,48 @@ impl StoryLane {
         s.green_sha = Some(sha);
         s.input = None;
         Ok(Outcome::Advanced)
+    }
+
+    /// SYS-68: the files that would hold more stubs after `commits` than the default branch
+    /// has in them. Counted over the story branch plus the commits' lines, so that nothing
+    /// left uncommitted in the clone counts.
+    async fn stubs_left(
+        &self,
+        repo: &RepoRef,
+        policy: &Policy,
+        s: &StoryRow,
+        br: &str,
+        commits: &[CommitInfo],
+    ) -> Result<Vec<String>> {
+        let mut files = stub_files(policy, s);
+        files.extend(
+            commits
+                .iter()
+                .flat_map(|c| c.files.clone())
+                .filter(|f| f.ends_with(".rs") && !policy.is_test_path(f)),
+        );
+        files.sort();
+        files.dedup();
+        let mut left = Vec::new();
+        for f in files {
+            let code = &self.ports.code;
+            let head = code.read_file(repo, br, &f).await?.unwrap_or_default();
+            let main = code.read_file(repo, &repo.default_branch, &f).await?;
+            let lines = |of: fn(&CommitInfo) -> &BTreeMap<String, Vec<String>>| -> usize {
+                commits
+                    .iter()
+                    .filter_map(|c| of(c).get(&f))
+                    .flatten()
+                    .map(|l| stubs::count(l))
+                    .sum()
+            };
+            let after = (stubs::count_text(&head) + lines(|c| &c.added))
+                .saturating_sub(lines(|c| &c.removed));
+            if after > stubs::count_text(&main.unwrap_or_default()) {
+                left.push(f);
+            }
+        }
+        Ok(left)
     }
 
     // building, green_sha set: wait for CI on the Build head (green proof), then open the PR.
@@ -1795,5 +1913,35 @@ mod tests {
         let (p, _) = build_prompt(3, &s, &policy(), "out", "h.md");
         assert!(p.contains("`Build 3/a: A`") && p.contains("tests/test_export.py::test_a"));
         assert!(p.contains("Do not change, move, delete or add any test file"));
+        assert!(!p.contains("stubs"), "{p}");
+
+        // A Rust repository with stubs: its own test ids, and the two stub sections.
+        let rust = Policy::from_toml(Some(
+            "stubs = \"todo!()\"\nacceptance = \"crates/a/tests/f<n>.rs\"\n\
+             tests = [\"crates/*/tests/**\"]",
+        ))
+        .unwrap();
+        let (p, _) = test_prompt(3, &s, &rust, None, Some("no"), "h.md");
+        assert!(
+            p.contains("crates/<crate>/tests/<file>.rs::test_name"),
+            "{p}"
+        );
+        assert!(
+            !p.contains("test_file.py") && p.contains("Stubs: this repository"),
+            "{p}"
+        );
+        assert!(
+            p.ends_with("Your previous attempt was rejected:\nno\nTry again.\n"),
+            "{p}"
+        );
+        let s = StoryRow {
+            test_files: vec!["crates/a/tests/t.rs".into(), "crates/a/src/lib.rs".into()],
+            ..s
+        };
+        let (p, _) = build_prompt(3, &s, &rust, "out", "h.md");
+        assert!(
+            p.contains("added empty stubs in: crates/a/src/lib.rs."),
+            "{p}"
+        );
     }
 }

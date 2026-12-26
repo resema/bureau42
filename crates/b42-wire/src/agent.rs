@@ -260,6 +260,12 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         let repo_url = format!("{}/{}.git", self.git_base, req.repo.github);
         let policy = default_policy(&repo_url, &req.repo.default_branch)?;
         spec.allow = policy.allow;
+        // SYS-69: the repository's own rules, for every step.
+        if let Some(notes) = &policy.notes {
+            spec.prompt.push_str(&format!(
+                "\n\nRules of this repository (its bureau42.toml on the default branch):\n{notes}\n"
+            ));
+        }
         let run = RunRequest {
             spec,
             repo_url,

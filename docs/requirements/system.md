@@ -276,7 +276,8 @@ Decisions: ADR-0012 to ADR-0015.
 ### SYS-35 Test, then Build
 
 WHEN a story starts, THE SYSTEM SHALL run a Test step that writes the story's
-scenarios as tests only, and CI SHALL fail on exactly them; THEN THE SYSTEM
+scenarios as tests only (with empty stubs where SYS-68 allows them), and CI
+SHALL fail on exactly them; THEN THE SYSTEM
 SHALL run a Build step that writes the code, SHALL NOT let it change tests, and
 CI SHALL pass. Which tests the Test step added, and that a named test is still
 there, is read from the reports of its commit and of its base commit, as in
@@ -650,3 +651,26 @@ and SHALL prove a new login with it before it replaces the old item; WHEN a step
 fails, the database SHALL stay reachable with the old password or with one kept
 in the Keychain. (G5.Q6 A. `ASSUMPTION`: the port alone does not keep a
 container out, so the password does.)
+
+### SYS-68 A Test step may add empty stubs
+
+WHERE `bureau42.toml` sets `stubs = "todo!()"`, THE SYSTEM SHALL let the Test
+step of a story add, outside the test paths, `.rs` lines that only declare:
+signatures, types, `trait`, `impl`, `mod` and `use` items, `#[derive]`, comments
+and functions whose body is exactly `todo!()` or `unimplemented!()`. THE SYSTEM
+SHALL reject a Test commit that removes or changes a line there, adds anything
+else or touches a `never` path, or whose handoff does not name the files with
+stubs. THE SYSTEM SHALL reject a Build step that leaves more `todo!()` or
+`unimplemented!()` in a file than the default branch has in it. WHEN CI fails on
+a Test commit and no test is reported as failed, THE SYSTEM SHALL tell the step
+to add a stub. The reproduce step of a bug gets no stubs. (G5 Q3 A; ADR-0012.)
+
+ASSUMPTION: the daemon reads the added lines only, not where they land, and no
+Rust beyond this list; a new variant of an enum that is matched exhaustively
+cannot be stubbed.
+
+### SYS-69 A repository's own rules reach every step
+
+WHERE the default branch's `bureau42.toml` has `notes`, THE SYSTEM SHALL end the
+prompt of every agent step of that repository with them. THE SYSTEM SHALL refuse
+`notes` of more than 2000 characters (`ASSUMPTION`). (G5.B8.)

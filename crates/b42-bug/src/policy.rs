@@ -2,6 +2,7 @@
 //! SYS-5). All checks are pure: they look at what a step reports.
 
 use crate::ports::{CommitInfo, FailedTest, TestCase, TestOutcome};
+use crate::stubs;
 use crate::testid::{self, Acceptance};
 use anyhow::{Context, Result};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -40,7 +41,12 @@ struct RawConfig {
     image: Option<String>,
     allow: Option<Vec<String>>,
     acceptance: Option<String>,
+    stubs: Option<String>,
+    notes: Option<String>,
 }
+
+/// ASSUMPTION: the longest `notes`: they go into every prompt.
+const MAX_NOTES: usize = 2000;
 
 #[derive(Debug, Clone)]
 pub struct Policy {
@@ -55,6 +61,10 @@ pub struct Policy {
     pub image: Option<String>,
     /// Tools an interactive run may use without asking, besides the adapter's list.
     pub allow: Vec<String>,
+    /// A Test step may add empty stubs outside the test paths (SYS-68).
+    pub stubs: bool,
+    /// The repository's own rules, put into the prompt of every step (SYS-69).
+    pub notes: Option<String>,
     /// The `acceptance` pattern, with `<n>` for the feature's issue number.
     acceptance: String,
     tests: GlobSet,
@@ -114,7 +124,23 @@ impl Policy {
             "acceptance in bureau42.toml must be a relative folder (ending in /) or a .py or .rs \
              file, with <n> for the feature number"
         );
+        anyhow::ensure!(
+            raw.stubs.as_deref().is_none_or(|s| s == "todo!()"),
+            "stubs in bureau42.toml takes only \"todo!()\""
+        );
+        let notes = raw
+            .notes
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty());
+        anyhow::ensure!(
+            notes
+                .as_ref()
+                .is_none_or(|n| n.chars().count() <= MAX_NOTES),
+            "notes in bureau42.toml must be at most {MAX_NOTES} characters"
+        );
         Ok(Policy {
+            stubs: raw.stubs.is_some(),
+            notes,
             image: raw.image,
             allow,
             test_command: raw.test.unwrap_or_else(|| DEFAULT_TEST_COMMAND.into()),
@@ -131,6 +157,21 @@ impl Policy {
             never,
             acceptance,
         })
+    }
+
+    /// ASSUMPTION: a repository whose acceptance tests are `.rs` files is Rust; only the
+    /// wording of prompts and errors depends on it.
+    pub fn is_rust(&self) -> bool {
+        self.acceptance.ends_with(".rs")
+    }
+
+    /// How a test is named in a story plan and a verdict.
+    pub fn test_id_form(&self) -> &'static str {
+        if self.is_rust() {
+            "crates/<crate>/tests/<file>.rs::test_name"
+        } else {
+            "path/to/test_file.py::test_name"
+        }
     }
 
     pub fn is_test_path(&self, path: &str) -> bool {
@@ -175,7 +216,10 @@ fn is_local_image(image: &str) -> bool {
 /// What the reproduce commit looks like once accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedCommit {
+    /// The files under the test paths.
     pub files: Vec<String>,
+    /// The files outside them that hold stubs (SYS-68).
+    pub stubs: Vec<String>,
 }
 
 /// Structural red proof (SYS-2), of a reproduce commit and of a Test commit: exactly one
@@ -205,7 +249,71 @@ pub fn check_test_commit(policy: &Policy, commits: &[CommitInfo]) -> Result<RedC
     }
     Ok(RedCommit {
         files: c.files.clone(),
+        stubs: Vec::new(),
     })
+}
+
+/// [`check_test_commit`] for the Test step of a story: where the policy allows stubs, the
+/// commit may also add them outside the test paths (SYS-68). It may only add lines there, in
+/// `.rs` files on no `never` path, and only what [`stubs::check_added`] takes. A protected
+/// (`ask`) path is left to the merge queue, which asks the owner anyway (ASSUMPTION).
+pub fn check_story_test_commit(
+    policy: &Policy,
+    commits: &[CommitInfo],
+) -> Result<RedCommit, String> {
+    let [c] = commits else {
+        return check_test_commit(policy, commits);
+    };
+    if !policy.stubs {
+        return check_test_commit(policy, commits);
+    }
+    let (files, stubs): (Vec<String>, Vec<String>) = c
+        .files
+        .iter()
+        .cloned()
+        .partition(|f| policy.is_test_path(f));
+    let reject = |why: String| {
+        Err(format!(
+            "Outside the test paths ({}) the Test commit may only add empty stubs: {why}",
+            policy.test_paths.join(", ")
+        ))
+    };
+    // A renamed path is only here, not in `files`.
+    let removed: Vec<&str> = c
+        .removed
+        .keys()
+        .map(String::as_str)
+        .filter(|f| !policy.is_test_path(f))
+        .collect();
+    if !removed.is_empty() {
+        return reject(format!(
+            "it removes, changes or renames lines in {}. Only add lines.",
+            removed.join(", ")
+        ));
+    }
+    for f in &stubs {
+        if policy.is_never_path(f) {
+            return reject(format!("{f} is a path that is never to change."));
+        }
+        if !f.ends_with(".rs") {
+            return reject(format!("{f} is not a `.rs` file."));
+        }
+        let added = c.added.get(f).map(Vec::as_slice).unwrap_or_default();
+        if added.is_empty() {
+            return reject(format!("{f} gains no line."));
+        }
+        if let Err(line) = stubs::check_added(added) {
+            return reject(format!(
+                "{f} adds {line}, which is not a declaration or a stub. Allowed: signatures, \
+                 type, trait, impl and mod items, `use`, `#[derive]`, comments and braces; \
+                 every function body is exactly `todo!()` or `unimplemented!()`."
+            ));
+        }
+    }
+    if files.is_empty() {
+        return Err("The reproduce commit adds no test.".into());
+    }
+    Ok(RedCommit { files, stubs })
 }
 
 /// The red acceptance test an issue body's hidden marker names
@@ -449,6 +557,56 @@ mod tests {
             message: String::new(),
             details: String::new(),
         }
+    }
+
+    #[test]
+    fn sys68_stubs_need_the_key_and_only_add_lines_of_rust() {
+        let rust =
+            "stubs = \"todo!()\"\ntests = [\"crates/*/tests/**\"]\nnever = [\"crates/x/**\"]";
+        let p = Policy::from_toml(Some(rust)).unwrap();
+        let test = ("crates/a/tests/t.rs", &["fn t() {}"][..]);
+        let stub = (
+            "crates/a/src/lib.rs",
+            &["pub fn f() {", "    todo!()", "}"][..],
+        );
+        let red = check_story_test_commit(&p, &[commit(&[test, stub])]).unwrap();
+        assert_eq!(red.files, ["crates/a/tests/t.rs"]);
+        assert_eq!(red.stubs, ["crates/a/src/lib.rs"]);
+        // The bug lane, and a repository without the key: test paths only.
+        assert!(check_test_commit(&p, &[commit(&[test, stub])]).is_err());
+        let off = Policy::from_toml(Some("tests = [\"crates/*/tests/**\"]")).unwrap();
+        assert!(check_story_test_commit(&off, &[commit(&[test, stub])]).is_err());
+        for (bad, why) in [
+            (
+                ("crates/a/src/lib.rs", &["pub fn f() {", "    1", "}"][..]),
+                "adds `1`",
+            ),
+            (
+                ("crates/a/Cargo.toml", &["serde = 1"][..]),
+                "not a `.rs` file",
+            ),
+            (("crates/x/src/lib.rs", &["mod a;"][..]), "never to change"),
+            (("crates/a/src/gone.rs", &[][..]), "gains no line"),
+        ] {
+            let e = check_story_test_commit(&p, &[commit(&[test, bad])]).unwrap_err();
+            assert!(e.contains(why), "{why}: {e}");
+        }
+        let mut c = commit(&[test, stub]);
+        c.removed
+            .insert("crates/a/src/lib.rs".into(), vec!["x".into()]);
+        let e = check_story_test_commit(&p, &[c]).unwrap_err();
+        assert!(e.contains("Only add lines"), "{e}");
+        assert!(check_story_test_commit(&p, &[commit(&[stub])]).is_err());
+        assert!(Policy::from_toml(Some("stubs = \"panic!()\"")).is_err());
+    }
+
+    #[test]
+    fn sys69_notes_are_short() {
+        let p = Policy::from_toml(Some("notes = \"\"\"\nUse uv.\n\"\"\"")).unwrap();
+        assert_eq!(p.notes.as_deref(), Some("Use uv."));
+        assert!(Policy::from_toml(None).unwrap().notes.is_none());
+        let long = format!("notes = \"{}\"", "x".repeat(2001));
+        assert!(Policy::from_toml(Some(&long)).is_err());
     }
 
     #[test]

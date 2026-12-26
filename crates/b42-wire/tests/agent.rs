@@ -358,3 +358,27 @@ async fn image_comes_from_bureau42_toml_of_the_default_branch_only() {
     assert_eq!(rt.specs.lock().unwrap()[0].image, "b42-rust:dev");
     w.db.drop().await;
 }
+
+#[tokio::test]
+async fn sys69_the_notes_of_the_default_branch_end_the_prompt() {
+    let w = world("agent-notes").await;
+    let clone = w.root.join("clone");
+    let bare = w.root.join("remote/o/r.git").display().to_string();
+    std::fs::write(
+        clone.join("bureau42.toml"),
+        "notes = \"Python only through uv.\"",
+    )
+    .unwrap();
+    git(&clone, &["add", "bureau42.toml"]);
+    git(&clone, &["commit", "-m", "config"]);
+    git(&clone, &["push", &bare, "HEAD:main"]);
+    let rt = FakeRuntime::with_lines(vec![r#"{"type":"result","subtype":"success"}"#.into()]);
+    runner(&w, rt.clone()).execute(&w.req).await.unwrap();
+    let command = rt.specs.lock().unwrap()[0].command.join("\u{0}");
+    assert!(
+        command.contains("write a test\n\nRules of this repository"),
+        "{command}"
+    );
+    assert!(command.contains("Python only through uv."), "{command}");
+    w.db.drop().await;
+}
