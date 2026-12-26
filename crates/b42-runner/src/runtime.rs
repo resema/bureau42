@@ -57,18 +57,13 @@ impl Keychain {
 
 impl TokenSource for Keychain {
     fn token(&self) -> Result<Secret> {
-        let out = std::process::Command::new("security")
-            .args(["find-generic-password", "-s", self.item, "-w"])
-            .output()
-            .context("cannot run `security`")?;
-        let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if !out.status.success() || token.is_empty() {
+        let Some(token) = b42_store::keychain::read(self.item)? else {
             bail!(
                 "no {} token: Keychain item {} is missing or empty",
                 self.label,
                 self.item
             );
-        }
+        };
         Ok(Secret::new(token))
     }
 }

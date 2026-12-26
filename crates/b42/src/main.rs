@@ -56,6 +56,8 @@ enum Command {
         /// Show fake data, no database
         #[arg(long)]
         demo: bool,
+        #[command(subcommand)]
+        command: Option<DbCommand>,
     },
     /// The plan pane: features and their stories, by milestone (reads Postgres)
     Plan {
@@ -106,6 +108,12 @@ enum Command {
         #[command(subcommand)]
         command: DemoCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum DbCommand {
+    /// Give the database a new random password, kept in the Keychain
+    RotatePassword,
 }
 
 #[derive(Args)]
@@ -247,6 +255,23 @@ enum StepCommand {
     Follow { run_id: i64 },
 }
 
+/// `b42 db rotate-password` (SYS-67).
+async fn rotate_password() -> anyhow::Result<i32> {
+    use b42_store::rotate;
+    let options = rotate::rotation_options(&rotate::Keychain)?;
+    let at = format!("{}:{}", options.get_host(), options.get_port());
+    let item = b42_store::database::keychain_item();
+    rotate::rotate_password(options, &rotate::Keychain, &item).await?;
+    println!("new password for the database at {at}, in Keychain item {item}");
+    if std::env::var_os(b42_store::DATABASE_URL_ENV).is_some() {
+        println!(
+            "unset {}: it holds the old password",
+            b42_store::DATABASE_URL_ENV
+        );
+    }
+    Ok(0)
+}
+
 /// `b42 up`: bureau42's own herdr, never the owner's.
 fn up(attach: bool) -> anyhow::Result<i32> {
     use std::os::unix::process::CommandExt;
@@ -259,11 +284,9 @@ fn up(attach: bool) -> anyhow::Result<i32> {
         .filter(|p| p.exists())
         .unwrap_or_else(|| "b42d".into());
     let database_url = std::env::var(b42_store::DATABASE_URL_ENV).ok();
-    if database_url.is_none() {
-        eprintln!(
-            "b42: warning: {} is not set; the daemon and the Inbox pane cannot reach the database",
-            b42_store::DATABASE_URL_ENV
-        );
+    // Without the URL, the daemon and the panes read the Keychain themselves.
+    if let Err(e) = b42_store::database_options() {
+        eprintln!("b42: warning: {e:#}; the daemon and the Inbox pane cannot reach the database");
     }
     let r = b42_herdr::instance::up(
         &herdr,
@@ -436,7 +459,11 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
-        Command::Db { demo } => {
+        Command::Db {
+            command: Some(DbCommand::RotatePassword),
+            ..
+        } => rotate_password().await,
+        Command::Db { demo, .. } => {
             if demo {
                 let pane = b42_board::dbpane::DbApp::new(b42_board::demo::db());
                 b42_board::tui::run(pane, || Ok(b42_board::demo::db()))?;

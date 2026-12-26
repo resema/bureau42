@@ -334,7 +334,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-testdb",
+ "base64",
+ "hmac",
  "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
 ]

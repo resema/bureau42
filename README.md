@@ -29,8 +29,10 @@ containers, one per run. See Part 4.5 of the proposal.
 Needs Rust 1.100.1 (`rust-toolchain.toml`) and Docker.
 
 ```sh
-docker compose up -d db
-export B42_DATABASE_URL=postgres://postgres:b42dev@localhost:5442/postgres
+# Once, for a new database: a first password, then a random one in the Keychain.
+B42_DB_PASSWORD=first docker compose up -d db
+B42_DATABASE_URL=postgres://postgres:first@127.0.0.1:5442/postgres \
+  cargo run -p b42 -- db rotate-password
 cargo run -p b42 -- migrate        # prints "migrated"
 docker compose up -d test-db   # in memory, apart from the live database
 export B42_TEST_DATABASE_URL=postgres://postgres:b42test@localhost:5443/postgres
@@ -49,11 +51,27 @@ b42 down          # stop it
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `B42_DATABASE_URL` | none | Postgres of the daemon, the CLI and the panes |
+| `B42_DB_PORT` | `5442` | Port of the local database, without the URL |
+| `B42_DB_KEYCHAIN_ITEM` | `bureau42-db-password` | Item with its password |
+| `B42_DB_PASSWORD` | none | For compose only: see below |
 | `B42_HOME` | `~/.local/share/bureau42` | bureau42's home; its herdr is in `herdr/` |
 | `B42_RUNS_DIR` | `~/.local/share/bureau42/runs` | Where agent runs keep their files |
 | `B42_STEP_BUDGET_TOKENS` | `5000000` | Token budget of one agent step |
 | `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step |
 | `B42_AGENT_IMAGE` | `b42-agent:dev` | Docker image of the agent |
+
+Without `B42_DATABASE_URL`, `b42` and `b42d` connect to `127.0.0.1:5442` as
+`postgres` with the password of the Keychain item `bureau42-db-password`
+(SYS-67). `b42 db rotate-password` gives the database a new one; restart the
+daemon afterwards (`b42 down`, `b42 up`). `docker compose up -d db` needs
+`B42_DB_PASSWORD` to be set; an existing database keeps its own password, so any
+value does.
+
+The proof that a container cannot log in with the old password needs Docker:
+
+```sh
+cargo test -p b42-store --test probe -- --ignored
+```
 
 Each test works in its own schema, so tests run in parallel; the schema is dropped
 when the test ends, also when it fails. Tests refuse a live bureau42 database (the

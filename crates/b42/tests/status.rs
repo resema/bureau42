@@ -113,6 +113,7 @@ async fn u2_status_line_never_fails_loudly() {
     let out = Command::new(env!("CARGO_BIN_EXE_b42"))
         .args(["status", "--line"])
         .env_remove("B42_DATABASE_URL")
+        .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
         .output()
         .unwrap();
     assert!(out.status.success());

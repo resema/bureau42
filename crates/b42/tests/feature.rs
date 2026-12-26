@@ -32,7 +32,10 @@ fn b42(gh: &tempfile::TempDir) -> Command {
         std::env::var("PATH").unwrap_or_default()
     );
     let mut c = Command::new(env!("CARGO_BIN_EXE_b42"));
-    c.env("PATH", path).env_remove("B42_DATABASE_URL");
+    c.env("PATH", path)
+        .env_remove("B42_DATABASE_URL")
+        // Never the owner's Keychain item: it opens the live database.
+        .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent");
     c
 }
 

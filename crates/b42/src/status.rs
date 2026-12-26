@@ -34,11 +34,11 @@ pub async fn line() -> String {
 }
 
 async fn fetch() -> Result<Status> {
-    let url = std::env::var(b42_store::DATABASE_URL_ENV)?;
+    let options = b42_store::database_options()?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .acquire_timeout(BUDGET)
-        .connect(&url)
+        .connect_with(options)
         .await?;
     read(&pool).await
 }
