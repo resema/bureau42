@@ -55,7 +55,7 @@ pub struct Shipped {
     pub minutes: f64,
     pub pr: u64,
     pub commit: String,
-    /// The owner typed into one of the bug's runs (U8, SYS-9).
+    /// The owner typed into one of the bug's or story's runs (U8, SYS-9).
     pub typed_into: bool,
 }
 
