@@ -46,8 +46,11 @@ pub fn database_options() -> Result<PgConnectOptions> {
             .with_context(|| format!("{DATABASE_URL_ENV} is not a database URL"));
     }
     let item = keychain_item();
-    let password = keychain::read(&item)?.ok_or_else(|| {
-        anyhow!("{DATABASE_URL_ENV} is not set and Keychain item {item} is missing or empty")
-    })?;
+    let password = keychain::read(&item)
+        // Not on a Mac: there is no `security`.
+        .with_context(|| format!("{DATABASE_URL_ENV} is not set"))?
+        .ok_or_else(|| {
+            anyhow!("{DATABASE_URL_ENV} is not set and Keychain item {item} is missing or empty")
+        })?;
     local_options(&password)
 }
