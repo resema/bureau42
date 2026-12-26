@@ -674,3 +674,82 @@ cannot be stubbed.
 WHERE the default branch's `bureau42.toml` has `notes`, THE SYSTEM SHALL end the
 prompt of every agent step of that repository with them. THE SYSTEM SHALL refuse
 `notes` of more than 2000 characters (`ASSUMPTION`). (G5.B8.)
+
+## Feature 141: show when the factory is stuck
+
+From [the feature](../features/141/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. The limits are first guesses and
+may be constants.
+
+### SYS-70 The stuck command
+
+WHEN `b42 stuck` is run, THE SYSTEM SHALL read Postgres once, print one line for
+each thing that is stuck with what it is and since when (except a daemon that
+never had a heartbeat, SYS-71), and end with exit code 1, or, when nothing is
+stuck, print only `nothing is stuck` and end with exit code 0. (StR-1.)
+
+### SYS-71 A silent daemon
+
+WHILE no deploy is under way, WHEN `b42 stuck` finds no daemon heartbeat for 2
+minutes, THE SYSTEM SHALL report the daemon as stuck since its last heartbeat,
+or, when there never was one, as `no heartbeat yet` with no time. (StR-1.
+`ASSUMPTION`: a deploy is under way while its hold is at most 60 minutes old;
+a database with no heartbeat ever counts as silent, and the wording for it.)
+
+### SYS-72 An unanswered Inbox item
+
+WHEN `b42 stuck` finds an Inbox item, other than one the observer raised
+(SYS-79), without an answer for 10 minutes, THE SYSTEM SHALL report that item as
+stuck since it was raised. (StR-1. `ASSUMPTION`: the observer's own items do not
+count as stuck.)
+
+### SYS-73 A long-running step
+
+WHEN `b42 stuck` finds a step run that has been running for 30 minutes, THE
+SYSTEM SHALL report that step as stuck since it started. (StR-1.)
+
+### SYS-74 A queue entry that does not move
+
+WHEN `b42 stuck` finds a pull request that has been in the merge queue for 30
+minutes without a change, THE SYSTEM SHALL report it as stuck since its last
+change. (StR-1. `ASSUMPTION`: the states `queued`, `updating` and `checking`,
+and the entry's `updated_at`.)
+
+### SYS-75 An unreadable database is not "nothing is stuck"
+
+IF `b42 stuck` cannot read the database, THEN THE SYSTEM SHALL say so and end
+with exit code 1. (StR-1. `ASSUMPTION`: also when it does not answer within 10
+seconds.)
+
+### SYS-76 The stuck command only reads
+
+THE SYSTEM SHALL change nothing, neither in Postgres nor elsewhere, when `b42
+stuck` runs. (StR-1.)
+
+### SYS-77 The observer looks every minute
+
+WHILE `b42 supervise` runs, also after it gave up starting `b42d`, THE SYSTEM
+SHALL look every minute, outside `b42d` and without delaying its supervision,
+for what is stuck by the rules of SYS-71 to SYS-74 and SYS-79, and repair
+nothing. (StR-2. Owner, 2026-12-26. `ASSUMPTION`: it goes on after the give-up
+of SYS-65, and first looks after one minute.)
+
+### SYS-78 The observer on the daemon pane
+
+WHEN the observer looks, THE SYSTEM SHALL show on the daemon pane that it is
+alive and one line for each thing that became stuck or has cleared since its
+last look, an unreadable database being shown there only and clearing nothing.
+(StR-2. Owner, 2026-12-26. `ASSUMPTION`: the sign of life is one line per look,
+and nothing is called cleared while the database cannot be read.)
+
+### SYS-79 The observer's Inbox item
+
+WHEN a daemon, step or queue entry becomes stuck and waits for no open Inbox
+item, THE SYSTEM SHALL raise one Inbox item that says what is stuck, since when
+and what the owner can do, with the one answer `ok`, never a second one while
+that thing stays stuck, close it if it is still unanswered when the thing has
+cleared, write nothing else, and count no such item as a stuck thing, neither
+in the observer nor in `b42 stuck`. (StR-2. Owner, 2026-12-26: the observer
+writes only its own items, an exception to "by the daemon only" of SYS-12, and
+raises no item about an item. `ASSUMPTION`: no choice is offered, and a step or
+entry that waits for an item gets none.)
