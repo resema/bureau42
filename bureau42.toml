@@ -7,7 +7,13 @@ test = "b42-postgres && cargo nextest run --workspace --profile ci"
 tests = ["crates/*/tests/**"]
 acceptance = "crates/b42-acceptance/tests/f<n>.rs"
 image = "b42-agent-rust:dev"
-allow = ["Bash(cargo:*)", "Bash(b42-postgres:*)"]
+allow = [
+    "Bash(cargo:*)",
+    "Bash(b42-postgres:*)",
+    # A test run with a variable set for it, such as `env TZ=… cargo nextest run …` (owner, 2026-12-26).
+    "Bash(env * cargo nextest run *)",
+    "Bash(env * cargo test *)",
+]
 story_cap = 2
 # A story's Test step may add empty stubs, so that a test of new code compiles (SYS-68).
 stubs = "todo!()"
