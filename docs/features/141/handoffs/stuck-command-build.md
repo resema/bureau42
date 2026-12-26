@@ -8,6 +8,8 @@
   change.
 - `cargo nextest run --workspace --profile ci`: 964 tests, 962 passed, 2
   failed, 1 skipped. Clippy (`-D warnings`) and `cargo fmt --check` are clean.
+- The retry after the CI failure ran the same commands with the same result.
+  No code changed: only this handoff did.
 - The two failures are `sys70_daemon_items_steps_and_entries_each_oldest_first`
   and `sys70_each_thing_is_one_line_without_control_characters`. **I think
   these two tests are wrong**, and they will stay red in CI as it is set up.
@@ -17,9 +19,8 @@
   so the two processes print different times (UTC and +05:45 here).
 - `env TZ=Asia/Kathmandu cargo nextest run -p b42 --test stuck --profile ci`:
   all 23 pass. So the zone of the test process is the only difference.
-- I did not bend the code to the tests. A fix belongs in the test, for example
-  comparing the lines without their `since` time, or checking them in a test
-  run whose own `TZ` is the binary's.
+- I did not bend the code to the tests: the library would have to guess the
+  zone that the test gives only to the binary. The fix belongs in the tests.
 
 ## Assumptions
 
@@ -51,6 +52,10 @@
 
 - Reviewer: decide on the two `sys70` tests above; the story cannot be green
   in CI until they (or the CI's `TZ`) change.
+- Suggested fix (not run): in those two tests only (`tests/stuck.rs`, lines
+  699 and 715), run the binary in the test process's zone, with
+  `.env("TZ", b42_store::heartbeat::local_zone())` on `command()`, in place
+  of `e.stuck()`. The other tests keep `Asia/Kathmandu`.
 - The observer can call `b42::stuck::look` on a fresh connection; the limits
   are public constants in `stuck.rs`.
 - The CI output given to this step showed only Postgres server logs and named
