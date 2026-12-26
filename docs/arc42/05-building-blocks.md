@@ -103,7 +103,7 @@ checks the milestone, opens the issue, records the feature as intake would
 and adds it. `i` calls the same function, on the repository of the selected
 feature, else on the only registered one, else it refuses (`ASSUMPTION`).
 
-### Data
+### Data of the roadmap
 
 | Where | Holds |
 | --- | --- |
