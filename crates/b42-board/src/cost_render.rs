@@ -11,7 +11,7 @@ use crate::prs_render::wrap;
 use crate::render::{
     BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, counted, put,
 };
-use b42_store::usage::{GUARD_SHARE, Source};
+use b42_store::usage::Source;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -278,7 +278,7 @@ fn bar(v: &CostView, width: usize) -> Line<'static> {
     let share = v.window.share();
     let colour = if v.window.held() { RED } else { GREEN };
     let used = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
-    let mark = ((GUARD_SHARE * width as f64).round() as usize).min(width.saturating_sub(1));
+    let mark = ((v.window.limit * width as f64).round() as usize).min(width.saturating_sub(1));
     Line::from(
         (0..width)
             .map(|i| {
@@ -397,7 +397,7 @@ impl Widget for Screen<'_> {
             };
             let note = format!(
                 "New runs wait above {:.0} % (red mark) and start again after the reset. {basis}",
-                GUARD_SHARE * 100.0
+                win.limit * 100.0
             );
             for l in wrap(&note, w) {
                 row(Line::styled(l, dim()), None, &mut y);

@@ -15,10 +15,10 @@ pub enum RunnerError {
     /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
     #[error("waiting: the deploy of {sha} holds new steps")]
     Held { sha: String },
-    /// SYS-38: the plan window is at 85 % or more; no run starts, nothing is recorded.
+    /// SYS-38: the plan window is at its limit (85 % by default) or more; no run starts, nothing is recorded.
     /// The share is Claude Code's own reading when a valid one exists, else the estimate
     /// (`ASSUMPTION`: the estimate's window size is a daemon setting, `B42_PLAN_WINDOW_PU`).
-    #[error("{}", usage_guard_text(*used_pu, *window_pu, *share, *basis, *reserved, frees_at.as_deref()))]
+    #[error("{}", usage_guard_text(*used_pu, *window_pu, *share, *basis, *reserved, *limit, frees_at.as_deref()))]
     UsageGuard {
         used_pu: f64,
         window_pu: f64,
@@ -27,6 +27,8 @@ pub enum RunnerError {
         basis: Source,
         /// Share expected of the runs in flight and of the refused one (0: none in flight).
         reserved: f64,
+        /// Share from which on new runs wait.
+        limit: f64,
         frees_at: Option<String>,
     },
 }
@@ -37,6 +39,7 @@ fn usage_guard_text(
     share: f64,
     source: Source,
     reserved: f64,
+    limit: f64,
     frees_at: Option<&str>,
 ) -> String {
     let basis = match source {
@@ -54,7 +57,7 @@ fn usage_guard_text(
     format!(
         "waiting: plan window at {:.0} % ({basis}){expected}, new runs wait from {:.0} %{}",
         share * 100.0,
-        b42_store::usage::GUARD_SHARE * 100.0,
+        limit * 100.0,
         frees_at.map_or(String::new(), |t| format!("; frees from {t}"))
     )
 }

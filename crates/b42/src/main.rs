@@ -801,6 +801,7 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
 
 #[tokio::main]
 async fn main() {
+    b42_store::settings::enable();
     let cli = Cli::parse();
     match run(cli).await {
         Ok(0) => {}
