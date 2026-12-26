@@ -12,6 +12,7 @@ pub mod runner;
 pub mod runtime;
 pub mod session;
 pub mod spec;
+pub mod trusted;
 pub mod workspace;
 
 pub use b42_agent::Usage;

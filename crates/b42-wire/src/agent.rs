@@ -6,11 +6,11 @@ use b42_agent::AgentCli;
 use b42_bug::policy::Policy;
 use b42_bug::ports as p;
 use b42_runner::runtime::{ContainerRuntime, DockerCli, Keychain, TokenSource};
+use b42_runner::trusted::Trusted;
 use b42_runner::{RunRequest, RunnerError, StepSpec, run_step, workspace};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -140,35 +140,32 @@ pub fn parse_show(text: &str) -> Shown {
     (files, added, removed)
 }
 
-fn git_show(dir: &Path, sha: &str) -> Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["show", "--format=", "--unified=0", sha])
+fn run(repo: &Trusted, args: &[&str]) -> Result<String> {
+    let out = repo
+        .command()
+        .args(args)
         .output()
         .context("cannot run git")?;
     anyhow::ensure!(
         out.status.success(),
-        "git show {sha} failed: {}",
+        "git {} failed: {}",
+        args.join(" "),
         String::from_utf8_lossy(&out.stderr).trim()
     );
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Plain text, whatever drivers attributes name.
+const PLAIN: [&str; 2] = ["--no-ext-diff", "--no-textconv"];
+
+fn git_show(repo: &Trusted, sha: &str) -> Result<String> {
+    let [a, b] = PLAIN;
+    run(repo, &["show", a, b, "--format=", "--unified=0", sha])
+}
+
 /// The parent shas of `sha`.
-fn parents(dir: &Path, sha: &str) -> Result<Vec<String>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-list", "--parents", "-n", "1", sha])
-        .output()
-        .context("cannot run git")?;
-    anyhow::ensure!(
-        out.status.success(),
-        "git rev-list {sha} failed: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&out.stdout)
+fn parents(repo: &Trusted, sha: &str) -> Result<Vec<String>> {
+    Ok(run(repo, &["rev-list", "--parents", "-n", "1", sha])?
         .split_whitespace()
         .skip(1)
         .map(str::to_owned)
@@ -176,19 +173,9 @@ fn parents(dir: &Path, sha: &str) -> Result<Vec<String>> {
 }
 
 /// The files and added lines of the diff from `from` to `to`.
-fn git_diff(dir: &Path, from: &str, to: &str) -> Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["diff", "--unified=0", from, to])
-        .output()
-        .context("cannot run git")?;
-    anyhow::ensure!(
-        out.status.success(),
-        "git diff {from} {to} failed: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+fn git_diff(repo: &Trusted, from: &str, to: &str) -> Result<String> {
+    let [a, b] = PLAIN;
+    run(repo, &["diff", a, b, "--unified=0", from, to])
 }
 
 /// The runner's commits (newest first) as the lane wants them (oldest first).
@@ -197,14 +184,19 @@ fn git_diff(dir: &Path, from: &str, to: &str) -> Result<String> {
 /// parent), which is empty for a clean merge. There `files`, `added` and `removed` are the diff against
 /// the second parent, the branch that was merged in: what the merge leaves different from it.
 pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p::CommitInfo>> {
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+    // `dir` is the agent's clone (SYS-61).
+    let repo = Trusted::of(dir)?;
     commits
         .iter()
         .rev()
         .map(|c| {
-            let parents = parents(dir, &c.sha)?;
+            let parents = parents(&repo, &c.sha)?;
             let text = match parents.get(1) {
-                Some(second) => git_diff(dir, second, &c.sha)?,
-                None => git_show(dir, &c.sha)?,
+                Some(second) => git_diff(&repo, second, &c.sha)?,
+                None => git_show(&repo, &c.sha)?,
             };
             let (files, added, removed) = parse_show(&text);
             Ok(p::CommitInfo {
