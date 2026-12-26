@@ -386,7 +386,6 @@ columns take 50 % (`daemon`) and 50 % (`cli`). (Owner, 2026-12-24.)
 
 From [the G4 design](../design/G4-a-goal-is-reached-and-closes-itself.md),
 decided 2026-12-25 (Q1 to Q13 A). Decisions: ADR-0017, ADR-0018 and ADR-0019.
-SYS-56 is added by the build step that implements it.
 
 ### SYS-47 Accept step
 
@@ -504,6 +503,14 @@ THE SYSTEM SHALL let the owner move a feature to another milestone there, and
 make a new milestone with the marked features in one transaction. The tab has no
 way to take a feature out of its milestone. (Owner, 2026-12-25, G4 Q9 and Q10,
 and the G4 B6 decisions.)
+
+### SYS-56 From accepted to closed without the owner
+
+WHEN a feature is `built`, THE SYSTEM SHALL bring it to `accepted`, and its
+milestone to `closed` once SYS-52 allows it; WHEN the monitor finds a red
+acceptance test, THE SYSTEM SHALL bring its bug to `done` and the milestone back
+to `closed`; both without an owner touch unless an exception is raised. (G4 Q11
+A; shown by the live run in [the G4 results](../design/G4-results.md).)
 
 ### SYS-57 A feature says which stakeholder requirements it serves
 
