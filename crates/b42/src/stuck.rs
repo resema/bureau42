@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result};
 use b42_store::{heartbeat, refs};
+use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ pub const ITEM_OPEN: Duration = Duration::from_secs(10 * 60);
 pub const STEP_RUNNING: Duration = Duration::from_secs(30 * 60);
 /// A queue entry is stuck after this long without a change.
 pub const QUEUE_STILL: Duration = Duration::from_secs(30 * 60);
-/// How long `b42 stuck` may take to read the database, the Keychain included.
+/// How long a look may take to read the database, the Keychain included.
 const BUDGET: Duration = Duration::from_secs(10);
 
 /// What kind of thing is stuck, in the order the kinds are printed.
@@ -50,6 +51,8 @@ pub struct Stuck {
 pub struct Look {
     /// The database's time of the look, as its text of a `timestamptz`.
     pub at: String,
+    /// The same time as a line shows it.
+    pub at_shown: String,
     /// Daemon, Inbox items, steps, queue entries, each oldest first.
     pub stuck: Vec<Stuck>,
     /// Whether a deploy excuses the daemon.
@@ -66,7 +69,7 @@ fn shown(column: &str) -> String {
 }
 
 /// One line without control characters.
-fn line(text: String) -> String {
+pub(crate) fn line(text: String) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
@@ -115,6 +118,11 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     .bind(heartbeat::local_zone())
     .fetch_one(&mut *tx)
     .await?;
+    let at_shown: String = sqlx::query_scalar(&format!("select {}", shown("$1::timestamptz")))
+        .bind(&at)
+        .bind(&zone)
+        .fetch_one(&mut *tx)
+        .await?;
     let mut stuck = vec![];
 
     let beat: Option<(bool, String, String)> = sqlx::query_as(&format!(
@@ -192,34 +200,52 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     tx.rollback().await?;
     Ok(Look {
         at,
+        at_shown,
         stuck,
         deploy_excuses,
     })
 }
 
-/// Connect as `database_options` says, look once and close.
-async fn read() -> Result<Look> {
+/// Connect as `connect` says and look once. The connection is returned still open.
+pub(crate) async fn read<C>(connect: C) -> Result<(PgConnection, Look)>
+where
+    C: FnOnce() -> Result<PgConnectOptions> + Send + 'static,
+{
     // The Keychain is read by a process that is waited for: off the async thread, so that
     // the budget holds.
-    let options = tokio::task::spawn_blocking(b42_store::database_options).await??;
+    let options = tokio::task::spawn_blocking(connect).await??;
     let mut conn = PgConnection::connect_with(&options)
         .await
         .context("cannot reach the database")?;
     let look = look(&mut conn).await?;
-    conn.close().await?;
-    Ok(look)
+    Ok((conn, look))
 }
 
-/// `b42 stuck`: print what is stuck and return the exit code. After a timeout the caller must
-/// end the process: the thread that reads the Keychain may still be waiting.
-pub async fn command() -> i32 {
-    let result = match tokio::time::timeout(BUDGET, read()).await {
+/// The result of `work`, or an error when it takes longer than [`BUDGET`].
+pub(crate) async fn within<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    match tokio::time::timeout(BUDGET, work).await {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!(
             "no answer within {} seconds",
             BUDGET.as_secs()
         )),
-    };
+    }
+}
+
+/// The text of `e` as part of one line.
+pub(crate) fn why(e: &anyhow::Error) -> String {
+    format!("{e:#}").replace(char::is_control, " ")
+}
+
+/// `b42 stuck`: print what is stuck and return the exit code. After a timeout the caller must
+/// end the process: the thread that reads the Keychain may still be waiting.
+pub async fn command() -> i32 {
+    let result = within(async {
+        let (conn, look) = read(b42_store::database_options).await?;
+        conn.close().await?;
+        Ok(look)
+    })
+    .await;
     match result {
         Ok(look) if look.stuck.is_empty() => {
             println!("nothing is stuck");
@@ -232,8 +258,7 @@ pub async fn command() -> i32 {
             1
         }
         Err(e) => {
-            let why = format!("{e:#}").replace(char::is_control, " ");
-            println!("cannot read the database: {why}");
+            println!("cannot read the database: {}", why(&e));
             1
         }
     }
