@@ -41,6 +41,10 @@
   was replaced by one for the pane without a reading.
 - `Source::Estimate` is left as a deprecated alias of `Source::Unread`, only so
   that the existing test files compile.
+- A second fix step on 2026-12-26 re-ran both cases on the committed code and
+  got the same counts: 902 passed and 43 failed with a failing fake, 933 and 12
+  with a 0 % fake. `cargo fmt --all --check` and clippy are clean. It changed
+  only this handoff.
 
 ## Assumptions
 
@@ -65,6 +69,9 @@
 
 ## Next
 
+- **Another fix step under the same rule cannot turn CI green.** 12 tests
+  require what the owner's decision removes. Someone must be allowed to edit
+  test files; a fake `claude` in CI alone would still leave those 12 red.
 - The tests above need a follow-up that may edit test files: rewrite the 12 and
   give the other tests a fake `claude` or a seeded reading. Then remove the
   `Source::Estimate` alias. Until then CI is red.
