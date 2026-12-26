@@ -97,6 +97,9 @@ async fn run_locked<F: QueueForge>(
         let Some((id, pr)) = next else {
             return Ok(report);
         };
+        if !claim(pool, id).await? {
+            return Ok(report);
+        }
         match process(pool, forge, github, id, pr, opts).await? {
             Outcome::Merged(sha) => {
                 sqlx::query(
@@ -127,6 +130,21 @@ async fn set_state(pool: &PgPool, id: i64, state: &str, detail: &str) -> Result<
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Put the entry in flight; false while a deploy holds new merges (SYS-64).
+async fn claim(pool: &PgPool, id: i64) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    b42_store::hold::lock(&mut tx).await?;
+    if b42_store::hold::held(&mut *tx).await?.is_some() {
+        return Ok(false);
+    }
+    sqlx::query("update queue_entries set state = 'updating', updated_at = now() where id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// SYS-14: an entry left in flight is merged if GitHub says so, else requeued.

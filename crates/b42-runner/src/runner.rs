@@ -12,6 +12,7 @@ use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
+use b42_store::hold;
 use b42_store::usage::{self, window_pu_from_env};
 use sqlx::PgPool;
 use std::io::Write;
@@ -136,6 +137,9 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     window_pu: f64,
 ) -> Result<StepOutcome> {
     let step = req.spec.step.as_str();
+    if let Some(sha) = hold::held(pool).await? {
+        return Err(RunnerError::Held { sha }.into());
+    }
     let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
     if early.held() {
         return Err(refused(early));
@@ -214,8 +218,13 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     };
     // The row is the run's reservation: judged and written in one transaction.
     let mut tx = pool.begin().await?;
+    // The guard takes the lock a deploy sets its hold under: read the hold after it.
     let guard = match usage::guard(&mut tx, window_pu, step).await {
-        Ok(g) if !g.held() => Ok(()),
+        Ok(g) if !g.held() => match hold::held(&mut *tx).await {
+            Ok(None) => Ok(()),
+            Ok(Some(sha)) => Err(RunnerError::Held { sha }.into()),
+            Err(e) => Err(e),
+        },
         Ok(g) => Err(refused(g)),
         Err(e) => Err(e),
     };

@@ -3,18 +3,19 @@
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 
-pub const KINDS: [&str; 6] = [
+pub const KINDS: [&str; 7] = [
     "intent",
     "cut",
     "question",
     "exception",
     "decision",
     "permission",
+    "deploy",
 ];
 
 /// Open items first by kind (intent, cut, exception, question), then id.
 const ORDER: &str = "order by case kind when 'intent' then 0 when 'cut' then 1 \
-                     when 'exception' then 2 else 3 end, id";
+                     when 'deploy' then 2 when 'exception' then 3 else 4 end, id";
 
 const COLUMNS: &str = "id, kind, subject, title, body, options, answer, note, \
     to_char(answered_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as answered_at, \

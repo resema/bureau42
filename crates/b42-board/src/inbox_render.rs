@@ -18,7 +18,7 @@ fn fg(c: Color) -> Style {
 
 fn kind_color(kind: &str) -> Color {
     match kind {
-        "intent" | "cut" => YELLOW,
+        "intent" | "cut" | "deploy" => YELLOW,
         "exception" => RED,
         "decision" => PURPLE,
         _ => BLUE,

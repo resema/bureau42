@@ -3,6 +3,8 @@
 
 use anyhow::Result;
 use sqlx::PgPool;
+use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Time between two daemon passes that write the heartbeat.
@@ -63,14 +65,33 @@ fn zone_from(tz: Option<&str>, localtime: Option<&str>) -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
+/// The commit a binary at `exe` was released from: `…/releases/<sha>/<name>` (ADR-0022).
+pub fn release_of(exe: &Path) -> Option<String> {
+    let dir = exe.parent()?;
+    (dir.parent()?.file_name()? == "releases")
+        .then(|| dir.file_name()?.to_str().map(str::to_owned))?
+}
+
+/// The commit of the running binary; `None` outside a release folder (a checkout's build).
+/// Read once: `current` may move while the process runs.
+pub fn running_sha() -> Option<&'static str> {
+    static SHA: OnceLock<Option<String>> = OnceLock::new();
+    SHA.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        release_of(&std::fs::canonicalize(exe).ok()?)
+    })
+    .as_deref()
+}
+
 /// Record a pass now; returns its time as `HH:MM` in the host's time zone.
 pub async fn beat(pool: &PgPool) -> Result<String> {
     Ok(sqlx::query_scalar(
-        "insert into daemon_heartbeat (id, at) values (1, now()) \
-         on conflict (id) do update set at = excluded.at \
+        "insert into daemon_heartbeat (id, at, sha) values (1, now(), $2) \
+         on conflict (id) do update set at = excluded.at, sha = excluded.sha \
          returning to_char(at at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), 'HH24:MI')",
     )
     .bind(local_zone())
+    .bind(running_sha())
     .fetch_one(pool)
     .await?)
 }
@@ -90,7 +111,14 @@ pub async fn read(pool: &PgPool) -> Result<Option<Heartbeat>> {
 
 #[cfg(test)]
 mod tests {
-    use super::zone_from;
+    use super::{release_of, zone_from};
+
+    #[test]
+    fn sys64_a_binary_in_a_release_folder_knows_its_commit() {
+        let at = |p: &str| release_of(std::path::Path::new(p));
+        assert_eq!(at("/h/releases/abc123/b42d").as_deref(), Some("abc123"));
+        assert_eq!(at("/src/target/release/b42d"), None);
+    }
 
     #[test]
     fn u3_the_zone_comes_from_tz_then_localtime_then_utc() {
