@@ -1,18 +1,14 @@
-//! The plan window (SYS-38): the plan usage of the step runs that started in
-//! the last five hours, against the size of the window. The usage guard holds
-//! new runs while the window is at [`GUARD_SHARE`] or more; the cost pane
-//! draws the same figures.
+//! The plan window (SYS-38): the actual usage of the plan's five hour window. The usage guard
+//! holds new runs while it is at [`GUARD_SHARE`] or more; the cost pane draws the same figures.
+//! What is already used is never estimated (owner decision, 2026-12-26).
 //!
-//! Two sources. The real one: Claude Code reports `rate_limits` (used share and reset time of
-//! the 5 h and 7 day windows) to the status line of an interactive session; the runner records
-//! each change in `plan_usage_readings` ([`record_reading`]) and [`plan_window`] uses the newest
-//! reading whose window has not reset ([`Source::Claude`]). It counts every session on the plan,
-//! also the orchestrator and the board chat.
-//!
-//! The fallback, when no valid reading exists (no run yet, headless runs, an API-key login, the
-//! window rolled): the estimate. `ASSUMPTION`: the window size is a setting
-//! ([`WINDOW_PU_ENV`], default [`DEFAULT_WINDOW_PU`]), and sessions outside bureau42 are not
-//! counted ([`Source::Estimate`]).
+//! Readings come from two places, both in `plan_usage_readings`. Claude Code reports
+//! `rate_limits` to the status line of an interactive session and the runner records each change
+//! ([`record_reading`]). With no current reading (older than [`READING_TTL_MINUTES`], or its
+//! window has reset) bureau42 asks Claude Code itself (`b42_runner::plan_usage`,
+//! [`record_usage`]). Both count every session on the plan, also the orchestrator and the board
+//! chat. If the usage cannot be read, the reason is recorded ([`record_read_failure`]), no new
+//! run starts, and the next try is a minute later at the earliest ([`read_due`]).
 //!
 //! The guard ([`guard`]) also counts what is in flight (Owner, 2026-12-25): a run reports its
 //! usage only when it ends, so runs started together could otherwise pass the limit. Every
@@ -24,10 +20,10 @@
 //!
 //! `ASSUMPTION`, all of it on the careful side: what is expected of a step is
 //! ([`EXPECT_QUANTILE`] of its last [`EXPECT_RUNS`] runs with usage, [`FALLBACK_RUN_PU`] with
-//! none); against a real reading it is converted with the window size setting; a reading taken
-//! while a run is going already holds part of that run's usage, which is then counted twice; a
-//! headless run sends no reading, so one that ended after the newest reading is added to it.
-//! A `running` row older than [`IN_FLIGHT_MINUTES`] is taken as dead and holds nothing.
+//! none); against the reading it is converted with the window size setting ([`WINDOW_PU_ENV`],
+//! default [`DEFAULT_WINDOW_PU`]); a reading taken while a run is going already holds part of
+//! that run's usage, which is then counted twice. A `running` row older than
+//! [`IN_FLIGHT_MINUTES`] is taken as dead and holds nothing.
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -36,9 +32,12 @@ use sqlx::{PgConnection, PgPool};
 /// The plan's usage window, in hours.
 pub const WINDOW_HOURS: i32 = 5;
 
-/// A reading counts for this long after it was taken (owner decision, 2026-12-24); with no newer
-/// reading the guard and the cost pane fall back to the estimate.
+/// A reading counts for this long after it was taken (owner decision, 2026-12-24); after that
+/// the usage is read anew.
 pub const READING_TTL_MINUTES: i32 = 30;
+
+/// After a failed read the next try waits this long (owner decision, 2026-12-26).
+pub const READ_RETRY_SECONDS: i32 = 60;
 
 /// Readings older than this are deleted when a new one is recorded (owner decision, 2026-12-24).
 pub const READING_KEEP_DAYS: i32 = 7;
@@ -93,17 +92,22 @@ fn window_pu_from(v: Option<&str>) -> Result<f64> {
 /// Where a [`PlanWindow`]'s share comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// A reading of Claude Code's `rate_limits`.
+    /// A reading of Claude Code's figures.
     Claude,
-    /// The sum of the step runs' plan usage against the window size setting.
-    Estimate,
+    /// No current reading: the share is not known.
+    Unread,
 }
 
 impl Source {
+    /// Deprecated name of [`Source::Unread`]; there is no estimate any more (#145). Kept while
+    /// tests use it.
+    #[allow(non_upper_case_globals)]
+    pub const Estimate: Source = Source::Unread;
+
     pub fn label(self) -> &'static str {
         match self {
             Source::Claude => "claude",
-            Source::Estimate => "estimate",
+            Source::Unread => "unknown",
         }
     }
 }
@@ -119,15 +123,12 @@ pub struct Limit {
 /// The plan window as of now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanWindow {
-    /// Plan usage of the step runs started in the window, in pu. A run in
-    /// flight counts once it has ended (its usage is written at the end; [`guard`] holds
-    /// room for it until then). Always the estimate's figure, whatever the source.
+    /// Recorded usage of the step runs started in the last five hours, in pu. Not the usage
+    /// of the window, and nothing is judged by it.
     pub used_pu: f64,
-    /// The window size in pu (the estimate's setting).
+    /// The window size in pu, to convert the usage expected of runs.
     pub window_pu: f64,
-    /// When the window frees: the reading's reset time (`Claude`) or when the oldest
-    /// run in the window leaves it (`Estimate`), `HH:MM` in the host's time zone;
-    /// `None` when nothing is in the window.
+    /// When the window resets, from the reading: `HH:MM` in the host's time zone.
     pub frees_at: Option<String>,
     pub source: Source,
     /// Used share of the 5 h window in percent, from a valid reading; `Some` exactly
@@ -135,30 +136,41 @@ pub struct PlanWindow {
     pub claude_pct: Option<f64>,
     /// The seven day window of a valid reading, shown only; no guard on it.
     pub seven_day: Option<Limit>,
+    /// Without a valid reading: why the last try to read the usage failed, when it did.
+    pub unread: Option<String>,
 }
 
 impl PlanWindow {
-    /// An estimate from the step runs' usage.
-    pub fn estimate(used_pu: f64, window_pu: f64, frees_at: Option<String>) -> PlanWindow {
+    /// A window with no valid reading.
+    pub fn unread(used_pu: f64, window_pu: f64) -> PlanWindow {
         PlanWindow {
             used_pu,
             window_pu,
-            frees_at,
-            source: Source::Estimate,
+            frees_at: None,
+            source: Source::Unread,
             claude_pct: None,
             seven_day: None,
+            unread: None,
         }
     }
 
-    /// Used share of the window, 0.0 to 1.0 and above.
+    /// A window with a reading of `pct` percent.
+    pub fn read(used_pu: f64, window_pu: f64, pct: f64, frees_at: Option<String>) -> PlanWindow {
+        PlanWindow {
+            frees_at,
+            source: Source::Claude,
+            claude_pct: Some(pct),
+            ..PlanWindow::unread(used_pu, window_pu)
+        }
+    }
+
+    /// Used share of the window, 0.0 to 1.0 and above; not a number without a reading.
     pub fn share(&self) -> f64 {
-        match self.claude_pct {
-            Some(pct) => pct / 100.0,
-            None => self.used_pu / self.window_pu,
-        }
+        self.claude_pct.map_or(f64::NAN, |pct| pct / 100.0)
     }
 
-    /// True while new runs must wait (SYS-38).
+    /// True while the usage read is at the limit or above. Without a reading it is false: the
+    /// run's [`guard`] reads the usage and refuses without one.
     pub fn held(&self) -> bool {
         self.share() >= GUARD_SHARE
     }
@@ -216,6 +228,15 @@ pub fn parse_reading_file(text: &str) -> Option<Reading> {
 
 /// Record a reading (a row of `plan_usage_readings`), for the run it came from.
 pub async fn record_reading(pool: &PgPool, run_id: Option<i64>, r: &Reading) -> Result<()> {
+    record_reading_on(&mut *pool.acquire().await?, run_id, r).await
+}
+
+/// [`record_reading`] on a connection.
+pub async fn record_reading_on(
+    conn: &mut PgConnection,
+    run_id: Option<i64>,
+    r: &Reading,
+) -> Result<()> {
     sqlx::query(
         "insert into plan_usage_readings \
              (at, five_hour_pct, five_hour_resets_at, seven_day_pct, seven_day_resets_at, run_id) \
@@ -227,23 +248,97 @@ pub async fn record_reading(pool: &PgPool, run_id: Option<i64>, r: &Reading) -> 
     .bind(r.seven_day.map(|l| l.pct))
     .bind(r.seven_day.map(|l| l.resets_at as f64))
     .bind(run_id)
-    .execute(pool)
+    .execute(&mut *conn)
     .await
     .context("cannot record the plan usage reading")?;
-    prune_readings(pool).await?;
+    prune_on(conn).await?;
     Ok(())
 }
 
 /// Delete the readings older than [`READING_KEEP_DAYS`]; returns how many went. Runs after each
 /// recorded reading.
 pub async fn prune_readings(pool: &PgPool) -> Result<u64> {
+    prune_on(&mut *pool.acquire().await?).await
+}
+
+async fn prune_on(conn: &mut PgConnection) -> Result<u64> {
     let done = sqlx::query(&format!(
         "delete from plan_usage_readings where at < now() - interval '{READING_KEEP_DAYS} days'"
     ))
-    .execute(pool)
+    .execute(conn)
     .await
     .context("cannot prune the plan usage readings")?;
     Ok(done.rows_affected())
+}
+
+/// Whether the usage must be read now: there is no valid reading of the 5 h window and the
+/// last failure is not under [`READ_RETRY_SECONDS`] old. Takes a lock that `conn`'s
+/// transaction keeps until it ends: read and record in it, so that one expired reading is read
+/// once.
+pub async fn read_due(conn: &mut PgConnection) -> Result<bool> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended(current_schema() || ':plan-usage', 0))",
+    )
+    .execute(&mut *conn)
+    .await
+    .context("cannot lock the plan usage")?;
+    if newest_valid(conn, "five_hour", "HH24:MI").await?.is_some() {
+        return Ok(false);
+    }
+    let failed_lately: bool = sqlx::query_scalar(&format!(
+        "select exists (select 1 from plan_usage_readings where read_error is not null \
+             and at > clock_timestamp() - interval '{READ_RETRY_SECONDS} seconds')"
+    ))
+    .fetch_one(conn)
+    .await
+    .context("cannot read the plan usage readings")?;
+    Ok(!failed_lately)
+}
+
+/// Record that the usage could not be read, and why.
+pub async fn record_read_failure(conn: &mut PgConnection, why: &str) -> Result<()> {
+    sqlx::query("insert into plan_usage_readings (at, read_error) values (clock_timestamp(), $1)")
+        .bind(why)
+        .execute(&mut *conn)
+        .await
+        .context("cannot record the failed read of the plan usage")?;
+    prune_on(conn).await?;
+    Ok(())
+}
+
+/// The database's clock, in Unix seconds.
+pub async fn db_now(conn: &mut PgConnection) -> Result<i64> {
+    sqlx::query_scalar("select floor(extract(epoch from clock_timestamp()))::bigint")
+        .fetch_one(conn)
+        .await
+        .context("cannot read the time")
+}
+
+/// A reset time without a year, in the time zone `zone`, as Unix seconds: in the year that
+/// puts it nearest to now.
+pub async fn reset_epoch(
+    conn: &mut PgConnection,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    zone: &str,
+) -> Result<i64> {
+    sqlx::query_scalar(
+        "select floor(extract(epoch from t))::bigint from ( \
+             select make_timestamp(extract(year from now())::int + d, $1, $2, $3, $4, 0) \
+                    at time zone $5 as t \
+             from generate_series(-1, 1) d) years \
+         order by abs(extract(epoch from t - now())) limit 1",
+    )
+    .bind(month as i32)
+    .bind(day as i32)
+    .bind(hour as i32)
+    .bind(minute as i32)
+    .bind(zone)
+    .fetch_one(conn)
+    .await
+    .with_context(|| format!("cannot use the reset time read (zone {zone})"))
 }
 
 /// The newest reading of a window that has not reset yet and is at most [`READING_TTL_MINUTES`] old.
@@ -268,41 +363,40 @@ async fn newest_valid(
     Ok(row.map(|(pct, frees_at)| Limit { pct, frees_at }))
 }
 
-/// Read the plan window with an estimate window of `window_pu`: the real share when a valid
-/// reading of the 5 h window exists (not reset, not older than [`READING_TTL_MINUTES`]), else the estimate.
+/// The plan window as the readings have it: the share of a valid reading of the 5 h window
+/// (not reset, not older than [`READING_TTL_MINUTES`]), else none. It reads nothing from
+/// Claude Code.
 pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
     window_on(&mut *pool.acquire().await?, window_pu).await
 }
 
 async fn window_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow> {
-    let mut w = estimate_on(conn, window_pu).await?;
+    let used_pu: f64 = sqlx::query_scalar(&format!(
+        "select coalesce(sum(plan_usage), 0)::float8 from step_runs \
+         where started_at > now() - interval '{WINDOW_HOURS} hours'"
+    ))
+    .fetch_one(&mut *conn)
+    .await
+    .context("cannot read the plan window")?;
+    let mut w = PlanWindow::unread(used_pu, window_pu);
     w.seven_day = newest_valid(conn, "seven_day", "Dy HH24:MI").await?;
     if let Some(five) = newest_valid(conn, "five_hour", "HH24:MI").await? {
         w.source = Source::Claude;
         w.claude_pct = Some(five.pct);
         w.frees_at = Some(five.frees_at);
+    } else {
+        // A reading newer than the failure clears its reason.
+        w.unread = sqlx::query_scalar(
+            "select read_error from plan_usage_readings \
+             where five_hour_pct is not null or read_error is not null \
+             order by at desc, id desc limit 1",
+        )
+        .fetch_optional(conn)
+        .await
+        .context("cannot read the plan usage readings")?
+        .flatten();
     }
     Ok(w)
-}
-
-/// The estimate alone: the step runs' usage of the last five hours.
-pub async fn estimate_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
-    estimate_on(&mut *pool.acquire().await?, window_pu).await
-}
-
-async fn estimate_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow> {
-    let (used_pu, frees_at): (f64, Option<String>) = sqlx::query_as(&format!(
-        "select coalesce(sum(plan_usage), 0)::float8, \
-                to_char((min(started_at) + interval '{WINDOW_HOURS} hours') \
-                        at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
-                        'HH24:MI') \
-         from step_runs where started_at > now() - interval '{WINDOW_HOURS} hours'"
-    ))
-    .bind(crate::heartbeat::local_zone())
-    .fetch_one(conn)
-    .await
-    .context("cannot read the plan window")?;
-    Ok(PlanWindow::estimate(used_pu, window_pu, frees_at))
 }
 
 /// The plan window as a new run finds it.
@@ -316,9 +410,9 @@ pub struct Guard {
 }
 
 impl Guard {
-    /// True when the new run must wait (SYS-38).
+    /// True when the new run must wait (SYS-38): also when the usage is not known.
     pub fn held(&self) -> bool {
-        self.window.share() + self.reserved >= GUARD_SHARE
+        self.window.claude_pct.is_none() || self.window.share() + self.reserved >= GUARD_SHARE
     }
 }
 
@@ -332,7 +426,7 @@ pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Resul
     .execute(&mut *conn)
     .await
     .context("cannot lock the plan window")?;
-    let mut window = window_on(conn, window_pu).await?;
+    let window = window_on(conn, window_pu).await?;
     let (in_flight, in_flight_pu, next_pu): (i64, f64, f64) = sqlx::query_as(&format!(
         "with expected as ( \
              select step, percentile_cont($1) within group (order by plan_usage::float8) as pu \
@@ -353,18 +447,6 @@ pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Resul
     .fetch_one(&mut *conn)
     .await
     .context("cannot read the runs in flight")?;
-    if let Some(pct) = window.claude_pct {
-        let unread: f64 = sqlx::query_scalar(&format!(
-            "select coalesce(sum(plan_usage), 0)::float8 from step_runs \
-             where session_id is null and ended_at > (select max(at) from plan_usage_readings \
-                 where five_hour_pct is not null and five_hour_resets_at > now() \
-                   and at > now() - interval '{READING_TTL_MINUTES} minutes')"
-        ))
-        .fetch_one(&mut *conn)
-        .await
-        .context("cannot read the runs since the last reading")?;
-        window.claude_pct = Some(pct + unread / window_pu * 100.0);
-    }
     let reserved = if in_flight == 0 {
         0.0
     } else {
@@ -388,11 +470,14 @@ mod tests {
     }
 
     #[test]
-    fn sys38_held_from_85_percent() {
-        let w = |used_pu| PlanWindow::estimate(used_pu, 2.0, None);
-        assert!(!w(1.69).held());
-        assert!(w(1.7).held());
-        assert!(w(2.5).held());
+    fn sys38_without_a_reading_the_guard_holds_whatever_the_runs_used() {
+        let guard = |window| Guard {
+            window,
+            reserved: 0.0,
+        };
+        assert!(guard(PlanWindow::unread(0.0, 2.0)).held());
+        // Far above the window in pu: the reading alone decides.
+        assert!(!guard(PlanWindow::read(9.0, 2.0, 10.0, None)).held());
     }
 
     const FULL: &str = r#"{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":42.5,"resets_at":1766592000},"seven_day":{"used_percentage":11,"resets_at":1767000000}}}"#;
@@ -455,9 +540,7 @@ mod tests {
 
     #[test]
     fn real_usage_a_claude_share_decides_held_at_85_percent() {
-        let mut w = PlanWindow::estimate(0.1, 2.5, None);
-        w.source = Source::Claude;
-        w.claude_pct = Some(84.9);
+        let mut w = PlanWindow::read(0.1, 2.5, 84.9, None);
         assert!(!w.held());
         w.claude_pct = Some(85.0);
         assert!(w.held());

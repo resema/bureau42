@@ -327,6 +327,13 @@ under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
 usage is the 0.75 quantile of its last 20 runs with usage, 0.25 pu when it has
 none; a run still `running` after 120 minutes counts no more.
 
+THE SYSTEM SHALL NOT estimate the plan usage already spent, neither for the
+guard nor in the cost pane or the cost line. WHEN the newest reading of the plan
+usage is older than 30 minutes or its window has reset, THE SYSTEM SHALL read
+the actual usage from Claude Code on the host, at most once a minute after a
+failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
+SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
+
 ### SYS-39 Story paths
 
 IF a story diff changes a file outside the story's `paths`, or a `never:`

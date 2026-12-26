@@ -2,6 +2,7 @@
 
 use crate::error::RunnerError;
 use crate::permission::PermissionWatch;
+use crate::plan_usage;
 use crate::rate_limits::RateLimitWatch;
 use crate::runtime::{
     ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource, container_name,
@@ -117,6 +118,7 @@ fn refused(g: usage::Guard) -> anyhow::Error {
         used_pu: g.window.used_pu,
         window_pu: g.window.window_pu,
         share: g.window.share(),
+        unread: g.window.unread,
         basis: g.window.source,
         reserved: g.reserved,
         frees_at: g.window.frees_at,
@@ -124,10 +126,11 @@ fn refused(g: usage::Guard) -> anyhow::Error {
     .into()
 }
 
-/// `run_step` with the plan window size given (SYS-38). A window that the runs in flight and
-/// this one would take to 85 % or more refuses the run with [`RunnerError::UsageGuard`]
-/// ([`usage::guard`]): before anything is cloned, and again, atomically, when the run is
-/// recorded. Runs already in flight are not touched.
+/// `run_step` with the plan window size given (SYS-38). With no current reading of the plan
+/// usage it is read first ([`plan_usage::refresh`]). A window that the runs in flight and this
+/// one would take to 85 % or more, or one that cannot be read, refuses the run with
+/// [`RunnerError::UsageGuard`] ([`usage::guard`]): before anything is cloned, and again,
+/// atomically, when the run is recorded. Runs already in flight are not touched.
 pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     pool: &PgPool,
     runtime: &R,
@@ -140,6 +143,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     if let Some(sha) = hold::held(pool).await? {
         return Err(RunnerError::Held { sha }.into());
     }
+    plan_usage::refresh(pool, agent).await?;
     let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
     if early.held() {
         return Err(refused(early));

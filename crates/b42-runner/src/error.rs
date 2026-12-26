@@ -15,15 +15,17 @@ pub enum RunnerError {
     /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
     #[error("waiting: the deploy of {sha} holds new steps")]
     Held { sha: String },
-    /// SYS-38: the plan window is at 85 % or more; no run starts, nothing is recorded.
-    /// The share is Claude Code's own reading when a valid one exists, else the estimate
-    /// (`ASSUMPTION`: the estimate's window size is a daemon setting, `B42_PLAN_WINDOW_PU`).
-    #[error("{}", usage_guard_text(*used_pu, *window_pu, *share, *basis, *reserved, frees_at.as_deref()))]
+    /// SYS-38: the plan window is at 85 % or more, or its usage cannot be read; no run
+    /// starts, nothing is recorded. The share is always Claude Code's own figure.
+    #[error("{}", usage_guard_text(*share, *basis, unread.as_deref(), *reserved, frees_at.as_deref()))]
     UsageGuard {
+        /// See `PlanWindow::used_pu`.
         used_pu: f64,
         window_pu: f64,
-        /// Used share of the window, 0.0 to 1.0 and above, from `basis`.
+        /// Used share of the window, 0.0 to 1.0 and above; not a number without a reading.
         share: f64,
+        /// Why the usage cannot be read, when a try failed.
+        unread: Option<String>,
         basis: Source,
         /// Share expected of the runs in flight and of the refused one (0: none in flight).
         reserved: f64,
@@ -32,17 +34,18 @@ pub enum RunnerError {
 }
 
 fn usage_guard_text(
-    used_pu: f64,
-    window_pu: f64,
     share: f64,
     source: Source,
+    unread: Option<&str>,
     reserved: f64,
     frees_at: Option<&str>,
 ) -> String {
-    let basis = match source {
-        Source::Claude => "claude".to_owned(),
-        Source::Estimate => format!("estimate: {used_pu:.2} of {window_pu:.2} pu"),
-    };
+    if source == Source::Unread {
+        return format!(
+            "waiting: the plan usage cannot be read ({}), no new run starts",
+            unread.unwrap_or("no current reading")
+        );
+    }
     let expected = if reserved > 0.0 {
         format!(
             " plus {:.0} % expected of the runs in flight and this one",
@@ -52,8 +55,9 @@ fn usage_guard_text(
         String::new()
     };
     format!(
-        "waiting: plan window at {:.0} % ({basis}){expected}, new runs wait from {:.0} %{}",
+        "waiting: plan window at {:.0} % ({}){expected}, new runs wait from {:.0} %{}",
         share * 100.0,
+        source.label(),
         b42_store::usage::GUARD_SHARE * 100.0,
         frees_at.map_or(String::new(), |t| format!("; frees from {t}"))
     )
