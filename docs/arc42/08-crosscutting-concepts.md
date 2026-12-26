@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023) and F149
-(ADR-0028, ADR-0029).
+(ADR-0029, ADR-0030).
 
 ## What is stuck
 
@@ -69,8 +69,11 @@ One function, from the copy and the stories of the same repository
 - A SYS serves the StR that its own entry names.
 - It is fulfilled when it has at least one such story and all are `shipped` or
   `satisfied`.
-- With no story it is `proposed` while the feature it is from is `idea` or
-  `shaped`, and `no story yet` after that.
+- With no story it is `proposed` while the design of the feature it is from is
+  not approved (T2), and `no story yet` otherwise. Not approved means a state
+  before `cut-ok` (`idea`, `shaped`, `intent-ok`, `designed`, `cut`), also
+  after a send-back, or `exception` raised in one of these states
+  (`resume_state`). An entry that names no feature reads `no story yet`.
 - It is from the feature in whose reserved block its number lies; an older
   entry names no feature.
 
@@ -94,6 +97,12 @@ done.
 
 - `roadmap.rs` and the requirements pass are tested on a `TestSchema`, the
   pass with a fake code host.
+- A lane test makes the start of the first feature of `next` fail before its
+  Shape run, with an error other than a held plan window. The lane run ends,
+  the feature has its place again and no other feature was claimed.
+- A requirements test reads `proposed` for a requirement without a story in
+  each state before `cut-ok`, after a send-back and in an `exception` raised
+  before T2, and `no story yet` from `cut-ok` on.
 - A test that expects Shape to start for a recorded feature releases it first.
   The same holds for the acceptance tests of earlier features, which the
   monitor runs daily, and for the demo after `b42 demo seed-feature`.

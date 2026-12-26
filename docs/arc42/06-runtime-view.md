@@ -1,7 +1,7 @@
 # 6. Runtime view
 
 This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0028, ADR-0029).
+(ADR-0029, ADR-0030).
 
 ## `b42 stuck`
 
@@ -63,9 +63,12 @@ One lane run per repository, under its advisory lock, as before.
 1. Tick every feature that has work or waits for an answer, without the
    `idea`s that have not started.
 2. While fewer features of the repository are in `now` than `feature_cap`:
-   claim the first of `next` (ADR-0028) and tick it.
-3. Stop when `next` has none for this repository. When the plan window holds
-   the run, undo the claim and stop.
+   claim the first of `next` (ADR-0030) and tick it.
+3. If that tick fails and the feature has no Shape run (the plan window holds
+   the run, or an error before it, as when GitHub is down), undo the claim and
+   claim nothing more in this run. The next lane run tries the same feature
+   again.
+4. Stop when `next` has none for this repository.
 
 If `bureau42.toml` cannot be read or is invalid, nothing is claimed and the
 log says why. A Shape run holds up the rest of the lane, so the next claim
@@ -118,6 +121,7 @@ it asks, that pane takes every key.
 
 ## `b42 up` with an older Plan tab
 
-A pane labelled `plan` is the old tree. `b42 up` closes it and `plan-chat`,
-and builds the three panes. The old chat session ends. A tab that the owner
-closed stays closed.
+A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
+and its `plan-chat` with the three panes, and the old chat session ends. A
+`plan` pane elsewhere is left as it is. A tab that the owner closed stays
+closed.
