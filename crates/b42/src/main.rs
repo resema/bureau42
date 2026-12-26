@@ -79,6 +79,8 @@ enum Command {
         #[arg(long)]
         line: bool,
     },
+    /// What is stuck and since when (reads Postgres once; exit 1 if anything is, or unreadable)
+    Stuck,
     /// The Inbox: items that need the owner
     Inbox(b42_inbox::cli::InboxArgs),
     /// Run one agent step by hand
@@ -512,6 +514,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             println!("{}", b42::status::line().await);
             Ok(0)
         }
+        // A code other than 0 exits at once, without waiting for a Keychain read still running.
+        Command::Stuck => Ok(b42::stuck::command().await),
         Command::Inbox(args) if args.command.is_none() => {
             use b42_board::inbox::{Answerer, InboxPane};
             if args.demo {
