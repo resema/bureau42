@@ -18,7 +18,7 @@ numbers are an `ASSUMPTION` of the design and were not measured before.
   first and Claude entered the answer; Claude allowed the second under a rule
   the owner gave between the two.
 - **Every Inbox answer for a deploy is one touch of the owner.** Claude entered
-  the answer of the first deploy for him.
+  the answers on the owner's word.
 - **Claude Code sessions built G5** and watched the run. A watcher of the
   session and a read-only script outside the daemon are not part of bureau42.
 
@@ -44,9 +44,9 @@ Two limits of the "met" rows:
 
 - **Deploy:** no step was running during either deploy, so waiting for a
   running step and holding new ones were not put to the test live.
-- **Isolation:** the live probe was at the rollout: a plain `postgres:17`
-  container with the old password was refused. `ASSUMPTION`: it stands for an
-  agent container. The git-hook attack on the host was not run live.
+- **Isolation:** tried from a running agent container (`b42-run-161`): three
+  known old passwords and no password were refused, and its environment holds no
+  login for the live database. The git-hook attack was not run live.
 
 ## Log
 
@@ -137,6 +137,7 @@ deploy.
 - CI on `main` failed once after #136: a test waited a fixed 1 s. The product
   was not at fault; fixed in #139.
 - #138 was opened about 6 min after CI of the fix ended. The cause was not
-  looked up. `ASSUMPTION`: the daemon was busy with the step of #137.
+  looked up later: one task per repository runs the agent steps, so #134
+  waited for the step of #137. Filed as #143, a third real bug.
 - The build cannot strip debug info (`rust-objcopy` does not find `libLLVM`); it
   warns and the build works.
