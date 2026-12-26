@@ -47,6 +47,15 @@ fn now_plus(secs: i64) -> i64 {
         + secs
 }
 
+/// The database's clock. A container's clock can lag behind the host's after a sleep, so a test
+/// with a margin of a minute must not mix the two.
+async fn db_now(db: &TestDb) -> i64 {
+    sqlx::query_scalar("select extract(epoch from now())::bigint")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
 fn reading(at: i64, five: Option<(f64, i64)>, seven: Option<(f64, i64)>) -> Reading {
     let l = |(pct, resets_at)| RawLimit { pct, resets_at };
     Reading {
@@ -138,11 +147,12 @@ async fn real_usage_a_reading_expires_after_30_minutes_without_a_new_one() {
     run(&db, "a", Some(0.5), 1.0).await; // estimate: 20 %
     let minutes = b42_store::usage::READING_TTL_MINUTES as i64;
     assert_eq!(minutes, 30);
+    let now = db_now(&db).await;
     let r = |age_min: i64| {
         reading(
-            now_plus(-age_min * 60),
-            Some((90.0, now_plus(3600))),
-            Some((50.0, now_plus(86_400))),
+            now - age_min * 60,
+            Some((90.0, now + 3600)),
+            Some((50.0, now + 86_400)),
         )
     };
     record_reading(&db.pool, None, &r(minutes - 1))
@@ -170,8 +180,9 @@ async fn real_usage_readings_older_than_7_days_are_pruned_and_newer_ones_kept() 
     let db = TestDb::migrated().await;
     let days = b42_store::usage::READING_KEEP_DAYS as i64;
     assert_eq!(days, 7);
-    let at = |d: i64, extra: i64| now_plus(-d * 86_400 + extra);
-    let r = |at| reading(at, Some((10.0, now_plus(3600))), None);
+    let now = db_now(&db).await;
+    let at = |d: i64, extra: i64| now - d * 86_400 + extra;
+    let r = |at| reading(at, Some((10.0, now + 3600)), None);
     // Inserted directly: record_reading would prune the old ones itself.
     for t in [at(days, -60), at(days + 3, 0), at(days, 60), at(1, 0)] {
         sqlx::query(
@@ -194,9 +205,7 @@ async fn real_usage_readings_older_than_7_days_are_pruned_and_newer_ones_kept() 
     // Recording prunes too.
     sqlx::query("update plan_usage_readings set at = now() - interval '8 days' where at < now() - interval '2 days'")
         .execute(&db.pool).await.unwrap();
-    record_reading(&db.pool, None, &r(now_plus(0)))
-        .await
-        .unwrap();
+    record_reading(&db.pool, None, &r(now)).await.unwrap();
     let (left,): (i64,) = sqlx::query_as("select count(*) from plan_usage_readings")
         .fetch_one(&db.pool)
         .await
