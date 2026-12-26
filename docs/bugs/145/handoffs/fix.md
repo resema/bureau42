@@ -15,8 +15,8 @@
 - New migration `0040`: column `plan_usage_readings.read_error`.
 - `.cargo/config.toml` sets `B42_USAGE_CLAUDE` to no program, so that nothing
   cargo runs starts the real `claude`. Tests with a fake set it to the fake.
-- The migration, `.cargo/config.toml` and `Cargo` files are protected paths, so
-  the owner is asked at merge.
+- The migration and `.cargo/config.toml` are protected paths, so the owner is
+  asked at merge.
 - A hanging `claude` is killed after 30 s. The start of its error text is
   stored and shown with anything like a key or token replaced.
 - SYS-38 and ADR-0013 are amended.
