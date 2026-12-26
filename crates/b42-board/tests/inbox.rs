@@ -76,6 +76,16 @@ async fn u6_send_back_needs_the_note_and_stores_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bug158_send_back_without_a_note_opens_the_note_line() {
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    let mut p = pane(&db).await;
+    p.key(Key::Char('s'));
+    assert_eq!(answer_of(&db, "demo F21").await, (None, None));
+    assert_eq!(p.draft.as_deref(), Some(""), "the note line is open");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn u6_an_item_answered_elsewhere_says_so_and_a_missing_option_changes_nothing() {
     let db = TestDb::migrated().await;
     seed(&db).await;
