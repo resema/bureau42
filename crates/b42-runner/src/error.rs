@@ -12,6 +12,9 @@ pub enum RunnerError {
         bug: i64,
         step: String,
     },
+    /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
+    #[error("waiting: the deploy of {sha} holds new steps")]
+    Held { sha: String },
     /// SYS-38: the plan window is at 85 % or more; no run starts, nothing is recorded.
     /// The share is Claude Code's own reading when a valid one exists, else the estimate
     /// (`ASSUMPTION`: the estimate's window size is a daemon setting, `B42_PLAN_WINDOW_PU`).

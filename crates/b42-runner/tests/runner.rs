@@ -549,3 +549,27 @@ async fn sys61_the_result_is_read_without_running_what_the_agent_configured() {
     assert_eq!(o.files_changed, ["a.txt"]);
     assert!(!marker.exists(), "a program of the clone ran on the host");
 }
+
+#[tokio::test]
+async fn sys64_a_deploy_holds_new_steps() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    b42_store::hold::set(&db.pool, "abc").await.unwrap();
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "fix it");
+    let err = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err.downcast_ref(), Some(RunnerError::Held { sha }) if sha == "abc"),
+        "{err:#}"
+    );
+    assert_eq!((rt.starts(), run_count(&db).await), (0, 0));
+}

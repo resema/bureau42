@@ -242,3 +242,19 @@ async fn sys6_unknown_repo_is_exit_2() {
     assert_eq!(code(&e), Some(2));
     db.drop().await;
 }
+
+#[tokio::test]
+async fn sys64_a_deploy_holds_new_merges() {
+    let db = setup().await;
+    let a = add(&db.pool, 1).await;
+    let f = FakeForge::with([(1, FakePr::new("h1"))]);
+    b42_store::hold::set(&db.pool, "abc").await.unwrap();
+    let r = run_repo(&db.pool, &f, "demo", &opts()).await.unwrap();
+    assert_eq!((r.merged, r.failed), (0, 0));
+    assert_eq!(entry(&db.pool, a).await.0, "queued");
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+    b42_store::hold::lift(&db.pool).await.unwrap();
+    let r = run_repo(&db.pool, &f, "demo", &opts()).await.unwrap();
+    assert_eq!(r.merged, 1);
+    db.drop().await;
+}

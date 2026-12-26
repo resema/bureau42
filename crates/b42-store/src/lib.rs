@@ -2,6 +2,7 @@
 
 pub mod database;
 pub mod heartbeat;
+pub mod hold;
 pub mod keychain;
 pub mod refs;
 pub mod rotate;
@@ -33,7 +34,7 @@ pub async fn connect(url: &str) -> Result<PgPool> {
         .context("cannot reach the database")
 }
 
-async fn connect_with(options: PgConnectOptions) -> Result<PgPool> {
+pub async fn connect_with(options: PgConnectOptions) -> Result<PgPool> {
     pool_options()
         .connect_with(options)
         .await

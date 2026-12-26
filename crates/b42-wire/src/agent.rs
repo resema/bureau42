@@ -292,9 +292,10 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     }
                     // SYS-38: nothing started; the lanes leave the work as it is (see
                     // `b42_bug::ports::PlanWindowHeld`) and the next pass asks again.
-                    Some(RunnerError::UsageGuard { .. }) => Err(anyhow::Error::new(
-                        b42_bug::ports::PlanWindowHeld(e.to_string()),
-                    )),
+                    // SYS-64: a deploy's hold waits the same way.
+                    Some(RunnerError::UsageGuard { .. } | RunnerError::Held { .. }) => Err(
+                        anyhow::Error::new(b42_bug::ports::PlanWindowHeld(e.to_string())),
+                    ),
                     None => Err(e),
                 };
             }

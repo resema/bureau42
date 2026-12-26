@@ -77,6 +77,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.154
+      # The deploy tests (G5.B2) run pg_dump in the database's container.
+      - run: echo "B42_TEST_DB_CONTAINER=${{ job.services.postgres.id }}" >> "$GITHUB_ENV"
       # The warm-up only compiles.
       - if: github.event_name == 'schedule'
         run: cargo clippy --all-targets -- -D warnings && cargo nextest run --workspace --no-run

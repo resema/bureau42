@@ -1,0 +1,114 @@
+//! `b42 supervise` (SYS-65): what runs in the daemon's pane. It starts `b42d`, starts it again
+//! after a crash with a growing pause, and gives up after too many crashes. A clean stop (a
+//! signal, or `b42d` ending with success) starts nothing again.
+
+use crate::release;
+use anyhow::{Context, Result};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use tokio::signal::unix::{Signal, SignalKind, signal};
+
+/// ASSUMPTION (G5 design): after this many crashes within [`CRASH_WINDOW`] it gives up.
+pub const MAX_CRASHES: usize = 3;
+/// ASSUMPTION (G5 design).
+pub const CRASH_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// ASSUMPTION: the pause after the first crash; each further one is four times as long.
+pub const FIRST_PAUSE: Duration = Duration::from_secs(1);
+/// ASSUMPTION: how long `b42d` has to end after SIGTERM before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// `current/b42d` resolved, else the `b42d` next to this binary.
+fn b42d(home: &Path) -> Result<PathBuf> {
+    if let Ok(path) = std::fs::canonicalize(release::current(home).join("b42d")) {
+        return Ok(path);
+    }
+    let exe = std::env::current_exe()?;
+    Ok(exe.with_file_name("b42d"))
+}
+
+/// A line for the pane, which may be gone already.
+fn say(line: &str) {
+    let _ = writeln!(std::io::stderr(), "b42 supervise: {line}");
+}
+
+struct Stop([Signal; 3]);
+
+impl Stop {
+    async fn asked(&mut self) {
+        let [a, b, c] = &mut self.0;
+        tokio::select! { _ = a.recv() => {}, _ = b.recv() => {}, _ = c.recv() => {} }
+    }
+}
+
+pub async fn command() -> Result<i32> {
+    let home = b42_herdr::home_dir();
+    std::fs::create_dir_all(&home)?;
+    let mut stop = Stop([
+        signal(SignalKind::terminate())?,
+        signal(SignalKind::interrupt())?,
+        signal(SignalKind::hangup())?,
+    ]);
+    let log = home.join("daemon.log");
+    std::fs::File::create(&log)?;
+    let mut crashes: Vec<Instant> = Vec::new();
+    loop {
+        let path = b42d(&home)?;
+        let mut child = Command::new(&path)
+            .env("B42_SUPERVISED", std::process::id().to_string())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("cannot start {}", path.display()))?;
+        // b42d's errors go to the pane and, for a deploy that failed, to a file.
+        let stderr = child.stderr.take().context("no stderr")?;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log)?;
+        let copy = tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = writeln!(std::io::stderr(), "{line}");
+                let _ = writeln!(file, "{line}");
+            }
+        });
+        let status = tokio::select! {
+            status = child.wait() => status?,
+            _ = stop.asked() => {
+                if let Some(pid) = child.id() {
+                    let _ = Command::new("kill").arg(pid.to_string()).status().await;
+                }
+                if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
+                    child.kill().await?;
+                }
+                return Ok(0);
+            }
+        };
+        // A process b42d started may still hold the pipe: do not wait for it.
+        let _ = tokio::time::timeout(Duration::from_secs(1), copy).await;
+        if status.success() {
+            return Ok(0);
+        }
+        crashes.retain(|t| t.elapsed() < CRASH_WINDOW);
+        crashes.push(Instant::now());
+        if crashes.len() >= MAX_CRASHES {
+            say(&format!(
+                "b42d crashed {} times within {} minutes, the last with {status}; not started \
+                 again. Its errors are above and in {}. `b42 down` and `b42 up` start it again.",
+                crashes.len(),
+                CRASH_WINDOW.as_secs() / 60,
+                log.display()
+            ));
+            return Ok(1);
+        }
+        let pause = FIRST_PAUSE * 4u32.pow(crashes.len() as u32 - 1);
+        say(&format!(
+            "b42d ended with {status}; starting it again in {} s",
+            pause.as_secs()
+        ));
+        tokio::select! {
+            _ = tokio::time::sleep(pause) => {}
+            _ = stop.asked() => return Ok(0),
+        }
+    }
+}

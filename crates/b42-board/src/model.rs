@@ -192,7 +192,7 @@ fn ask(n: &NeedsYou) -> String {
 
 fn kind_tone(kind: &str) -> Tone {
     match kind {
-        "intent" | "cut" => Tone::Touch,
+        "intent" | "cut" | "deploy" => Tone::Touch,
         "exception" => Tone::Alert,
         "decision" => Tone::Decision,
         _ => Tone::Info,

@@ -613,6 +613,10 @@ impl Slots {
     /// The slot is free again when the claim drops.
     async fn take(&self, claim: &Claim) -> Result<bool> {
         let _taking = self.live.taking.lock().await;
+        // SYS-64: no story starts while a deploy holds new steps.
+        if b42_store::hold::held(&self.pool).await?.is_some() {
+            return Ok(false);
+        }
         if usage::plan_window(&self.pool, self.window_pu).await?.held() {
             if !self.logged.swap(true, Ordering::Relaxed) {
                 eprintln!(

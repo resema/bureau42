@@ -48,6 +48,22 @@ b42 up --attach   # the same, then open it in this terminal
 b42 down          # stop it
 ```
 
+### Deploy
+
+`b42 deploy <sha|--main>` builds a commit, backs up the database, switches and
+goes back by itself when the new build is unhealthy (ADR-0022). The first
+release is installed by hand, with the daemon stopped:
+
+```sh
+sha=$(git rev-parse HEAD)
+cargo build --release
+mkdir -p ~/.local/share/bureau42/releases/$sha
+cp target/release/b42 target/release/b42d \
+  ~/.local/share/bureau42/releases/$sha/
+ln -s releases/$sha ~/.local/share/bureau42/current
+~/.local/share/bureau42/current/b42 up
+```
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `B42_DATABASE_URL` | none | Postgres of the daemon, the CLI and the panes |
@@ -55,6 +71,9 @@ b42 down          # stop it
 | `B42_DB_KEYCHAIN_ITEM` | `bureau42-db-password` | Item with its password |
 | `B42_DB_PASSWORD` | none | For compose only: see below |
 | `B42_HOME` | `~/.local/share/bureau42` | bureau42's home; its herdr is in `herdr/` |
+| `B42_SELF_REPO` | none | The registered repository that is bureau42 itself |
+| `B42_DB_CONTAINER` | `bureau42-v2-db-1` | Where deploy runs `pg_dump` |
+| `B42_CARGO` | `cargo` | The `cargo` that builds a release |
 | `B42_RUNS_DIR` | `~/.local/share/bureau42/runs` | Where agent runs keep their files |
 | `B42_STEP_BUDGET_TOKENS` | `5000000` | Token budget of one agent step |
 | `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step |

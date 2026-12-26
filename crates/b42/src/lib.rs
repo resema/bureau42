@@ -1,13 +1,16 @@
 //! The `b42` command line: demo reset and seed (SYS-13) and the pieces they use.
 
 pub mod demo;
+pub mod deploy;
 pub mod feature;
 pub mod forge;
 pub mod git;
 pub mod milestone_report;
+pub mod release;
 pub mod report;
 pub mod seeds;
 pub mod status;
+pub mod supervise;
 
 /// A refusal: the command was not run because a precondition does not hold.
 /// The binary exits with 2 for it and with 1 for any other error.

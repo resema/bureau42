@@ -586,6 +586,37 @@ on it. (`ASSUMPTION`, to be confirmed by the owner.)
 
 ## G5: bureau42 builds itself
 
+### SYS-64 A deploy goes live or goes back
+
+WHEN `b42 deploy` is given a commit or `--main`, THE SYSTEM SHALL build it from
+a clone of its own into a release of its own, start no new step and no new
+merge, wait up to a limit until none runs, back up the database and check that
+the backup restores, apply the new migrations to the restored copy before the
+live database, and switch `current` to the release. WHEN no heartbeat of the new
+commit arrives within 2 minutes, THE SYSTEM SHALL bring back the old release,
+restore the backup only if a migration ran, lift the hold and raise an Inbox
+exception with the reason and the last log lines. THE SYSTEM SHALL record every
+step, so that running `b42 deploy` again finishes or undoes a deploy that died.
+(G5.Q4 A; ADR-0022.)
+
+### SYS-65 The daemon is supervised
+
+WHEN `b42d` crashes, THE SYSTEM SHALL start it again after a growing pause, and
+SHALL stop and say why at the third crash within 10 minutes (`ASSUMPTION`). WHEN
+the daemon is stopped by a signal or ends with success, THE SYSTEM SHALL NOT
+start it again. THE SYSTEM SHALL never run two daemons for one `B42_HOME`, and
+SHALL leave none behind without its supervisor. (G5.Q5 A; ADR-0022.)
+
+### SYS-66 A deploy needs the owner's answer
+
+WHILE a green default branch of bureau42's own repository (a setting, none by
+default) is ahead of the running commit, THE SYSTEM SHALL keep one open Inbox
+item `deploy` for its head, with the merged pull request titles, whether it has
+migrations, and the options `approve` and `later`. WHEN the answer is
+`approve`, THE SYSTEM SHALL start the deploy of that commit; WHEN it is `later`,
+THE SYSTEM SHALL wait for the next green head. THE SYSTEM SHALL NOT deploy
+without that answer or a person's command. (G5.Q4 A; ADR-0022.)
+
 ### SYS-67 The live database is closed to the agents
 
 THE SYSTEM SHALL publish the database ports on 127.0.0.1 only and SHALL keep the

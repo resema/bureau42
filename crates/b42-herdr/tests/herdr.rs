@@ -248,6 +248,9 @@ fn a_restored_pane_is_told_apart_from_a_running_program() {
         format!(r#"{{"result":{{"process_info":{{"foreground_processes":[{{"argv":{argv}}}]}}}}}}"#)
     };
     let sh = panes::parse_foreground(&info(r#"["/bin/sh"]"#)).unwrap();
+    // SYS-65: the supervisor counts as the daemon, also while it has no `b42d` child.
+    let s = panes::parse_foreground(&info(r#"["/x/current/b42","supervise"]"#)).unwrap();
+    assert!(panes::is_daemon(&s[0]));
     let d = panes::parse_foreground(&info(r#"["/x/release/b42d"]"#)).unwrap();
     let f = panes::parse_foreground(&info(r#"["/x/b42","step","follow","7"]"#)).unwrap();
     assert!(!panes::is_daemon(&sh[0]) && panes::is_daemon(&d[0]));

@@ -19,7 +19,6 @@ fn opts() -> Opts {
 
 fn up_opts() -> UpOpts {
     UpOpts {
-        b42d: PathBuf::from("/bin/b42d"),
         b42: PathBuf::from("/bin/b42"),
         bin_dir: None,
         database_url: None,
