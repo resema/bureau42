@@ -1,6 +1,7 @@
 #!/bin/sh
-# Start the run's own Postgres (no password, inside this container only) and print the line that
-# exports B42_TEST_DATABASE_URL; the image already sets that variable. Safe to call again.
+# Start the run's own Postgres, inside this container only. The image sets B42_TEST_DATABASE_URL
+# to it. It checks the password as CI's does: a test of the password needs that (SYS-67). Safe
+# to call again.
 set -eu
 dir=/tmp/b42-pg
 bin=/usr/lib/postgresql/17/bin
@@ -12,10 +13,12 @@ if ! getent passwd "$(id -u)" >/dev/null; then
 	export NSS_WRAPPER_PASSWD="$dir/passwd" NSS_WRAPPER_GROUP="$dir/group" LD_PRELOAD=libnss_wrapper.so
 fi
 # Strings sort as in CI's postgres:17 (en_US), which tests expect: ICU, since there is no locale.
-[ -f "$dir/data/PG_VERSION" ] ||
-	"$bin/initdb" -D "$dir/data" -U postgres --auth=trust --no-sync >&2 \
-		--locale=C.UTF-8 --locale-provider=icu --icu-locale=en-US
+if [ ! -f "$dir/data/PG_VERSION" ]; then
+	echo b42test >"$dir/password"
+	"$bin/initdb" -D "$dir/data" -U postgres --auth=scram-sha-256 --pwfile="$dir/password" >&2 \
+		--no-sync --locale=C.UTF-8 --locale-provider=icu --icu-locale=en-US
+fi
 "$bin/pg_ctl" -D "$dir/data" status >/dev/null 2>&1 ||
 	"$bin/pg_ctl" -D "$dir/data" -l "$dir/log" -w start >&2 \
 		-o "-k $dir -c listen_addresses=localhost -c fsync=off -c max_connections=300"
-echo "export B42_TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres"
+echo "Postgres is ready; B42_TEST_DATABASE_URL is already set."

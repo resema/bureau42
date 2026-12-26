@@ -44,5 +44,5 @@ ENV HOME=/home/claude \
 	CARGO_TARGET_DIR=/tmp/target \
 	CARGO_PROFILE_DEV_DEBUG=0 \
 	CARGO_PROFILE_TEST_DEBUG=0 \
-	B42_TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres
+	B42_TEST_DATABASE_URL=postgres://postgres:b42test@localhost:5432/postgres
 WORKDIR /work
