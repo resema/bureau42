@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+b42-confined.workspace = true
 async-trait.workspace = true
 b42-bug.workspace = true
 b42-pack.workspace = true

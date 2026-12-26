@@ -1416,3 +1416,24 @@ async fn deleting_or_renaming_a_named_test_rejects_the_test_commit() {
     );
     w.db.drop().await;
 }
+
+#[test]
+fn sys61_a_named_test_behind_a_symlink_out_of_the_clone_is_not_read() {
+    let out = tempfile_dir("outside");
+    let clone = tempfile_dir("clone");
+    std::fs::write(out.join("test_x.py"), "def test_marker(): pass\n").unwrap();
+    std::os::unix::fs::symlink(out.join("test_x.py"), clone.join("test_x.py")).unwrap();
+    std::os::unix::fs::symlink(&out, clone.join("tests")).unwrap();
+    for file in ["test_x.py", "tests/test_x.py"] {
+        let verdict = format!(r#"{{"verdict":"satisfied","tests":["{file}::test_marker"]}}"#);
+        let res = b42_feature::story::check_satisfied(&clone, &verdict);
+        assert!(res.is_err(), "{file}: {res:?}");
+    }
+}
+
+fn tempfile_dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("b42-sys61-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}

@@ -454,7 +454,7 @@ pub fn check_satisfied(dir: &std::path::Path, text: &str) -> Result<Vec<String>,
     let mut missing = vec![];
     for id in &v.tests {
         let found = named_test(id).is_some_and(|(file, name)| {
-            std::fs::read_to_string(dir.join(file)).is_ok_and(|c| has_word(&c, name))
+            b42_confined::read_to_string(dir, file).is_ok_and(|c| has_word(&c, name))
         });
         if !found {
             missing.push(id.as_str());
@@ -1062,7 +1062,7 @@ impl StoryLane {
         }
         // No commit and a verdict file: the behaviour is already on the default branch.
         if res.commits.is_empty()
-            && let Ok(text) = std::fs::read_to_string(res.repo_dir.join(TEST_VERDICT_PATH))
+            && let Ok(text) = b42_confined::read_to_string(&res.repo_dir, TEST_VERDICT_PATH)
         {
             return self.satisfied(s, n, &res.repo_dir, &hpath, &text).await;
         }

@@ -8,6 +8,7 @@ use b42_bug::ports::*;
 use b42_bug::prompts::tail;
 use b42_queue::gh::{parse_check_runs, parse_pr};
 use b42_queue::{CheckStatus, PrState};
+use b42_runner::trusted::Trusted;
 use base64::Engine;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -448,11 +449,11 @@ impl CodeHost for GitHub {
         force: bool,
     ) -> Result<String> {
         let url = format!("{}/{}.git", self.git_base, repo.github);
-        let out = Command::new("git")
-            .current_dir(dir)
+        // `dir` is the agent's clone: push from a repository of our own (SYS-61).
+        let repo = Trusted::of(dir)?;
+        let head = repo.git(&["rev-parse", "HEAD"])?;
+        let out = Command::from(repo.command())
             .args(push_args(&url, branch, force))
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(std::process::Stdio::null())
             .output()
             .await
             .context("cannot run git")?;
@@ -462,13 +463,7 @@ impl CodeHost for GitHub {
                 String::from_utf8_lossy(&out.stderr).trim()
             );
         }
-        let head = Command::new("git")
-            .current_dir(dir)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .await
-            .context("cannot run git")?;
-        Ok(String::from_utf8_lossy(&head.stdout).trim().to_owned())
+        Ok(head)
     }
 
     async fn pr_head_sha(&self, repo: &RepoRef, pr: i32) -> Result<String> {

@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+b42-confined.workspace = true
 b42-agent.workspace = true
 b42-inbox.workspace = true
 b42-store.workspace = true
@@ -13,10 +14,10 @@ clap.workspace = true
 serde_json = "1"
 sha2 = "0.10"
 sqlx.workspace = true
+tempfile.workspace = true
 thiserror = "2"
 tokio = { workspace = true, features = ["process", "io-util", "time", "sync"] }
 
 [dev-dependencies]
 b42-agent-claude.workspace = true
-tempfile = "3"
 b42-testdb.workspace = true

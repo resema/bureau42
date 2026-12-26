@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 /// Watches one run's rate limit file and records a reading when its values change.
 pub struct RateLimitWatch {
     run_id: i64,
-    path: PathBuf,
+    home_dir: PathBuf,
+    file_rel: PathBuf,
     last: Option<Reading>,
 }
 
@@ -21,7 +22,8 @@ impl RateLimitWatch {
     pub fn new(run_id: i64, home_dir: &Path, file_rel: &str) -> RateLimitWatch {
         RateLimitWatch {
             run_id,
-            path: home_dir.join(file_rel),
+            home_dir: home_dir.to_owned(),
+            file_rel: file_rel.into(),
             last: None,
         }
     }
@@ -30,7 +32,7 @@ impl RateLimitWatch {
     /// last one recorded (the script rewrites the file on every status line update). A missing
     /// or unreadable file, or one without `rate_limits`, is no reading and no error.
     pub async fn poll(&mut self, pool: &PgPool) -> Result<()> {
-        let Ok(text) = std::fs::read_to_string(&self.path) else {
+        let Ok(text) = b42_confined::read_to_string(&self.home_dir, &self.file_rel) else {
             return Ok(());
         };
         let Some(r) = parse_reading_file(&text) else {

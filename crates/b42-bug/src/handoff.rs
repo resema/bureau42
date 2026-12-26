@@ -56,7 +56,7 @@ pub fn strip(commits: &[CommitInfo], path: &str) -> Vec<CommitInfo> {
 /// lines the commits added. `Err` is the text fed back as new input: the file is missing, or
 /// lacks one of the four sections.
 pub fn read(dir: &Path, commits: &[CommitInfo], path: &str) -> Result<String, String> {
-    let text = std::fs::read_to_string(dir.join(path)).unwrap_or_else(|_| {
+    let text = b42_confined::read_to_string(dir, path).unwrap_or_else(|_| {
         commits
             .iter()
             .filter_map(|c| c.added.get(path))

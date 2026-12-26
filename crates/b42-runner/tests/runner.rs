@@ -3,6 +3,7 @@ use b42_agent_claude::ClaudeAgent;
 use b42_runner::fake::{FakeRuntime, FakeToken};
 use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step, run_step_with_window};
 use common::{fixture_lines, git, remote, test_db};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -493,4 +494,58 @@ async fn sys38_a_run_in_flight_holds_back_one_that_would_pass_85_percent() {
     );
     assert_eq!(rt.starts(), 0, "no container may start");
     assert_eq!(run_count(&db).await, 4, "no step_runs row is added");
+}
+
+#[tokio::test]
+async fn sys61_the_result_is_read_without_running_what_the_agent_configured() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let marker = out.path().join("marker");
+    let trap = out.path().join("trap.sh");
+    std::fs::write(&trap, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&trap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut rt = FakeRuntime::with_lines(fixture_lines());
+    rt.on_start = Some(Arc::new(move |c| {
+        std::fs::write(c.work_dir.join("a.txt"), "x").unwrap();
+        git(&c.work_dir, &["add", "-A"]);
+        git(&c.work_dir, &["commit", "-qm", "agent commit"]);
+        let config = c.work_dir.join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        let t = trap.display();
+        text.push_str(&format!(
+            "[core]\n\tfsmonitor = {t}\n\tpager = {t}\n[diff]\n\texternal = {t}\n\
+             [log]\n\tshowSignature = true\n[gpg]\n\tprogram = {t}\n"
+        ));
+        std::fs::write(config, text).unwrap();
+        // A signed commit: `log.showSignature` makes `git log` run `gpg.program`.
+        let body = git(&c.work_dir, &["cat-file", "commit", "HEAD"]);
+        let signed = body.replacen(
+            "\n\n",
+            "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n",
+            1,
+        ) + "\n";
+        let file = c.work_dir.join(".git/signed");
+        std::fs::write(&file, signed).unwrap();
+        let sha = git(
+            &c.work_dir,
+            &["hash-object", "-t", "commit", "-w", ".git/signed"],
+        );
+        git(&c.work_dir, &["update-ref", "HEAD", &sha]);
+    }));
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    assert_eq!(o.commits.len(), 1);
+    assert_eq!(o.commits[0].subject, "agent commit");
+    assert_eq!(o.files_changed, ["a.txt"]);
+    assert!(!marker.exists(), "a program of the clone ran on the host");
 }

@@ -9,15 +9,19 @@ use std::path::{Path, PathBuf};
 /// not depend on it.
 pub fn find_session_file(home_dir: &Path, session_id: &str) -> Option<PathBuf> {
     let name = format!("{session_id}.jsonl");
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(home_dir.join(".claude/projects"))
+    let projects = Path::new(".claude/projects");
+    let mut dirs: Vec<String> = b42_confined::list(home_dir, projects)
         .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir())
+        .into_iter()
+        .filter(|(_, kind)| kind.is_dir())
+        .map(|(name, _)| name)
         .collect();
     dirs.sort();
     dirs.into_iter()
-        .map(|d| d.join(&name))
-        .find(|f| f.is_file())
+        .map(|d| projects.join(d).join(&name))
+        // No symlink on the way: the agent writes the home (SYS-61).
+        .find(|rel| b42_confined::open(home_dir, rel).is_ok())
+        .map(|rel| home_dir.join(rel))
 }
 
 /// What the decoder learns from session lines: whether the last turn ended and what the owner

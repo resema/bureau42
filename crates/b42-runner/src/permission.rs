@@ -30,7 +30,7 @@ struct Pending {
 pub struct PermissionWatch<'a> {
     agent: &'a dyn AgentCli,
     run_id: i64,
-    dir: PathBuf,
+    home_dir: PathBuf,
     /// `Shape demo F30`, read from the database on the first request.
     label: Option<String>,
     pending: Vec<Pending>,
@@ -41,7 +41,7 @@ impl<'a> PermissionWatch<'a> {
         PermissionWatch {
             agent,
             run_id,
-            dir: home_dir.join(DIR_REL),
+            home_dir: home_dir.to_owned(),
             label: None,
             pending: Vec::new(),
         }
@@ -75,22 +75,18 @@ impl<'a> PermissionWatch<'a> {
         Ok(label)
     }
 
-    fn request_path(&self, stem: &str) -> PathBuf {
-        self.dir.join(format!("{stem}.request.json"))
+    /// A file of the request/answer directory, relative to the home (SYS-61).
+    fn rel(name: String) -> PathBuf {
+        Path::new(DIR_REL).join(name)
     }
 
-    /// New request files; stems in file-name order.
+    /// New request files; stems in file-name order. Only a regular file is a request.
     fn new_stems(&self) -> Vec<String> {
-        let mut stems: Vec<String> = std::fs::read_dir(&self.dir)
+        let mut stems: Vec<String> = b42_confined::list(&self.home_dir, DIR_REL)
             .into_iter()
             .flatten()
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                e.file_name()
-                    .to_str()?
-                    .strip_suffix(".request.json")
-                    .map(str::to_owned)
-            })
+            .filter(|(_, kind)| kind.is_file())
+            .filter_map(|(name, _)| name.strip_suffix(".request.json").map(str::to_owned))
             .filter(|s| !self.pending.iter().any(|p| &p.stem == s))
             .collect();
         stems.sort();
@@ -101,7 +97,8 @@ impl<'a> PermissionWatch<'a> {
     /// dialog was answered in the pane.
     pub async fn poll(&mut self, pool: &PgPool) -> Result<()> {
         for stem in self.new_stems() {
-            let text = std::fs::read_to_string(self.request_path(&stem)).unwrap_or_default();
+            let rel = Self::rel(format!("{stem}.request.json"));
+            let text = b42_confined::read_to_string(&self.home_dir, rel).unwrap_or_default();
             let label = self.label(pool).await?;
             let prompt = self.agent.permission_prompt(&text);
             let item = NewItem {
@@ -126,7 +123,8 @@ impl<'a> PermissionWatch<'a> {
         }
         let mut still = Vec::new();
         for mut p in std::mem::take(&mut self.pending) {
-            if !self.request_path(&p.stem).exists() {
+            let rel = Self::rel(format!("{}.request.json", p.stem));
+            if b42_confined::open(&self.home_dir, rel).is_err() {
                 if !p.answered {
                     close(pool, p.item, IN_PANE, IN_PANE_NOTE).await?;
                 }
@@ -156,9 +154,8 @@ impl<'a> PermissionWatch<'a> {
             Some(n) => format!("{verdict}\n{n}\n"),
             None => format!("{verdict}\n"),
         };
-        let tmp = self.dir.join(format!("{stem}.answer.tmp"));
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, self.dir.join(format!("{stem}.answer")))?;
+        let rel = Self::rel(format!("{stem}.answer"));
+        b42_confined::write(&self.home_dir, rel, text.as_bytes())?;
         Ok(())
     }
 

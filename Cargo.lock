@@ -130,6 +130,7 @@ dependencies = [
  "b42-agents",
  "b42-board",
  "b42-bug",
+ "b42-confined",
  "b42-feature",
  "b42-gh",
  "b42-herdr",
@@ -159,6 +160,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-agent",
+ "b42-confined",
  "serde_json",
  "tempfile",
 ]
@@ -209,6 +211,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "b42-confined",
  "b42-inbox",
  "b42-store",
  "b42-testdb",
@@ -221,12 +224,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "b42-confined"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.7",
+ "tempfile",
+]
+
+[[package]]
 name = "b42-feature"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
  "b42-bug",
+ "b42-confined",
  "b42-inbox",
  "b42-pack",
  "b42-store",
@@ -303,6 +315,7 @@ dependencies = [
  "anyhow",
  "b42-agent",
  "b42-agent-claude",
+ "b42-confined",
  "b42-inbox",
  "b42-store",
  "b42-testdb",

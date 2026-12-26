@@ -8,6 +8,7 @@ use crate::runtime::{
 };
 use crate::session::SessionTail;
 use crate::spec::StepSpec;
+use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
@@ -520,18 +521,19 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     };
 
     let range = format!("{base_sha}..HEAD");
-    let commits = workspace::git(
-        &work_dir,
-        &["log", "--first-parent", "--format=%H%x09%s", &range],
-    )?
-    .lines()
-    .filter_map(|l| l.split_once('\t'))
-    .map(|(sha, subject)| Commit {
-        sha: sha.to_owned(),
-        subject: subject.to_owned(),
-    })
-    .collect();
-    let files_changed = workspace::git(&work_dir, &["diff", "--name-only", base_sha, "HEAD"])?
+    // The agent had the clone: read its result from a repository of our own (SYS-61).
+    let repo = Trusted::of(&work_dir)?;
+    let commits = repo
+        .git(&["log", "--first-parent", "--format=%H%x09%s", &range])?
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(sha, subject)| Commit {
+            sha: sha.to_owned(),
+            subject: subject.to_owned(),
+        })
+        .collect();
+    let files_changed = repo
+        .git(&["diff", "--name-only", base_sha, "HEAD"])?
         .lines()
         .map(str::to_owned)
         .collect();

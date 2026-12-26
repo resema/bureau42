@@ -577,7 +577,7 @@ impl FeatureLane {
                 _ => self.raise(f, "Cut", title, detail).await,
             };
         }
-        let file = std::fs::read_to_string(res.repo_dir.join(stories_toml(n))).ok();
+        let file = b42_confined::read_to_string(&res.repo_dir, stories_toml(n)).ok();
         // The handoff is the step's own output (SYS-32), not part of what Cut may touch.
         let commits = handoff::strip(&res.commits, &hpath);
         let stories = match check_cut(n, &commits, file) {

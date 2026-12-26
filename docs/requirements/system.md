@@ -571,3 +571,15 @@ SHALL accept `54` or `F54`, and `1` or `M1`. Stored Inbox subjects, branch
 names, bugs and pull request numbers keep their forms. (ADR-0020 decision 3;
 `ASSUMPTION`: a list that can hold several repositories keeps the repository
 name, `demo F54`.)
+
+### SYS-61 The host runs nothing an agent left in its clone
+
+WHEN an agent has run, THE SYSTEM SHALL run no git command on the host in the
+agent's clone, and SHALL read the result and push it from a repository the
+daemon made itself, so that no hook, configuration or attribute of the clone
+runs a program or changes where a push goes. THE SYSTEM SHALL refuse a clone
+whose `.git` is not a plain directory or leads to another place (symlink,
+`commondir`, alternates). WHEN the host reads or writes a file an agent can
+write (the clone, the run's home), THE SYSTEM SHALL follow no symlink in any
+part of its path, read only a regular file up to a size limit, and never block
+on it. (`ASSUMPTION`, to be confirmed by the owner.)
