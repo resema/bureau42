@@ -1,0 +1,73 @@
+# System requirements
+## G1: a bug fixes itself
+### SYS-1 Bug intake
+### SYS-2 Reproduce
+### SYS-3 Red proof
+### SYS-4 Fix
+### SYS-5 Green proof and pull request
+### SYS-6 Merge queue
+### SYS-7 Done
+### SYS-8 Exceptions
+### SYS-9 Rerun only with new input
+### SYS-10 Inbox
+### SYS-11 Inbox in herdr
+### SYS-12 Live state
+### SYS-13 Demo reset
+### SYS-14 Restart
+### SYS-15 Cost per run
+## G2: a feature walks Shape → Cut with two touches
+### SYS-16 Feature intake
+### SYS-17 Shape
+### SYS-18 Runnable acceptance demo
+### SYS-19 T1 intent
+### SYS-20 Answer with a note
+### SYS-21 Design
+### SYS-22 Cut
+### SYS-23 T2 cut and its auto-pass
+### SYS-24 Design pull request merge
+### SYS-25 Context pack
+### SYS-26 Two touches
+### SYS-27 Feature seeds
+### SYS-28 Board
+### SYS-29 Runs tab
+### SYS-30 Self-contained inbox items
+### SYS-31 Check
+### SYS-32 Brief on every pull request
+### SYS-33 PRs pane
+### SYS-34 No duplicate features
+## G3: three stories build in parallel
+### SYS-35 Test, then Build
+### SYS-36 Story pull request
+### SYS-37 Story scheduling
+### SYS-38 Usage guard
+### SYS-39 Story paths
+### SYS-40 Story conflict
+### SYS-41 Built feature
+### SYS-42 Feature workspace
+### SYS-43 No touch to built
+### SYS-44 Runs without prompts
+### SYS-45 Cost and DB panes
+### SYS-46 Runs tab strip
+## G4: a milestone is reached and closes itself
+### SYS-47 Accept step
+### SYS-48 Accepted feature
+### SYS-49 Red acceptance test
+### SYS-50 Milestones in Postgres
+### SYS-51 Milestone commands
+### SYS-52 Milestone closes itself
+### SYS-53 The monitor watches the default branch
+### SYS-54 A red acceptance test is a bug
+### SYS-55 Milestones in the Plan tab
+### SYS-56 From accepted to closed without the owner
+### SYS-57 A feature says which stakeholder requirements it serves
+### SYS-58 A story says which system requirements it builds
+### SYS-59 A story number is never reused
+### SYS-60 Names on screen
+### SYS-61 The host runs nothing an agent left in its clone
+## G5: bureau42 builds itself
+### SYS-62 Protected paths ask the owner
+### SYS-63 Required checks succeed
+### SYS-64 A deploy goes live or goes back
+### SYS-65 The daemon is supervised
+### SYS-66 A deploy needs the owner's answer
+### SYS-67 The live database is closed to the agents

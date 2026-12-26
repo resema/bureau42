@@ -80,3 +80,53 @@ async fn ids_reserving_twice_returns_the_same_block() {
     assert_eq!(ids::get(&db.pool, f.id, Kind::Sys).await.unwrap(), Some(a));
     db.drop().await;
 }
+
+/// The requirement headings and the ADR names of this repository: what a feature of its own
+/// gets to number from (G5.B8).
+#[test]
+fn sys68_the_lane_numbers_on_from_this_repositorys_documents() {
+    use b42_bug::fakes::commit;
+    use b42_feature::design::check_design;
+    use b42_feature::ids::{Block, block_start, check_ranges, highest_adr, highest_heading};
+    use b42_pack::Kind;
+
+    let system = include_str!("fixtures/system-headings.txt");
+    let sys = block_start(highest_heading(system, Kind::Sys), 0);
+    assert_eq!(sys, 68);
+    let stakeholder = include_str!("../../../docs/requirements/stakeholder.md");
+    let str_first = block_start(highest_heading(stakeholder, Kind::Str), 0);
+    let blocks = [
+        Block {
+            first: str_first,
+            count: 10,
+        },
+        Block {
+            first: sys,
+            count: 10,
+        },
+    ];
+    let c = commit(
+        "Shape #9: t",
+        &[
+            ("docs/requirements/stakeholder.md", &["### StR-1 A"]),
+            ("docs/requirements/system.md", &["### SYS-68 B"]),
+        ],
+    );
+    assert_eq!(check_ranges(&[c], blocks[0], blocks[1]), Ok(()));
+    let adrs: Vec<String> = [
+        "ADR-0021-a.md",
+        "ADR-0022-releases-supervisor-and-deploy.md",
+    ]
+    .map(String::from)
+    .into();
+    let adr = Block {
+        first: block_start(highest_adr(&adrs), 0),
+        count: 5,
+    };
+    assert_eq!(adr.first, 23);
+    let c = commit(
+        "Design #9: t",
+        &[("docs/arc42/09-decisions/ADR-0023-x.md", &["# x"])],
+    );
+    assert_eq!(check_design(&[c], &adrs, adr), Ok(()));
+}

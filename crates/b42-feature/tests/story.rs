@@ -1467,3 +1467,126 @@ async fn sys62_a_story_sent_back_builds_again_with_the_note_and_a_drop_drops_it(
     );
     w.db.drop().await;
 }
+
+// SYS-68: stubs.
+
+const STUB_FILE: &str = "src/export/csv.rs";
+const STUB: &[&str] = &["pub fn write(rows: &[u8]) -> Vec<u8> {", "    todo!()", "}"];
+
+/// A world whose repository allows stubs; the story branch holds `STUB` in `STUB_FILE`, the
+/// default branch an empty file.
+async fn stub_world() -> World {
+    let w = world().await;
+    w.fake.with(|f| {
+        f.config = Some("stubs = \"todo!()\"\n".into());
+        f.files.insert(STUB_FILE.into(), STUB.join("\n"));
+        f.main_files.insert(STUB_FILE.into(), String::new());
+    });
+    w
+}
+
+impl World {
+    /// A Test run that adds a test and the stub; its handoff names `listed`.
+    fn stub_test(&self, stub: &[&str], listed: &str) {
+        let handoff = format!(
+            "## State\nstubs: {listed}\n## Assumptions\nnone\n## Owner answers\nnone\n## Next\nn\n"
+        );
+        self.fake.with(|f| {
+            f.test.push_back(
+                StepScript::ok(vec![commit(
+                    "Test 3/writer: CSV writer",
+                    &[(TEST_FILE, &["def test_writes_rows():"]), (STUB_FILE, stub)],
+                )])
+                .with_handoff(&handoff),
+            )
+        });
+    }
+
+    /// A Build run that removes `removed` from the stub file and adds `added`.
+    fn filling_build(&self, removed: &[&str], added: &[&str]) {
+        let mut c = commit("Build 3/writer: CSV writer", &[(STUB_FILE, added)]);
+        c.removed.insert(
+            STUB_FILE.into(),
+            removed.iter().map(|l| (*l).to_owned()).collect(),
+        );
+        self.fake
+            .with(|f| f.build.push_back(StepScript::ok(vec![c])));
+    }
+}
+
+#[tokio::test]
+async fn sys68_a_story_adds_a_stub_and_build_replaces_it() {
+    let w = stub_world().await;
+    w.stub_test(STUB, STUB_FILE);
+    w.filling_build(&["    todo!()"], &["    rows.to_vec()"]);
+    w.ci(vec![red_ok(), ci_green()]);
+    w.hold_queue();
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let s = w.story().await;
+    assert_eq!(s.state, state::QUEUED);
+    assert_eq!(s.test_files, [TEST_FILE, STUB_FILE]);
+    let runs = w.runs();
+    assert!(
+        runs[0]
+            .prompt
+            .contains("Stubs: this repository allows them")
+    );
+    assert!(
+        runs[1]
+            .prompt
+            .contains(&format!("added empty stubs in: {STUB_FILE}."))
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys68_a_test_commit_with_a_body_or_an_unlisted_stub_is_rejected() {
+    let w = stub_world().await;
+    w.stub_test(&["pub fn write() -> u8 {", "    1", "}"], STUB_FILE);
+    w.stub_test(STUB, "none");
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let s = w.story().await;
+    assert_eq!(s.state, state::READY);
+    assert!(s.input.unwrap().contains("adds `1`"));
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let s = w.story().await;
+    assert_eq!(s.state, state::EXCEPTION);
+    assert!(s.detail.contains("does not list the stubs"), "{}", s.detail);
+    assert_eq!(w.fake.with(|f| f.pushes.len()), 0);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys68_a_build_that_leaves_a_stub_is_rejected() {
+    let w = stub_world().await;
+    w.stub_test(STUB, STUB_FILE);
+    w.build_script(&[("src/export/other.rs", &["fn other() {}"])]);
+    w.filling_build(&["    todo!()"], &["    todo!(\"later\")"]);
+    w.ci(vec![red_ok()]);
+    for _ in 0..4 {
+        w.tick().await;
+    }
+    let s = w.story().await;
+    assert_eq!(s.state, state::EXCEPTION, "{}", s.detail);
+    assert!(s.detail.contains(STUB_FILE), "{}", s.detail);
+    assert_eq!(w.fake.with(|f| f.pushes.len()), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys68_a_red_commit_without_a_report_asks_for_a_stub() {
+    let w = stub_world().await;
+    w.stub_test(STUB, STUB_FILE);
+    w.ci(vec![ci_red(vec![])]);
+    w.tick().await;
+    w.tick().await;
+    let s = w.story().await;
+    assert_eq!(s.state, state::READY);
+    let input = s.input.unwrap();
+    assert!(
+        input.contains("does not compile leaves no report"),
+        "{input}"
+    );
+    assert!(input.contains("add an empty stub"), "{input}");
+    w.db.drop().await;
+}

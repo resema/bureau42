@@ -380,15 +380,15 @@ pub fn check_changes_tests(
         let set = set.build().map_err(|e| e.to_string())?;
         for id in &s.changes_tests {
             let why = match named_test(id) {
-                None => Some("is not `path/to/test_file.py::test_name`"),
+                None => Some(format!("is not `{}`", policy.test_id_form())),
                 Some((file, name)) if !on_main.get(file).is_some_and(|c| has_word(c, name)) => {
-                    Some("does not exist on the default branch")
+                    Some("does not exist on the default branch".to_owned())
                 }
                 Some((file, _)) if !policy.is_test_path(file) => {
-                    Some("is not under the test paths")
+                    Some("is not under the test paths".to_owned())
                 }
                 Some((file, _)) if !set.is_match(file) => {
-                    Some("is in a file outside the story's paths")
+                    Some("is in a file outside the story's paths".to_owned())
                 }
                 Some(_) => None,
             };
@@ -444,13 +444,34 @@ pub fn never_overlaps(stories: &[Story], never: &[String]) -> Vec<(String, Strin
 
 /// Prompt of the Cut step: the `prompt` section, plus `retry` when there is
 /// a note or a rejection to act on.
-fn prompt(f: &Feature, issue_block: &str, previous: Option<&str>, handoff: &str) -> String {
+fn prompt(
+    f: &Feature,
+    issue_block: &str,
+    previous: Option<&str>,
+    handoff: &str,
+    policy: &Policy,
+) -> String {
+    // What the playbook's examples look like in this repository.
+    let (paths, changed) = if policy.is_rust() {
+        (
+            r#"["crates/export/src/**", "crates/export/tests/csv.rs"]"#,
+            r#"["crates/export/tests/render.rs::render_empty"]"#,
+        )
+    } else {
+        (
+            r#"["src/export/**", "tests/test_export.py"]"#,
+            r#"["tests/test_render.py::test_render_empty"]"#,
+        )
+    };
     let n = f.issue_number.to_string();
     let vars = [
         ("issue", issue_block),
         ("n", n.as_str()),
         ("title", f.title.as_str()),
         ("handoff", handoff),
+        ("test_form", policy.test_id_form()),
+        ("paths_example", paths),
+        ("changes_example", changed),
         (
             "previous_attempt",
             previous.unwrap_or("(none: the earlier attempt left no commit)"),
@@ -550,6 +571,7 @@ impl FeatureLane {
         );
 
         let hpath = handoff::path(Work::Feature, n, Step::Cut).expect("cut has a handoff");
+        let policy = self.policy(repo).await?;
         let res = self
             .ports
             .runner
@@ -558,7 +580,7 @@ impl FeatureLane {
                 step: Step::Cut,
                 bug_id: f.id,
                 story_id: None,
-                prompt: prompt(f, &issue_block, previous.as_deref(), &hpath),
+                prompt: prompt(f, &issue_block, previous.as_deref(), &hpath, &policy),
                 context_pack: files,
                 base_branch: br.clone(),
                 merge_branch: None,
@@ -1090,6 +1112,39 @@ mod tests {
     }
 
     #[test]
+    fn sys22_the_cut_prompt_names_tests_as_the_repository_does() {
+        let f = Feature {
+            id: 1,
+            repo_id: 1,
+            issue_number: 3,
+            title: "t".into(),
+            repo_name: "r".into(),
+            body: String::new(),
+            state: "designed".into(),
+            resume_state: None,
+            pr_number: None,
+            inbox_item_id: None,
+            retries: 0,
+            input: None,
+            queue_entry_id: None,
+            rebased: false,
+            detail: String::new(),
+        };
+        let rust = Policy::from_toml(Some("acceptance = \"crates/a/tests/f<n>.rs\"")).unwrap();
+        let p = prompt(&f, "i", None, "h.md", &rust);
+        assert!(
+            p.contains("`crates/<crate>/tests/<file>.rs::test_name`"),
+            "{p}"
+        );
+        assert!(!p.contains(".py"), "{p}");
+        let p = prompt(&f, "i", None, "h.md", &Policy::from_toml(None).unwrap());
+        assert!(p.contains(
+            "as `path/to/test_file.py::test_name`, for example \
+             `[\"tests/test_render.py::test_render_empty\"]`"
+        ));
+    }
+
+    #[test]
     fn sys22_the_cut_playbook_renders_with_no_placeholder_left() {
         for s in ["prompt", "retry"] {
             let out = playbook::render(
@@ -1100,6 +1155,9 @@ mod tests {
                     ("handoff", "docs/features/1/handoffs/x.md"),
                     ("title", "t"),
                     ("previous_attempt", "old"),
+                    ("test_form", "f"),
+                    ("paths_example", "p"),
+                    ("changes_example", "c"),
                     ("owner_note", "note"),
                 ],
             )

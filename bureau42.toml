@@ -5,11 +5,24 @@
 # `b42-postgres` starts the run's own Postgres in the image; B42_TEST_DATABASE_URL is set there.
 test = "b42-postgres && cargo nextest run --workspace --profile ci"
 tests = ["crates/*/tests/**"]
-# ASSUMPTION: the acceptance crate comes with G5.B8.
 acceptance = "crates/b42-acceptance/tests/f<n>.rs"
 image = "b42-agent-rust:dev"
 allow = ["Bash(cargo:*)", "Bash(b42-postgres:*)"]
 story_cap = 2
+# A story's Test step may add empty stubs, so that a test of new code compiles (SYS-68).
+stubs = "todo!()"
+# Put into the prompt of every step (SYS-69).
+notes = """
+- Markdown lines are at most 80 characters. Every Markdown file you write,
+  handoffs too, starts with a `# ` title line.
+- Tests that prove something are in `crates/*/tests/`. The acceptance tests of
+  feature <n> are `crates/b42-acceptance/tests/f<n>.rs`; `pattern.rs` there
+  shows how to write one.
+- `b42-postgres` starts the test database; tests use `b42_testdb::TestSchema`.
+- Python only through `uv run`.
+- IDs are stable: never renumber, deprecate instead.
+- Anything the owner has not confirmed is marked `ASSUMPTION`.
+"""
 # A lane branch's commit is green only when these succeeded on it (SYS-63).
 checks = ["rust"]
 
@@ -45,6 +58,7 @@ ask = [
     # The proof rules and what reads CI for them.
     "crates/b42-bug/src/policy.rs",
     "crates/b42-bug/src/testid.rs",
+    "crates/b42-bug/src/stubs.rs",
     "crates/b42-bug/src/junit.rs",
     "crates/b42-bug/src/lane.rs",
     "crates/b42-bug/src/handoff.rs",

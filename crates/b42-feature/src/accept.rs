@@ -112,6 +112,15 @@ pub fn acceptance_demo(feature_md: &str) -> Option<String> {
         .then(|| text.trim_end().to_owned())
 }
 
+/// What the `acceptance` path of a feature is.
+fn kind(path: &str) -> &'static str {
+    if path.ends_with('/') {
+        "folder"
+    } else {
+        "file"
+    }
+}
+
 /// SYS-47: every file the commits touch is an acceptance test of `n` (the `acceptance` key of
 /// `bureau42.toml`, default `tests/acceptance/<n>/`) and on no `never:` path,
 /// and there is at least one. `Err` is the reason fed back as new input. The handoff is not in
@@ -125,6 +134,7 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
     files.dedup();
     let acceptance = policy.acceptance(n);
     let dir = &acceptance.path;
+    let kind = kind(dir);
     if files.is_empty() {
         return Err(format!(
             "The Accept step left no acceptance test. Commit the tests, in {dir}, and the handoff."
@@ -149,7 +159,7 @@ pub fn check_accept_paths(policy: &Policy, n: i32, commits: &[CommitInfo]) -> Re
     }
     if !outside.is_empty() {
         reasons.push(format!(
-            "The commit touches files outside the acceptance folder ({dir}): {}. The Accept step \
+            "The commit touches files outside the acceptance {kind} ({dir}): {}. The Accept step \
              writes acceptance tests there and nothing else.",
             outside.join(", ")
         ));
@@ -229,6 +239,7 @@ pub fn accept_prompt(
         ("demo", demo),
         ("test", policy.test_command.as_str()),
         ("accept_dir", accept_dir.as_str()),
+        ("accept_kind", kind(&accept_dir)),
         ("n", nn.as_str()),
         ("title", title),
         ("handoff", hpath.as_str()),
@@ -1114,6 +1125,17 @@ mod tests {
         );
         assert!(acceptance_demo("# F\n## Acceptance demo\n\n## Notes\nn").is_none());
         assert!(acceptance_demo("# F\n").is_none());
+    }
+
+    #[test]
+    fn sys47_an_acceptance_file_is_not_called_a_folder() {
+        let rust = Policy::from_toml(Some("acceptance = \"crates/a/tests/f<n>.rs\"")).unwrap();
+        let (p, _) = accept_prompt(3, "Export", "d", &rust, None);
+        assert!(p.contains("Acceptance test file (the only place"), "{p}");
+        let (p, _) = accept_prompt(3, "Export", "d", &policy(), None);
+        assert!(p.contains("Acceptance test folder (the only place"), "{p}");
+        let e = check_accept_paths(&rust, 3, &[commit("m", &[("a.rs", &["x"])])]).unwrap_err();
+        assert!(e.contains("acceptance file (crates/a/tests/f3.rs)"), "{e}");
     }
 
     #[test]
