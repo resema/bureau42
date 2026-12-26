@@ -355,9 +355,11 @@ ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): a
 story that is `satisfied` counts as `shipped` here. CI is judged at the merge
 commit of the last shipped story's pull request; when every story is
 `satisfied` there is none, and ASSUMPTION: CI is judged at the current head of
-the default branch. A `dropped` story still keeps the feature from `built`; an
-Inbox item "mark the feature built anyway / leave it" is an open point, not
-built.
+the default branch. ASSUMPTION (#155): a `dropped` story keeps the feature from
+`built` until the owner answers. Once no other story can move on, one Inbox item
+asks: `go on without` drops the waiting stories too, and the feature is `built`
+without them; `drop` drops the feature. With no story `shipped` only `drop` is
+offered.
 
 ### SYS-42 Feature workspace
 

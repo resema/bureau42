@@ -946,10 +946,13 @@ impl StoryLane {
                 .bind(s.feature_id)
                 .fetch_one(&self.pool)
                 .await?;
+        let warning =
+            b42_store::dependants::drop_warning(&self.pool, s.feature_id, &s.story_id).await?;
         let body = format!(
             "{} \"{}\" stopped.\n\n\
              What happened: {title}.\n\n\
              What was tried: the work of the `{resume}` state ran{rerun}. The error text:\n\n{text}\n\n\
+             {warning}\n\n\
              What each option does:\n\
              - {RETRY}: run the step again with the error text above (and your note) as new input\n\
              - {DROP}: leave the story stopped, nothing more runs; independent stories go on\n",
