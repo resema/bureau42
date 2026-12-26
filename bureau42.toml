@@ -68,4 +68,8 @@ ask = [
     "crates/b42/src/supervise*",
     "crates/b42-wire/src/deploy*",
     "crates/b42-store/src/hold.rs",
+    # The live database's password (G5.B1).
+    "crates/b42-store/src/database.rs",
+    "crates/b42-store/src/keychain.rs",
+    "crates/b42-store/src/rotate.rs",
 ]

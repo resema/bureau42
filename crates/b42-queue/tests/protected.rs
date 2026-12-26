@@ -133,6 +133,23 @@ async fn sys62_a_protected_path_waits_for_the_owner_and_others_pass_it() {
 }
 
 #[tokio::test]
+async fn sys62_sys64_a_deploy_holds_an_approved_entry_and_a_waiting_one_is_not_in_flight() {
+    let db = setup().await;
+    let a = add(&db.pool, 1).await;
+    let f = forge(1, pr("topic", vec![file(".github/ci.yml", "b1")]));
+    run(&db, &f).await;
+    // What a deploy waits for is `updating` and `checking`.
+    assert_eq!(entry(&db.pool, a).await.0, "queued");
+    answer(&db.pool, "approve", None).await;
+    b42_store::hold::set(&db.pool, "abc").await.unwrap();
+    assert_eq!(run(&db, &f).await.merged, 0);
+    assert!(f.calls_starting("merge").is_empty());
+    b42_store::hold::lift(&db.pool).await.unwrap();
+    assert_eq!(run(&db, &f).await.merged, 1);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn sys62_an_approval_holds_only_while_the_protected_content_is_the_same() {
     let db = setup().await;
     let a = add(&db.pool, 1).await;

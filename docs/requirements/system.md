@@ -603,9 +603,9 @@ non-ASCII characters as protected. (G5.Q2 A; ADR-0021.)
 
 WHERE `bureau42.toml` names `checks`, THE SYSTEM SHALL count a commit of a
 branch `bug/`, `story/` or `accept/` as green only when each named check (a
-check run of that name, or ending in ` / <name>`) succeeded on it; a skipped,
-neutral or missing one is pending. The merge queue and the lanes SHALL use the
-same rule. (G5.Q2 A; ADR-0021.)
+check run of that name, or of a called workflow, as `ci / <name>`) succeeded on
+it; a skipped, neutral or missing one is pending. The merge queue and the lanes
+SHALL use the same rule. (G5.Q2 A; ADR-0021.)
 
 ### SYS-64 A deploy goes live or goes back
 

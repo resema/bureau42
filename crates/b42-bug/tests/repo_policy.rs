@@ -5,18 +5,9 @@ use globset::Glob;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Globs of `ask` whose files are not there yet: G5.B2 (deploy), the fix for git on the host
-/// (`b42-confined`, `trusted.rs`), and kinds of file that must ask when they first appear.
-const NOT_YET: &[&str] = &[
-    ".cargo/**",
-    "crates/b42-confined/**",
-    "crates/b42-runner/src/trusted.rs",
-    "crates/b42/src/deploy*",
-    "crates/b42/src/release*",
-    "crates/b42/src/supervise*",
-    "crates/b42-wire/src/deploy*",
-    "crates/b42-store/src/hold.rs",
-];
+/// Globs of `ask` whose files are not there yet: a kind of file that must ask when it first
+/// appears.
+const NOT_YET: &[&str] = &[".cargo/**"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -61,6 +52,8 @@ fn sys62_the_repositorys_own_policy_parses_and_every_glob_matches() {
         "crates/b42-queue/src/engine.rs",
         "Cargo.toml",
         "crates/b42/Cargo.toml",
+        "crates/b42-store/src/keychain.rs",
+        "crates/b42-confined/src/lib.rs",
     ] {
         assert!(p.is_ask_path(path), "{path}");
     }
