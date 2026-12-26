@@ -56,8 +56,8 @@ exhaust the plan window.
   nothing.
 - Bad: a child waits for its parent's queue and CI, which is most of the wall
   time (G1 results).
-- Open: the guard may be blind. Compare its estimate with the plan's real
-  window.
+- Closed (#145): the guard may be blind. It now reads the plan's real window
+  (amendment of 2026-12-26).
 
 ## Amendment (2026-12-25): runs in flight count, and a pass does not wait
 
@@ -95,3 +95,5 @@ itself. The owner decided: read the actual usage, do not estimate.
    that was an estimate of spent usage. Such a run shows with the next reading.
 5. `B42_PLAN_WINDOW_PU` remains only to convert the usage expected of runs in
    flight into a share of the window.
+6. The 85 % is the default. `usage_limit_percent` in the host's settings file
+   (SYS-38) replaces it, also against the usage read here.

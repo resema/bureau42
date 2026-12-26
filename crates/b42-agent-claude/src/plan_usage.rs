@@ -10,17 +10,18 @@ use serde_json::Value;
 const SESSION: &str = "Current session:";
 /// The seven day window's line.
 const WEEK: &str = "Current week (all models):";
+/// Environment variable with the program to ask instead of `claude`. `.cargo/config.toml` sets
+/// it, so that no test starts the real one.
+pub const PROGRAM_ENV: &str = "B42_USAGE_CLAUDE";
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 pub fn query() -> UsageQuery {
-    UsageQuery {
-        command: ["claude", "-p", "/usage", "--output-format", "json"]
-            .map(str::to_owned)
-            .to_vec(),
-        parse,
-    }
+    let claude = std::env::var(PROGRAM_ENV).ok().filter(|p| !p.is_empty());
+    let mut command = vec![claude.unwrap_or_else(|| "claude".to_owned())];
+    command.extend(["-p", "/usage", "--output-format", "json"].map(str::to_owned));
+    UsageQuery { command, parse }
 }
 
 /// Read the command's stdout. Anything but a session line in the known form is an error.

@@ -31,7 +31,7 @@ pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
     if !usage::read_due(&mut tx).await? {
         return Ok(Refresh::NotDue);
     }
-    let read = match ask(&query).await {
+    let read = match ask(&query, TIMEOUT).await {
         Ok(u) => {
             // A savepoint: a reading that cannot be stored (an unknown time zone) leaves the
             // transaction usable for the reason.
@@ -88,7 +88,8 @@ async fn limit(conn: &mut PgConnection, w: &UsageWindow) -> Result<RawLimit> {
 }
 
 /// Run the query with no terminal, in an empty directory, so that no project's settings apply.
-async fn ask(query: &UsageQuery) -> Result<PlanUsage> {
+/// It is killed after `limit`.
+async fn ask(query: &UsageQuery, limit: Duration) -> Result<PlanUsage> {
     let (program, args) = query.command.split_first().context("no usage command")?;
     let dir = tempfile::tempdir().context("cannot create a directory to read the usage in")?;
     let child = tokio::process::Command::new(program)
@@ -99,19 +100,91 @@ async fn ask(query: &UsageQuery) -> Result<PlanUsage> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .output();
-    let out = tokio::time::timeout(TIMEOUT, child)
+    let out = tokio::time::timeout(limit, child)
         .await
-        .with_context(|| format!("`{program}` did not answer in {} s", TIMEOUT.as_secs()))?
+        .with_context(|| format!("`{program}` did not answer in {} s", limit.as_secs()))?
         .with_context(|| format!("cannot run `{program}`"))?;
     anyhow::ensure!(
         out.status.success(),
         "`{program}` failed ({}): {}",
         out.status,
-        String::from_utf8_lossy(&out.stderr)
-            .trim()
-            .chars()
-            .take(200)
-            .collect::<String>()
+        quotable(&String::from_utf8_lossy(&out.stderr))
     );
     (query.parse)(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The start of a CLI's error text, fit to be stored and shown: whatever could be a key or a
+/// token is replaced. `ASSUMPTION`: those are unbroken stretches of 24 characters or more, or
+/// start with `sk-`.
+fn quotable(text: &str) -> String {
+    let token = |c: char| c.is_ascii_alphanumeric() || "-_.+=~".contains(c);
+    let mut out = String::new();
+    let mut word = String::new();
+    // The last, empty round writes the word the text ends with.
+    for c in text.trim().chars().map(Some).chain([None]) {
+        match c {
+            Some(c) if token(c) => word.push(c),
+            _ => {
+                if word.len() >= 24 || word.starts_with("sk-") {
+                    out.push_str("<redacted>");
+                } else {
+                    out.push_str(&word);
+                }
+                word.clear();
+                // A control character, NUL above all, cannot be stored.
+                out.extend(c.map(|c| if c.is_control() { ' ' } else { c }));
+            }
+        }
+    }
+    out.chars().take(200).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(script: String) -> UsageQuery {
+        UsageQuery {
+            command: vec!["sh".into(), "-c".into(), script],
+            parse: |_| anyhow::bail!("not parsed here"),
+        }
+    }
+
+    #[tokio::test]
+    async fn sys38_a_read_that_hangs_is_killed_at_its_time_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let query = sh(format!("echo $$ > {}; exec sleep 60", pid.display()));
+        let why = ask(&query, Duration::from_secs(2)).await.unwrap_err();
+        assert!(why.to_string().contains("did not answer in 2 s"), "{why:#}");
+        let pid = std::fs::read_to_string(pid).unwrap();
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the read still runs as process {pid}");
+    }
+
+    #[tokio::test]
+    async fn sys38_the_reason_of_a_failed_read_carries_no_secret() {
+        let query = sh(
+            "printf 'bad key sk-ant-x1, token \"abcdefghij0123456789ABCDEFGH\"\\0 end' >&2; exit 3"
+                .into(),
+        );
+        let why = format!("{:#}", ask(&query, TIMEOUT).await.unwrap_err());
+        assert!(
+            why.ends_with("bad key <redacted>, token \"<redacted>\"  end"),
+            "{why}"
+        );
+    }
 }
