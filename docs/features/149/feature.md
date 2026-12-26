@@ -30,7 +30,7 @@ How many features, and in which order:
 - ASSUMPTION: a feature has "started" once its first Shape run began. A send
   back at T1 does not put it back into `next`.
 - ASSUMPTION: at the switch, a feature recorded and not yet started goes to
-  `later`, so that nothing starts which the owner has not released.
+  `later`, so that no feature starts which the owner has not released.
 - ASSUMPTION: every new `feature` issue waits in `later`, however it was made:
   the tab, `b42 feature "<text>"`, GitHub or `b42 demo seed-feature`.
 - ASSUMPTION: bugs have no order, are not on the roadmap, start at once as

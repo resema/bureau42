@@ -24,9 +24,9 @@ date for anything ahead. (Issue #149.)
 
 ### StR-12 Decide what is built next
 
-The owner decides what bureau42 starts, in which order and in which milestone,
-by themselves or with the plan chat, and nothing new starts before they release
-it. (Issue #149.)
+The owner decides which features bureau42 starts, in which order and in which
+milestone, by themselves or with the plan chat, and no new feature starts before
+they release it. (Issue #149.)
 
 ### StR-13 See what a feature fulfils
 

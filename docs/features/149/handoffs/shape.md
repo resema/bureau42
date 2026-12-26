@@ -14,6 +14,9 @@
   roadmap replaces SYS-60's sentence on story levels, and that SYS-85 narrows
   SYS-51. A new idea gets its milestone by `b42 feature "<text>" --milestone`
   (SYS-86).
+- Second rerun after the Check step: StR-12 now speaks of features only, so
+  bugs still start at once (SYS-2). The assumption on the switch in `feature.md`
+  says "no feature" for the same reason.
 - Read the issue, the approved drawing and its source, the requirements, and
   parts of the code and design docs. No code, test or ADR changed. Nothing was
   run or tested.
