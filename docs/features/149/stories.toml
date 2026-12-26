@@ -1,0 +1,332 @@
+[[story]]
+id = "plan-columns"
+n = 1
+builds = ["SYS-82", "SYS-84"]
+title = "Store the owner's order, the start of a feature and the tab's data"
+after = []
+paths = [
+    "crates/b42-store/migrations/*roadmap*.sql",
+    "crates/b42-store/tests/schema.rs",
+]
+changes_tests = [
+    "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
+]
+spec = """
+One migration with the next free number, as in arc42 05 "Data":
+features.next_rank and features.started_at (both nullable), a sequence for the
+ranks, and the tables plan_view (one row: selected feature, link in focus, open
+window), requirements (repo, feature or null, id, title, text, the file it is
+from, and for a SYS the StR its entry names), feature_requirements and
+requirement_heads. Rows of a feature go with the feature.
+The switch (ADR-0028 point 6): started_at is set for every feature that has
+left `idea`, has a pull request or has a Shape run; no feature gets a rank.
+Done when: the table list test includes the new tables, a feature inserted
+afterwards has both columns null, and a test shows the switch rule on rows
+made before this migration.
+"""
+
+[[story]]
+id = "order-rules"
+n = 2
+builds = ["SYS-83", "SYS-84"]
+title = "One rule for column and order: release, park, earlier, later, claim"
+after = ["plan-columns"]
+paths = [
+    "crates/b42-feature/src/roadmap.rs",
+    "crates/b42-feature/src/lib.rs",
+    "crates/b42-feature/tests/roadmap.rs",
+]
+spec = """
+roadmap.rs (ADR-0028): the column of a feature (dropped is not shown; accepted
+is done; started or not `idea` is now; ranked is next; else later), the place
+in next, release (goes last, one order over all repositories), park, earlier,
+later (swap with the neighbour in next), claim (first of next of one
+repository, sets started_at) and undo of a claim (rank still there).
+Park, release and reorder refuse a started feature with a message that says
+so (`F25 has started`), also against a concurrent claim. Reorder writes are
+one transaction under an advisory lock.
+Done when: tests on a TestSchema show each column rule, each refusal, the
+order across two repositories, and that two reorders never give two features
+one place.
+"""
+
+[[story]]
+id = "milestone-rules"
+n = 3
+builds = ["SYS-85"]
+title = "Take a feature out of its milestone; an accepted feature stays put"
+after = []
+paths = [
+    "crates/b42-feature/src/milestone.rs",
+    "crates/b42-feature/tests/milestone.rs",
+]
+spec = """
+milestone.rs gets `remove(pool, feature)`: the feature has no milestone after
+it; one without a milestone is refused. `add`, `move_to`, `remove` and
+`create_with` refuse an accepted feature (`ASSUMPTION`: narrows SYS-51),
+naming it by its reference, and write nothing.
+Done when: tests on a TestSchema show the removal and each refusal. The
+milestone pass behaves as before.
+"""
+
+[[story]]
+id = "planning-commands"
+n = 4
+builds = ["SYS-84", "SYS-86"]
+title = "b42 feature earlier, later, park, release; milestone remove; list"
+after = ["order-rules", "milestone-rules"]
+paths = [
+    "crates/b42/src/main.rs",
+    "crates/b42/tests/feature.rs",
+    "crates/b42/tests/roadmap_cli.rs",
+    "crates/b42/tests/milestone.rs",
+]
+changes_tests = [
+    "crates/b42/tests/feature.rs::sys16_b42_feature_list_prints_the_recorded_features",
+]
+spec = """
+`b42 feature earlier|later|park|release F<n> [--repo]` and
+`b42 milestone remove F<n> [--repo]`, each calling the function of roadmap.rs
+or milestone.rs. A refusal prints why and changes nothing.
+`b42 feature list` adds a fifth tab-separated field: `done`, `now`,
+`next <place>`, `later`, or `-` for a dropped feature, as in
+`1<TAB>demo F3<TAB>idea<TAB>Export as CSV<TAB>later`. ASSUMPTION: lines are
+grouped done, now, next, later, dropped; next in the owner's order, the other
+groups as recorded. So after `b42 feature earlier F25` the list shows F25
+before F24 (demo "the chat plans").
+Done when: tests run the built b42 on a TestSchema for each command, its
+refusal and the list's order.
+"""
+
+[[story]]
+id = "new-idea"
+n = 5
+builds = ["SYS-86"]
+title = "b42 feature \"<text>\" --milestone M<n>"
+after = ["planning-commands"]
+paths = [
+    "crates/b42/src/feature.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42/tests/feature.rs",
+]
+spec = """
+With `--milestone`, b42 checks that the milestone exists (else no issue is
+opened), opens the issue, records the feature as intake would and puts it into
+the milestone before it ends. Intake then finds it known. If a write after the
+issue fails, it says that intake records the feature without a milestone and
+that `b42 milestone add` puts it in. One public function in feature.rs does
+this, with or without a milestone, for the pane's `i` too.
+Done when: tests with a fake gh show the feature in M1 at once, `later` in
+`b42 feature list`, no gh issue for an unknown milestone, and the command
+without the option as before. Demo "a new idea in a milestone".
+"""
+
+[[story]]
+id = "lane-order"
+n = 6
+builds = ["SYS-82", "SYS-83"]
+title = "A new idea waits; the lane takes the next feature in the owner's order"
+after = ["planning-commands"]
+paths = [
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-bug/src/policy.rs",
+    "crates/b42-wire/tests/lane_order.rs",
+]
+spec = """
+arc42 06 "The lane takes the next feature". policy.rs reads `feature_cap`
+(default 2, at least 1; `ASSUMPTION`). run_lane ticks no `idea` that has not
+started; then, while the repository has fewer features in `now` than the cap,
+it claims the first of its `next` and ticks it. A tick that fails with no
+Shape run recorded, or a held plan window, undoes the claim; a held window
+ends the run. An unreadable or invalid bureau42.toml claims nothing and the
+log says why. Bugs are not touched.
+Done when: tests on a TestSchema with fake ports show: an unreleased feature
+gets no Shape run; a released one does; with two in `now` none is claimed;
+F25 moved before F24 starts first; a parked one does not start.
+"""
+
+[[story]]
+id = "chat-prompt"
+n = 7
+builds = ["SYS-86"]
+title = "The plan chat is told the planning commands and to wait for a yes"
+after = ["new-idea"]
+paths = [
+    "crates/b42-herdr/src/layout.rs",
+    "crates/b42-herdr/tests/herdr.rs",
+]
+changes_tests = [
+    "crates/b42-herdr/tests/herdr.rs::layout_fresh_idempotent_and_restart",
+]
+spec = """
+ADR-0029 point 5. A public function `layout::plan_chat_command()` returns the
+whole command typed into `plan-chat`: `claude --append-system-prompt <text>`,
+quoted for the shell (`ASSUMPTION`: the flag). The text names every planning
+command (`b42 feature list`, `earlier`, `later`, `park`, `release`,
+`b42 feature "<text>" --milestone`, `b42 milestone new|add|move|remove`) and
+says to run one that changes something only after the owner says yes. Without
+`claude` on PATH the pane stays a shell. The board's `chat` stays `claude`.
+The named test expects `plan_chat_command()` for `plan-chat`, built and
+restarted, and checks the commands and the rule in it. A running `claude` is
+still recognised.
+"""
+
+[[story]]
+id = "roadmap-tab"
+n = 8
+builds = ["SYS-80", "SYS-81", "SYS-89"]
+title = "The Plan tab is the roadmap in three panes"
+after = ["chat-prompt"]
+paths = [
+    "crates/b42-board/src/plan.rs",
+    "crates/b42-board/src/plan_render.rs",
+    "crates/b42-board/src/selected_render.rs",
+    "crates/b42-board/src/lib.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42-herdr/src/layout.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42-board/tests/roadmap_pane.rs",
+    "crates/b42-board/tests/db.rs",
+    "crates/b42-board/tests/plurals.rs",
+    "crates/b42-board/tests/look/**",
+    "crates/b42-herdr/tests/herdr.rs",
+    "crates/b42-herdr/tests/daemon_pane.rs",
+    "docs/design/prototypes/board/plan-tab.png",
+    "docs/design/look-test.md",
+]
+changes_tests = [
+    "crates/b42-board/tests/plurals.rs::bug134_the_plan_pane_writes_the_singular_for_one",
+    "crates/b42-board/tests/look/main.rs::every_tab_looks_like_the_dummy",
+    "crates/b42-herdr/tests/herdr.rs::layout_fresh_idempotent_and_restart",
+    "crates/b42-herdr/tests/daemon_pane.rs::sys33_up_on_a_workspace_without_a_board_builds_it_around_the_old_pane_then_closes_it",
+]
+spec = """
+The drawing PlanRoadmap.dc.html, ADR-0029 and feature.md "The roadmap".
+Pane `roadmap` (`b42 plan`): a row per milestone, `no milestone` last and only
+with a feature, columns done, now, next, later (roadmap.rs); cards with
+state, stories with theirs, the day in done, the place in next; no estimate.
+It scrolls. Pane `plan-selected` (`b42 plan-selected`, `--demo` too): ref,
+title, column and milestone, first line of the issue body, hint line without
+the word on clicks. `j`/`k`, `h`/`l` select, in either pane, through
+`plan_view`, seen by the other within 250 ms. The old tree, fold, mark and
+grab go. Keep the names `PlanApp::new`, `plan_render::Screen`, `demo::plan()`,
+`PlanView::features()`, `Kind::Plan` (label `roadmap`), `Kind::PlanChat`.
+`demo::plan()` is the drawing's data.
+Layout: split down keeping 0.72 (roadmap), the lower part split right keeping
+0.6 (`plan-selected`, then `plan-chat` in the checkout). `b42 up` replaces a
+pane `plan` that sits in the tab `plan`, with its `plan-chat`, by the three
+panes; a `plan` pane elsewhere is left; a closed tab stays closed.
+Look: the reference is rendered from the drawing at 2x, 2840 x 1880. The
+agent image has no browser; then (`ASSUMPTION`) use plan-roadmap.png scaled
+2x and cropped, and say so in look-test.md.
+Test step: rewrite the plurals test from `demo::plan()` without struct
+literals, asserting the four columns and `1 feature`. In the look test assert
+the plan tab's panes `roadmap`, `plan-selected`, `plan-chat` and set its bound
+to 40 (`ASSUMPTION`, reset openly in look-test.md); in compose.rs only add
+lines. Demo "the roadmap".
+"""
+
+[[story]]
+id = "pane-actions"
+n = 9
+builds = ["SYS-84", "SYS-85"]
+title = "Plan on the selected feature: K, J, p, m, n, i"
+after = ["roadmap-tab"]
+paths = [
+    "crates/b42-board/src/plan.rs",
+    "crates/b42-board/src/plan_render.rs",
+    "crates/b42-board/src/selected_render.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42-board/tests/plan_keys.rs",
+]
+spec = """
+arc42 05 "One rule for both ways in". The selected pane shows the actions of
+the drawing; one the column does not allow is dim and does nothing. The keys
+work in both panes through one handler, and the writer in main.rs calls the
+same functions as the commands. A refusal shows in that pane, nothing changes.
+`K`/`J` earlier and later, `p` park or release, `m` next milestone in number
+order, then none, then the first, `n` asks name and demo sentence, `i` asks one
+line and files the idea on the selected feature's repository and milestone,
+else the only repository, else refuses. While it asks, that pane takes every
+key; `esc` cancels.
+Done when: tests with a fake writer show each key's call per column, the
+prompts and a refusal. Demos "release", "regroup", "park".
+"""
+
+[[story]]
+id = "requirements-pass"
+n = 10
+builds = ["SYS-87", "SYS-88"]
+title = "Copy requirements into Postgres and say which are fulfilled"
+after = ["order-rules"]
+paths = [
+    "crates/b42-feature/src/requirements.rs",
+    "crates/b42-feature/src/lib.rs",
+    "crates/b42-feature/src/fakes.rs",
+    "crates/b42-feature/tests/requirements.rs",
+]
+spec = """
+requirements.rs as in arc42 06 "The requirements pass" and 08 "When a
+requirement is fulfilled": one public pass for one repository over a CodeHost,
+reading only when a head moved; rows of the default branch and of an unmerged
+design pull request; what each feature fulfils (StR of `Serves:`, SYS of
+`Reuses:` and of its reserved block); branch rows go after the merge and with
+a dropped feature. A failed read keeps rows and head.
+One public read: for a requirement its title, text, linked requirements,
+stories with states, source feature and file, and the status: fulfilled, not
+yet (`k of n stories shipped`), `proposed`, or `no story yet`.
+Done when: tests on a TestSchema with a fake code host show each rule.
+"""
+
+[[story]]
+id = "requirements-daemon"
+n = 11
+builds = ["SYS-87"]
+title = "b42d runs the requirements pass every 30 seconds"
+after = ["lane-order", "requirements-pass"]
+paths = [
+    "crates/b42-wire/src/features.rs",
+    "crates/b42d/src/main.rs",
+    "crates/b42-wire/tests/requirements_pass.rs",
+]
+spec = """
+FeatureLoop gets a method that runs the pass of requirements.rs for every
+registered repository; b42d calls it every 30 s (`ASSUMPTION`) without holding
+up the other loops. One repository's error is logged and does not stop the
+others.
+Done when: a test with a fake code host and two repositories, one failing,
+finds the other's requirements in Postgres.
+"""
+
+[[story]]
+id = "requirement-window"
+n = 12
+builds = ["SYS-87", "SYS-88", "SYS-89"]
+title = "The selected feature's requirements and their window"
+after = ["pane-actions", "requirements-daemon"]
+paths = [
+    "crates/b42-board/src/plan.rs",
+    "crates/b42-board/src/plan_render.rs",
+    "crates/b42-board/src/selected_render.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42-board/tests/requirement_window.rs",
+]
+spec = """
+The selected pane lists stakeholder and system requirements by ID and title,
+or `none yet`. `tab` moves to the next link, `enter` opens it, `esc` closes,
+in either pane, shared through `plan_view`. The `roadmap` pane draws the
+window in its frame (drawing plan-roadmap-requirement.png): kind, ID, title,
+status, full text, linked requirements (each opens), stories with states,
+feature and file. Untrusted text loses control characters and is wrapped to
+the pane; a long text scrolls (`ASSUMPTION`).
+Done when: tests show the lists, the keys and the window from a TestSchema,
+with `1 of 4 stories shipped` for demo "a requirement's window", and every
+scenario of feature.md's acceptance demo passes.
+"""
