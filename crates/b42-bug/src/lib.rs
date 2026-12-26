@@ -11,5 +11,6 @@ pub mod policy;
 pub mod ports;
 pub mod prompts;
 pub mod store;
+pub mod testid;
 
 pub use lane::{Lane, Outcome, Ports};

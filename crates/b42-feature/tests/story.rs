@@ -1,8 +1,11 @@
 mod common;
 
 use b42_bug::fakes::merge_commit;
-use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test};
-use b42_bug::ports::{CiStatus, FailReason, QueueEntryState, QueueState, Step, StepRequest};
+use b42_bug::fakes::{Fake, StepScript, ci_green, ci_red, commit, failed_test, passing};
+use b42_bug::ports::{
+    CiStatus, FailReason, QueueEntryState, QueueState, Report, Step, StepRequest, TestCase,
+    TestOutcome,
+};
 use b42_feature::Outcome;
 use b42_feature::cut::{Story, load_stories};
 use b42_feature::fakes::FakeDesign;
@@ -71,6 +74,11 @@ async fn world() -> World {
         .await
         .unwrap();
     fake.with(|s| {
+        s.main_suite = vec![
+            passing("tests.test_old", "test_was_green"),
+            passing("tests.test_render", "test_empty"),
+            passing("tests.test_render", "test_other"),
+        ];
         s.config = Some("never = [\"src/export/secret/**\"]\n".into());
         s.files.insert(
             "docs/features/3/feature.md".into(),
@@ -349,6 +357,20 @@ async fn sys35_a_test_commit_touching_non_test_files_is_rejected_then_rerun_with
 async fn sys35_a_test_commit_without_a_test_is_rejected() {
     let w = world().await;
     w.test_script(&[(TEST_FILE, &["x = 1"])]);
+    w.fake.with(|f| {
+        f.reports.insert(
+            "base0".into(),
+            Report::Cases(
+                [
+                    f.main_suite.clone(),
+                    vec![passing("tests.test_export", "test_writes_rows")],
+                ]
+                .concat(),
+            ),
+        )
+    });
+    w.ci(vec![red_ok()]);
+    assert_eq!(w.tick().await, Outcome::Advanced);
     assert_eq!(w.tick().await, Outcome::Advanced);
     let s = w.story().await;
     assert_eq!(s.state, state::READY);
@@ -357,10 +379,65 @@ async fn sys35_a_test_commit_without_a_test_is_rejected() {
 }
 
 #[tokio::test]
+async fn sys35_a_new_test_that_passes_on_the_test_commit_is_rejected() {
+    let w = world().await;
+    w.good_test();
+    w.fake.with(|f| {
+        let mut head = vec![passing("tests.test_export", "test_already_green")];
+        head.push(TestCase {
+            outcome: TestOutcome::Failed,
+            ..passing("tests.test_export", "test_writes_rows")
+        });
+        f.reports.insert("sha1".into(), Report::Cases(head));
+    });
+    w.ci(vec![red_ok()]);
+    let e = rejection(&w).await;
+    assert!(
+        e.contains("do not: tests/test_export.py::test_already_green"),
+        "{e}"
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys35_the_base_report_is_waited_for_and_without_one_the_story_stops() {
+    let w = world().await;
+    w.good_test();
+    w.ci(vec![red_ok()]);
+    w.fake.with(|f| {
+        f.reports.insert("base0".into(), Report::Pending);
+    });
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    assert_eq!(w.tick().await, Outcome::Waiting);
+    w.fake.with(|f| {
+        f.reports
+            .insert("base0".into(), Report::Missing("expired".into()));
+    });
+    assert_eq!(w.tick().await, Outcome::Advanced);
+    let s = w.story().await;
+    assert_eq!(s.state, state::EXCEPTION);
+    assert_eq!(s.resume_state.as_deref(), Some(state::READY));
+    assert!(s.detail.contains("expired"), "{}", s.detail);
+    assert_eq!(w.runs().len(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
 async fn sys35_ci_red_on_other_tests_than_the_added_ones_is_rejected() {
     let w = world().await;
     w.good_test();
     w.good_test();
+    // The second run's added test passes, so only an old one is red.
+    w.fake.with(|f| {
+        let head = vec![
+            passing("tests.test_export", "test_writes_rows"),
+            TestCase {
+                outcome: TestOutcome::Failed,
+                ..passing("tests.test_old", "test_was_green")
+            },
+        ];
+        f.reports.insert("sha2".into(), Report::Cases(head));
+    });
     w.ci(vec![
         ci_red(vec![
             failed_test("tests.test_export", "test_writes_rows"),
@@ -1321,6 +1398,17 @@ async fn adding_lines_to_an_unnamed_file_and_changing_a_named_one_are_accepted()
 async fn deleting_or_renaming_a_named_test_rejects_the_test_commit() {
     let w = changing_world().await;
     w.changing_test("def test_empty_renamed():\n    assert False\n");
+    // The head's report no longer has `test_empty`.
+    w.fake.with(|f| {
+        f.reports.insert(
+            "sha1".into(),
+            Report::Cases(vec![TestCase {
+                outcome: TestOutcome::Failed,
+                ..passing("tests.test_export", "test_writes_rows")
+            }]),
+        )
+    });
+    w.ci(vec![red_ok()]);
     let e = rejection(&w).await;
     assert!(
         e.contains("deletes or renames") && e.contains("test_render.py::test_empty"),

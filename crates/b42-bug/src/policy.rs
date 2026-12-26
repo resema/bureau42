@@ -2,6 +2,7 @@
 //! SYS-5). All checks are pure: they look at what a step reports.
 
 use crate::ports::{CommitInfo, FailedTest, TestCase, TestOutcome};
+use crate::testid::{self, Acceptance};
 use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
@@ -12,6 +13,9 @@ use std::time::Duration;
 pub const DEFAULT_TEST_PATHS: &[&str] = &["tests/**"];
 /// ASSUMPTION: fallback when `bureau42.toml` has no `test` key.
 pub const DEFAULT_TEST_COMMAND: &str = "pytest --junitxml=junit.xml";
+/// ASSUMPTION: where the acceptance tests of feature `<n>` are when `bureau42.toml` has no
+/// `acceptance` key: a folder (trailing `/`) or one file.
+pub const DEFAULT_ACCEPTANCE: &str = "tests/acceptance/<n>/";
 
 /// ASSUMPTION: how long the lane waits for CI on a pushed commit before it
 /// raises an exception. No doc fixes the value; it matches the merge queue's
@@ -33,6 +37,7 @@ struct RawConfig {
     story_cap: Option<usize>,
     image: Option<String>,
     allow: Option<Vec<String>>,
+    acceptance: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +53,8 @@ pub struct Policy {
     pub image: Option<String>,
     /// Tools an interactive run may use without asking, besides the adapter's list.
     pub allow: Vec<String>,
+    /// The `acceptance` pattern, with `<n>` for the feature's issue number.
+    acceptance: String,
     tests: GlobSet,
     never_set: GlobSet,
 }
@@ -88,6 +95,15 @@ impl Policy {
             !allow.iter().any(|t| t.starts_with('-')),
             "allow in bureau42.toml names tools, not flags: {allow:?}"
         );
+        let acceptance = raw.acceptance.unwrap_or_else(|| DEFAULT_ACCEPTANCE.into());
+        anyhow::ensure!(
+            acceptance.contains("<n>")
+                && !acceptance.starts_with('/')
+                && !acceptance.contains("..")
+                && ["/", ".py", ".rs"].iter().any(|e| acceptance.ends_with(e)),
+            "acceptance in bureau42.toml must be a relative folder (ending in /) or a .py or .rs \
+             file, with <n> for the feature number"
+        );
         Ok(Policy {
             image: raw.image,
             allow,
@@ -100,6 +116,7 @@ impl Policy {
             never_set: globs(&never)?,
             test_paths,
             never,
+            acceptance,
         })
     }
 
@@ -109,6 +126,16 @@ impl Policy {
 
     pub fn is_never_path(&self, path: &str) -> bool {
         self.never_set.is_match(path)
+    }
+
+    /// Where the acceptance tests of feature issue `n` are.
+    pub fn acceptance(&self, n: i32) -> Acceptance {
+        Acceptance::new(&self.acceptance, n)
+    }
+
+    /// Whether the test case is an acceptance test of any feature.
+    pub fn is_acceptance(&self, classname: &str) -> bool {
+        Acceptance::any(&self.acceptance, classname)
     }
 }
 
@@ -123,63 +150,15 @@ fn is_local_image(image: &str) -> bool {
     name.starts_with("b42-") && ok(name) && ok(tag)
 }
 
-/// A test the reproduce commit added.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AddedTest {
-    pub file: String,
-    pub name: String,
-}
-
-impl AddedTest {
-    /// `tests/test_model.py::test_x`, the form stored and shown.
-    pub fn id(&self) -> String {
-        format!("{}::{}", self.file, self.name)
-    }
-}
-
-/// pytest: an added `def test_<name>` line in a `.py` file.
-pub fn added_tests(commit: &CommitInfo) -> Vec<AddedTest> {
-    let mut out = Vec::new();
-    for (file, lines) in &commit.added {
-        if !file.ends_with(".py") {
-            continue;
-        }
-        for line in lines {
-            let t = line.trim_start();
-            let t = t.strip_prefix("async ").unwrap_or(t);
-            if let Some(rest) = t.strip_prefix("def ")
-                && rest.starts_with("test_")
-                && let Some((name, _)) = rest.split_once('(')
-            {
-                out.push(AddedTest {
-                    file: file.clone(),
-                    name: name.trim().to_string(),
-                });
-            }
-        }
-    }
-    out
-}
-
 /// What the reproduce commit looks like once accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedCommit {
     pub files: Vec<String>,
-    pub tests: Vec<AddedTest>,
 }
 
-/// Structural red proof (SYS-2): exactly one commit, only under the test
-/// paths, adding at least one test. `Err` is the text fed back as new input.
-pub fn check_reproduce(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCommit, String> {
-    let red = check_test_commit(policy, commits)?;
-    if red.tests.is_empty() {
-        return Err("The reproduce commit adds no test (no new `def test_...`).".into());
-    }
-    Ok(red)
-}
-
-/// [`check_reproduce`] without the demand for a new test: the Test step of a story that changes
-/// an existing test may add none.
+/// Structural red proof (SYS-2), of a reproduce commit and of a Test commit: exactly one
+/// commit, only under the test paths, and not empty. Whether it adds a test is seen in its CI
+/// report ([`testid::added`]). `Err` is the text fed back as new input.
 pub fn check_test_commit(policy: &Policy, commits: &[CommitInfo]) -> Result<RedCommit, String> {
     let [c] = commits else {
         return Err(format!(
@@ -199,24 +178,12 @@ pub fn check_test_commit(policy: &Policy, commits: &[CommitInfo]) -> Result<RedC
                 .join(", ")
         ));
     }
+    if c.files.is_empty() {
+        return Err("The reproduce commit adds no test.".into());
+    }
     Ok(RedCommit {
         files: c.files.clone(),
-        tests: added_tests(c),
     })
-}
-
-fn module_of(file: &str) -> String {
-    file.trim_end_matches(".py").replace('/', ".")
-}
-
-/// JUnit name without the parametrization suffix.
-fn base_name(name: &str) -> &str {
-    name.split('[').next().unwrap_or(name)
-}
-
-fn matches(f: &FailedTest, t: &AddedTest) -> bool {
-    let m = module_of(&t.file);
-    base_name(&f.name) == t.name && (f.classname == m || f.classname.starts_with(&format!("{m}.")))
 }
 
 /// The red acceptance test an issue body's hidden marker names
@@ -228,45 +195,59 @@ pub fn marked_test(body: &str) -> Option<String> {
     rest.split_once(" -->").map(|(test, _)| test.to_owned())
 }
 
-/// Did the test `id` (`<path>::<name>`, parametrization suffix included) run and pass? Absent
-/// or skipped is no; so is one failed case among several of that name (in two classes).
+/// Did the test `id` (parametrization suffix included) run and pass? Absent or skipped is no;
+/// so is one failed case among several of that name (in two classes).
 pub fn passed(cases: &[TestCase], id: &str) -> bool {
-    let Some((file, name)) = id.split_once("::") else {
-        return false;
-    };
-    let m = module_of(file);
     let mut found = cases
         .iter()
-        .filter(|c| {
-            c.name == name && (c.classname == m || c.classname.starts_with(&format!("{m}.")))
-        })
+        .filter(|c| testid::names(id, &c.classname, &c.name) && full_name(id, &c.name))
         .peekable();
     found.peek().is_some() && found.all(|c| c.outcome == TestOutcome::Passed)
 }
 
-/// Red proof on CI (SYS-3): CI failed, and every failing test is one the
-/// commit added. `added` are stored ids (`file::name`). Returns the failing
-/// test ids (`file::name`, parametrization suffix kept).
-pub fn check_red_ci(failed: &[FailedTest], added: &[String]) -> Result<Vec<String>, String> {
+/// An id without a parametrization suffix is passed only by an unparametrized case.
+fn full_name(id: &str, name: &str) -> bool {
+    id.ends_with(name)
+}
+
+/// The failing case under the form `id` names it in: the report's, or `<path>::<test>`.
+fn named_form(id: &str, classname: &str, name: &str) -> String {
+    let base = testid::base_name(name);
+    let suffix = &name[base.len()..];
+    if id == testid::test_id(classname, name) {
+        return id.to_owned();
+    }
+    if id == testid::test_id(classname, base) {
+        return format!("{id}{suffix}");
+    }
+    let (file, rest) = id.split_once("::").unwrap_or((id, ""));
+    let test = testid::base_name(rest.rsplit("::").next().unwrap_or(rest));
+    format!("{file}::{test}{suffix}")
+}
+
+/// Red proof on CI (SYS-3): CI failed, and every failing test is one the commit added (not in
+/// `base`, the report of its base commit) or one of `named` (stored ids the owner or a story
+/// plan named). Returns the failing test ids, parametrization suffix kept.
+pub fn check_red_ci(
+    failed: &[FailedTest],
+    named: &[String],
+    base: &[TestCase],
+) -> Result<Vec<String>, String> {
     if failed.is_empty() {
         return Err(
             "CI failed on the reproduce commit but no test failed in the JUnit report.".into(),
         );
     }
-    let added: Vec<AddedTest> = added
-        .iter()
-        .filter_map(|id| id.rsplit_once("::"))
-        .map(|(file, name)| AddedTest {
-            file: file.into(),
-            name: name.into(),
-        })
-        .collect();
     let mut ids = Vec::new();
     let mut old = Vec::new();
     for f in failed {
-        match added.iter().find(|t| matches(f, t)) {
-            Some(t) => ids.push(format!("{}{}", t.id(), &f.name[base_name(&f.name).len()..])),
-            None => old.push(format!("{}::{}", f.classname, f.name)),
+        let (class, name) = (f.classname.as_str(), f.name.as_str());
+        if let Some(id) = named.iter().find(|id| testid::names(id, class, name)) {
+            ids.push(named_form(id, class, name));
+        } else if testid::is_added(class, name, base) {
+            ids.push(testid::test_id(class, name));
+        } else {
+            old.push(format!("{class}::{name}"));
         }
     }
     if old.is_empty() {
@@ -279,33 +260,36 @@ pub fn check_red_ci(failed: &[FailedTest], added: &[String]) -> Result<Vec<Strin
     }
 }
 
-/// [`check_red_ci`] for a bug marked with the red acceptance test `marked` (SYS-54): a test in
-/// `base_red`, red before the reproduce commit, is tolerated unless it is in `known`. One test
-/// the commit added (`added`) or `marked` must be red, so tests that were red already are no
+/// [`check_red_ci`] for a bug marked with the red acceptance test `marked` (SYS-54): a test red
+/// in `base`, before the reproduce commit, is tolerated unless it is in `known` (the marked
+/// tests). One added test or `marked` must be red, so tests that were red already are no
 /// proof. The ids returned include the tolerated ones: the fix has to turn those green too.
 pub fn check_marked_red_ci(
     failed: &[FailedTest],
     known: &[String],
-    added: &[String],
     marked: &str,
-    base_red: &[FailedTest],
+    base: &[TestCase],
 ) -> Result<Vec<String>, String> {
-    let named = |f: &FailedTest, ids: &[String]| check_red_ci(std::slice::from_ref(f), ids).is_ok();
+    let named = |f: &FailedTest, id: &str| testid::names(id, &f.classname, &f.name);
     let (rest, tolerated): (Vec<FailedTest>, Vec<FailedTest>) =
         failed.iter().cloned().partition(|f| {
-            named(f, known)
-                || !base_red
-                    .iter()
-                    .any(|b| b.classname == f.classname && b.name == f.name)
+            known.iter().any(|id| named(f, id))
+                || !base.iter().any(|b| {
+                    b.outcome == TestOutcome::Failed
+                        && b.classname == f.classname
+                        && b.name == f.name
+                })
         });
-    let mut proof = added.to_vec();
-    proof.push(marked.to_owned());
-    if !failed.is_empty() && !failed.iter().any(|f| named(f, &proof)) {
+    if !failed.is_empty()
+        && !failed
+            .iter()
+            .any(|f| named(f, marked) || testid::is_added(&f.classname, &f.name, base))
+    {
         return Err(format!(
             "CI fails neither on a test the reproduce commit added nor on `{marked}`."
         ));
     }
-    let mut ids = check_red_ci(&rest, known)?;
+    let mut ids = check_red_ci(&rest, known, base)?;
     ids.extend(
         tolerated
             .iter()
@@ -436,35 +420,109 @@ mod tests {
     }
 
     #[test]
-    fn sys2_added_tests_found_in_added_lines_only() {
-        let c = commit(&[(
-            "tests/test_a.py",
-            &[
-                "def test_one():",
-                "    def test_nested_not():",
-                "async def test_two(x):",
-                "x = 1",
-            ],
-        )]);
-        let names: Vec<_> = added_tests(&c).iter().map(AddedTest::id).collect();
+    fn sys47_the_acceptance_key_is_checked() {
+        let p = Policy::from_toml(Some("acceptance = \"crates/a/tests/f<n>.rs\"")).unwrap();
+        assert_eq!(p.acceptance(4).path, "crates/a/tests/f4.rs");
         assert_eq!(
-            names,
-            [
-                "tests/test_a.py::test_one",
-                "tests/test_a.py::test_nested_not",
-                "tests/test_a.py::test_two"
-            ]
+            Policy::from_toml(None).unwrap().acceptance(4).path,
+            "tests/acceptance/4/"
         );
+        for bad in ["tests/acceptance/", "/x/<n>/", "../<n>/", "tests/<n>"] {
+            let toml = format!("acceptance = {bad:?}");
+            assert!(Policy::from_toml(Some(&toml)).is_err(), "{bad}");
+        }
+    }
+
+    fn case(classname: &str, name: &str, outcome: TestOutcome) -> TestCase {
+        TestCase {
+            classname: classname.into(),
+            name: name.into(),
+            outcome,
+        }
     }
 
     #[test]
-    fn sys3_failure_matches_by_name_without_params_and_by_module() {
-        let added = vec!["tests/test_model.py::test_vat".to_string()];
-        assert!(check_red_ci(&[ft("tests.test_model", "test_vat[0.19]")], &added).is_ok());
-        assert!(check_red_ci(&[ft("tests.test_model.TestX", "test_vat")], &added).is_ok());
-        assert!(check_red_ci(&[ft("tests.test_render", "test_vat")], &added).is_err());
-        assert!(check_red_ci(&[ft("tests.test_model", "test_other")], &added).is_err());
-        assert!(check_red_ci(&[], &added).is_err());
+    fn sys3_red_proof_over_the_base_report_for_pytest_and_nextest() {
+        use TestOutcome::{Failed, Passed};
+        // (base report, failing test, named ids, ids of the proof or `None`)
+        type Row = (
+            &'static [(&'static str, &'static str)],
+            (&'static str, &'static str),
+            &'static [&'static str],
+            Option<&'static str>,
+        );
+        let table: [Row; 10] = [
+            (
+                &[("tests.test_m", "test_old")],
+                ("tests.test_m", "test_vat[0.19]"),
+                &[],
+                Some("tests/test_m.py::test_vat[0.19]"),
+            ),
+            (
+                &[("tests.test_m", "test_vat[0.07]")],
+                ("tests.test_m", "test_vat[0.19]"),
+                &[],
+                None,
+            ),
+            (
+                &[],
+                ("tests.test_m.TestX", "test_vat"),
+                &[],
+                Some("tests/test_m.py::test_vat"),
+            ),
+            // A collection error is no test.
+            (&[], ("", "tests.test_m"), &[], None),
+            (
+                &[("tests.test_m", "test_vat")],
+                ("tests.test_m", "test_vat"),
+                &["tests/test_m.py::test_vat"],
+                Some("tests/test_m.py::test_vat"),
+            ),
+            (
+                &[("tests.test_m", "test_vat[1]")],
+                ("tests.test_m", "test_vat[1]"),
+                &["tests/test_m.py::TestX::test_vat"],
+                Some("tests/test_m.py::test_vat[1]"),
+            ),
+            (
+                &[],
+                ("b42-bug::lane", "sys1"),
+                &[],
+                Some("b42-bug::lane::sys1"),
+            ),
+            (
+                &[("b42-bug::lane", "sys1")],
+                ("b42-bug::lane", "sys1"),
+                &[],
+                None,
+            ),
+            (
+                &[("b42-bug::lane", "sys1")],
+                ("b42-bug", "policy::tests::sys1"),
+                &[],
+                Some("b42-bug::policy::tests::sys1"),
+            ),
+            (
+                &[("b42-bug::lane", "sys1")],
+                ("b42-bug::lane", "sys1"),
+                &["crates/b42-bug/tests/lane.rs::sys1"],
+                Some("crates/b42-bug/tests/lane.rs::sys1"),
+            ),
+        ];
+        for (base, (class, name), named, want) in table {
+            let base: Vec<_> = base.iter().map(|(c, n)| case(c, n, Passed)).collect();
+            let named: Vec<String> = named.iter().map(|s| s.to_string()).collect();
+            let got = check_red_ci(&[ft(class, name)], &named, &base);
+            assert_eq!(
+                got.ok(),
+                want.map(|w| vec![w.to_string()]),
+                "{class} {name}"
+            );
+        }
+        assert!(check_red_ci(&[], &[], &[]).is_err());
+        // A module the base could not collect makes nothing new.
+        let broken = [case("", "tests.test_m", Failed)];
+        assert!(check_red_ci(&[ft("tests.test_m", "test_a")], &[], &broken).is_err());
     }
 
     #[test]
@@ -501,27 +559,38 @@ mod tests {
 
     #[test]
     fn sys54_marked_red_proof_tolerates_only_tests_red_at_the_base() {
+        use TestOutcome::{Failed, Passed};
         let marked = "tests/acceptance/3/test_a.py::test_x";
-        let added = vec!["tests/test_bug.py::test_new".to_string()];
         let (acc, new, old) = (
             ft("tests.acceptance.3.test_a", "test_x"),
             ft("tests.test_bug", "test_new"),
             ft("tests.test_story", "test_old"),
         );
-        let base = [acc.clone(), old.clone()];
-        let known = [added[0].clone(), marked.to_string()];
-        let check = |failed: &[FailedTest], base: &[FailedTest]| {
-            check_marked_red_ci(failed, &known, &added, marked, base)
+        let base = [
+            case("tests.acceptance.3.test_a", "test_x", Failed),
+            case("tests.test_story", "test_old", Failed),
+            case("tests.test_story", "test_other", Passed),
+        ];
+        let known = [marked.to_string()];
+        let check = |failed: &[FailedTest], base: &[TestCase]| {
+            check_marked_red_ci(failed, &known, marked, base)
         };
         assert_eq!(
             check(&[acc.clone(), old.clone()], &base).unwrap(),
             [marked, "tests.test_story::test_old"]
         );
-        assert!(check(&[new.clone(), old.clone()], &base).is_ok());
+        assert!(check(&[new, old.clone()], &base).is_ok());
         assert!(check(std::slice::from_ref(&old), &base).is_err());
-        assert!(check(&[acc.clone(), old.clone()], &[]).is_err());
         assert!(check(&[acc, ft("tests.test_story", "test_other")], &base).is_err());
         assert!(check(&[], &base).is_err());
+        // A marked parametrized case is that case only.
+        let one = "tests/acceptance/3/test_a.py::test_x[1]";
+        let failed = [ft("tests.acceptance.3.test_a", "test_x[1]")];
+        let base = [case("tests.acceptance.3.test_a", "test_x[1]", Failed)];
+        assert_eq!(
+            check_marked_red_ci(&failed, &[one.into()], one, &base).unwrap(),
+            [one]
+        );
     }
 
     #[test]

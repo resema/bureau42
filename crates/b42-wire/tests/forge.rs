@@ -379,3 +379,49 @@ async fn sys49_create_bug_posts_an_issue_labelled_bug() {
         ["api -X POST repos/o/r/issues -f title=Red -f body=why -f labels[]=bug"]
     );
 }
+
+#[tokio::test]
+async fn sys3_test_report_waits_for_ci_and_reads_red_runs_too() {
+    let (h, _) = hub(FakeGh::new("report-pending").route(
+        "GET repos/o/r/commits/aaa/check-runs?per_page=100",
+        CHECKS_PENDING,
+    ));
+    assert_eq!(
+        h.test_report(&repo(), "aaa").await.unwrap(),
+        Report::Pending
+    );
+
+    let (h, _) = hub(FakeGh::new("report-red")
+        .route(
+            "GET repos/o/r/commits/bbb/check-runs?per_page=100",
+            CHECKS_RED,
+        )
+        .route("GET repos/o/r/actions/runs?head_sha=bbb&per_page=20", RUNS)
+        .artifact("run download 444", &junit())
+        .artifact("run download 555", &junit()));
+    let Report::Cases(cases) = h.test_report(&repo(), "bbb").await.unwrap() else {
+        panic!("no cases");
+    };
+    assert_eq!(cases.len(), 12);
+
+    let (h, _) = hub(FakeGh::new("report-missing")
+        .route(
+            "GET repos/o/r/commits/ccc/check-runs?per_page=100",
+            CHECKS_OK,
+        )
+        .route("GET repos/o/r/actions/runs?head_sha=ccc&per_page=20", RUNS));
+    let got = h.test_report(&repo(), "ccc").await.unwrap();
+    assert!(
+        matches!(&got, Report::Missing(why) if why.contains("`junit` artifact")),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn sys35_parent_sha_is_the_first_parent() {
+    let (h, _) = hub(FakeGh::new("parent").route(
+        "GET repos/o/r/commits/ddd",
+        r#"{"sha":"ddd","parents":[{"sha":"ppp"},{"sha":"qqq"}]}"#,
+    ));
+    assert_eq!(h.parent_sha(&repo(), "ddd").await.unwrap(), "ppp");
+}

@@ -52,6 +52,16 @@ pub struct TestCase {
     pub outcome: TestOutcome,
 }
 
+/// The JUnit report of a commit's CI runs, red ones included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Report {
+    /// CI of the commit is not finished (or no run exists yet).
+    Pending,
+    /// Why there is no readable report.
+    Missing(String),
+    Cases(Vec<TestCase>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CiStatus {
     Pending,
@@ -233,6 +243,11 @@ pub trait CodeHost: Send + Sync {
     /// The test cases in the JUnit report of the successful CI runs of `sha`. The inner `Err`
     /// says why there is no readable report; the outer one is a call to try again later.
     async fn ci_tests(&self, repo: &RepoRef, sha: &str) -> Result<Result<Vec<TestCase>, String>>;
+    /// Every test case of the finished CI runs of `sha`, green or red: what added tests are
+    /// told apart by (SYS-3). The outer `Err` is a call to try again later.
+    async fn test_report(&self, repo: &RepoRef, sha: &str) -> Result<Report>;
+    /// The first parent of the commit `sha`.
+    async fn parent_sha(&self, repo: &RepoRef, sha: &str) -> Result<String>;
     /// Open a pull request from `branch` into the default branch.
     async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32>;
     /// Replace the description of the pull request (SYS-32: the brief is rebuilt after a step).

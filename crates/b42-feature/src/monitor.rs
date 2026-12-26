@@ -2,7 +2,8 @@
 //!
 //! Each pass reads the head of every registered repository's default branch. A head not read yet
 //! gets its CI result read once. Once a day the CI of the head is run again, so the acceptance
-//! tests run although nothing was merged. A red acceptance test (under `tests/acceptance/<n>/`)
+//! tests run although nothing was merged. A red acceptance test (the `acceptance` key of
+//! `bureau42.toml`)
 //! opens one `bug` issue per test, none while an open one carries the same marker; the bug lane
 //! takes it from there, and the feature's milestone stays open while the issue is.
 //!
@@ -10,12 +11,13 @@
 //! the head they left (`ASSUMPTION`). A red head with no red acceptance test opens nothing and
 //! raises nothing; it is said in the status line (Owner decision 2026-12-25).
 
-use crate::accept::{bug_marker, check_accept_evidence, dir};
-use crate::story::test_file_of;
+use crate::accept::{bug_marker, check_accept_evidence};
 use anyhow::Result;
 use async_trait::async_trait;
+use b42_bug::policy::Policy;
 use b42_bug::ports::{CiStatus, CodeHost, FailedTest, IssueForge, RepoRef};
 use b42_bug::prompts::tail;
+use b42_bug::testid;
 use sqlx::PgPool;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -129,6 +131,14 @@ impl Monitor {
         Ok((row.status != before).then(|| format!("{}: {}", repo.name, row.status)))
     }
 
+    async fn policy(&self, repo: &RepoRef) -> Result<Policy> {
+        let toml = self
+            .code
+            .read_file(repo, &repo.default_branch, "bureau42.toml")
+            .await?;
+        Policy::from_toml(toml.as_deref())
+    }
+
     async fn step(&self, repo: &RepoRef, row: &mut Row) -> Result<()> {
         let now = (self.now)();
         let head = self.watch.head_sha(repo).await?;
@@ -189,9 +199,10 @@ impl Monitor {
             Ok(c) => c,
             Err(why) => return Ok(format!("{at} green, but the tests cannot be seen: {why}")),
         };
+        let policy = self.policy(repo).await?;
         let missing: Vec<String> = accepted
             .iter()
-            .filter(|n| check_accept_evidence(**n, &[], &cases).is_err())
+            .filter(|n| check_accept_evidence(&policy.acceptance(**n), &[], &cases).is_err())
             .map(|n| format!("#{n}"))
             .collect();
         Ok(if missing.is_empty() {
@@ -221,14 +232,17 @@ impl Monitor {
         .bind(repo.id)
         .fetch_all(&self.pool)
         .await?;
+        let policy = self.policy(repo).await?;
         let mut open = None;
         let mut bugs = vec![];
         for t in failed {
-            let file = test_file_of(&t.classname);
-            let Some((id, n, title)) = features.iter().find(|f| file.starts_with(&dir(f.1))) else {
+            let Some((id, n, title)) = features
+                .iter()
+                .find(|f| policy.acceptance(f.1).owns(&t.classname))
+            else {
                 continue;
             };
-            let test = format!("{file}::{}", t.name);
+            let test = testid::test_id(&t.classname, &t.name);
             let marker = bug_marker(*n, &test);
             let known: Option<i32> = sqlx::query_scalar(
                 "select issue_number from monitor_bugs \

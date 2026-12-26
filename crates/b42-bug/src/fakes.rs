@@ -125,6 +125,15 @@ pub fn failed_test(classname: &str, name: &str) -> FailedTest {
     }
 }
 
+/// A test of a report that passed.
+pub fn passing(classname: &str, name: &str) -> TestCase {
+    TestCase {
+        classname: classname.into(),
+        name: name.into(),
+        outcome: TestOutcome::Passed,
+    }
+}
+
 pub fn ci_red(tests: Vec<FailedTest>) -> CiStatus {
     CiStatus::Failure {
         url: "https://ci/red".into(),
@@ -199,6 +208,13 @@ pub struct FakeState {
     pub main_ci_at: HashMap<String, CiStatus>,
     /// The JUnit cases of every green run; `None`: there is no report.
     pub ci_cases: Option<Vec<TestCase>>,
+    /// [`CodeHost::test_report`] of one sha. Without an entry: the tests of `main_suite`, plus
+    /// the failures of the sha's CI result.
+    pub reports: HashMap<String, Report>,
+    /// The tests of every commit's report: what the default branch has.
+    pub main_suite: Vec<TestCase>,
+    /// The parent of every commit the scripted runs made.
+    parents: HashMap<String, String>,
     /// (branch, sha, force)
     pub pushes: Vec<(String, String, bool)>,
     /// (title, body)
@@ -261,6 +277,9 @@ impl Default for Fake {
                 main_ci: ci_green(),
                 main_ci_at: HashMap::new(),
                 ci_cases: None,
+                reports: HashMap::new(),
+                main_suite: Vec::new(),
+                parents: HashMap::new(),
                 pushes: vec![],
                 prs: vec![],
                 pr_edits: vec![],
@@ -394,6 +413,38 @@ impl CodeHost for Fake {
         }))
     }
 
+    async fn test_report(&self, _repo: &RepoRef, sha: &str) -> Result<Report> {
+        Ok(self.with(|s| {
+            if let Some(r) = s.reports.get(sha) {
+                return r.clone();
+            }
+            let failed = match s.main_ci_at.get(sha).or_else(|| s.ci.get(sha)) {
+                Some(CiStatus::Pending) => return Report::Pending,
+                Some(CiStatus::Failure { failed, .. }) => failed.clone(),
+                _ => Vec::new(),
+            };
+            let mut cases = s.main_suite.clone();
+            for f in failed {
+                cases.retain(|c| c.classname != f.classname || c.name != f.name);
+                cases.push(TestCase {
+                    classname: f.classname,
+                    name: f.name,
+                    outcome: TestOutcome::Failed,
+                });
+            }
+            Report::Cases(cases)
+        }))
+    }
+
+    async fn parent_sha(&self, _repo: &RepoRef, sha: &str) -> Result<String> {
+        Ok(self.with(|s| {
+            s.parents
+                .get(sha)
+                .cloned()
+                .unwrap_or_else(|| "base0".into())
+        }))
+    }
+
     async fn open_pr(
         &self,
         _repo: &RepoRef,
@@ -479,6 +530,9 @@ impl StepRunner for Fake {
                     .get(&req.base_branch)
                     .cloned()
                     .unwrap_or_else(|| "base0".into())
+            } else if matches!(req.step, Step::Reproduce | Step::Test) {
+                // These start at the head of the default branch, whatever ran before.
+                "base0".into()
             } else {
                 s.last_head.clone()
             };
@@ -503,6 +557,7 @@ impl StepRunner for Fake {
                     c.parents[0] = head.clone();
                 }
                 c.sha = format!("sha{}", s.counter);
+                s.parents.insert(c.sha.clone(), head.clone());
                 s.branch_commits.push(BranchCommit {
                     message: c.message.clone(),
                     merge: c.parents.len() > 1,

@@ -3,7 +3,7 @@
 //! (SYS-35, SYS-36, SYS-39, SYS-40; ADR-0012, ADR-0013, ADR-0014).
 //!
 //! It is the bug lane's loop (`b42_bug::lane`) for a row of `stories`, and it reuses the bug
-//! lane's checks instead of writing them again: [`b42_bug::policy::check_reproduce`] and
+//! lane's checks instead of writing them again: [`b42_bug::policy::check_test_commit`] and
 //! [`check_red_ci`] are the red proof, [`check_fix`] is the green proof's file rule, the
 //! bug lane's ports are the ports. What differs: the branch is `story/<n>/<id>`, every changed
 //! file must lie inside the story's `paths` (SYS-39), a `never:` path is rerun once like any
@@ -49,13 +49,14 @@ use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::{self, FixVerdict, Policy};
 use b42_bug::ports::{
-    CiStatus, CodeHost, CommitInfo, FailReason, FailedTest, Queue, QueueState, RepoRef, Step,
-    StepRequest, StepRunner, StepStatus,
+    CiStatus, CodeHost, CommitInfo, FailReason, FailedTest, Queue, QueueState, RepoRef, Report,
+    Step, StepRequest, StepRunner, StepStatus, TestCase,
 };
 use b42_bug::prompts::tail;
+use b42_bug::testid;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -299,26 +300,6 @@ pub(crate) fn named_test(id: &str) -> Option<(&str, &str)> {
     (safe && !name.is_empty()).then_some((file, name))
 }
 
-/// Whether `text` defines the function `name`.
-fn defines(text: &str, name: &str) -> bool {
-    text.lines().any(|l| {
-        let l = l.trim_start();
-        let l = l.strip_prefix("async ").unwrap_or(l);
-        l.strip_prefix("def ")
-            .and_then(|r| r.strip_prefix(name))
-            .is_some_and(|r| r.trim_start().starts_with('('))
-    })
-}
-
-/// Whether `text` is a test file: it defines at least one `test_` function.
-fn holds_tests(text: &str) -> bool {
-    text.lines().any(|l| {
-        let l = l.trim_start();
-        let l = l.strip_prefix("async ").unwrap_or(l);
-        l.starts_with("def test_")
-    })
-}
-
 /// The files of the story's named tests.
 fn named_files(changes_tests: &[String]) -> Vec<String> {
     let mut files: Vec<String> = changes_tests
@@ -331,48 +312,79 @@ fn named_files(changes_tests: &[String]) -> Vec<String> {
     files
 }
 
-/// What the Test commit must satisfy beyond the red proof (owner's decision, 25 Dec; no ID).
-/// `on_main` holds the default branch's text of the commit's files and of those in `removed`
-/// (see `CommitInfo::removed`), `dir` is the clone after the commit.
+/// What the Test commit must satisfy beyond the red proof (owner's decision, 25 Dec; no ID),
+/// as far as its files show it. `on_main` holds the files of `removed` that are on the default
+/// branch (see `CommitInfo::removed`).
 ///
 /// In a test file that is on the default branch and holds no named test the commit may only add
-/// lines (owner's decision, 25 Dec). Every named test must still be there by file and function
-/// name. Returns the ids that CI must fail on: the new tests and the named ones.
+/// lines (owner's decision, 25 Dec).
 ///
 /// ASSUMPTION: the check is per file, not per function; a weakened unnamed test in a named test's
 /// file that still passes is not seen, nor is one that only added lines weaken. ASSUMPTION: a
-/// "test file" is one that defines a `test_` function, so a `conftest.py` or a fixture is not
-/// held to this.
-fn check_changed_tests(
+/// "test file" is told by its path ([`testid::may_hold_tests`]), so a `conftest.py` or a fixture
+/// module is not held to this.
+fn check_removed_lines(
     changes_tests: &[String],
     removed: &[&str],
-    added: &[policy::AddedTest],
-    on_main: &HashMap<String, String>,
-    dir: &std::path::Path,
-) -> Result<Vec<String>, String> {
+    on_main: &HashSet<String>,
+) -> Result<(), String> {
     let named_in = named_files(changes_tests);
     let unnamed: Vec<&str> = removed
         .iter()
         .copied()
         .filter(|f| !named_in.iter().any(|n| n == f))
-        .filter(|f| on_main.get(*f).is_some_and(|t| holds_tests(t)))
+        .filter(|f| on_main.contains(*f) && testid::may_hold_tests(f))
         .collect();
-    if !unnamed.is_empty() {
-        return Err(format!(
-            "The Test commit removes or changes lines in existing test files that hold no test \
-             the story plan names: {}. In such a file only add lines; leave every line that is \
-             there as it is.",
-            unnamed.join(", ")
-        ));
+    if unnamed.is_empty() {
+        return Ok(());
     }
-    let named: Vec<(&str, &str)> = changes_tests
+    Err(format!(
+        "The Test commit removes or changes lines in existing test files that hold no test \
+         the story plan names: {}. In such a file only add lines; leave every line that is \
+         there as it is.",
+        unnamed.join(", ")
+    ))
+}
+
+/// The story's named tests as `<path>::<name>`.
+fn named_ids(changes_tests: &[String]) -> Vec<String> {
+    changes_tests
         .iter()
         .filter_map(|id| named_test(id))
-        .collect();
-    let gone: Vec<String> = named
-        .iter()
-        .filter(|(f, n)| !std::fs::read_to_string(dir.join(f)).is_ok_and(|t| defines(&t, n)))
         .map(|(f, n)| format!("{f}::{n}"))
+        .collect()
+}
+
+/// The red proof of the Test commit (SYS-35) over its report `head` and the report `base` of
+/// the commit it is on: every new test and every named one fails, and no other. Returns the
+/// ids that had to fail and the failing ids.
+fn check_test_red(
+    changes_tests: &[String],
+    failed: &[FailedTest],
+    head: &[TestCase],
+    base: &[TestCase],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let named = named_ids(changes_tests);
+    let mut ids = testid::added(head, base);
+    ids.extend(named.iter().cloned());
+    let mut seen = HashSet::new();
+    ids.retain(|i| seen.insert(i.clone()));
+    if ids.is_empty() {
+        return Err(
+            "The Test commit adds no test (its CI report has no test that the report of the \
+             base commit lacks)."
+                .into(),
+        );
+    }
+    let failing = policy::check_red_ci(failed, &named, base)?;
+    let gone: Vec<&str> = named
+        .iter()
+        .filter(|id| {
+            !head
+                .iter()
+                .any(|c| testid::names(id, &c.classname, &c.name))
+        })
+        .map(String::as_str)
         .collect();
     if !gone.is_empty() {
         return Err(format!(
@@ -381,20 +393,15 @@ fn check_changed_tests(
             gone.join(", ")
         ));
     }
-    // A test that is on the default branch already is not new, even when its `def` line is in
-    // the diff.
-    let mut ids: Vec<String> = added
-        .iter()
-        .filter(|t| !on_main.get(&t.file).is_some_and(|c| defines(c, &t.name)))
-        .map(policy::AddedTest::id)
-        .collect();
-    ids.extend(named.iter().map(|(f, n)| format!("{f}::{n}")));
-    let mut seen = std::collections::HashSet::new();
-    ids.retain(|i| seen.insert(i.clone()));
-    if ids.is_empty() {
-        return Err("The Test commit adds no test (no new `def test_...`).".into());
+    // Every new and every named test must fail (owner's decision, 25 Dec).
+    let passing = still_passing(&ids, &failing);
+    if !passing.is_empty() {
+        return Err(format!(
+            "These tests must fail on the Test commit and do not: {}.",
+            passing.join(", ")
+        ));
     }
-    Ok(ids)
+    Ok((ids, failing))
 }
 
 /// The ids of `expected` that none of the failing ids `failed` (with or without a
@@ -503,16 +510,6 @@ pub(crate) fn failure_text(failed: &[FailedTest], log: &str) -> String {
 /// First words of the note on red tests that this story neither wrote nor may fix (SYS-35).
 const OUTSIDE_NOTE: &str = "These tests were not written by this story and lie outside its paths;";
 
-/// The test file a JUnit `classname` names. For pytest it is the dotted module path, maybe
-/// followed by a class (ASSUMPTION: a component that starts with an upper-case letter is a class).
-pub(crate) fn test_file_of(classname: &str) -> String {
-    let parts: Vec<&str> = classname
-        .split('.')
-        .take_while(|p| !p.starts_with(|c: char| c.is_uppercase()))
-        .collect();
-    format!("{}.py", parts.join("/"))
-}
-
 /// The test files that are the story's own: its Test commit's and those of its named tests.
 fn own_test_files(s: &StoryRow) -> Vec<String> {
     let mut files = s.test_files.clone();
@@ -532,8 +529,10 @@ fn outside_tests_note(
     let lines: Vec<String> = failed
         .iter()
         .filter_map(|f| {
-            let file = test_file_of(&f.classname);
-            let own = test_files.contains(&file) || set.is_match(&file);
+            // A nextest report names no file, so nothing can be said about its place.
+            let file = testid::file_of(&f.classname, &f.name)?;
+            let own =
+                test_files.iter().any(|t| testid::holds(t, &f.classname)) || set.is_match(&file);
             (!own).then(|| format!("- {file}: {}", f.name))
         })
         .collect();
@@ -1089,41 +1088,28 @@ impl StoryLane {
                     .await;
             }
         };
-        let mut on_main = HashMap::new();
         // Exactly one commit, so its removed lines are against the default branch.
         let removed: Vec<&str> = commits
             .iter()
             .flat_map(|c| c.removed.keys().map(String::as_str))
             .collect();
-        for path in red
-            .files
-            .iter()
-            .map(String::as_str)
-            .chain(removed.iter().copied())
-        {
-            if let Some(t) = self
+        let mut on_main = HashSet::new();
+        for path in &removed {
+            if self
                 .ports
                 .code
                 .read_file(repo, &repo.default_branch, path)
                 .await?
+                .is_some()
             {
-                on_main.insert(path.to_owned(), t);
+                on_main.insert((*path).to_owned());
             }
         }
-        let test_ids = match check_changed_tests(
-            &s.changes_tests,
-            &removed,
-            &red.tests,
-            &on_main,
-            &res.repo_dir,
-        ) {
-            Ok(ids) => ids,
-            Err(m) => {
-                return self
-                    .retry_or_raise(s, n, state::READY, "Test rejected", m)
-                    .await;
-            }
-        };
+        if let Err(m) = check_removed_lines(&s.changes_tests, &removed, &on_main) {
+            return self
+                .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                .await;
+        }
         let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
             Ok(t) => t,
             Err(m) => {
@@ -1143,7 +1129,8 @@ impl StoryLane {
         s.branch = Some(br);
         s.red_sha = Some(sha);
         s.test_files = red.files;
-        s.test_ids = test_ids;
+        // The new tests are known once CI reports them.
+        s.test_ids = named_ids(&s.changes_tests);
         s.input = None;
         s.state = state::TESTING.into();
         Ok(Outcome::Advanced)
@@ -1198,26 +1185,54 @@ impl StoryLane {
             }
             CiStatus::Failure { url, failed, log } => {
                 let text = failure_text(&failed, &log);
-                match policy::check_red_ci(&failed, &s.test_ids) {
+                let rejected = |m: String| format!("{}\n\n{text}", as_test_step(m));
+                if failed.is_empty() {
+                    let m = policy::check_red_ci(&failed, &[], &[])
+                        .err()
+                        .unwrap_or_default();
+                    return self
+                        .retry_or_raise(s, n, state::READY, "Test rejected", rejected(m))
+                        .await;
+                }
+                // What is new is what the report of the base commit does not have.
+                let base_sha = self.ports.code.parent_sha(repo, &sha).await?;
+                let base = match self.ports.code.test_report(repo, &base_sha).await? {
+                    Report::Cases(c) => c,
+                    Report::Pending => {
+                        return self
+                            .ci_pending(s, repo, n, &base_sha, state::READY, "base")
+                            .await;
+                    }
+                    Report::Missing(why) => {
+                        let m = format!(
+                            "there is no test report of the base commit {base_sha}, so no test \
+                             can be told to be new: {why}"
+                        );
+                        return self
+                            .raise(s, n, state::READY, "no base test report", m)
+                            .await;
+                    }
+                };
+                let head = match self.ports.code.test_report(repo, &sha).await? {
+                    Report::Cases(c) => c,
+                    Report::Pending => return Ok(Outcome::Waiting),
+                    Report::Missing(why) => {
+                        let m =
+                            rejected(format!("there is no test report of the Test commit: {why}"));
+                        return self
+                            .retry_or_raise(s, n, state::READY, "Test rejected", m)
+                            .await;
+                    }
+                };
+                match check_test_red(&s.changes_tests, &failed, &head, &base) {
                     Err(m) => {
-                        let m = format!("{}\n\n{text}", as_test_step(m));
-                        self.retry_or_raise(s, n, state::READY, "Test rejected", m)
+                        self.retry_or_raise(s, n, state::READY, "Test rejected", rejected(m))
                             .await
                     }
-                    Ok(ids) => {
-                        // Every new and every named test must fail (owner's decision, 25 Dec).
-                        let passing = still_passing(&s.test_ids, &ids);
-                        if !passing.is_empty() {
-                            let m = format!(
-                                "These tests must fail on the Test commit and do not: {}.\n\n{text}",
-                                passing.join(", ")
-                            );
-                            return self
-                                .retry_or_raise(s, n, state::READY, "Test rejected", m)
-                                .await;
-                        }
+                    Ok((test_ids, failing)) => {
+                        s.test_ids = test_ids;
                         s.red_ci_url = Some(url);
-                        s.failing_tests = ids;
+                        s.failing_tests = failing;
                         s.input = Some(text);
                         s.retries = 0;
                         s.green_sha = None;

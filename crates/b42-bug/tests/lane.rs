@@ -29,6 +29,11 @@ async fn world() -> World {
             title: "Zero discount gives -0.00".into(),
             body: "A discount equal to the subtotal prints -0.00.".into(),
         });
+        s.main_suite = vec![
+            passing("tests.test_model", "test_round_money_half_up"),
+            passing("tests.test_render", "test_render_empty"),
+            passing("tests.test_other", "test_c"),
+        ];
         s.config =
             Some("test = \"uv run pytest\"\nnever = [\".github/**\", \"bureau42.toml\"]\n".into());
     });
@@ -337,12 +342,58 @@ async fn sys2_red_proof_rejects_a_non_test_file() {
 
 #[tokio::test]
 async fn sys2_red_proof_rejects_a_commit_that_adds_no_test() {
-    red_rejected_twice(
-        || StepScript::ok(vec![commit("a", &[(TEST_FILE, &["x = 1"])])]),
-        vec![],
-        "adds no test",
-    )
-    .await;
+    let w = marked_world(CiStatus::Pending, None).await;
+    w.fake.with(|s| {
+        let red = vec![failed_test(
+            "tests.acceptance.3.test_export",
+            "test_two_lines",
+        )];
+        s.main_ci_at.insert("base0".into(), ci_red(red));
+    });
+    let id = w.bug_id().await;
+    w.script_repro(StepScript::ok(vec![commit(
+        "a",
+        &[(TEST_FILE, &["x = 1"])],
+    )]));
+    w.script_ci(ci_red(vec![failed_test(
+        "tests.acceptance.3.test_export",
+        "test_two_lines",
+    )]));
+    w.lane.tick(id).await.unwrap();
+    w.lane.tick(id).await.unwrap();
+    let b = w.bug(id).await;
+    assert_eq!((b.state.as_str(), b.retries), ("recorded", 1));
+    assert!(b.input.unwrap().contains("adds no test"));
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys3_the_base_report_is_waited_for_and_without_one_the_bug_stops() {
+    let w = world().await;
+    w.fake.with(|s| {
+        s.reports.insert("base0".into(), Report::Pending);
+    });
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_ci(red_on_new_test());
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
+    w.fake.with(|s| {
+        s.reports
+            .insert("base0".into(), Report::Missing("expired".into()));
+    });
+    w.lane.tick(id).await.unwrap();
+    let b = w.bug(id).await;
+    assert_eq!(b.state, "exception");
+    assert!(
+        b.detail.contains("no test report of the base commit base0")
+            && b.detail.contains("expired"),
+        "{}",
+        b.detail
+    );
+    w.fake
+        .with(|f| assert_eq!(f.runs.len(), 1, "no run is spent"));
+    w.db.drop().await;
 }
 
 #[tokio::test]
@@ -1214,6 +1265,17 @@ async fn broken_world(base: CiStatus, branch_red: Vec<FailedTest>) -> (World, i6
     let w = marked_world(ci_red(broken()), None).await;
     w.fake.with(|s| {
         s.main_ci_at.insert("base0".into(), base);
+        // The head's report: the added test passes beside what is red.
+        let mut head = s.main_suite.clone();
+        head.push(passing("tests.test_model", "test_zero_discount"));
+        for f in &branch_red {
+            head.retain(|c| c.classname != f.classname || c.name != f.name);
+            head.push(TestCase {
+                outcome: TestOutcome::Failed,
+                ..passing(&f.classname, &f.name)
+            });
+        }
+        s.reports.insert("sha1".into(), Report::Cases(head));
     });
     let id = w.bug_id().await;
     w.script_repro(repro());
@@ -1265,17 +1327,19 @@ async fn sys54_a_test_green_at_the_base_and_a_run_without_proof_still_reject() {
 }
 
 #[tokio::test]
-async fn sys54_a_base_without_a_readable_report_tolerates_nothing() {
-    for base in [ci_green(), ci_red(vec![])] {
-        let (w, id) = broken_world(base, broken()).await;
-        w.lane.tick(id).await.unwrap();
-        assert_eq!(w.bug(id).await.state, "recorded");
-        w.db.drop().await;
-    }
+async fn sys54_a_base_without_a_readable_report_proves_nothing() {
+    let (w, id) = broken_world(ci_red(broken()), broken()).await;
+    w.fake.with(|s| {
+        s.reports
+            .insert("base0".into(), Report::Missing("no artifact".into()));
+    });
+    w.lane.tick(id).await.unwrap();
+    assert_eq!(w.bug(id).await.state, "exception");
+    w.db.drop().await;
 }
 
 #[tokio::test]
-async fn sys54_a_pending_base_is_waited_for_then_nothing_is_tolerated() {
+async fn sys54_a_pending_base_is_waited_for_then_it_is_an_exception() {
     let (w, id) = broken_world(CiStatus::Pending, broken()).await;
     assert_eq!(w.lane.tick(id).await.unwrap(), Outcome::Waiting);
     w.fake.with(|s| {
@@ -1289,6 +1353,30 @@ async fn sys54_a_pending_base_is_waited_for_then_nothing_is_tolerated() {
     w.lane.tick(id).await.unwrap();
     w.advance(Duration::from_secs(31 * 60));
     w.lane.tick(id).await.unwrap();
-    assert_eq!(w.bug(id).await.state, "recorded");
+    assert_eq!(w.bug(id).await.state, "exception");
+    w.db.drop().await;
+}
+
+// ---- SYS-3 with a nextest report
+
+#[tokio::test]
+async fn sys3_a_rust_bug_is_proved_by_names_new_since_the_base() {
+    let w = world().await;
+    w.fake.with(|s| {
+        s.config = Some("tests = [\"crates/*/tests/**\"]\n".into());
+        s.main_suite = vec![passing("invoice::model", "vat_is_added")];
+    });
+    let id = w.bug_id().await;
+    w.script_repro(StepScript::ok(vec![commit(
+        "Reproduce #7",
+        &[("crates/invoice/tests/model.rs", &["#[test]"])],
+    )]));
+    w.script_ci(ci_red(vec![failed_test("invoice::model", "zero_discount")]));
+    w.lane.tick(id).await.unwrap();
+    w.lane.tick(id).await.unwrap();
+    let b = w.bug(id).await;
+    assert_eq!(b.state, "red", "{}", b.detail);
+    assert_eq!(b.repro_tests, ["invoice::model::zero_discount"]);
+    assert_eq!(b.failing_tests, ["invoice::model::zero_discount"]);
     w.db.drop().await;
 }
