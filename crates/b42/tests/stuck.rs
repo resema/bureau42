@@ -37,6 +37,15 @@ impl Env {
         run_stuck(&self.schema.url)
     }
 
+    /// `b42 stuck` in the zone of this process, so that its lines are those of [`Env::look`].
+    fn stuck_here(&self) -> Output {
+        command()
+            .env("TZ", b42_store::heartbeat::local_zone())
+            .env("B42_DATABASE_URL", &self.schema.url)
+            .output()
+            .unwrap()
+    }
+
     async fn look(&self) -> Look {
         let mut conn = self.pool.acquire().await.unwrap();
         b42::stuck::look(&mut conn).await.unwrap()
@@ -696,7 +705,7 @@ async fn sys70_daemon_items_steps_and_entries_each_oldest_first() {
     let look = e.look().await;
     assert_eq!(keys(&look), want);
     let printed: Vec<String> = look.stuck.iter().map(|s| s.line.clone()).collect();
-    assert_eq!(lines(&e.stuck()), printed);
+    assert_eq!(lines(&e.stuck_here()), printed);
     e.drop().await;
 }
 
@@ -709,7 +718,7 @@ async fn sys70_each_thing_is_one_line_without_control_characters() {
         "1 hour",
     )
     .await;
-    let line = one_line(&e.stuck());
+    let line = one_line(&e.stuck_here());
     assert!(!line.chars().any(char::is_control), "{line:?}");
     assert!(line.contains("bad") && line.contains("end"), "{line:?}");
     assert_eq!(e.look().await.stuck[0].line, line);
