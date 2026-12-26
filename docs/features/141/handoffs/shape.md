@@ -2,58 +2,84 @@
 
 ## State
 
-- Wrote `docs/features/141/feature.md` (vision, assumptions, five demo
+- Rerun with the owner's note of 2026-12-26: besides `b42 stuck`, an observer
+  in `b42 supervise` looks every minute, shows lines on the daemon pane and
+  raises its own Inbox items.
+- The note replaces "one command, no change to the daemon, no migration,
+  changes nothing". `b42 stuck` itself still only reads.
+- Updated `docs/features/141/feature.md` (vision, assumptions, eleven demo
   scenarios).
-- Rerun: fixed the Check finding that a daemon with no heartbeat ever has no
-  "since when". Its line now says `no heartbeat yet`, and the vision, the
-  assumptions, SYS-70 and SYS-71 except it from the since-when rule.
-- Added StR-1 to `docs/requirements/stakeholder.md` and SYS-70 to SYS-76 to
-  `docs/requirements/system.md`. Reused SYS-60 (names) and SYS-67 (database
-  connection).
+- Added StR-2, and SYS-77 to SYS-79. StR-1 and SYS-70 to SYS-76 are unchanged.
+  SYS-79 narrows SYS-72: the observer's own items do not count as stuck.
+- Reused SYS-10, SYS-11, SYS-30, SYS-60, SYS-65 and SYS-67.
 - No code, test or ADR changed. Nothing was run or tested.
 
 ## Assumptions
 
-- ASSUMPTION: `b42 stuck` only reports; telling the owner is the script's job.
 - ASSUMPTION: a deploy is under way while `deploy_hold` is at most 60 minutes
   old, and excuses only the heartbeat.
 - ASSUMPTION: a database with no heartbeat ever is stuck; its line says
   `no heartbeat yet` with no time.
 - ASSUMPTION: a limit is reached at exactly that age, by the database's clock.
-- ASSUMPTION: every Inbox kind counts, from when the item was raised.
-- ASSUMPTION: every step run in state `running` counts, from its start.
-- ASSUMPTION: queue entries `queued`, `updating` and `checking` count, from
-  their `updated_at`.
-- ASSUMPTION: lines name things as SYS-60 does, give the local date and time,
-  and are grouped daemon, Inbox, steps, queue, each oldest first.
-- ASSUMPTION: the database has 10 seconds to answer; the failure line goes to
-  standard output.
+- ASSUMPTION: every Inbox kind counts except the observer's own; every step run
+  `running`; queue entries `queued`, `updating`, `checking` by `updated_at`.
+- ASSUMPTION: lines name things as SYS-60 does, grouped daemon, Inbox, steps,
+  queue; the database has 10 seconds to answer.
+- ASSUMPTION: the observer's sign of life is one line per minute.
+- ASSUMPTION: after three crashes `b42 supervise` stays and observes; it ends
+  with `b42 down`, a signal or a clean end of `b42d`.
+- ASSUMPTION: every item is information with `ok`; none offers a choice.
+- ASSUMPTION: a step or queue entry that waits for an open Inbox item raises no
+  item.
+- ASSUMPTION: after `ok` no new item while the same thing stays stuck; an item
+  closed by itself is no owner touch.
 
 ## Owner answers
 
-none
+- Owner's note, 2026-12-26: "the observer must be shown on the daemon pane, and
+  when something happens it must send a message to the Inbox, as an interaction
+  or as information."
+- From the same note: the observer runs in `b42 supervise`, outside `b42d`; one
+  open item per stuck thing; an unanswered one closes by itself; a waiting
+  Inbox item and an unreadable database show on the pane only; it repairs
+  nothing; a migration is allowed if a new item kind needs one.
 
 ## Next
 
 For the owner, at T1:
 
-- The issue wants the owner to know "without looking for it". This feature
-  alone does not do that: until a script runs `b42 stuck` and tells the owner,
-  nobody is told.
-- A new green `main` deletes the open `deploy` item and raises a new one
-  (`crates/b42-wire/src/deploy.rs`), so its 10 minutes start again. If `main`
-  moves more often than that, a waiting deploy question is never reported.
-- A deploy that died or whose rollback failed leaves the hold set
-  (`crates/b42/src/deploy.rs`). Hence the 60 minute cap; without it a dead
-  daemon could stay unreported.
+- The case that started this, a deploy question that waited, gets a pane line
+  only: no new item and so no new toast. That follows "no new item about an
+  item". If you want to be told again, say how.
+- `b42 down` ends the observer too. A factory that is down on purpose, or by
+  mistake, is reported only by `b42 stuck`.
+- No item offers a choice. "Restart the daemon" would be a new action, and a
+  hung daemon cannot carry out an answer itself.
+- A new green `main` replaces the open `deploy` item
+  (`crates/b42-wire/src/deploy.rs`), so its 10 minutes start again.
 
 For Design and Cut:
 
-- The queue writes `updated_at` when it writes an entry's state, not on each
-  look at CI (`crates/b42-queue/src/engine.rs`). Its default wait for checks is
-  also 30 minutes, so the queue line will mostly show entries that wait.
-- Heartbeat, hold and local time zone have readers in `crates/b42-store`
-  (`heartbeat.rs`, `hold.rs`). The hold's reader does not return `since`.
-- The failure to read the database must not print the password (SYS-67).
-- Titles in a line may come from pull requests: keep each to one line, without
-  control characters.
+- `sys65_after_three_crashes_it_stops_and_says_why`
+  (`crates/b42/tests/supervise.rs`) waits for `b42 supervise` to exit. With
+  SYS-77 it stays, so a story must name that test to change it.
+- The tests there run `b42 supervise` with only `B42_HOME` set. Make sure the
+  observer cannot reach the live database from a test and write items there.
+- After a give-up, `b42 up` alone will see `supervise` running and not restart
+  the daemon (`panes::is_daemon`). `b42 down`, `b42 up` still does; the message
+  already says so.
+- "One item per thing" must survive a restart of `supervise` (every deploy does
+  one) and an answered item, so it needs a record in Postgres. That likely
+  means a migration, with or without a new kind.
+- An `exception` item may have the one option `ok`, but reports count
+  exceptions by subject. The observer's items must not count there.
+- `b42d`'s feed keeps row 1 of the pane and scrolls the rest
+  (`crates/b42d/src/feed.rs`). The observer writes into the same pane.
+- A queue entry names its item in `ask_item_id`; a permission item has the
+  subject `run <step run id>`.
+- The queue's default wait for checks is also 30 minutes, so the queue line
+  will mostly show entries that wait.
+- `crates/b42-store` reads heartbeat, hold and local time zone; the hold's
+  reader does not return `since`.
+- No error text may show the database password (SYS-67). Keep titles from pull
+  requests to one line, without control characters.

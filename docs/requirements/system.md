@@ -723,3 +723,31 @@ seconds.)
 
 THE SYSTEM SHALL change nothing, neither in Postgres nor elsewhere, when `b42
 stuck` runs. (StR-1.)
+
+### SYS-77 The observer looks every minute
+
+WHILE `b42 supervise` runs, also after it gave up starting `b42d`, THE SYSTEM
+SHALL look every minute, outside `b42d` and without delaying its supervision,
+for what is stuck by the rules of SYS-71 to SYS-74 and SYS-79, and repair
+nothing. (StR-2. Owner, 2026-12-26. `ASSUMPTION`: it goes on after the give-up
+of SYS-65, and first looks after one minute.)
+
+### SYS-78 The observer on the daemon pane
+
+WHEN the observer looks, THE SYSTEM SHALL show on the daemon pane that it is
+alive and one line for each thing that became stuck or has cleared since its
+last look, an unreadable database being shown there only and clearing nothing.
+(StR-2. Owner, 2026-12-26. `ASSUMPTION`: the sign of life is one line per look,
+and nothing is called cleared while the database cannot be read.)
+
+### SYS-79 The observer's Inbox item
+
+WHEN a daemon, step or queue entry becomes stuck and waits for no open Inbox
+item, THE SYSTEM SHALL raise one Inbox item that says what is stuck, since when
+and what the owner can do, with the one answer `ok`, never a second one while
+that thing stays stuck, close it if it is still unanswered when the thing has
+cleared, write nothing else, and count no such item as a stuck thing, neither
+in the observer nor in `b42 stuck`. (StR-2. Owner, 2026-12-26: the observer
+writes only its own items, an exception to "by the daemon only" of SYS-12, and
+raises no item about an item. `ASSUMPTION`: no choice is offered, and a step or
+entry that waits for an item gets none.)
