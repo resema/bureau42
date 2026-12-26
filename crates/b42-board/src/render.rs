@@ -44,6 +44,15 @@ pub fn clip(s: &str, width: usize) -> String {
     out
 }
 
+/// `n` and its noun: `one` for a count of exactly one, else `many`.
+pub(crate) fn counted<N>(n: N, one: &str, many: &str) -> String
+where
+    N: std::fmt::Display + PartialEq + From<u8>,
+{
+    let noun = if n == N::from(1u8) { one } else { many };
+    format!("{n} {noun}")
+}
+
 /// Draw `line` on `row`, with `bg` across the whole row.
 pub fn put(buf: &mut Buffer, area: Rect, row: u16, line: Line<'_>, bg: Option<Color>) {
     if row >= area.height {
