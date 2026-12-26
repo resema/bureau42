@@ -9,7 +9,9 @@
   Sections 3, 4 and 7 have no file and got none.
 - No code, requirement or `feature.md` changed. Nothing was run or tested;
   no spike.
-- Found in code: `features.accepted_at` exists, so `done` needs no new date.
+- A later pass checked parts of this design against the code and fixed one
+  error: the acceptance day is in `accepts`, not in `features`.
+- Found in code: `accepts.accepted_at` exists, so `done` needs no new date.
   `CodeHost` has `main_head`, `pr_head_sha` and `read_file`, which is all the
   requirements pass needs.
 - Code and requirement disagree: SYS-12 says live state is written by the

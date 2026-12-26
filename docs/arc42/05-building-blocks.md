@@ -118,4 +118,4 @@ A `requirements` row without a feature is the default branch's, one with a
 feature is its branch's before the merge. The default branch's entry wins.
 Rows of a feature go with the feature, and when it is dropped.
 
-The day in `done` is `features.accepted_at`, which exists already.
+The day in `done` is `accepts.accepted_at`, which exists already.
