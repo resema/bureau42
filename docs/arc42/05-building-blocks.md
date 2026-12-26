@@ -1,7 +1,8 @@
 # 5. Building block view
 
-This file so far holds only the blocks of F141 (ADR-0023). Earlier blocks are
-described in the ADRs. All names of new items below are `ASSUMPTION`.
+This file so far holds only the blocks of F141 (ADR-0023) and F149 (ADR-0028,
+ADR-0029). Earlier blocks are described in the ADRs. All names of new items
+below are `ASSUMPTION`.
 
 ## Stuck look and observer
 
@@ -53,3 +54,68 @@ another `since` is a new one. The items have no `repo_id`, and their subject is
 the reference (`daemon`, `demo F54.2`, `demo#16`). That form matches none that
 `b42 feature report`, `b42 milestone report` or `b42 demo reset` select by, so
 they stay out of the owner's touches (SYS-43).
+
+## Roadmap and planning (F149)
+
+```text
+b42-feature
+  roadmap.rs        column of a feature, order, park, release, claim
+  milestone.rs      adds `remove`, refuses `accepted`
+  requirements.rs   the daemon's pass that copies requirements
+b42-wire            the lane claims from `next`; runs the new pass
+b42-bug             policy.rs reads `feature_cap`
+b42-board
+  plan.rs           data and one key handler for both panes
+  plan_render.rs    the roadmap and the requirement's window
+  selected_render.rs  the selected feature and its actions
+b42-herdr           layout.rs: three panes, the chat's start command
+b42                 the new commands, the writer of the panes
+b42-store           one migration (next free number)
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Roadmap | the one rule for column and order | rank, `started_at` |
+| Feature lane | claims a feature of `next`, then ticks it | as before |
+| Requirements pass | reads the two files and `feature.md` | the copy |
+| Pane `roadmap` | rows per milestone, the window | through the writer |
+| Pane `plan-selected` | the selected feature, links, actions | the same |
+| CLI | the same calls as the writer | as the panes |
+
+No new crate, dependency or process besides the second pane.
+
+### One rule for both ways in
+
+Every planning action is one function in `roadmap.rs` or `milestone.rs`. The
+pane's writer and the command call it, so they refuse the same things.
+
+| Key | Command | Allowed for |
+| --- | --- | --- |
+| `K`, `J` | `b42 feature earlier`, `later F<n>` | `next` |
+| `p` | `b42 feature park F<n>` | `next` |
+| `p` | `b42 feature release F<n>` | `later` |
+| `m` | `b42 milestone add`, `move`, `remove` | not `done` |
+| `n` | `b42 milestone new` | always |
+| `i` | `b42 feature "<text>" [--milestone M<n>]` | always |
+
+`b42 feature list` prints column and place. With `--milestone`, the command
+checks the milestone, opens the issue, records the feature as intake would
+and adds it. `i` calls the same function, on the repository of the selected
+feature, else on the only registered one, else it refuses (`ASSUMPTION`).
+
+### Data
+
+| Where | Holds |
+| --- | --- |
+| `features.next_rank` | place in the owner's order; null is parked |
+| `features.started_at` | when the lane first claimed it |
+| `plan_view` | one row: selected feature, link in focus, open window |
+| `requirements` | repo, feature or null, `StR-n` or `SYS-n`, title, text |
+| `feature_requirements` | feature, ID: what the feature fulfils |
+| `requirement_heads` | repo, feature or null, the commit last read |
+
+A `requirements` row without a feature is the default branch's, one with a
+feature is its branch's before the merge. The default branch's entry wins.
+Rows of a feature go with the feature, and when it is dropped.
+
+The day in `done` is `features.accepted_at`, which exists already.

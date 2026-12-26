@@ -1,6 +1,7 @@
 # 8. Crosscutting concepts
 
-This file so far holds only the concepts of F141 (ADR-0023).
+This file so far holds only the concepts of F141 (ADR-0023) and F149
+(ADR-0028, ADR-0029).
 
 ## What is stuck
 
@@ -57,3 +58,45 @@ host's time zone.
 - `sys65_after_three_crashes_it_stops_and_says_why` expects the supervisor to
   exit. It changes to: no fourth start, the message, still running, and exit
   code 1 on a signal.
+
+## When a requirement is fulfilled
+
+One function, from the copy and the stories of the same repository
+(`ASSUMPTION` throughout):
+
+- Its stories are those whose `builds` names it. For a StR, those that build a
+  SYS that serves it, or name it.
+- A SYS serves the StR that its own entry names.
+- It is fulfilled when it has at least one such story and all are `shipped` or
+  `satisfied`.
+- With no story it is `proposed` while the feature it is from is `idea` or
+  `shaped`, and `no story yet` after that.
+- It is from the feature in whose reserved block its number lies; an older
+  entry names no feature.
+
+## Planning writes
+
+- The panes and the `b42` commands write the order, the milestones and the
+  issue of a new idea themselves, as `b42 milestone` does today. SYS-12 says
+  "by the daemon only"; the code already differs for milestones.
+- Releasing an idea is no Inbox item and counts as no touch in the reports.
+- The plan chat gets the commands and the rule in its start command. A test
+  can read them there with a fake herdr; nothing enforces the rule.
+
+## Text in the Plan tab
+
+Issue titles, requirement titles and texts are untrusted. The panes remove
+control characters and wrap or cut the text to the pane. The day in `done` is
+in the host's time zone. No pane shows a date or an estimate for anything not
+done.
+
+## Tests of the roadmap
+
+- `roadmap.rs` and the requirements pass are tested on a `TestSchema`, the
+  pass with a fake code host.
+- A test that expects Shape to start for a recorded feature releases it first.
+  The same holds for the acceptance tests of earlier features, which the
+  monitor runs daily, and for the demo after `b42 demo seed-feature`.
+- The panes' `--demo` data are those of the drawing. The look test gets the
+  three panes and a reference rendered from `PlanRoadmap.dc.html`; its bound
+  for the tab is set anew, openly (`docs/design/look-test.md`).
