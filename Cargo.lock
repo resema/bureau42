@@ -372,10 +372,12 @@ dependencies = [
  "b42-testdb",
  "base64",
  "hmac",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "tokio",
+ "toml",
 ]
 
 [[package]]
