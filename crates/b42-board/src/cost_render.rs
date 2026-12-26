@@ -8,7 +8,9 @@ use crate::cost::{
     fmt_pct, fmt_pu, fmt_pu2, fmt_tokens, fmt_usd, fmt_wall,
 };
 use crate::prs_render::wrap;
-use crate::render::{BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, put};
+use crate::render::{
+    BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, counted, put,
+};
 use b42_store::usage::{GUARD_SHARE, Source};
 use ratatui::{
     buffer::Buffer,
@@ -91,7 +93,11 @@ fn totals(v: &CostView) -> Vec<(String, String, String, Color)> {
         (
             "since reset".into(),
             format!("{} pu", fmt_pu2(v.all_pu)),
-            format!("{} runs · {} features", v.all_runs, v.all_features),
+            format!(
+                "{} · {}",
+                counted(v.all_runs, "run", "runs"),
+                counted(v.all_features, "feature", "features")
+            ),
             TEXT,
         ),
     ];
