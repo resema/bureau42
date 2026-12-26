@@ -28,6 +28,11 @@
 //! while a run is going already holds part of that run's usage, which is then counted twice; a
 //! headless run sends no reading, so one that ended after the newest reading is added to it.
 //! A `running` row older than [`IN_FLIGHT_MINUTES`] is taken as dead and holds nothing.
+//!
+//! Whatever the share says, a run that hit Claude's usage limit holds new runs until the reset
+//! time Claude named ([`limit_hold`], #159). `ASSUMPTION`: when that time cannot be read, the
+//! hold ends with the next reading taken after the run, so that the share decides again, and
+//! after [`READING_TTL_MINUTES`] at the latest (with every run held, no reading may come).
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -138,6 +143,37 @@ pub struct PlanWindow {
     pub claude_pct: Option<f64>,
     /// The seven day window of a valid reading, shown only; no guard on it.
     pub seven_day: Option<Limit>,
+    /// Set while a run that hit Claude's usage limit holds new runs; `frees_at` is then the
+    /// time this hold ends.
+    pub usage_limit: Option<LimitHold>,
+}
+
+/// New runs wait because a run hit Claude's usage limit (#159).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitHold {
+    /// When new runs start again, at the latest: `HH:MM` in the host's time zone.
+    pub until: String,
+    /// Whether `until` is the reset time Claude named.
+    pub reset_read: bool,
+}
+
+impl std::fmt::Display for LimitHold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.reset_read {
+            write!(
+                f,
+                "Claude's usage limit was hit, new runs wait for the reset at {}",
+                self.until
+            )
+        } else {
+            write!(
+                f,
+                "Claude's usage limit was hit and its reset time cannot be read, new runs wait \
+                 for the next usage reading, at the latest until {}",
+                self.until
+            )
+        }
+    }
 }
 
 impl PlanWindow {
@@ -151,6 +187,7 @@ impl PlanWindow {
             source: Source::Estimate,
             claude_pct: None,
             seven_day: None,
+            usage_limit: None,
         }
     }
 
@@ -164,7 +201,7 @@ impl PlanWindow {
 
     /// True while new runs must wait (SYS-38).
     pub fn held(&self) -> bool {
-        self.share() >= self.limit
+        self.usage_limit.is_some() || self.share() >= self.limit
     }
 }
 
@@ -287,7 +324,76 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64) -> Result<PlanWindow
         w.claude_pct = Some(five.pct);
         w.frees_at = Some(five.frees_at);
     }
+    if let Some(hold) = limit_hold_on(conn).await? {
+        w.frees_at = Some(hold.until.clone());
+        w.usage_limit = Some(hold);
+    }
     Ok(w)
+}
+
+/// The hold a run that hit Claude's usage limit puts on new runs, if it still stands.
+pub async fn limit_hold(pool: &PgPool) -> Result<Option<LimitHold>> {
+    limit_hold_on(&mut *pool.acquire().await?).await
+}
+
+async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<LimitHold>> {
+    let row: Option<(String, bool)> = sqlx::query_as(&format!(
+        "select to_char(until at time zone \
+                    coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
+                    'HH24:MI'), reset_read \
+         from (select coalesce(r.limit_reset_at, \
+                               r.ended_at + interval '{READING_TTL_MINUTES} minutes') as until, \
+                      r.limit_reset_at is not null as reset_read \
+               from step_runs r \
+               where r.exit_reason = 'usage-limit' \
+                 and (r.limit_reset_at is not null or not exists ( \
+                      select 1 from plan_usage_readings p \
+                      where p.five_hour_pct is not null and p.five_hour_resets_at > now() \
+                        and p.at > r.ended_at))) held \
+         where until > now() order by until desc limit 1"
+    ))
+    .bind(crate::heartbeat::local_zone())
+    .fetch_optional(conn)
+    .await
+    .context("cannot read the usage limit hold")?;
+    Ok(row.map(|(until, reset_read)| LimitHold { until, reset_read }))
+}
+
+/// Keep the reset time a run's usage limit message named: the next `hour:minute` in `zone`. It
+/// stays null, so unread, for a zone that is not known, and for a time further away than the
+/// window of `window_hours` can be (it has passed already).
+pub async fn record_limit_reset(
+    pool: &PgPool,
+    run_id: i64,
+    hour: u32,
+    minute: u32,
+    zone: &str,
+    window_hours: Option<u32>,
+) -> Result<()> {
+    // One hour of slack for a rounded time; without a window, any time of day.
+    let max_ahead = window_hours.map_or(25, |h| h as i32 + 1);
+    sqlx::query(
+        "update step_runs set limit_reset_at = ( \
+             select until from ( \
+                 select case when today > now() then today else tomorrow end as until \
+                 from (select (d + t) at time zone z.name as today, \
+                              (d + 1 + t) at time zone z.name as tomorrow \
+                       from pg_timezone_names z, \
+                            lateral (select (now() at time zone z.name)::date as d, \
+                                            make_time($3, $4, 0) as t) local \
+                       where z.name = $2) days) next \
+             where until <= now() + make_interval(hours => $5)) \
+         where id = $1",
+    )
+    .bind(run_id)
+    .bind(zone)
+    .bind(hour as i32)
+    .bind(minute as i32)
+    .bind(max_ahead)
+    .execute(pool)
+    .await
+    .context("cannot record the reset time of the usage limit")?;
+    Ok(())
 }
 
 /// The estimate alone: the step runs' usage of the last five hours.
@@ -323,7 +429,7 @@ pub struct Guard {
 impl Guard {
     /// True when the new run must wait (SYS-38).
     pub fn held(&self) -> bool {
-        self.window.share() + self.reserved >= self.window.limit
+        self.window.held() || self.window.share() + self.reserved >= self.window.limit
     }
 }
 

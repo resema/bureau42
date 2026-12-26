@@ -332,6 +332,12 @@ file `~/.config/bureau42/config.toml` replaces it from the next pass on, without
 a restart. At 100, runs in flight keep nothing free. While the file is not
 valid, no new run starts and the daemon log says why. (Owner, 2026-12-26.)
 
+IF a run hits Claude's usage limit, THEN THE SYSTEM SHALL end it with the reason
+`usage-limit`, treat it as a wait and not as a failure, and start no run before
+the reset time Claude named. (Issue #159.) ASSUMPTION: the message is a
+transcript line of the model `<synthetic>`; when its reset time cannot be read,
+the wait ends with the next usage reading, after 30 minutes at the latest.
+
 ### SYS-39 Story paths
 
 IF a story diff changes a file outside the story's `paths`, or a `never:`

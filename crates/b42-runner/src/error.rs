@@ -1,6 +1,6 @@
 //! Errors the runner reports on purpose.
 
-use b42_store::usage::Source;
+use b42_store::usage::{LimitHold, Source};
 
 /// A refusal or failure with a stable meaning for callers.
 #[derive(Debug, thiserror::Error)]
@@ -15,6 +15,9 @@ pub enum RunnerError {
     /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
     #[error("waiting: the deploy of {sha} holds new steps")]
     Held { sha: String },
+    /// #159: a run hit Claude's usage limit; no run starts until the hold ends.
+    #[error("waiting: {0}")]
+    UsageLimit(LimitHold),
     /// SYS-38: the plan window is at its limit (85 % by default) or more; no run starts, nothing is recorded.
     /// The share is Claude Code's own reading when a valid one exists, else the estimate
     /// (`ASSUMPTION`: the estimate's window size is a daemon setting, `B42_PLAN_WINDOW_PU`).

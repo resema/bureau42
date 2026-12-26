@@ -372,7 +372,11 @@ impl Widget for Screen<'_> {
             &mut y,
         );
         row(bar(v, BAR_W.min(w)), None, &mut y);
-        if win.held() {
+        if let Some(hold) = &win.usage_limit {
+            for l in wrap(&format!("new runs wait (SYS-38): {hold}"), w) {
+                row(Line::styled(l, bold(RED)), None, &mut y);
+            }
+        } else if win.held() {
             row(
                 Line::from(vec![
                     Span::styled("new runs wait (SYS-38)", bold(RED)),

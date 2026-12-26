@@ -3,6 +3,7 @@
 //! stream-json output. Moved out of `b42-runner` without a change of behaviour.
 
 pub mod launch;
+pub mod limit;
 pub mod permission;
 pub mod rate_limits;
 pub mod render;
@@ -141,6 +142,9 @@ impl EventDecoder for ClaudeDecoder {
         }
         if let Some(t) = s.typed_text {
             events.push(AgentEvent::UserText(t));
+        }
+        if let Some(reset) = limit::usage_limit(&v) {
+            events.push(AgentEvent::UsageLimit(reset));
         }
         events
     }

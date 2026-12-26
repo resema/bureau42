@@ -617,10 +617,14 @@ impl Slots {
         if b42_store::hold::held(&self.pool).await?.is_some() {
             return Ok(false);
         }
-        if usage::plan_window(&self.pool, self.window_pu).await?.held() {
+        let window = usage::plan_window(&self.pool, self.window_pu).await?;
+        if window.held() {
             if !self.logged.swap(true, Ordering::Relaxed) {
+                let why = window
+                    .usage_limit
+                    .map_or(String::new(), |h| format!(": {h}"));
                 eprintln!(
-                    "b42d: repo {}: plan window held, no story run starts (SYS-38)",
+                    "b42d: repo {}: plan window held, no story run starts (SYS-38){why}",
                     self.repo
                 );
             }

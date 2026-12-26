@@ -360,6 +360,10 @@ impl CostView {
 pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
     let pct = format!("{:.0} % ({})", w.share() * 100.0, w.source.label());
     let win = if w.held() {
+        let pct = match w.usage_limit {
+            Some(_) => format!("{pct} · Claude usage limit hit"),
+            None => pct,
+        };
         match &w.frees_at {
             Some(t) => format!("{pct} · runs wait, free {t}"),
             None => format!("{pct} · runs wait"),
