@@ -130,6 +130,9 @@ textarea{font:inherit;line-height:inherit;padding:0;margin:0;height:var(--r);dis
 </sc-if>
 
 
+<sc-if value="{{ onPlanNew }}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0"><dc-import name="PlanRoadmap" in-dummy="{{ true }}" row="{{ rowH }}" h="{{ planH }}" hint-size="100%,100%"></dc-import></div>
+</sc-if>
 <sc-if value="{{ onPlan }}" hint-placeholder-val="{{ false }}">
 <div style="flex: 1; min-height: 0; display: grid; align-content: start; grid-template-columns: {{ planCols }}; grid-template-rows: {{ planRows }}">
 <div class="pane" style="--c: #7AA2F7; display: flex; flex-direction: column; overflow: hidden">
@@ -512,7 +515,7 @@ class Component extends DCLogic {
       fRuns: [
         { name: 'run-51 · build fee-type', border: B, head: 'Sonnet · container b42-run-51', mode: 'headless · working', lines: ['== session started (container b42-run-51)', '-> Read /context/00-story.md', '-> Read tests/test_gift_wrap_fee.py', '> Writing invoice/fees.py', '-> Bash  pytest -q tests/test_gift_wrap_fee.py'] },
         { name: 'run-50 · build fee-totals · done, closes in 6m', border: '#3B4261', head: 'Sonnet · ended ok', mode: 'done', lines: ['== session ended: ok', 'transcript: runs/50'] }],
-      onPlan: s.tab === 'plan', onRoadmap: s.tab === 'roadmap', days, road,
+      planH: `calc(100vh - ${top} - 31px - var(--r))`, onPlanNew: s.tab === 'plan' && bare, onPlan: s.tab === 'plan' && !bare, onRoadmap: s.tab === 'roadmap', days, road,
       sideOpen: s.side, sideClosed: !s.side, sideW: s.side ? '30ch' : '4ch',
       toggleSide: () => this.setState({ side: !s.side }),
       planCols: cols('107ch 71ch'),
