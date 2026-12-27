@@ -120,6 +120,11 @@ async fn move_in(conn: &mut PgConnection, milestone: i64, feature: i64) -> Resul
     refusal(conn, feature, "move").await
 }
 
+/// Take a feature out of its milestone.
+pub async fn remove(pool: &PgPool, feature: i64) -> Result<()> {
+    todo!()
+}
+
 /// Why an `add` or `move` changed no row. A feature is named by its reference (`demo F23`), as
 /// the board shows it; one that does not exist has none, so its id stays.
 async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()> {
