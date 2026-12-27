@@ -858,3 +858,58 @@ THE SYSTEM SHALL lay out the Plan tab as the approved drawing, with the roadmap
 on top and the selected feature and the plan chat below it, let every action of
 the pane be done by key, and check the tab in the look test against that
 drawing. (StR-11, StR-12.)
+
+## Feature 199: rehearse each deploy
+
+From [the feature](../features/199/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. It adds a step to the deploy of
+SYS-64, which otherwise holds.
+
+### SYS-130 Rehearse before anything stops
+
+WHEN `b42 deploy` has built a commit, THE SYSTEM SHALL rehearse it on a second
+instance and SHALL hold no new work and stop nothing of the live instance until
+the rehearsal has passed. (StR-61. `ASSUMPTION`: the rehearsal comes before the
+hold.)
+
+### SYS-131 A rehearsal instance of its own
+
+WHEN a rehearsal starts, THE SYSTEM SHALL give it its own `B42_HOME`, its own
+herdr with its own `XDG_CONFIG_HOME` and no inherited `HERDR_*`, and its own
+database in the test database container, restored from a fresh dump of the live
+database. (StR-61, StR-62.)
+
+### SYS-132 The rehearsal does what the deploy does
+
+WHEN a rehearsal runs, THE SYSTEM SHALL migrate its database with the new
+build, start the old build in its herdr with `b42 up`, stop it and its herdr,
+start the new build, stop it and start the old build again, restoring the dump
+first if a migration ran, and SHALL require after each start a heartbeat of
+that build. (StR-61. `ASSUMPTION`: the old build is started first.)
+
+### SYS-133 A rehearsal cannot act
+
+WHILE a rehearsal runs, THE SYSTEM SHALL keep its database free of registered
+repositories and of work before any daemon starts on it, and SHALL give its
+processes no GitHub login, no Docker, no `claude` and no access to the live
+database, the live herdr or the owner's herdr. (StR-62. `ASSUMPTION`: this way
+and no flag.)
+
+### SYS-134 A failed rehearsal stops the deploy
+
+IF a rehearsal step fails or cannot run, THEN THE SYSTEM SHALL end the deploy
+as failed with the live daemon running, and SHALL raise an Inbox exception that
+names the step, the reason and the last log lines. (StR-61. `ASSUMPTION`: there
+is no option to skip the rehearsal.)
+
+### SYS-135 A rehearsal ends in time
+
+IF a rehearsal has not passed within 10 minutes, THEN THE SYSTEM SHALL fail it
+at the step it is in. (StR-61. `ASSUMPTION`: 10 minutes.)
+
+### SYS-136 A rehearsal leaves nothing
+
+WHEN a rehearsal ends, passed or failed, and WHEN `b42 deploy` finds one left
+by a deploy that died, THE SYSTEM SHALL stop its daemon and herdr and remove
+its folder, database and dump. (StR-62. `ASSUMPTION`: the logs are kept in the
+deploy log.)

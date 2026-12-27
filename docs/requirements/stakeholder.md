@@ -32,3 +32,15 @@ they release it. (Issue #149.)
 
 The owner reads which requirements a feature fulfils, their full text, whether
 they are fulfilled and which stories build them. (Issue #149.)
+
+### StR-61 A deploy that cannot come up is found before bureau42 stops
+
+The owner has each deploy tried on a second bureau42 first, herdr restart and
+rollback included. When the try fails, the live one keeps running and the Inbox
+says which step failed. (Owner, 2026-12-27, issue #199.)
+
+### StR-62 A rehearsal touches nothing
+
+Trying a deploy changes nothing that the owner or the live bureau42 has: no
+GitHub write, no agent run, not the owner's herdr, and nothing of it is left
+afterwards. (Owner, 2026-12-27, issue #199.)
