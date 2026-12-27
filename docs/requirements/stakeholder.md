@@ -32,3 +32,19 @@ they release it. (Issue #149.)
 
 The owner reads which requirements a feature fulfils, their full text, whether
 they are fulfilled and which stories build them. (Issue #149.)
+
+### StR-21 Work goes on while the owner is away
+
+The owner switches an auto mode on when they leave, in which bureau42 takes the
+decisions itself instead of waiting, and sees that it is on and since when.
+(Issue #179.)
+
+### StR-22 Review what was decided in the owner's absence
+
+The owner sees afterwards what bureau42 decided for them, why, and which of it
+is critical, and keeps or undoes each decision. (Issue #179.)
+
+### StR-23 Some decisions stay with the owner
+
+While the owner is away, bureau42 does not take a decision that cannot be taken
+back; it waits for them. (`ASSUMPTION`: the issue leaves the line open, #179.)
