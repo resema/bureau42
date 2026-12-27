@@ -609,6 +609,40 @@ async fn sys39_a_never_path_is_rejected_and_dropping_the_exception_drops_the_sto
 }
 
 #[tokio::test]
+async fn bug155_the_item_that_offers_drop_names_the_stories_that_depend_on_the_story() {
+    let w = world().await;
+    // `importer` depends on `writer` directly, `archiver` through `importer`.
+    for (position, id, after) in [(1, "importer", "writer"), (2, "archiver", "importer")] {
+        sqlx::query(
+            "insert into stories (feature_id, story_id, position, title, after, paths, spec) \
+             values ($1, $2, $3, $2, array[$4], '{src/**}', 'spec')",
+        )
+        .bind(w.feature_id)
+        .bind(id)
+        .bind(position)
+        .bind(after)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    }
+    w.good_test();
+    let never = [("src/export/secret/key.py", &["x = 1"][..])];
+    w.build_script(&never);
+    w.build_script(&never);
+    w.ci(vec![red_ok()]);
+    assert_eq!(w.drive().await, Outcome::Waiting);
+
+    let (_, _, _, body, options) = w.design.with(|d| d.items[0].clone());
+    assert!(options.iter().any(|o| o == "drop"), "{options:?}");
+    assert!(
+        body.contains("importer") && body.contains("archiver"),
+        "{body}"
+    );
+    assert!(body.contains("cannot be accepted"), "{body}");
+    w.db.drop().await;
+}
+
+#[tokio::test]
 async fn sys9_a_same_input_refusal_is_an_exception_not_a_rerun() {
     let w = world().await;
     w.fake.with(|f| {
