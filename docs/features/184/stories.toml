@@ -1,33 +1,82 @@
-# Before any story starts, the preparation change must be on main. It is not
-# a story; docs/features/184/handoffs/cut.md lists what it holds.
+[[story]]
+id = "base"
+n = 11
+builds = ["SYS-100", "SYS-103"]
+title = "The two new crates, and the run's logins travel to every push"
+after = []
+paths = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/b42-scan/**",
+    "crates/b42-egress/**",
+    "crates/b42-agent/Cargo.toml",
+    "crates/b42-agent/src/lib.rs",
+    "crates/b42-agent/src/fake.rs",
+    "crates/b42-agent/tests/logins.rs",
+    "crates/b42-agent-claude/src/lib.rs",
+    "crates/b42-agent-codex/src/lib.rs",
+    "crates/b42-wire/Cargo.toml",
+    "crates/b42-wire/src/github.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-bug/Cargo.toml",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/tests/repo_policy.rs",
+    "crates/b42-runner/Cargo.toml",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-acceptance/Cargo.toml",
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "bureau42.toml",
+]
+spec = """
+Groundwork for ADR-0038 and ADR-0039; it changes no behaviour.
+Crates: new `b42-scan` and `b42-egress`, each a manifest and a `src/lib.rs`
+with a doc comment, both in `[workspace.dependencies]`. b42-scan depends on
+`anyhow`, `base64`, `thiserror`; dev `tempfile`. b42-egress on `anyhow`,
+`serde`, `serde_json`, `tokio` (`net`, `io-util`, `time`, `macros`, `process`,
+`rt-multi-thread`). Edges: b42-wire to b42-scan; b42-bug to b42-scan and
+b42-agent; b42-runner to b42-egress, and as dev-dependency to b42-agent-codex;
+b42-acceptance to b42-scan and b42-egress (dev).
+bureau42.toml `ask` (ADR-0021): add `crates/b42-scan/**`,
+`crates/b42-egress/**` and `.dockerignore`.
+Types: `b42_agent::Logins` (the secret values a run got; `Default`, `Clone`,
+`new(Vec<String>)`, `values()`, a `Debug` that prints no value). `Launch.env`,
+`Vec<(String, String)>`, extra variables for the container.
+`StepOutcome.logins` and `StepResult.logins`, handed on from one to the other.
+Port: `CodeHost::push_branch` takes `logins: &Logins` as a further argument,
+and every caller passes `&res.logins`. GitHub also keeps an inherent
+`push_branch` with the old four arguments that calls the port's method with
+`Logins::default()`, so existing tests compile unchanged; no code outside tests
+calls it. Do not add fields to `ContainerSpec`: existing tests build it.
+Done when: new test functions, red before, show that both crates are workspace
+members with these edges, that a change to each and to `.dockerignore` asks,
+and that `Debug` of `Logins` prints no value; all other tests pass.
+"""
 
 [[story]]
 id = "scanner"
 n = 1
 builds = ["SYS-103", "SYS-104"]
 title = "b42-scan finds logins, tokens and keys in what is new on a branch"
-after = []
-paths = [
-    "crates/b42-scan/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "bureau42.toml",
-    "crates/b42-bug/tests/repo_policy.rs",
-]
+after = ["base"]
+paths = ["crates/b42-scan/**"]
 spec = """
-Library crate b42-scan (ADR-0039 points 2 to 4); the preparation change left it
-empty on main, with the edges to it. Given a git repository of the daemon's
-own, the commit to push, the refs the remote already has, the branch name and
-the login values, it returns findings (kind, commit, path, line; never the
-value) or an error that says why the scan did not complete. Logins as written
-and in base64, hex and URL encoding come first, then Anthropic, OpenAI, GitHub,
-npm, crates.io, PyPI and AWS tokens and private key blocks. It reads each new
-commit's raw object, added paths, added lines against every parent, and the
-branch name; diffs forced to text, no renames, external diff or textconv. A git
-error, time limit or size limit is an error. A path or branch name that holds a
-value is returned with it replaced.
-Add `crates/b42-scan/**` to `ask` in bureau42.toml (ADR-0021), with a new test
-function in repo_policy.rs showing that a change to the crate asks.
+Library crate b42-scan (ADR-0039 points 2 to 4), empty after `base`. Given a
+git repository of the daemon's own, the commit to push, the refs the remote
+already has, the branch name and the login values, it returns findings (kind,
+commit, path, line; never the value) or an error that says why the scan did not
+complete. Logins as written and in base64, hex and URL encoding come first,
+then Anthropic, OpenAI, GitHub, npm, crates.io, PyPI and AWS tokens and private
+key blocks. It reads each new commit's raw object, added paths, added lines
+against every parent, and the branch name; diffs forced to text, no renames,
+external diff or textconv. A git error, time limit or size limit is an error. A
+path or branch name that holds a value is returned with it replaced.
 Done when: tests on local repositories, shallow ones and merges too, with
 values built at run time, show each kind and encoding, a token added in one
 commit and removed in the next (names the first), a clean range with no
@@ -39,7 +88,7 @@ id = "agent-facts"
 n = 2
 builds = ["SYS-101"]
 title = "Adapters name their API hosts and extra env"
-after = []
+after = ["base"]
 paths = [
     "crates/b42-agent/src/**",
     "crates/b42-agent/tests/contract.rs",
@@ -51,9 +100,9 @@ paths = [
 ]
 spec = """
 arc42 05 "Interfaces". Add `AgentCli::api_hosts`. The Claude adapter returns
-`api.anthropic.com`, the Codex adapter `api.openai.com`. `Launch.env`, extra
-variables for the container, is on main already and empty: the Claude adapter
-sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in it (`ASSUMPTION`).
+`api.anthropic.com`, the Codex adapter `api.openai.com`. `Launch.env` is there
+after `base` and empty: the Claude adapter sets
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in it (`ASSUMPTION`).
 Done when: tests show each adapter's hosts, that only Codex names
 `api.openai.com`, and the Claude env.
 """
@@ -88,31 +137,24 @@ id = "proxy"
 n = 4
 builds = ["SYS-100"]
 title = "b42-egress: a proxy that lets through only listed hosts"
-after = ["scanner"]
+after = ["base"]
 paths = [
     "crates/b42-egress/**",
     "images/egress/**",
     ".dockerignore",
-    "Cargo.toml",
-    "Cargo.lock",
-    "bureau42.toml",
-    "crates/b42-bug/tests/repo_policy.rs",
 ]
 spec = """
-Crate b42-egress, library and binary, no database (ADR-0038 points 2, 3 and 5);
-the preparation change left it as an empty library on main, with the edges to
-it. It answers only `CONNECT` to port 443 of an exact listed host name. It
-judges the name before resolving it, refuses IP targets, resolves a listed name
-once, refuses loopback, private, link-local, 100.64/10, multicast and
-unspecified addresses, and connects to the address it checked. It takes its
-list as arguments, prints a ready line, then one JSON line per refusal (`host`,
-`port`, `why`: `not listed`, `port`, `address`, `not connect`), and never
-repeats an invalid name (`invalid name`). The line type is public for the
-runner. images/egress/Dockerfile builds `b42-egress:dev` from the repository
-root. (After `scanner` only because both may change the same files.)
-Add a `.dockerignore` for the image build, and add `crates/b42-egress/**` and
-`.dockerignore` to `ask` in bureau42.toml (ADR-0021; `images/**` asks already),
-with a new test function in repo_policy.rs showing that both ask.
+Crate b42-egress, library and binary, no database (ADR-0038 points 2, 3 and 5),
+an empty library after `base`. It answers only `CONNECT` to port 443 of an
+exact listed host name. It judges the name before resolving it, refuses IP
+targets, resolves a listed name once, refuses loopback, private, link-local,
+100.64/10, multicast and unspecified addresses, and connects to the address it
+checked. It takes its list as arguments, prints a ready line, then one JSON
+line per refusal (`host`, `port`, `why`: `not listed`, `port`, `address`,
+`not connect`), and never repeats an invalid name (`invalid name`). The line
+type is public for the runner. images/egress/Dockerfile builds
+`b42-egress:dev` from the repository root, with a `.dockerignore` for that
+build.
 Done when: in-process tests with a fake lookup and dialler show a listed host
 tunnelled, each refusal and its line, and no lookup for a refused name.
 """
@@ -134,16 +176,17 @@ paths = [
     "crates/b42-wire/tests/push_scan.rs",
 ]
 spec = """
-ADR-0039 and arc42 06 "A push of a step". On main already: `Logins` (b42-agent),
-`CodeHost::push_branch` taking it, `StepOutcome.logins` and `StepResult.logins`
-(always empty) and every caller passing them on. Now the runner fills them with
-the logins the run got, and GitHub::push_branch fetches all branches of the
-remote and then the clone's `HEAD` into its own repository, scans with
-b42-scan, and pushes the very commit it scanned. A finding or an unfinished
-scan pushes nothing and returns `PushStopped` (in `b42_bug::ports`, beside
-`PlanWindowHeld`, with the finding types re-exported; kind, commit, path, line,
-or why). The fake code host records the logins and can be told to return
-`PushStopped`. The value reaches no log, error or command line.
+ADR-0039 and arc42 06 "A push of a step". After `base`, the port's
+`push_branch` takes `Logins`, and `StepOutcome.logins` and `StepResult.logins`
+are passed on but empty. Now the runner fills them with the logins the run got,
+and GitHub's `push_branch` fetches all branches of the remote and then the
+clone's `HEAD` into its own repository, scans with b42-scan, and pushes the
+very commit it scanned. A finding or an unfinished scan pushes nothing and
+returns `PushStopped` (in `b42_bug::ports`, beside `PlanWindowHeld`, with the
+finding types re-exported; kind, commit, path, line, or why). The fake code
+host records the logins and can be told to return `PushStopped`. The value
+reaches no log, error or command line. Tests that push with logins call
+`CodeHost::push_branch(&hub, ..)`.
 Every new test must fail before this is built, so a clean push is asserted in
 a test that also asserts a stop.
 Done when: tests show that a run's outcome holds its login, and on a local
@@ -213,6 +256,7 @@ paths = [
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/lost.rs",
     "crates/b42-runner/src/cli.rs",
+    "crates/b42-runner/src/fake.rs",
     "crates/b42-runner/tests/egress_list.rs",
     "bureau42.toml",
     "crates/b42-bug/tests/repo_policy.rs",
@@ -220,9 +264,11 @@ paths = [
 spec = """
 ADR-0038 points 1, 4 and 6 and arc42 07. egress.rs builds the list at each
 start: GitHub and registry entries of feature.md, the adapter's `api_hosts`,
-the owner's `allowed_hosts`. `ContainerSpec.allowed_hosts` and `.env` are on
-main already: the runner fills the first with that list; the second carries
-the adapter's env. DockerCli creates an `--internal` network per run and a
+the owner's `allowed_hosts`. The list and `Launch.env` go to the runtime beside
+the spec, not as fields of `ContainerSpec` (existing tests build it):
+`ContainerRuntime::start_limited(spec, limit)`, which the runner calls and the
+fake records. `DockerCli::start` is `start_limited` with an empty list, so no
+start is unlimited. DockerCli creates an `--internal` network per run and a
 proxy (no rights, read-only, no capabilities, memory limit, no mount, label
 `b42.egress`, `--pull=never`), waits for its ready line, and runs the step on
 that network with the env, the proxy variables and `NO_PROXY`. If any part
@@ -281,6 +327,7 @@ after = ["refusal-report", "bug-stop", "feature-stop"]
 paths = [
     ".github/workflows/ci.yml",
     "README.md",
+    "docs/arc42/05-building-blocks.md",
     "images/egress/**",
     "crates/b42-egress/src/**",
     "crates/b42-runner/src/runtime.rs",
@@ -296,9 +343,10 @@ the run. They run when `B42_DOCKER_TESTS` is set. Without it they fail if
 `GITHUB_ACTIONS` is set, and skip only outside CI, so they are red in CI until
 ci.yml builds the image and sets the variable. CI builds `b42-egress:dev` and
 sets the variable; a test without Docker reads ci.yml and checks both, so it
-also fails until then. README says to build the image before the
-first step after a deploy and after b42-egress changes. Fix what the real
-container shows.
+also fails until then. README says to build the image before the first step
+after a deploy and after b42-egress changes. In arc42 05 "Interfaces", say how
+the list and env reach the runtime as built (beside `ContainerSpec`, not in
+it). Fix what the real container shows.
 Done when: CI is green with the Docker test run, and every scenario of
 feature.md's acceptance demo passes.
 """
