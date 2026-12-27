@@ -359,7 +359,18 @@ impl CostView {
 /// See [`CostView::line`]; the loader of `b42 cost --line` has only these three figures.
 pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
     let pct = format!("{:.0} % ({})", w.share() * 100.0, w.source.label());
-    let win = if w.claude_pct.is_none() {
+    let win = if w.usage_limit.is_some() {
+        // #159: the hold stands with or without a reading; no share is shown without one.
+        let used = w.claude_pct.map_or(String::new(), |_| format!("{pct} · "));
+        let free = w
+            .frees_at
+            .as_ref()
+            .map_or(String::new(), |t| format!(", free {t}"));
+        let unread = w.unread.as_ref().map_or(String::new(), |why| {
+            format!(" · usage cannot be read: {why}")
+        });
+        format!("{used}Claude usage limit hit · runs wait{free}{unread}")
+    } else if w.claude_pct.is_none() {
         match &w.unread {
             Some(why) => format!("unknown · runs wait, usage cannot be read: {why}"),
             None => "not read".to_owned(),
@@ -607,6 +618,33 @@ mod tests {
             held.contains("plan window 88 % (claude) · runs wait, free 16:00"),
             "{held}"
         );
+    }
+
+    #[test]
+    fn bug159_the_line_names_a_hit_usage_limit_with_and_without_a_reading() {
+        let hold = |mut w: PlanWindow| {
+            w.usage_limit = Some(b42_store::usage::LimitHold {
+                until: "22:00".into(),
+                reset_read: true,
+            });
+            w.frees_at = Some("22:00".into());
+            w
+        };
+        let read = line(0.0, 0.0, &hold(PlanWindow::read(0.1, 2.5, 100.0, None)));
+        assert!(
+            read.contains("100 % (claude) · Claude usage limit hit · runs wait, free 22:00"),
+            "{read}"
+        );
+        let mut w = hold(PlanWindow::unread(0.1, 2.5));
+        w.unread = Some("cannot run `claude`".into());
+        let unread = line(0.0, 0.0, &w);
+        assert!(
+            unread.contains(
+                "Claude usage limit hit · runs wait, free 22:00 · usage cannot be read: cannot run"
+            ),
+            "{unread}"
+        );
+        assert!(!unread.contains('%') && !unread.contains("NaN"), "{unread}");
     }
 
     #[test]
