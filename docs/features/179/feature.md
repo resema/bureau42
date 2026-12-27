@@ -41,6 +41,7 @@ What auto mode decides, and what waits:
 | `stuck` notice (`ok` only) | waits | |
 | Release of a parked feature | waits | |
 | Merge of a `decision` pull request | waits | |
+| Items of a `keep` or `undo` pull request | waits | |
 | Anything that changes an ADR or a StR | waits | |
 | High risk of losing data | waits | |
 
@@ -72,9 +73,11 @@ How the risk of losing data is rated:
   columns that are nullable or have a default. So one that drops, deletes,
   truncates, updates rows, renames or changes a type is high.
 - ASSUMPTION: the fixed rule also says high for a change to the code that
-  deploys, backs up, restores or opens the database:
-  `crates/b42/src/{deploy,release,supervise}*`, `crates/b42-wire/src/deploy*`,
-  `crates/b42-store/src/**` and `compose.yaml`.
+  deploys, backs up or restores, that sets up the database connection or that
+  applies migrations: `crates/b42/src/{deploy,release,supervise}*`,
+  `crates/b42-wire/src/deploy*`, `crates/b42-store/src/**`,
+  `crates/b42d/src/main.rs`, `crates/b42/src/main.rs` and `compose.yaml`. Code
+  that only uses the connection is not on this list.
 - ASSUMPTION: the deciding agent says high when code that runs would delete or
   overwrite stored data in a new way.
 
@@ -113,6 +116,10 @@ Limits:
   spending. Each time it is on, it retries one thing at most once, and sends
   one step of a feature or of a bug back at most once. Where it would send
   back again, the item waits.
+- ASSUMPTION: this widens SYS-9. bureau42's `retry`, and the note of its
+  `send back`, count as new input for the rerun, within the limit of once
+  above, also when nothing else has changed. They still are not the owner's
+  answer.
 - ASSUMPTION: "other places where it waits" means bureau42's own lanes. Agents
   and scripts outside them, such as `scripts/mergechain.sh`, still need the
   owner's word (AGENTS.md).
@@ -159,14 +166,19 @@ Review and undo:
   owner keeps or undoes it, also over later times in auto mode.
 - ASSUMPTION: `keep` marks the decision as the owner's. For an open question
   it also removes the unconfirmed mark from the document, on the pull
-  request's branch or, once merged, by a pull request that merges on green
-  CI. `undo` takes back what followed from the decision and puts the question
-  to the owner again:
+  request's branch or, once merged, by a pull request of its own. `undo`
+  takes back what followed from the decision and puts the question to the
+  owner again:
   - not yet merged: the work it let through stops;
-  - merged: one pull request reverts everything merged because of it, and
-    merges on green CI, the owner's `undo` being their word;
+  - merged: one pull request reverts everything merged because of it;
   - a `retry`: a run still going is stopped; usage spent stays spent;
   - a `deny` or a deploy: nothing to take back, so only `keep` is offered.
+- ASSUMPTION: the pull requests of `keep` and `undo` go through the merge
+  queue like any other: green CI merges them, and one that touches a protected
+  path first raises the SYS-62 item. The owner's `keep` or `undo` does not
+  stand in for that approval, and auto mode does not answer it, also when it
+  is on. A revert has no step to send back to, so `send back` or `drop` on it
+  leaves the merge in place and ends the `undo` in an Inbox exception.
 - ASSUMPTION: where the revert conflicts, its CI is red, or it would remove a
   migration that has already run, `undo` ends in an Inbox exception and the
   owner finishes by hand. A deploy that already holds the change is not rolled
@@ -215,6 +227,7 @@ Scenario: review and undo
 - Given auto mode approved a merge of `crates/b42-queue/**`, and it is merged
 - When the owner runs `b42 auto off` and undoes that decision
 - Then a pull request reverts the merge, and the owner is asked again
+- And the revert merges only after the owner approves its protected-path item
 
 Scenario: the time runs out
 

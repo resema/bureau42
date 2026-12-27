@@ -865,7 +865,7 @@ From [the feature](../features/179/feature.md). ASSUMPTION: not approved by the
 owner until its design pull request merges, except where an entry names the
 owner's answer. Once it does, SYS-94 narrows SYS-62 and SYS-92 narrows SYS-66:
 in auto mode the approval of some protected paths and deploys may be
-bureau42's.
+bureau42's. SYS-92 also widens SYS-9 (`ASSUMPTION`).
 
 ### SYS-90 Switching auto mode
 
@@ -887,23 +887,27 @@ or `deploy`, an `exception` that offers `retry` or a run `permission` item, of a
 feature or of a bug, is open, THE SYSTEM SHALL within 2 minutes answer it with
 `approve` or `send back` (`intent`, `cut`), an offered option (`decision`),
 `approve` (`deploy`), `retry` (`exception`) or `deny` (`permission`), or leave
-it open for the owner where SYS-93 says so or no such answer can be given.
-(StR-21. Owner, 2026-12-27: deploys and bug fixes. `ASSUMPTION`: the other
-answers, the 2 minutes, and at most one `retry` per thing and one `send back`
-per step of a feature or of a bug each time auto mode is on.)
+it open for the owner where SYS-93 says so or no such answer can be given, and
+SHALL count its `retry` and the note of its `send back` as new input for the
+rerun under SYS-9. (StR-21. Owner, 2026-12-27: deploys and bug fixes.
+`ASSUMPTION`: the other answers, the 2 minutes, at most one `retry` per thing
+and one `send back` per step of a feature or of a bug each time auto mode is
+on, and that these count as new input.)
 
 ### SYS-93 What stays with the owner
 
 WHILE auto mode is on, THE SYSTEM SHALL leave to the owner every item whose
 answer or pull request adds or changes an ADR or a stakeholder requirement,
 every deploy and protected-path merge with a high risk of losing data, `drop`,
-`go on without`, `allow`, `stuck` items, the release of a feature and the merge
-of a `decision` pull request. (StR-23. Owner, 2026-12-27: ADRs, stakeholder
-requirements and data loss. `ASSUMPTION`: the rest of the list; and the risk is
-high when the deciding agent says so, cannot rate it, or a changed file is an
-existing migration, a new migration that does more than create tables or indexes
-or add columns that are nullable or have a default, the code that deploys, backs
-up, restores or opens the database, or `compose.yaml`.)
+`go on without`, `allow`, `stuck` items, the release of a feature, the merge
+of a `decision` pull request and every item of a pull request that `keep` or
+`undo` opened. (StR-23. Owner, 2026-12-27: ADRs, stakeholder requirements and
+data loss. `ASSUMPTION`: the rest of the list; and the risk is high when the
+deciding agent says so, cannot rate it, or a changed file is an existing
+migration, a new migration that does more than create tables or indexes or add
+columns that are nullable or have a default, `compose.yaml`, or code that
+deploys, backs up or restores, sets up the database connection or applies
+migrations, `crates/b42d/src/main.rs` and `crates/b42/src/main.rs` included.)
 
 ### SYS-94 Protected paths in auto mode
 
@@ -945,9 +949,11 @@ and let the owner keep or undo each decision, there or later. (StR-22.
 
 WHEN the owner undoes a decision, THE SYSTEM SHALL stop the work it let through
 that is not merged, revert in one pull request what was merged because of it,
-put the question to the owner again, and raise an Inbox exception where it
-cannot do so. (StR-22. `ASSUMPTION`: the whole entry; a deploy is not rolled
-back, and a migration that has run is not removed.)
+merge that revert under SYS-62 like any other pull request, put the question to
+the owner again, and raise an Inbox exception where it cannot do so. (StR-22.
+`ASSUMPTION`: the whole entry; the owner's `undo` is no approval of a protected
+path, a deploy is not rolled back, and a migration that has run is not
+removed.)
 
 ### SYS-99 Auto mode ends by itself
 

@@ -2,6 +2,15 @@
 
 ## State
 
+- Fourth run, after the Check step's three findings, all fixed:
+  - `keep` and `undo` pull requests now go through the merge queue under
+    SYS-62; a protected revert needs the owner's approval (SYS-93, SYS-98).
+  - SYS-92 now says that bureau42's `retry` and `send back` note count as new
+    input, which widens SYS-9.
+  - The data-loss rule now names `crates/b42d/src/main.rs` and
+    `crates/b42/src/main.rs`, and no longer claims all code that opens the
+    database.
+  - Changed SYS-92, SYS-93, SYS-98 and the section's intro; no new ID.
 - Third run. Worked the owner's answers of 2026-12-27 into
   `docs/features/179/feature.md` (assumptions and seven demo scenarios).
 - Changed this feature's own draft entries, keeping their IDs: StR-21, StR-23,
@@ -28,6 +37,9 @@
   merging a `decision` pull request wait.
 - ASSUMPTION: no new money limit; one retry per thing and one send back per
   step each time auto mode is on.
+- ASSUMPTION: that one retry or send back counts as new input (widens SYS-9).
+- ASSUMPTION: `keep` and `undo` are no approval of a protected path; `send
+  back` or `drop` on a revert ends the `undo` in an exception.
 
 The full list is in `feature.md`.
 
@@ -60,11 +72,14 @@ For the owner, at T1:
 - Auto mode can now approve a protected merge and then deploy it, so protected
   code can go live before you have seen it.
 
+- `crates/b42/src/main.rs` holds the whole CLI, so every deploy that changes
+  it now waits for you, also for an unrelated new command.
+
 For Design and Cut:
 
 - This needs a new ADR: it narrows ADR-0021, ADR-0022 (point 6), SYS-62 and
-  SYS-66, and touches ADR-0006 (who answers T1 and T2). ADR-0010 ("no code
-  answers `allow` by itself") still holds.
+  SYS-66, widens SYS-9, and touches ADR-0006 (who answers T1 and T2).
+  ADR-0010 ("no code answers `allow` by itself") still holds.
 - The `deploy` item's text names only the titles and migration file names
   (`crates/b42-wire/src/deploy.rs`). Rating the risk needs the changed files
   and the migrations' contents, so the list of files must be complete.
