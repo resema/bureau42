@@ -2,14 +2,19 @@
 
 use crate::cmd::ExitError;
 use crate::forge::*;
+use crate::migrations;
 use crate::protect;
 use anyhow::Result;
 use b42_bug::ci_outage;
 use b42_bug::policy::Policy;
 use b42_inbox::store::{self, NewItem};
 use sqlx::PgPool;
+use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
+
+/// Renumberings of one entry in one run: more means something else is wrong.
+const MAX_RENUMBERINGS: u32 = 2;
 
 /// Advisory lock per repository: the first key is a hash of the schema (so
 /// two databases or test schemas on one server do not share locks), the second
@@ -263,6 +268,57 @@ async fn no_ci<F: QueueForge>(
     Ok(())
 }
 
+/// Rename the migrations of `renames` on the pull request's branch, and every mention of
+/// their file names in the other files the branch changes. Migrations keep their content.
+#[allow(clippy::too_many_arguments)]
+async fn renumber<F: QueueForge>(
+    forge: &F,
+    github: &str,
+    pr: i32,
+    info: &PrInfo,
+    head: &str,
+    main: &Tree,
+    at_head: &Tree,
+    renames: &[(String, String)],
+) -> Result<CommitResult> {
+    let mut changes = Vec::new();
+    for (from, to) in renames {
+        changes.push(FileChange::Rename {
+            from: from.clone(),
+            to: to.clone(),
+            blob: at_head.files[from].clone(),
+        });
+    }
+    for (path, blob) in &at_head.files {
+        if main.files.get(path) == Some(blob) || migrations::is_migration(path) {
+            continue;
+        }
+        // A file that is not text names nothing.
+        let Ok(text) = String::from_utf8(forge.blob(github, blob).await?) else {
+            continue;
+        };
+        if let Some(new) = migrations::rewrite(&text, renames) {
+            changes.push(FileChange::Write {
+                path: path.clone(),
+                content: new.into_bytes(),
+            });
+        }
+    }
+    let message = format!(
+        "Renumber migrations: {}",
+        renames
+            .iter()
+            .map(|(from, to)| format!("{from} -> {to}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let info = PrInfo {
+        head_sha: head.to_owned(),
+        ..info.clone()
+    };
+    forge.commit(github, pr, &info, &message, &changes).await
+}
+
 async fn process<F: QueueForge>(
     pool: &PgPool,
     forge: &F,
@@ -273,6 +329,7 @@ async fn process<F: QueueForge>(
 ) -> Result<Outcome> {
     let github = &repo.github;
     let mut head_changes = 0;
+    let mut renumberings = 0;
     loop {
         set_state(pool, id, "updating", "").await?;
         let info = forge.pr(github, pr).await?;
@@ -305,20 +362,110 @@ async fn process<F: QueueForge>(
             Ok(p) => p,
             Err(e) => return Ok(Outcome::Failed(format!("{e:#}"))),
         };
-        let protected = if policy.ask.is_empty() && policy.never.is_empty() {
-            None
-        } else if info.base != repo.default_branch {
-            return Ok(Outcome::Failed(format!(
-                "the pull request targets {}, not {}",
-                info.base, repo.default_branch
-            )));
+        let guarded = !policy.ask.is_empty() || !policy.never.is_empty();
+        let mut protected = None;
+        if info.base != repo.default_branch {
+            if guarded {
+                return Ok(Outcome::Failed(format!(
+                    "the pull request targets {}, not {}",
+                    info.base, repo.default_branch
+                )));
+            }
         } else {
             let diff = forge.diff(github, &repo.default_branch, &head).await?;
-            match protect::judge(&policy, &diff, &head) {
-                Ok(p) => p,
-                Err(why) => return Ok(Outcome::Failed(why)),
+            // Only a diff that may bring a migration needs the two file lists (bug #173).
+            let numbered = !diff.complete
+                || diff
+                    .files
+                    .iter()
+                    .any(|f| f.blob.is_some() && migrations::is_migration(&f.path));
+            let mut trees = None;
+            let mut added = BTreeSet::new();
+            if numbered {
+                let main = forge.tree(github, &repo.default_branch).await?;
+                let at_head = forge.tree(github, &head).await?;
+                if !main.complete || !at_head.complete {
+                    return Ok(Outcome::Failed(
+                        "cannot check migration numbers: GitHub cut the file list".into(),
+                    ));
+                }
+                added = at_head
+                    .files
+                    .keys()
+                    .filter(|p| !main.files.contains_key(*p) && migrations::is_migration(p))
+                    // A renamed file is not a new one.
+                    .filter(|p| {
+                        !diff
+                            .files
+                            .iter()
+                            .any(|f| f.previous.is_some() && f.path == **p)
+                    })
+                    .cloned()
+                    .collect();
+                trees = Some((main, at_head));
             }
-        };
+            if guarded {
+                protected = match protect::judge(&policy, &diff, &head, &added) {
+                    Ok(p) => p,
+                    Err(why) => return Ok(Outcome::Failed(why)),
+                };
+            }
+            if let Some((main, at_head)) = trees {
+                let renames = migrations::plan(&added, &main.files, &at_head.files);
+                if !renames.is_empty() {
+                    if renumberings == MAX_RENUMBERINGS {
+                        return Ok(Outcome::Failed(
+                            "the migration numbers are still taken after renumbering".into(),
+                        ));
+                    }
+                    // Never a push to the default branch, whatever the branch is called.
+                    if info.head_ref == repo.default_branch {
+                        return Ok(Outcome::Failed(format!(
+                            "cannot renumber migrations on a branch named {}",
+                            info.head_ref
+                        )));
+                    }
+                    let approved = match &protected {
+                        Some(p) => protect::approved(pool, repo.id, pr, &p.fingerprint).await?,
+                        None => false,
+                    };
+                    let done =
+                        renumber(forge, github, pr, &info, &head, &main, &at_head, &renames).await;
+                    let new_head = match done {
+                        Ok(CommitResult::Committed(h)) => h,
+                        Ok(CommitResult::HeadChanged) if head_changes == 0 => {
+                            head_changes += 1;
+                            continue;
+                        }
+                        Ok(CommitResult::HeadChanged) => {
+                            return Ok(Outcome::Failed(
+                                "head changed again while renumbering migrations".into(),
+                            ));
+                        }
+                        Err(e) => {
+                            return Ok(Outcome::Failed(format!(
+                                "cannot renumber migrations: {e:#}"
+                            )));
+                        }
+                    };
+                    renumberings += 1;
+                    // Judged on the commit just made, so nobody else's change comes along.
+                    if approved && let Some(old) = &protected {
+                        let diff = forge.diff(github, &repo.default_branch, &new_head).await?;
+                        for (from, to) in &renames {
+                            added.remove(from);
+                            added.insert(to.clone());
+                        }
+                        if let Ok(Some(new)) = protect::judge(&policy, &diff, &new_head, &added) {
+                            protect::carry(pool, repo.id, pr, &old.fingerprint, &new.fingerprint)
+                                .await?;
+                        }
+                    }
+                    // The checks run on the result.
+                    continue;
+                }
+            }
+        }
         // Required checks hold for the branches the lanes push: only those run CI whatever
         // they change (SYS-63).
         let lane = ["bug/", "story/", "accept/"]
