@@ -241,6 +241,12 @@ async fn process<F: QueueForge>(
             PrState::Closed => return Ok(Outcome::Failed("pull request is closed".into())),
             PrState::Open => {}
         }
+        // Another repository's code: not updated, merged or closed (#183).
+        if info.fork {
+            return Ok(Outcome::Failed(
+                "the pull request's head is in another repository".into(),
+            ));
+        }
         // The owner said no: nothing is touched, and a dropped pull request is closed.
         match protect::refusal(pool, id).await? {
             Some(protect::Refusal::SentBack(note)) => {

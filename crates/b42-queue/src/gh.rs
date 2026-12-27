@@ -45,6 +45,19 @@ impl GhCli {
     }
 }
 
+/// Whether the head of the pull request `v` of `repo` is in another repository (#183).
+/// GitHub sends `head.repo` with every pull request, null once the fork is deleted.
+pub fn from_fork(v: &Value, repo: &str) -> bool {
+    let Some(head) = v["head"].get("repo") else {
+        return false;
+    };
+    // The base's own name, where it is there: it follows a rename of the repository.
+    let base = v["base"]["repo"]["full_name"].as_str().unwrap_or(repo);
+    !head["full_name"]
+        .as_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case(base))
+}
+
 pub fn parse_pr(v: &Value) -> Result<PrInfo> {
     let head_sha = v["head"]["sha"]
         .as_str()
@@ -75,6 +88,8 @@ pub fn parse_pr(v: &Value) -> Result<PrInfo> {
         body: text(&v["body"]),
         base,
         mergeable: v["mergeable"].as_bool(),
+        // No name to fall back on: a head that the base does not match is another's.
+        fork: from_fork(v, ""),
     })
 }
 

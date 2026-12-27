@@ -103,6 +103,7 @@ impl FakeForge {
             body: "What it does.".into(),
             base: p.base.clone(),
             mergeable: Some(!p.conflict),
+            fork: false,
         }
     }
 }
