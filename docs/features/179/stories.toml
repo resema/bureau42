@@ -110,7 +110,14 @@ a feature or bug, run permission; with the offered options. Anything else
 waits (ADR-0035 point 3): drop, go on without, stuck, release, merge of a
 decision pull request, unknown kinds, and every item of a pull request on an
 `undo/` or `keep/` branch.
-Done when: tests on a TestSchema show each case and each thing that waits.
+A protected-path item is a case only when an undo covers its pull request: the
+record of a bug, of a story or of a feature (its design pull request) holds
+the item's queue entry. An Accept pull request, and an entry no such record
+holds, as one queued by hand with `b42 queue add`, is left to the owner
+(owner, 2026-12-27).
+Done when: tests on a TestSchema show each case and each thing that waits,
+among them the protected-path item of an Accept pull request and of a pull
+request queued by hand.
 """
 
 [[story]]
@@ -198,6 +205,27 @@ playbook with a handoff says that bureau42's note or answer goes under
 Done when: tests with the fakes show the wording and the note's file name for
 both authors, the playbook texts, a rerun on bureau42's `retry` with nothing
 else changed, and the raised `cut` item.
+"""
+
+[[story]]
+id = "permission-author"
+n = 19
+builds = ["SYS-92", "SYS-95"]
+title = "A run permission deny of bureau42 is named as bureau42's"
+after = ["author", "restricted-run"]
+paths = [
+    "crates/b42-runner/src/permission.rs",
+    "crates/b42-runner/tests/permission_author.rs",
+]
+spec = """
+arc42 08 "Who answered" for a run `permission` item (owner, 2026-12-27): the
+runner reads who answered with the answer. For bureau42 the deny message it
+hands to the hook is worded with the one author function of `author`, with the
+decision number from the record of the item, followed by the note, so the run
+never reads it as the owner's. The owner's answer is written as before.
+Done when: tests on a TestSchema show the answer file for both authors: for
+bureau42 it says `deny`, names bureau42 as unconfirmed with the decision
+number and holds the note; for the owner it holds the verdict and note only.
 """
 
 [[story]]
@@ -387,6 +415,7 @@ paths = [
     "crates/b42-wire/src/github.rs",
     "crates/b42-wire/tests/revert.rs",
     "crates/b42-queue/src/engine.rs",
+    "crates/b42-queue/src/protect.rs",
     "crates/b42-queue/tests/undo.rs",
     ".github/workflows/ci.yml",
     ".github/workflows/lanes.yml",
@@ -402,8 +431,13 @@ has run. A thing with an open undo starts no merge, and the pass answers
 nothing about it. `undo/` and `keep/` branches run CI as lane branches do, and
 the queue requires their checks (SYS-63); their protected paths ask the owner
 (SYS-62).
+An approval of bureau42 whose decision has an undo request, in any state, no
+longer counts in the queue's lookup of an earlier approval (protect.rs), so
+the same files ask the owner again. Other approvals count as before.
 Done when: tests with fakes and a local git repository show the stop, the
-revert, each failure, and a queue entry on `undo/` waiting for checks.
+revert, each failure, and a queue entry on `undo/` waiting for checks; and one
+shows that after an undo of bureau42's `approve`, a new entry of the same pull
+request with unchanged files asks the owner again.
 """
 
 [[story]]
@@ -517,7 +551,13 @@ id = "demo"
 n = 17
 builds = ["SYS-92", "SYS-98"]
 title = "The acceptance demo of auto mode passes end to end"
-after = ["board", "undo-bug", "undo-story", "undo-question"]
+after = [
+    "board",
+    "permission-author",
+    "undo-bug",
+    "undo-story",
+    "undo-question",
+]
 paths = [
     "crates/b42-wire/src/auto.rs",
     "crates/b42-wire/src/daemon.rs",

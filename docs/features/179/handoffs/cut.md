@@ -2,28 +2,39 @@
 
 ## State
 
-- Updated `docs/features/179/stories.toml` for the second Design run: now 18
-  stories, `F179.1` to `F179.18`. Numbers 1 to 17 are unchanged.
-- New: `restricted-run` (F179.18), the restricted command of the deciding run
-  (ADR-0035 point 6). `decide-run` (F179.9) now comes after it and only wires
-  it up.
-- `author-lanes` (F179.6) also takes the pack and the playbooks of arc42 08
-  "Who answered".
-- `decide-run` also covers the pane feed and herdr as readers of `step_runs`.
-- Specs cite ADR-0035 where they cited ADR-0033.
+- Updated `docs/features/179/stories.toml` for the owner's note on the three
+  findings of the Check step: now 19 stories, `F179.1` to `F179.19`. Numbers 1
+  to 18 are unchanged.
+- Finding 1: `undo-core` (F179.12) now has `protect.rs` in its paths. An undone
+  approval of bureau42 no longer counts in the queue's earlier-approval lookup,
+  and a test shows that the owner is asked again.
+- Finding 2: `classify` (F179.4) leaves a protected-path item to the owner when
+  no undo covers its pull request: Accept pull requests, and entries queued by
+  hand with `b42 queue add`.
+- Finding 3: new story `permission-author` (F179.19) words a run permission
+  `deny` of bureau42 as bureau42's (`permission.rs`). It comes after `author`
+  and `restricted-run`, whose paths cover the runner's sources. `demo` also
+  comes after it.
+- `restricted-run` (F179.18) builds the restricted command of the deciding run
+  (ADR-0035 point 6). `author-lanes` (F179.6) takes the pack and the playbooks
+  of arc42 08 "Who answered".
 - SYS-90 to SYS-99 are each built by at least one story.
 - One existing test is named to change: the table list in `schema.rs`.
 - No code, requirement, arc42, ADR or design file changed. No test was run.
 
 ## Assumptions
 
+- ASSUMPTION: an undo "covers" a pull request when the record of a bug, a story
+  or a feature (its design pull request) holds the item's queue entry. So a
+  lane's pull request that you queue again by hand, under a new entry, waits
+  for you too.
+- ASSUMPTION: an approval stops counting as soon as the undo is requested, and
+  stays so when the undo fails.
 - ASSUMPTION: the `switch` story can add every dependency the later stories
   need, so none of them touches a manifest or `Cargo.lock`. A story that finds
   one missing cannot add it within its paths.
 - ASSUMPTION: `restricted-run` needs no new dependency, also not for its tests;
   it runs beside `switch` and may not touch a manifest.
-- ASSUMPTION: a story of its own for point 6 is better than the one
-  `decide-run` that Design's handoff names, as it is smaller to review.
 - ASSUMPTION: `b42-auto` depends on `b42-store`, `b42-inbox` and third-party
   crates only, so that the lanes and the queue can depend on it.
 - ASSUMPTION: new port methods and arguments can be added so that existing
@@ -39,15 +50,25 @@
 
 ## Owner answers
 
-The answers of 2026-12-27 as `feature.md` records them: a time is always set;
-ADR and stakeholder requirement changes wait; a deploy may be approved unless
-the risk of losing data is high; such a risk waits; bug fixes are decided
-within these rules.
+- Note of 2026-12-27: fix the three findings the Check step left open, as it
+  proposed: an undone approval of bureau42 no longer counts in the queue's
+  earlier-approval lookup, with a test that the owner is asked again;
+  protected-path items of pull requests that no undo covers (Accept pull
+  requests, pull requests queued by hand) are left to the owner; the run
+  permission answer words the author, built and tested by a story.
+- The answers of 2026-12-27 as `feature.md` records them: a time is always set;
+  ADR and stakeholder requirement changes wait; a deploy may be approved unless
+  the risk of losing data is high; such a risk waits; bug fixes are decided
+  within these rules.
 
 ## Next
 
 For the owner:
 
+- The design documents do not yet say two things of your note. The table of
+  `feature.md` still lets auto mode decide every protected-path merge in
+  bureau42's repository, and arc42 08 "Who answered" does not list the run
+  permission answer. The story specs follow your note.
 - The restriction of the deciding run is not proven. Run the ignored real-CLI
   test of F179.18 before using auto mode for the first time.
 - Design's recommendation is still open: add `crates/b42-auto/**`,
