@@ -2,76 +2,86 @@
 
 ## State
 
-- Wrote `docs/features/179/feature.md` (vision, assumptions, five demo
-  scenarios).
-- Added StR-21 to StR-23, and SYS-90 to SYS-99.
-- Reused SYS-9, SYS-10, SYS-12, SYS-20, SYS-30, SYS-38, SYS-62, SYS-66 and
-  SYS-82.
-- Read the issue, the requirements, several ADRs, `bureau42.toml`, the decision
-  sync and part of the protected-path code. No code, test or ADR changed.
-  Nothing was run or tested.
-- Second run, after the Check step's three findings: more protected files
-  wait (build and CI files, and every protected merge outside bureau42's own
-  repository), auto mode's answers are marked as bureau42's and unconfirmed,
-  and the send back limit covers bugs. Changed SYS-92, SYS-94 and SYS-95.
+- Third run. Worked the owner's answers of 2026-12-27 into
+  `docs/features/179/feature.md` (assumptions and seven demo scenarios).
+- Changed this feature's own draft entries, keeping their IDs: StR-21, StR-23,
+  SYS-90 to SYS-94, SYS-96, SYS-98 and SYS-99. No new ID; the SYS range is
+  full.
+- Now: a time is required; ADR and stakeholder requirement changes wait;
+  `deploy` is approved unless the risk of losing data is high; bug fixes are
+  decided within these rules.
+- SYS-92 now narrows SYS-66. Added SYS-64 to the reused IDs.
+- No code, test or ADR changed. Nothing was run or tested.
 
 ## Assumptions
 
-- ASSUMPTION: auto mode answers T1, T2, open questions, retries, permission
-  prompts (always `deny`) and, in bureau42's own repository only,
-  protected-path merges of Rust source.
-- ASSUMPTION: `drop`, `go on without`, deploys, stuck notices, releasing a
-  feature and merging a `decision` pull request wait for the owner.
-- ASSUMPTION: protected merges that touch the policy, CI, the build, scripts,
-  agent rules, playbooks or migrations wait too.
+- ASSUMPTION: the risk of losing data is high for any migration that does more
+  than add, for changes to deploy, backup and database code, and when the
+  deciding agent says so or cannot rate it.
+- ASSUMPTION: an item whose pull request changes an ADR or a stakeholder
+  requirement gets neither `approve` nor `send back`.
+- ASSUMPTION: protected merges are approved only in bureau42's own repository
+  and never when they touch the policy, CI, the build, scripts, agent rules,
+  playbooks or migrations; bug fixes too.
+- ASSUMPTION: a deploy approval is critical and cannot be undone.
+- ASSUMPTION: `drop`, `go on without`, stuck notices, releasing a feature and
+  merging a `decision` pull request wait.
 - ASSUMPTION: no new money limit; one retry per thing and one send back per
-  step of a feature or bug each time auto mode is on.
-- ASSUMPTION: what auto mode decides is named as bureau42's and unconfirmed
-  until the owner keeps it.
-- ASSUMPTION: critical means an approval or send back of T1, T2 or a protected
-  merge, an answered question, or a decision reported as unsure or not fully
-  undoable.
-- ASSUMPTION: it ends by itself only when a time was set with `--for`.
-- ASSUMPTION: an agent run per item decides; undo reverts by one pull request
-  and asks the owner again.
+  step each time auto mode is on.
 
 The full list is in `feature.md`.
 
 ## Owner answers
 
-none
+Of 2026-12-27:
+
+- Time limit: yes, always set; auto mode ends by itself when it runs out.
+- Changing an ADR: waits, also an open question or decision whose answer adds
+  or changes one.
+- Release for testing: auto mode may approve a deploy, unless it has a high
+  risk of losing data.
+- High risk of losing data: waits; the draft states how it is rated.
+- Adjusting stakeholder requirements: waits, so an intent or cut that adds or
+  changes a StR waits.
+- Bug fixes: auto mode decides their items, including the protected-path merge,
+  within these rules.
+- Everything else in the table stays an assumption to confirm.
 
 ## Next
 
 For the owner, at T1:
 
-- The largest choice: auto mode approves protected-path merges, including
-  isolation, merge queue, proof rules and deploy code. That loosens ADR-0021.
-  CI and agent runs build and test such code once merged; the running
-  bureau42 takes it only with a deploy, which still waits, but the next deploy
-  you approve carries it, reviewed or not. To keep all protected paths
-  waiting, strike SYS-94 and its table row.
-- An agent judges text that agents wrote. A run that was misled can write an
-  item that argues for its own approval.
-- Undo after later work built on a decision can conflict and end by hand.
+- Auto mode will rarely pass T1 or T2 for a new feature. Shape mostly adds a
+  StR, and a `cut` item is often there because of a new ADR. Features gain
+  least; bug fixes, retries and deploys gain most.
+- Some bug-fix merges still wait: in other repositories, and those touching a
+  `Cargo.toml`, scripts, migrations and the other listed files. Confirm, or say
+  which of these bug fixes may merge.
+- Auto mode can now approve a protected merge and then deploy it, so protected
+  code can go live before you have seen it.
 
 For Design and Cut:
 
-- A new ADR is needed: it narrows ADR-0021 and SYS-62, and touches ADR-0006
-  (who answers T1 and T2) and ADR-0010 ("no code answers `allow` by itself"
-  still holds).
+- This needs a new ADR: it narrows ADR-0021, ADR-0022 (point 6), SYS-62 and
+  SYS-66, and touches ADR-0006 (who answers T1 and T2). ADR-0010 ("no code
+  answers `allow` by itself") still holds.
+- The `deploy` item's text names only the titles and migration file names
+  (`crates/b42-wire/src/deploy.rs`). Rating the risk needs the changed files
+  and the migrations' contents, so the list of files must be complete.
+- `b42d` applies migrations at start (`crates/b42d/src/main.rs`) and does not
+  ignore missing ones, so removing a migration that has run would stop it.
 - A migration is needed for the switch and the record, an `ask` path.
 - The daemon is the only writer of this state (SYS-12).
 - The deciding run must not itself raise items that it then answers.
+- An agent judges text that agents wrote; a misled run can write an item that
+  argues for its own approval. The fixed rules must not rest on the item text.
 - Merges of `decision` pull requests happen outside the merge queue today
-  (`crates/b42-wire/src/decisions.rs`: the pull request is never merged there).
-- Today's texts name the owner and must not for auto mode's answers: the
-  commit message in `decisions.rs`, `Owner's note` in `decision.rs`, "The
-  owner sent the pull request back" in `crates/b42-bug/src/lane.rs` and "sent
-  back by the owner" in `crates/b42-queue/src/engine.rs`. Other lanes may
-  have more; Design should search.
-- The list of files that wait (SYS-94) must be kept in step with the `ask`
-  list in `bureau42.toml`; a new protected file that acts before a deploy has
-  to go on both.
+  (`crates/b42-wire/src/decisions.rs`).
+- Today's texts name the owner and must not for auto mode's answers: the commit
+  message in `decisions.rs`, `Owner's note` in `decision.rs`, "The owner sent
+  the pull request back" in `crates/b42-bug/src/lane.rs` and "sent back by the
+  owner" in `crates/b42-queue/src/engine.rs`. Design should search for more.
+- The lists in SYS-93 and SYS-94 must be kept in step with the `ask` list in
+  `bureau42.toml`.
 - Undo of an answered question needs the document's `Decided:` mark removed
   again (`crates/b42-inbox/src/decision.rs` has no such rewrite).

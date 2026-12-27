@@ -35,9 +35,10 @@ they are fulfilled and which stories build them. (Issue #149.)
 
 ### StR-21 Work goes on while the owner is away
 
-The owner switches an auto mode on when they leave, in which bureau42 takes the
-decisions itself instead of waiting, and sees that it is on and since when.
-(Issue #179.)
+The owner switches an auto mode on when they leave, for a time they always set,
+in which bureau42 takes the decisions itself instead of waiting; it ends by
+itself when the time runs out, and the owner sees that it is on and since when.
+(Issue #179; owner, 2026-12-27.)
 
 ### StR-22 Review what was decided in the owner's absence
 
@@ -46,5 +47,7 @@ is critical, and keeps or undoes each decision. (Issue #179.)
 
 ### StR-23 Some decisions stay with the owner
 
-While the owner is away, bureau42 does not take a decision that cannot be taken
-back; it waits for them. (`ASSUMPTION`: the issue leaves the line open, #179.)
+While the owner is away, bureau42 waits for them on a decision that changes an
+ADR or a stakeholder requirement, or has a high risk of losing data. (Owner,
+2026-12-27, issue #179.) `ASSUMPTION`: also on one that throws work away or
+starts new work.

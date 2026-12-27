@@ -1,16 +1,31 @@
 # Auto mode: work goes on while the owner is away
 
-The owner switches auto mode on when they leave. bureau42 then answers what it
-would have asked them, where the answer can be taken back, and writes each
-decision down. Back again, the owner switches it off and goes through the
-critical ones: keep or undo. What cannot be taken back still waits.
+The owner switches auto mode on when they leave, for a time they set. bureau42
+then answers what it would have asked them and writes each decision down. Back
+again, the owner goes through the critical ones: keep or undo. A change to an
+ADR or a stakeholder requirement, and a high risk of losing data, still wait.
 
 Serves: StR-21, StR-22, StR-23
-Reuses: SYS-9, SYS-10, SYS-12, SYS-20, SYS-30, SYS-38, SYS-62, SYS-66, SYS-82
+Reuses: SYS-9, SYS-10, SYS-12, SYS-20, SYS-30, SYS-38, SYS-62, SYS-64, SYS-66,
+SYS-82
 
 ## Assumptions
 
-Nothing in this list is confirmed by the owner.
+Only the points under "The owner's answers" are confirmed. Every item that
+starts with `ASSUMPTION` is not.
+
+The owner's answers (2026-12-27, issue #179):
+
+- The owner always sets a time when switching auto mode on, and auto mode ends
+  by itself when it runs out.
+- Changing an ADR waits for the owner, also through an open question or a
+  decision whose answer adds or changes one.
+- Auto mode may approve a deploy, unless it has a high risk of losing data.
+- A high risk of losing data waits for the owner.
+- A change to stakeholder requirements waits: so does an intent or cut that
+  adds or changes a StR.
+- Auto mode decides the items of a bug fix, including its protected-path merge,
+  within these rules.
 
 What auto mode decides, and what waits:
 
@@ -19,35 +34,78 @@ What auto mode decides, and what waits:
 | T1 `intent`, T2 `cut` | `approve` or `send back` | yes |
 | Open question (`decision`) | picks an option | yes |
 | Protected paths, see below | `approve` or `send back` | yes |
+| `deploy` | `approve` | yes |
 | Exception that offers `retry` | `retry` | no |
 | Run `permission` prompt | `deny` with a note | no |
 | `drop`, `go on without` | waits | |
-| `deploy` | waits | |
 | `stuck` notice (`ok` only) | waits | |
 | Release of a parked feature | waits | |
 | Merge of a `decision` pull request | waits | |
+| Anything that changes an ADR or a StR | waits | |
+| High risk of losing data | waits | |
 
-- ASSUMPTION: the table above is what auto mode may take. The rule behind it:
-  it decides what can be taken back, and nothing that throws work away, starts
-  something new or changes what runs.
+The last two rows are the owner's and win over the rows above them.
+
+- ASSUMPTION: the rest of the table is what auto mode may take. Apart from the
+  owner's rules, it throws no work away and starts no new work.
+- ASSUMPTION: the items of a bug fix are decided by the same rows and limits as
+  those of a feature.
+
+Changes to ADRs and stakeholder requirements:
+
+- ASSUMPTION: an `intent`, `cut` or protected-path item waits, with no
+  `approve` and no `send back`, when its pull request adds, changes or deletes
+  a file under `docs/arc42/09-decisions/` or changes
+  `docs/requirements/stakeholder.md`, compared with the default branch. This
+  holds for a `cut` too when the owner already approved the StR at T1.
+- ASSUMPTION: an open question waits when it stands in one of these files, or
+  when the deciding agent cannot rule out that its answer adds or changes an
+  ADR or a StR.
+
+How the risk of losing data is rated:
+
+- ASSUMPTION: it is rated for a `deploy` (all changes from the running build to
+  the one offered) and for a protected-path merge. The risk is high when a
+  fixed rule or the deciding agent says so, or when it cannot be rated.
+- ASSUMPTION: the fixed rule says high for a change to an existing migration,
+  and for a new migration that does more than create tables or indexes, or add
+  columns that are nullable or have a default. So one that drops, deletes,
+  truncates, updates rows, renames or changes a type is high.
+- ASSUMPTION: the fixed rule also says high for a change to the code that
+  deploys, backs up, restores or opens the database:
+  `crates/b42/src/{deploy,release,supervise}*`, `crates/b42-wire/src/deploy*`,
+  `crates/b42-store/src/**` and `compose.yaml`.
+- ASSUMPTION: the deciding agent says high when code that runs would delete or
+  overwrite stored data in a new way.
+
+Protected paths:
+
 - ASSUMPTION: this widens ADR-0021. Auto mode may approve a protected-path
   merge, always as critical, and only in bureau42's own repository. In any
-  other repository it waits: bureau42 cannot know what acts there at a merge.
+  other repository it waits, a bug fix too: bureau42 cannot know what acts
+  there at a merge.
 - ASSUMPTION: it also waits when the list of changed files is incomplete, or
   when the pull request touches a file that acts at the merge, in CI, in a
-  build or in a script run by hand, or that is hard to take back:
+  build or in a script run by hand, or that is hard to take back, a bug fix
+  too:
   - rules: `bureau42.toml`, `.github/**`, `**/AGENTS.md`, `**/CLAUDE.md`,
     `**/.claude/**`, `playbooks/**`;
   - build and CI: `images/**`, `compose.yaml`, `scripts/**`, `.config/**`,
     `.cargo/**`, `rust-toolchain.toml`, `**/Cargo.toml`, `Cargo.lock`,
     `**/build.rs`, `crates/b42-testdb/**`;
   - data: `crates/*/migrations/**`.
-- ASSUMPTION: what is left to approve is protected Rust source, such as the
-  merge queue, the proof rules, isolation and deploy code. CI compiles and
-  tests it like any code, before and after the merge. The running bureau42
-  takes it only with a deploy, which waits (ADR-0021).
 - ASSUMPTION: the list of files that wait is fixed in the code, not set in
   `bureau42.toml`. A `never` path is refused as today.
+
+Deploys:
+
+- ASSUMPTION: auto mode answers `approve` or leaves the item open; it never
+  answers `later`. The deploy itself runs as today (SYS-64).
+- ASSUMPTION: bureau42 does not roll a deploy back on `undo`; only `keep` is
+  offered. The record names the build that ran before.
+
+Limits:
+
 - ASSUMPTION: auto mode files no bug and no feature of its own. The bugs that
   bureau42 already opens by itself (SYS-54) are opened as today.
 - ASSUMPTION: there is no new money limit. Auto mode raises no budget, cap or
@@ -61,17 +119,18 @@ What auto mode decides, and what waits:
 
 What is critical:
 
-- ASSUMPTION: a decision is critical when it approves or sends back T1, T2 or
-  a protected-path merge, or answers an open question; also when the deciding
-  agent says it is unsure or that the decision cannot be fully undone. The
-  other decisions are recorded but not in the list.
+- ASSUMPTION: a decision is critical when it approves a deploy, approves or
+  sends back T1, T2 or a protected-path merge, or answers an open question;
+  also when the deciding agent says it is unsure or that the decision cannot
+  be fully undone. The other decisions are recorded but not in the list.
 
 How it decides:
 
 - ASSUMPTION: one agent run per Inbox item, with no write access, decides from
-  the item alone, which holds all that is needed (SYS-30), and the
-  repository's documents. It counts against the usage guard. If it fails, or
-  answers with no offered option, or says it cannot decide, the item waits.
+  the item, which holds what the owner needs (SYS-30), the changes it is
+  about and the repository's documents. It counts against the usage guard. If
+  it fails, or answers with no offered option, or says it cannot decide, the
+  item waits.
 - ASSUMPTION: items already open when auto mode is switched on are decided too.
 - ASSUMPTION: the owner can still answer. The first answer wins (SYS-10).
 - ASSUMPTION: what bureau42 decides never reads as the owner's word. Its
@@ -83,12 +142,16 @@ How it decides:
 
 Time and switching:
 
-- ASSUMPTION: auto mode ends by itself only if the owner set a time:
-  `b42 auto on --for 8h`. Without it, it stays on until switched off.
-- ASSUMPTION: the commands are `b42 auto on`, `off`, `review`, `keep <n>` and
-  `undo <n>`. In the board one key switches on and off.
+- ASSUMPTION: the commands are `b42 auto on --for <time>` (such as `8h`),
+  `off`, `review`, `keep <n>` and `undo <n>`. `on` without a time is refused.
+  In the board one key switches off, and switches on after asking for the
+  time.
+- ASSUMPTION: there is no longest time. Switching on again while it is on sets
+  a new end.
+- ASSUMPTION: when the time runs out, the board says so and that decisions wait
+  for review; `b42 auto review` shows the list.
 - ASSUMPTION: one switch for all repositories.
-- ASSUMPTION: a run still deciding when auto mode goes off answers nothing.
+- ASSUMPTION: a run still deciding when auto mode ends answers nothing.
 
 Review and undo:
 
@@ -103,38 +166,53 @@ Review and undo:
   - merged: one pull request reverts everything merged because of it, and
     merges on green CI, the owner's `undo` being their word;
   - a `retry`: a run still going is stopped; usage spent stays spent;
-  - a `deny`: nothing to take back, so only `keep` is offered.
-- ASSUMPTION: where the revert conflicts or its CI is red, `undo` ends in an
-  Inbox exception and the owner finishes by hand. A deploy that already holds
-  the change is not rolled back; the next deploy carries the revert.
+  - a `deny` or a deploy: nothing to take back, so only `keep` is offered.
+- ASSUMPTION: where the revert conflicts, its CI is red, or it would remove a
+  migration that has already run, `undo` ends in an Inbox exception and the
+  owner finishes by hand. A deploy that already holds the change is not rolled
+  back; the next deploy carries the revert.
 
 ## Acceptance demo
 
-The scenarios run with a fake agent and a fake GitHub.
+The scenarios run with a fake agent, a fake GitHub and a fake deploy.
 
 Scenario: bureau42 answers while the owner is away
 
-- Given a feature that waits at T1 with an open `intent` item
-- When the owner runs `b42 auto on` and waits 2 minutes
+- Given a feature at T1 whose pull request changes no ADR and no StR
+- When the owner runs `b42 auto on --for 8h` and waits 2 minutes
 - Then the item reads `approve`, and Design starts with no owner touch
 - And `b42 auto review` lists it with question, answer, why and undo
 
-Scenario: the board shows it
+Scenario: a time is required, and the board shows it
 
 - Given auto mode is off
-- When the owner switches it on with the board's key
-- Then the board shows that auto mode is on and since what time
+- When the owner presses the board's key and enters `8h`
+- Then the board shows that auto mode is on, since when and until when
+- And `b42 auto on` without `--for` is refused
 
-Scenario: what cannot be taken back waits
+Scenario: ADRs and stakeholder requirements wait
 
 - Given auto mode is on
-- When an item `deploy` and a merge that touches `bureau42.toml` are raised
+- When a T1 item adds a StR and a T2 item adds an ADR
 - Then both stay open for the owner
+
+Scenario: a safe deploy goes out, a risky one waits
+
+- Given auto mode is on
+- When a `deploy` item adds a nullable column
+- Then it reads `approve`, and the deploy starts
+- When a later `deploy` item drops a column
+- Then it stays open for the owner
+
+Scenario: a bug fixes itself over a protected path
+
+- Given auto mode is on and a bug fix changes `crates/b42-queue/**`
+- When its protected-path item is raised in bureau42's own repository
+- Then bureau42 answers it, and the fix merges once approved and green
 
 Scenario: review and undo
 
-- Given auto mode approved a merge of `crates/b42-queue/**` in bureau42's own
-  repository, and it is merged
+- Given auto mode approved a merge of `crates/b42-queue/**`, and it is merged
 - When the owner runs `b42 auto off` and undoes that decision
 - Then a pull request reverts the merge, and the owner is asked again
 

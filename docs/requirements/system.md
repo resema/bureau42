@@ -862,47 +862,59 @@ drawing. (StR-11, StR-12.)
 ## Feature 179: auto mode while the owner is away
 
 From [the feature](../features/179/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. Once it does, SYS-94 narrows SYS-62:
-in auto mode the approval of some protected paths may be bureau42's.
+owner until its design pull request merges, except where an entry names the
+owner's answer. Once it does, SYS-94 narrows SYS-62 and SYS-92 narrows SYS-66:
+in auto mode the approval of some protected paths and deploys may be
+bureau42's.
 
 ### SYS-90 Switching auto mode
 
 WHEN the owner switches auto mode on or off, by one `b42` command or one action
-in the board, THE SYSTEM SHALL do so for all repositories at once and keep the
-state and the time it was switched on in Postgres. (StR-21. `ASSUMPTION`: one
-switch for all repositories.)
+in the board, THE SYSTEM SHALL do so for all repositories at once, refuse to
+switch it on without a time it lasts, and keep the state, the time it was
+switched on and its end in Postgres. (StR-21. Owner, 2026-12-27: a time is
+always set. `ASSUMPTION`: one switch for all repositories.)
 
 ### SYS-91 The board says so
 
 WHILE auto mode is on, THE SYSTEM SHALL show on the board that it is on, since
-when and, where a time was set, until when. (StR-21.)
+when and until when. (StR-21.)
 
 ### SYS-92 bureau42 answers
 
-WHILE auto mode is on, WHEN an Inbox item of kind `intent`, `cut` or `decision`,
-an `exception` that offers `retry` or a run `permission` item is open, THE
-SYSTEM SHALL within 2 minutes answer it with `approve` or `send back` (`intent`,
-`cut`), an offered option (`decision`), `retry` (`exception`) or `deny`
-(`permission`),
-or leave it open for the owner when no such answer can be given. (StR-21.
-`ASSUMPTION`: the answers, the 2 minutes, and at most one `retry` per thing and
-one `send back` per step of a feature or of a bug each time auto mode is on.)
+WHILE auto mode is on, WHEN an Inbox item of kind `intent`, `cut`, `decision`
+or `deploy`, an `exception` that offers `retry` or a run `permission` item, of a
+feature or of a bug, is open, THE SYSTEM SHALL within 2 minutes answer it with
+`approve` or `send back` (`intent`, `cut`), an offered option (`decision`),
+`approve` (`deploy`), `retry` (`exception`) or `deny` (`permission`), or leave
+it open for the owner where SYS-93 says so or no such answer can be given.
+(StR-21. Owner, 2026-12-27: deploys and bug fixes. `ASSUMPTION`: the other
+answers, the 2 minutes, and at most one `retry` per thing and one `send back`
+per step of a feature or of a bug each time auto mode is on.)
 
 ### SYS-93 What stays with the owner
 
-WHILE auto mode is on, THE SYSTEM SHALL NOT answer `drop`, `go on without` or
-`allow`, answer an item of kind `deploy` or `stuck`, release a feature, or merge
-a `decision` pull request. (StR-23. `ASSUMPTION`: the list.)
+WHILE auto mode is on, THE SYSTEM SHALL leave to the owner every item whose
+answer or pull request adds or changes an ADR or a stakeholder requirement,
+every deploy and protected-path merge with a high risk of losing data, `drop`,
+`go on without`, `allow`, `stuck` items, the release of a feature and the merge
+of a `decision` pull request. (StR-23. Owner, 2026-12-27: ADRs, stakeholder
+requirements and data loss. `ASSUMPTION`: the rest of the list; and the risk is
+high when the deciding agent says so, cannot rate it, or a changed file is an
+existing migration, a new migration that does more than create tables or indexes
+or add columns that are nullable or have a default, the code that deploys, backs
+up, restores or opens the database, or `compose.yaml`.)
 
 ### SYS-94 Protected paths in auto mode
 
 WHILE auto mode is on, WHEN a pull request waits for approval under SYS-62, THE
-SYSTEM SHALL answer it with `approve` or `send back` only if it is in
-bureau42's own repository and its list of changed files is complete and names,
-without regard to case, no `bureau42.toml`, `.github/**`, `**/AGENTS.md`,
-`**/CLAUDE.md`, `**/.claude/**`, `playbooks/**`, `images/**`, `compose.yaml`,
-`scripts/**`, `.config/**`, `.cargo/**`, `rust-toolchain.toml`,
-`**/Cargo.toml`, `Cargo.lock`, `**/build.rs`, `crates/b42-testdb/**` or
+SYSTEM SHALL answer it with `approve` or `send back` only if SYS-93 does not
+leave it to the owner, it is in bureau42's own repository and its list of
+changed files is complete and names, without regard to case, no
+`bureau42.toml`, `.github/**`, `**/AGENTS.md`, `**/CLAUDE.md`,
+`**/.claude/**`, `playbooks/**`, `images/**`, `compose.yaml`, `scripts/**`,
+`.config/**`, `.cargo/**`, `rust-toolchain.toml`, `**/Cargo.toml`,
+`Cargo.lock`, `**/build.rs`, `crates/b42-testdb/**` or
 `crates/*/migrations/**`, and otherwise leave it open. (StR-23. `ASSUMPTION`:
 the whole entry.)
 
@@ -917,10 +929,11 @@ marking.)
 
 ### SYS-96 The critical list
 
-THE SYSTEM SHALL mark a decision critical when it approves or sends back T1, T2
-or a protected-path merge, answers an open question, or was reported as unsure
-or not fully undoable, and SHALL collect the critical decisions that the owner
-has neither kept nor undone in one list. (StR-22. `ASSUMPTION`: the rule.)
+THE SYSTEM SHALL mark a decision critical when it approves a deploy, approves or
+sends back T1, T2 or a protected-path merge, answers an open question, or was
+reported as unsure or not fully undoable, and SHALL collect the critical
+decisions that the owner has neither kept nor undone in one list. (StR-22.
+`ASSUMPTION`: the rule.)
 
 ### SYS-97 Review
 
@@ -934,10 +947,10 @@ WHEN the owner undoes a decision, THE SYSTEM SHALL stop the work it let through
 that is not merged, revert in one pull request what was merged because of it,
 put the question to the owner again, and raise an Inbox exception where it
 cannot do so. (StR-22. `ASSUMPTION`: the whole entry; a deploy is not rolled
-back.)
+back, and a migration that has run is not removed.)
 
 ### SYS-99 Auto mode ends by itself
 
-WHERE the owner set a time when switching auto mode on, WHEN that time has
-passed, THE SYSTEM SHALL answer no further item and show on the board that auto
-mode ended and when. (StR-21. `ASSUMPTION`: without a time it stays on.)
+WHEN the time set for auto mode has passed, THE SYSTEM SHALL switch it off,
+answer no further item and show on the board that auto mode ended and when.
+(StR-21. Owner, 2026-12-27.)
