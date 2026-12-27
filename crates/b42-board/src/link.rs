@@ -414,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_first_n_after_send_back_is_not_typed() {
+    fn a_first_n_after_send_back_is_text() {
         let answer: Answerer = Box::new(|_, _, note| match note {
             Some(_) => Ok(()),
             None => Err(b42_inbox::AnswerError::NoteRequired),
@@ -424,6 +424,6 @@ mod tests {
         for c in "nnot".chars() {
             p.key(Key::Char(c));
         }
-        assert_eq!(p.draft.as_deref(), Some("not"));
+        assert_eq!(p.draft.as_deref(), Some("nnot"));
     }
 }

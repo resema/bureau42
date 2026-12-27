@@ -66,9 +66,6 @@ pub struct InboxPane {
     entered: Option<String>,
     /// The item in view changed by something other than a move here.
     replaced: bool,
-    /// The note line was opened by `send back`: a first `n` is the key that
-    /// used to open it, not text.
-    skip_n: bool,
 }
 
 impl InboxPane {
@@ -87,7 +84,6 @@ impl InboxPane {
             shared: None,
             entered: None,
             replaced: false,
-            skip_n: false,
         };
         pane.apply(items);
         pane
@@ -185,7 +181,6 @@ impl InboxPane {
     }
 
     fn edit_key(&mut self, key: Key) {
-        let skip_n = std::mem::take(&mut self.skip_n);
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
@@ -193,7 +188,6 @@ impl InboxPane {
             self.message = None;
         }
         match key {
-            Key::Char('n') if skip_n => {}
             Key::Enter => self.note = self.draft.take().unwrap_or_default(),
             Key::Esc => self.draft = None,
             Key::Backspace => {
@@ -222,7 +216,6 @@ impl InboxPane {
             }
             Err(AnswerError::NoteRequired) => {
                 self.draft = Some(String::new());
-                self.skip_n = true;
                 format!("'{option}' needs a note: type, enter, {option} again")
             }
             Err(AnswerError::AlreadyAnswered) => format!("#{id} was already answered"),
@@ -313,7 +306,6 @@ impl Pane for InboxPane {
             Key::Char('n') => {
                 if self.current().is_some() {
                     self.draft = Some(self.note.clone());
-                    self.skip_n = false;
                 }
             }
             Key::Char(_) | Key::Digit(_) => self.answer_key(key),
