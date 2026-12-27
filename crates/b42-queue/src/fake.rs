@@ -49,6 +49,22 @@ struct State {
     counter: u32,
     /// `bureau42.toml` of the default branch.
     config: Option<String>,
+    /// The files of the default branch: what the merged pull requests left there.
+    main: BTreeMap<String, String>,
+    /// Contents of blobs; an unknown blob's content is its name.
+    blobs: BTreeMap<String, Vec<u8>>,
+}
+
+fn apply(tree: &mut BTreeMap<String, String>, files: &[ChangedFile]) {
+    for f in files {
+        if let Some(old) = &f.previous {
+            tree.remove(old);
+        }
+        match &f.blob {
+            Some(b) => tree.insert(f.path.clone(), b.clone()),
+            None => tree.remove(&f.path),
+        };
+    }
 }
 
 #[derive(Default)]
@@ -179,6 +195,71 @@ impl QueueForge for FakeForge {
         Ok(())
     }
 
+    /// A pull request's head is main and its own changes; any other ref is main.
+    async fn tree(&self, _repo: &str, git_ref: &str) -> Result<Tree> {
+        let mut s = self.0.lock().unwrap();
+        s.calls.push(format!("tree {git_ref}"));
+        let mut files = s.main.clone();
+        if let Some(p) = s.prs.values().find(|p| p.head == git_ref) {
+            apply(&mut files, &p.files);
+        }
+        Ok(Tree {
+            files,
+            complete: true,
+        })
+    }
+
+    async fn blob(&self, _repo: &str, sha: &str) -> Result<Vec<u8>> {
+        let s = self.0.lock().unwrap();
+        Ok(s.blobs
+            .get(sha)
+            .cloned()
+            .unwrap_or_else(|| sha.as_bytes().to_vec()))
+    }
+
+    async fn commit(
+        &self,
+        _repo: &str,
+        pr: i32,
+        info: &PrInfo,
+        message: &str,
+        changes: &[FileChange],
+    ) -> Result<CommitResult> {
+        let mut s = self.0.lock().unwrap();
+        s.calls.push(format!("commit {pr} {message}"));
+        s.counter += 1;
+        let n = s.counter;
+        let State { prs, blobs, .. } = &mut *s;
+        let p = prs.get_mut(&pr).unwrap();
+        if p.head != info.head_sha {
+            return Ok(CommitResult::HeadChanged);
+        }
+        for (i, change) in changes.iter().enumerate() {
+            match change {
+                FileChange::Rename { from, to, .. } => {
+                    let Some(f) = p.files.iter_mut().find(|f| f.path == *from) else {
+                        bail!("#{pr} does not change {from}");
+                    };
+                    f.path = to.clone();
+                }
+                FileChange::Write { path, content } => {
+                    let blob = format!("blob{n}-{i}");
+                    blobs.insert(blob.clone(), content.clone());
+                    match p.files.iter_mut().find(|f| f.path == *path) {
+                        Some(f) => f.blob = Some(blob),
+                        None => p.files.push(ChangedFile {
+                            path: path.clone(),
+                            previous: None,
+                            blob: Some(blob),
+                        }),
+                    }
+                }
+            }
+        }
+        p.head = format!("{}-r{n}", p.head);
+        Ok(CommitResult::Committed(p.head.clone()))
+    }
+
     async fn merge(&self, _repo: &str, pr: i32, sha: &str) -> Result<MergeResult> {
         let mut s = self.0.lock().unwrap();
         s.calls.push(format!("merge {pr} {sha}"));
@@ -199,6 +280,8 @@ impl QueueForge for FakeForge {
         }
         let m = format!("merge{n}");
         p.merged = Some(m.clone());
+        let files = p.files.clone();
+        apply(&mut s.main, &files);
         // Main moved: every other open pull request is behind now.
         for (k, o) in s.prs.iter_mut() {
             if *k != pr && o.merged.is_none() {
