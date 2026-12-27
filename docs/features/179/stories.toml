@@ -303,10 +303,13 @@ password. The runner gives no proposal when the first output line lists another
 tool or mode, or the proposal holds the Claude token. It raises no item and is
 counted by the usage guard. StepSpec struct literals in existing tests keep
 compiling.
+ADR-0036: `decide` is headless whatever `B42_RUN_MODE` says; it gets no session
+id, takes no typed input and keeps its transcript in `runs/<id>`.
 Done when: the tests of arc42 08 "Tests of auto mode" for this run pass: a
 golden command line, and with a fake runtime another tool, another mode, the
-token in the proposal, an adapter without the command and no `allow`; plus one
-ignored test with the real CLI that asks it to run a command, read
+token in the proposal, an adapter without the command and no `allow`; a `decide`
+spec that asks for interactive mode still runs headless with no session id; plus
+one ignored test with the real CLI that asks it to run a command, read
 `/proc/self/environ` and write another file.
 """
 
@@ -343,10 +346,12 @@ the pull request, with item, diff and migrations as context files marked as
 material to judge; result in `.b42/decide.json`; 90 s. The changed file list is
 complete or reported as cut. Every reader of step_runs (cost, board, reports,
 stuck look, usage guard, pane feed, herdr) copes with a run that has no bug and
-no feature.
+no feature. A running `decide` run gets a follow pane on the Runs tab, as any
+headless run (ADR-0036, SYS-29).
 Done when: tests with a fake runtime and a fake GitHub show the pack, the
 read proposal, a timeout leaving the item, and the board, reports, stuck look,
-feed and herdr reading a TestSchema that holds a `decide` run.
+feed and herdr reading a TestSchema that holds a `decide` run; herdr lists it
+among the running runs, not the interactive ones.
 """
 
 [[story]]

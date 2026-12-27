@@ -2,25 +2,14 @@
 
 ## State
 
-- Updated `docs/features/179/stories.toml` for the owner's note on the three
-  findings of the Check step: now 19 stories, `F179.1` to `F179.19`. Numbers 1
-  to 18 are unchanged.
-- Finding 1: `undo-core` (F179.12) now has `protect.rs` in its paths. An undone
-  approval of bureau42 no longer counts in the queue's earlier-approval lookup,
-  and a test shows that the owner is asked again.
-- Finding 2: `classify` (F179.4) leaves a protected-path item to the owner when
-  no undo covers its pull request: Accept pull requests, and entries queued by
-  hand with `b42 queue add`.
-- Finding 3: new story `permission-author` (F179.19) words a run permission
-  `deny` of bureau42 as bureau42's (`permission.rs`). It comes after `author`
-  and `restricted-run`, whose paths cover the runner's sources. `demo` also
-  comes after it.
-- `restricted-run` (F179.18) builds the restricted command of the deciding run
-  (ADR-0035 point 6). `author-lanes` (F179.6) takes the pack and the playbooks
-  of arc42 08 "Who answered".
+- Rerun after Design added ADR-0036. The plan keeps its 19 stories, `F179.1`
+  to `F179.19`, with the same numbers, links, paths and requirements.
+- Two specs changed. `restricted-run` (F179.18) now asks that `decide` runs
+  headless whatever `B42_RUN_MODE` says, with no session id. `decide-run`
+  (F179.9) now asks for its follow pane on the Runs tab.
 - SYS-90 to SYS-99 are each built by at least one story.
 - One existing test is named to change: the table list in `schema.rs`.
-- No code, requirement, arc42, ADR or design file changed. No test was run.
+- Only `stories.toml` and this handoff changed. No test was run.
 
 ## Assumptions
 
@@ -47,15 +36,18 @@
   ADR-0035 point 7.
 - ASSUMPTION: `crates/b42-auto/**` joins `ask` in `bureau42.toml`, as Design
   asked. SYS-94's list of files that wait is unchanged.
+- ASSUMPTION: the existing pane code gives a `decide` run its follow pane (read,
+  not run), so `decide-run` only has to test it.
 
 ## Owner answers
 
-- Note of 2026-12-27: fix the three findings the Check step left open, as it
-  proposed: an undone approval of bureau42 no longer counts in the queue's
-  earlier-approval lookup, with a test that the owner is asked again;
-  protected-path items of pull requests that no undo covers (Accept pull
-  requests, pull requests queued by hand) are left to the owner; the run
-  permission answer words the author, built and tested by a story.
+- Note of 2026-12-27, given to the earlier Cut run and still in the plan: fix
+  the three findings the Check step left open, as it proposed: an undone
+  approval of bureau42 no longer counts in the queue's earlier-approval lookup,
+  with a test that the owner is asked again; protected-path items of pull
+  requests that no undo covers (Accept pull requests, pull requests queued by
+  hand) are left to the owner; the run permission answer words the author,
+  built and tested by a story.
 - The answers of 2026-12-27 as `feature.md` records them: a time is always set;
   ADR and stakeholder requirement changes wait; a deploy may be approved unless
   the risk of losing data is high; such a risk waits; bug fixes are decided
