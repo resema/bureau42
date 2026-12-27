@@ -1,7 +1,7 @@
 # 6. Runtime view
 
-This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the scenarios of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and feature #184 (ADR-0038, ADR-0039).
 
 ## `b42 stuck`
 
@@ -125,3 +125,42 @@ A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
 and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
+
+## A step run behind its proxy
+
+```text
+runner                 Docker                proxy              Inbox
+ | list: built-in + adapter + owner            |                  |
+ | network create --internal -->|              |                  |
+ | run proxy, join both ------->|------------->| ready            |
+ | run step on the network ---->|              |                  |
+ |                              |-- CONNECT -->| listed: tunnel   |
+ |                              |-- CONNECT -->| refused: line    |
+ | read the proxy's lines ---------------------|                  |
+ |-- item, unless one is open for repo + host ------------------->|
+ | step ends; read the rest; remove step, proxy, network          |
+```
+
+1. The list is built before the container starts. An invalid `allowed_hosts`
+   entry or settings file fails the start.
+2. The runner waits for the proxy's ready line. If network, proxy or join
+   fails, it removes what it made, starts no step and says why in the error.
+   The run is not recorded, so the same input can start again (SYS-102).
+3. The run loop reads refusals while the step runs, and once more after it
+   ends. A refusal changes nothing in the run.
+4. An interactive run keeps its proxy as long as its container.
+5. When the daemon starts, lost runs lose their step container, proxy and
+   network. Refusals not yet read are not reported (`ASSUMPTION`).
+
+## A push of a step
+
+1. A lane has a successful run and calls `push_branch` with its logins.
+2. The daemon makes its repository, fetches all branches of the remote, then
+   the clone's `HEAD` (SYS-61).
+3. It scans the commits of `HEAD` that no fetched branch holds.
+4. Nothing found: it pushes that commit, as before.
+5. Found, or not completed: nothing is pushed, no pull request is opened or
+   changed, and `push_branch` returns `PushStopped`.
+6. The lane raises the exception of its work item at once, without the
+   automatic rerun. `retry` reruns the step with the finding (never the value)
+   as new input (SYS-9); `drop` drops the work, as other exceptions do.
