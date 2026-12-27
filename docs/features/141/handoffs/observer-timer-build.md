@@ -19,6 +19,10 @@
   warnings` are clean.
 - Not tried against a real herdr, Keychain or `b42 up`. The acceptance demo
   scenarios ran only as the tests with fakes.
+- A second Build run on 2026-12-27 found this work committed (078794f) and
+  changed no code. It ran again: the workspace tests (1023 passed, 1 skipped),
+  the doc tests, `fmt` and `clippy`, all clean.
+- The CI output given with both runs is timed 08:01, before 078794f (08:15).
 
 ## Assumptions
 
