@@ -31,19 +31,30 @@ What auto mode decides, and what waits:
   it decides what can be taken back, and nothing that throws work away, starts
   something new or changes what runs.
 - ASSUMPTION: this widens ADR-0021. Auto mode may approve a protected-path
-  merge, always as critical. It still waits when the pull request touches
-  `bureau42.toml`, `.github/**`, `**/AGENTS.md`, `**/CLAUDE.md`,
-  `**/.claude/**`, `playbooks/**` or `crates/*/migrations/**`, or when the
-  list of changed files is incomplete. These act at the merge, or are hard to
-  take back. Other protected code runs only after a deploy, which waits.
-- ASSUMPTION: that list is fixed in the code, not set in `bureau42.toml`, and
-  holds for every repository. A `never` path is refused as today.
+  merge, always as critical, and only in bureau42's own repository. In any
+  other repository it waits: bureau42 cannot know what acts there at a merge.
+- ASSUMPTION: it also waits when the list of changed files is incomplete, or
+  when the pull request touches a file that acts at the merge, in CI, in a
+  build or in a script run by hand, or that is hard to take back:
+  - rules: `bureau42.toml`, `.github/**`, `**/AGENTS.md`, `**/CLAUDE.md`,
+    `**/.claude/**`, `playbooks/**`;
+  - build and CI: `images/**`, `compose.yaml`, `scripts/**`, `.config/**`,
+    `.cargo/**`, `rust-toolchain.toml`, `**/Cargo.toml`, `Cargo.lock`,
+    `**/build.rs`, `crates/b42-testdb/**`;
+  - data: `crates/*/migrations/**`.
+- ASSUMPTION: what is left to approve is protected Rust source, such as the
+  merge queue, the proof rules, isolation and deploy code. CI compiles and
+  tests it like any code, before and after the merge. The running bureau42
+  takes it only with a deploy, which waits (ADR-0021).
+- ASSUMPTION: the list of files that wait is fixed in the code, not set in
+  `bureau42.toml`. A `never` path is refused as today.
 - ASSUMPTION: auto mode files no bug and no feature of its own. The bugs that
   bureau42 already opens by itself (SYS-54) are opened as today.
 - ASSUMPTION: there is no new money limit. Auto mode raises no budget, cap or
   usage limit, so the usage guard (SYS-38) and the step budgets bound the
-  spending. It retries one thing at most once, and sends one step of a feature
-  back at most once, per time it is on.
+  spending. Each time it is on, it retries one thing at most once, and sends
+  one step of a feature or of a bug back at most once. Where it would send
+  back again, the item waits.
 - ASSUMPTION: "other places where it waits" means bureau42's own lanes. Agents
   and scripts outside them, such as `scripts/mergechain.sh`, still need the
   owner's word (AGENTS.md).
@@ -63,6 +74,12 @@ How it decides:
   answers with no offered option, or says it cannot decide, the item waits.
 - ASSUMPTION: items already open when auto mode is switched on are decided too.
 - ASSUMPTION: the owner can still answer. The first answer wins (SYS-10).
+- ASSUMPTION: what bureau42 decides never reads as the owner's word. Its
+  answer and note are named as bureau42's and unconfirmed wherever they go:
+  into a step's input, a handoff, a document or a commit message. For an open
+  question the commit reads `decided by bureau42 in auto mode (ASSUMPTION)`,
+  not `decided by the owner`, and the line under the table starts with
+  `ASSUMPTION`, not `Owner's note`.
 
 Time and switching:
 
@@ -77,8 +94,11 @@ Review and undo:
 
 - ASSUMPTION: the review blocks nothing. A decision stays in the list until the
   owner keeps or undoes it, also over later times in auto mode.
-- ASSUMPTION: `keep` only marks the decision. `undo` takes back what followed
-  from it and puts the question to the owner again:
+- ASSUMPTION: `keep` marks the decision as the owner's. For an open question
+  it also removes the unconfirmed mark from the document, on the pull
+  request's branch or, once merged, by a pull request that merges on green
+  CI. `undo` takes back what followed from the decision and puts the question
+  to the owner again:
   - not yet merged: the work it let through stops;
   - merged: one pull request reverts everything merged because of it, and
     merges on green CI, the owner's `undo` being their word;
@@ -113,7 +133,8 @@ Scenario: what cannot be taken back waits
 
 Scenario: review and undo
 
-- Given auto mode approved a protected-path merge, and it is merged
+- Given auto mode approved a merge of `crates/b42-queue/**` in bureau42's own
+  repository, and it is merged
 - When the owner runs `b42 auto off` and undoes that decision
 - Then a pull request reverts the merge, and the owner is asked again
 

@@ -886,7 +886,7 @@ SYSTEM SHALL within 2 minutes answer it with `approve` or `send back` (`intent`,
 (`permission`),
 or leave it open for the owner when no such answer can be given. (StR-21.
 `ASSUMPTION`: the answers, the 2 minutes, and at most one `retry` per thing and
-one `send back` per step of a feature each time auto mode is on.)
+one `send back` per step of a feature or of a bug each time auto mode is on.)
 
 ### SYS-93 What stays with the owner
 
@@ -897,16 +897,23 @@ a `decision` pull request. (StR-23. `ASSUMPTION`: the list.)
 ### SYS-94 Protected paths in auto mode
 
 WHILE auto mode is on, WHEN a pull request waits for approval under SYS-62, THE
-SYSTEM SHALL answer it with `approve` or `send back` only if its list of changed
-files is complete and names no `bureau42.toml`, `.github/**`, `**/AGENTS.md`,
-`**/CLAUDE.md`, `**/.claude/**`, `playbooks/**` or `crates/*/migrations/**`,
-and otherwise leave it open. (StR-23. `ASSUMPTION`: the whole entry.)
+SYSTEM SHALL answer it with `approve` or `send back` only if it is in
+bureau42's own repository and its list of changed files is complete and names,
+without regard to case, no `bureau42.toml`, `.github/**`, `**/AGENTS.md`,
+`**/CLAUDE.md`, `**/.claude/**`, `playbooks/**`, `images/**`, `compose.yaml`,
+`scripts/**`, `.config/**`, `.cargo/**`, `rust-toolchain.toml`,
+`**/Cargo.toml`, `Cargo.lock`, `**/build.rs`, `crates/b42-testdb/**` or
+`crates/*/migrations/**`, and otherwise leave it open. (StR-23. `ASSUMPTION`:
+the whole entry.)
 
 ### SYS-95 The record of a decision
 
 WHEN auto mode answers an Inbox item, THE SYSTEM SHALL record what was asked,
 the answer, why, what it would take to undo it, when, and whether it is
-critical. (StR-22.)
+critical, and, until the owner keeps the decision, SHALL name its answer and
+note as bureau42's and unconfirmed (`ASSUMPTION`), never as the owner's,
+wherever it passes them on or commits them. (StR-22. `ASSUMPTION`: the
+marking.)
 
 ### SYS-96 The critical list
 
