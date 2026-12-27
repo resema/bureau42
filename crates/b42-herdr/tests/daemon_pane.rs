@@ -781,6 +781,48 @@ fn sys33_up_restarts_the_daemon_in_its_pane_when_a_herdr_restart_left_a_plain_sh
     assert!(!f.calls()[before..].iter().any(|c| c.contains("pane run")));
 }
 
+/// Bug #196: right after herdr starts, `pane process-info` fails. That is no answer, so it is not
+/// "the daemon runs": `up` asks again, sees the plain shell and starts the daemon.
+#[test]
+fn sys33_bug196_up_starts_the_daemon_when_herdr_cannot_say_at_first_after_a_restart() {
+    let root = tmp("s33-bug196");
+    let mut rows = board_rows();
+    rows.push(("w2:p7", Some("prs"), "w2:t1"));
+    rows.push(("w2:p20", Some("daemon"), "w2:t2"));
+    rows.push(("w2:p19", Some("runs"), "w2:t2"));
+    rows.push(("w2:p21", Some("cli"), "w2:t2"));
+    let mut f = fake(&root, WORKSPACES, &panes_json(&rows), true);
+    std::fs::write(root.join("tabs.json"), TABS_ALL).unwrap();
+    proc(&root, "w2:p20", "/bin/sh");
+    // The first two questions about the daemon pane fail, the later ones are answered.
+    let restarting = root.join("herdr-restarting");
+    std::fs::write(
+        &restarting,
+        format!(
+            r#"#!/bin/sh
+if [ "$1 $2 $4" = "pane process-info w2:p20" ]; then
+  n=$(cat "{root}/asked" 2>/dev/null || echo 0); echo $((n+1)) > "{root}/asked"
+  if [ "$n" -lt 2 ]; then echo "not ready" >&2; exit 1; fi
+fi
+exec "{root}/herdr" "$@"
+"#,
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&restarting, std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.herdr = f.herdr.with_bin(restarting);
+    let mut r = UpReport::default();
+    up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap();
+    let t = tail(&f);
+    assert!(
+        t.contains(&"pane run w2:p20 '/bin/b42d'".to_owned()),
+        "{t:?}"
+    );
+    assert!(r.daemon_started);
+}
+
 #[test]
 fn sys46_up_moves_a_running_daemon_to_the_strip_without_typing_it_again() {
     let root = tmp("s46-up-old-runs-tab");
