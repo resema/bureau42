@@ -420,6 +420,12 @@ impl CodeHost for Fake {
             }
             let failed = match s.main_ci_at.get(sha).or_else(|| s.ci.get(sha)) {
                 Some(CiStatus::Pending) => return Report::Pending,
+                Some(CiStatus::NotStarted { url, reason }) => {
+                    return Report::NotStarted {
+                        url: url.clone(),
+                        reason: reason.clone(),
+                    };
+                }
                 Some(CiStatus::Failure { failed, .. }) => failed.clone(),
                 _ => Vec::new(),
             };
