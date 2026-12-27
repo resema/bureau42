@@ -48,10 +48,11 @@ The list:
   `crates.io`, `index.crates.io`, `static.crates.io`; `registry.npmjs.org`;
   `pypi.org` and `files.pythonhosted.org` (the demo project is Python). That
   Claude Code needs no other host to run a step is not confirmed.
-- ASSUMPTION: the owner's entries are added to this list. There is one list for
-  all repositories and all step kinds, not one per step.
-- ASSUMPTION: a step run by Codex also reaches the API of its own vendor, and
-  only such a step does.
+- ASSUMPTION: the owner's entries are added to this list. They are the same for
+  all repositories and all step kinds.
+- ASSUMPTION: a step run by Codex (ADR-0016) also reaches its vendor's API,
+  `api.openai.com`, and only such a step gets that built-in entry. That a run
+  with an API key needs no other host of that vendor is not confirmed.
 - ASSUMPTION: the owner widens the list by editing the file. No Inbox answer
   changes it.
 - ASSUMPTION: "bureau42's own test database" is the Postgres that
@@ -91,6 +92,12 @@ Scenario: a place on the list and one that is not
 - When it requests `https://index.crates.io` and `https://example.com`
 - Then the first is answered and the second is refused
 - And the Inbox has one item that names `example.com`, the repository and run
+
+Scenario: only a Codex step reaches Codex's vendor
+
+- Given the default list, one step run by Codex and one run by Claude Code
+- When each step container requests `https://api.openai.com`
+- Then the Codex step is answered and the Claude Code step is refused
 
 Scenario: the owner widens the list
 

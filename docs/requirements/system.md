@@ -873,11 +873,14 @@ connection, those to the host machine and the live database included. (StR-31.
 
 ### SYS-101 The allowed list is the owner's
 
-THE SYSTEM SHALL take the allowed list from its built-in entries (Anthropic's
-API, GitHub and the package registries of the build) and the entries the owner
-adds in the host's settings file, which no step container can write, applying a
-change from the next run on. (StR-31, StR-33. `ASSUMPTION`: the file is
-`~/.config/bureau42/config.toml`, with one list for all repositories.)
+THE SYSTEM SHALL take the allowed list of a step from its built-in entries
+(Anthropic's API, GitHub and the package registries of the build; for a step
+run by Codex, and for no other step, also the API of Codex's vendor) and the
+entries the owner adds in the host's settings file, which no step container can
+write, applying a change from the next run on. (StR-31, StR-33. `ASSUMPTION`:
+the Codex entry, `api.openai.com`; the file is
+`~/.config/bureau42/config.toml`, with one list of the owner's entries for all
+repositories.)
 
 ### SYS-102 No limit, no step
 

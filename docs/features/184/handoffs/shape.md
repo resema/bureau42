@@ -2,8 +2,12 @@
 
 ## State
 
-- Wrote `docs/features/184/feature.md` (vision, assumptions, seven demo
+- Wrote `docs/features/184/feature.md` (vision, assumptions, eight demo
   scenarios).
+- Rerun after the Check step: SYS-101 now gives a Codex step, and no other, the
+  API of Codex's vendor as a built-in entry (ADR-0016). It had named only
+  Anthropic, GitHub and the registries, so a Codex step would have been
+  refused. The feature text and one new scenario say the same.
 - Added StR-31 to StR-33 and SYS-100 to SYS-106.
 - Reused SYS-9, SYS-10, SYS-30, SYS-61 and SYS-67.
 - Read the issue, the requirements and parts of the code and documents. No
@@ -25,6 +29,8 @@
   for all repositories, widened only by editing it.
 - ASSUMPTION: the built-in list includes PyPI, besides what the issue names.
 - ASSUMPTION: the demo repository gets the same list.
+- ASSUMPTION: the host for a Codex step is `api.openai.com`, with the API key
+  login. No real Codex run has confirmed it.
 - ASSUMPTION: the test database is the one inside the container; the host is
   closed.
 - ASSUMPTION: attempts that bypass the proxy are refused but not reported.
@@ -71,3 +77,5 @@ For Design and Cut:
   break a run or fill the Inbox; turn them off where it can be done.
 - `b42 run` (`crates/b42-runner/src/cli.rs`) also starts containers and needs
   the same limit.
+- The list now differs between a Codex step and any other, so the proxy has to
+  know which container asks, or each list needs its own proxy.
