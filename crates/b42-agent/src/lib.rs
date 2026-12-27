@@ -183,6 +183,22 @@ pub enum AgentEvent {
     BackgroundEnded(String),
     /// The owner typed into the session (not the prompt the runner passed).
     UserText(String),
+    /// The CLI itself says the plan's usage limit is hit (#159), with the reset time it named;
+    /// `None` when that time cannot be read.
+    UsageLimit(Option<ResetClock>),
+}
+
+/// A reset time as a CLI names it: a time of day in a named time zone, without a date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetClock {
+    /// 0 to 23.
+    pub hour: u32,
+    pub minute: u32,
+    /// The zone's name, as written (`UTC`, `Europe/Berlin`).
+    pub zone: String,
+    /// The length of the window the limit is of, when the message says it: the reset cannot
+    /// be further away.
+    pub window_hours: Option<u32>,
 }
 
 /// Stateful, one per run: dedup of repeated usage lives here.

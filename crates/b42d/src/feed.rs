@@ -120,7 +120,13 @@ impl Feed {
                     say(at, format!("run {} done: {what} ok", r.id));
                 } else {
                     let reason = r.exit_reason.as_deref().unwrap_or("no reason recorded");
-                    say(at, format!("run {} failed: {what} ({reason})", r.id));
+                    // #159: a usage limit is no failure; the step waits.
+                    let how = if reason == "usage-limit" {
+                        "waits"
+                    } else {
+                        "failed"
+                    };
+                    say(at, format!("run {} {how}: {what} ({reason})", r.id));
                 }
             }
             self.runs.insert(r.id, r.status.clone());

@@ -179,7 +179,9 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     .fetch_all(pool)
     .await?;
     let runs = sqlx::query(
-        "select story_id, step, status, id from step_runs \
+        "select story_id, step, id, \
+                case when exit_reason = 'usage-limit' then exit_reason else status end as status \
+         from step_runs \
          where feature_id = $1 and story_id is not null order by id",
     )
     .bind(id)
