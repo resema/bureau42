@@ -858,3 +858,40 @@ THE SYSTEM SHALL lay out the Plan tab as the approved drawing, with the roadmap
 on top and the selected feature and the plan chat below it, let every action of
 the pane be done by key, and check the tab in the look test against that
 drawing. (StR-11, StR-12.)
+
+## Feature 201: a step's question reaches the owner
+
+From [the feature](../features/201/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges.
+
+### SYS-140 How a step asks the owner
+
+WHEN an agent step that writes a handoff starts, THE SYSTEM SHALL tell it to
+mark each question the owner must decide as a list item in `## Next` of the
+handoff that starts with `QUESTION:`. (StR-71. `ASSUMPTION`: the marker.)
+
+### SYS-141 A question item
+
+WHEN THE SYSTEM accepts a handoff with marked questions, THE SYSTEM SHALL raise
+for each one, once, an Inbox item of kind `question` with the question word for
+word, what asked it and its context, and the one option `answer`, which it
+refuses without a note. (StR-71. `ASSUMPTION`: kind, option and note.)
+
+### SYS-142 Work waits for its answer
+
+WHILE a question item of a bug, feature or story is unanswered, THE SYSTEM SHALL
+start no further agent step of it, raise no T1 or T2 item for it, pass no T2 and
+merge no pull request of it, and SHALL go on with other work. (StR-72.
+`ASSUMPTION`: T1, T2 and the merge; a story holds only itself.)
+
+### SYS-143 The answer in the handoff
+
+WHEN every question of a handoff is answered, THE SYSTEM SHALL write each
+question and its answer word for word into `## Owner answers` of that handoff,
+on its branch and in the stored copy, and give them to the next step before it
+starts. (StR-72. `ASSUMPTION`: the daemon's commit and the prompt.)
+
+### SYS-144 A question that no longer matters
+
+WHEN a bug or feature is dropped or its issue is closed, THE SYSTEM SHALL close
+its unanswered question items. (StR-71. `ASSUMPTION`.)

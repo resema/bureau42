@@ -32,3 +32,13 @@ they release it. (Issue #149.)
 
 The owner reads which requirements a feature fulfils, their full text, whether
 they are fulfilled and which stories build them. (Issue #149.)
+
+### StR-71 Be asked what a step needs from me
+
+The owner gets every question a step has for them in the Inbox, word for word,
+without reading handoffs to find it. (Issue #201.)
+
+### StR-72 My answer reaches the work
+
+The work that asked does not go on until the owner has answered, and what runs
+next reads the answer, with no edit of the database by hand. (Issue #201.)
