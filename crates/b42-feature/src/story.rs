@@ -45,6 +45,7 @@ use crate::rebase::is_marker;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::store as feature_store;
 use anyhow::{Context, Result};
+use b42_bug::ci_outage;
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::{self, FixVerdict, Policy};
@@ -1060,6 +1061,40 @@ impl StoryLane {
         self.raise(s, n, resume, "CI did not finish", text).await
     }
 
+    /// CI of `sha` did not start (#182): the step is not judged. Ask for CI again when due,
+    /// tell the owner once, and wait; the CI timeout starts over when CI runs.
+    async fn ci_not_started(
+        &self,
+        s: &StoryRow,
+        repo: &RepoRef,
+        sha: &str,
+        url: &str,
+        reason: &str,
+    ) -> Result<Outcome> {
+        self.ci_waits
+            .lock()
+            .unwrap()
+            .remove(&(s.feature_id, s.story_id.clone(), sha.to_owned()));
+        if ci_outage::waits(&self.pool, repo.id, sha).await?
+            && let Err(e) = self.ports.code.restart_ci(repo, sha).await
+        {
+            eprintln!("b42: cannot run CI of {sha} again: {e:#}");
+        }
+        if ci_outage::claim_tell(&self.pool, repo.id).await? {
+            let (subject, title, body) = ci_outage::item(&repo.github, reason, url);
+            let raised = self
+                .ports
+                .inbox
+                .raise("exception", &subject, &title, &body, ci_outage::OPTIONS)
+                .await;
+            if let Err(e) = raised {
+                ci_outage::untell(&self.pool, repo.id).await?;
+                return Err(e);
+            }
+        }
+        Ok(Outcome::Waiting)
+    }
+
     // ready: run Test, check the commit (SYS-35, SYS-39), push the branch.
     async fn test(
         &self,
@@ -1241,7 +1276,14 @@ impl StoryLane {
     // testing: wait for CI on the Test commit (red proof, SYS-35).
     async fn check_red(&self, s: &mut StoryRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let sha = s.red_sha.clone().context("testing without red_sha")?;
-        match self.ports.code.ci_status(repo, &sha).await? {
+        let status = self.ports.code.ci_status(repo, &sha).await?;
+        if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+            ci_outage::ran(&self.pool, repo.id, &sha).await?;
+        }
+        match status {
+            CiStatus::NotStarted { url, reason } => {
+                self.ci_not_started(s, repo, &sha, &url, &reason).await
+            }
             CiStatus::Pending => {
                 self.ci_pending(s, repo, n, &sha, state::READY, "Test")
                     .await
@@ -1274,6 +1316,9 @@ impl StoryLane {
                             .ci_pending(s, repo, n, &base_sha, state::READY, "base")
                             .await;
                     }
+                    Report::NotStarted { url, reason } => {
+                        return self.ci_not_started(s, repo, &base_sha, &url, &reason).await;
+                    }
                     Report::Missing(why) => {
                         let m = format!(
                             "there is no test report of the base commit {base_sha}, so no test \
@@ -1284,9 +1329,13 @@ impl StoryLane {
                             .await;
                     }
                 };
+                ci_outage::ran(&self.pool, repo.id, &base_sha).await?;
                 let head = match self.ports.code.test_report(repo, &sha).await? {
                     Report::Cases(c) => c,
                     Report::Pending => return Ok(Outcome::Waiting),
+                    Report::NotStarted { url, reason } => {
+                        return self.ci_not_started(s, repo, &sha, &url, &reason).await;
+                    }
                     Report::Missing(why) => {
                         let m =
                             rejected(format!("there is no test report of the Test commit: {why}"));
@@ -1453,7 +1502,14 @@ impl StoryLane {
         feature_title: &str,
     ) -> Result<Outcome> {
         let sha = s.green_sha.clone().context("no green_sha")?;
-        match self.ports.code.ci_status(repo, &sha).await? {
+        let status = self.ports.code.ci_status(repo, &sha).await?;
+        if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+            ci_outage::ran(&self.pool, repo.id, &sha).await?;
+        }
+        match status {
+            CiStatus::NotStarted { url, reason } => {
+                self.ci_not_started(s, repo, &sha, &url, &reason).await
+            }
             CiStatus::Pending => {
                 self.ci_pending(s, repo, n, &sha, state::BUILDING, "Build")
                     .await

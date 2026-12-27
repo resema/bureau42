@@ -13,6 +13,7 @@ b42-store.workspace = true
 globset.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 # `fakes`: a run that takes time.
 tokio.workspace = true
