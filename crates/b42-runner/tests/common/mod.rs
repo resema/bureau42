@@ -12,7 +12,15 @@ pub struct TestDb {
     pub schema: TestSchema,
 }
 
+/// A database with a current reading of 10 % plan usage, so that runs can start.
 pub async fn test_db() -> TestDb {
+    let db = test_db_unread().await;
+    b42_testdb::seed_usage_reading(&db.pool, 10.0).await;
+    db
+}
+
+/// [`test_db`] without any reading of the plan usage.
+pub async fn test_db_unread() -> TestDb {
     let schema = TestSchema::create("runner").await;
     let pool = PgPoolOptions::new()
         .max_connections(2)

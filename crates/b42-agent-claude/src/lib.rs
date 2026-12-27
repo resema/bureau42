@@ -4,6 +4,7 @@
 
 pub mod launch;
 pub mod permission;
+pub mod plan_usage;
 pub mod rate_limits;
 pub mod render;
 pub mod session;
@@ -12,7 +13,7 @@ pub mod usage;
 use anyhow::{Result, bail};
 use b42_agent::{
     AgentCli, AgentEvent, AgentId, Capabilities, CredentialSpec, EventDecoder, HomeFile, Launch,
-    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionRef, StepRequest,
+    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionRef, StepRequest, UsageQuery,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,10 @@ impl AgentCli for ClaudeAgent {
 
     fn plan_reading_file(&self) -> Option<&'static str> {
         Some(rate_limits::FILE_REL)
+    }
+
+    fn usage_query(&self) -> Option<UsageQuery> {
+        Some(plan_usage::query())
     }
 
     fn permission_prompt(&self, request: &str) -> PermissionPrompt {
