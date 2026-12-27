@@ -7,11 +7,17 @@
 
 use b42::deploy::{Journal, Settings, Source, State, deploy, journal_path};
 use b42::release;
+use b42_bug::fakes::{Fake, StepScript, commit};
+use b42_feature::cut::{Story, load_stories};
+use b42_feature::fakes::FakeDesign;
+use b42_feature::store;
+use b42_feature::story::{Ports, StoryLane};
 use b42_inbox::Notifier;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, Executor, PgConnection, PgPool};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
 struct Quiet;
@@ -367,6 +373,194 @@ async fn sys64_deploy_goes_live_or_goes_back() {
         .count();
     assert_eq!(releases, release::KEEP);
     w.done().await;
+}
+
+/// Bug #175: a Build step has ended and its commit is pushed, but the lane has not stored
+/// `green_sha` yet. A deploy that starts then must wait for that save before it stops the daemon.
+///
+/// The test stops the real story lane in that save: a trigger makes it wait for an advisory lock
+/// that the test holds. It runs without the database container too: the deploy then fails at its
+/// backup, which is after the wait that is tested here.
+#[tokio::test(flavor = "multi_thread")]
+async fn sys64_bug175_a_deploy_waits_until_a_finished_step_is_saved() {
+    const HOLD_SAVE: i64 = 175;
+    let container = container();
+    let mut w = World::new("save", container.clone().unwrap_or_else(|| "none".into())).await;
+    w.settings.wait_limit = Duration::from_secs(60);
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    git(&w.repo, &["checkout", "--quiet", &old]);
+    release::install(&w.settings.home, &old, &w.repo.join("bin")).unwrap();
+    release::switch(&w.settings.home, &old).unwrap();
+    git(&w.repo, &["checkout", "--quiet", "main"]);
+    // The daemon is seen as running, so the deploy does not take its rows as stale.
+    b42_store::heartbeat::beat(&w.pool).await.unwrap();
+
+    // A story in `building` without `green_sha`, as after a red Test commit.
+    let repo_id: i64 =
+        sqlx::query_scalar("insert into repos (name, github) values ('r', 'o/r') returning id")
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    store::insert_new(&w.pool, repo_id, 3, "Export as CSV", "Users want a CSV.")
+        .await
+        .unwrap();
+    let feature_id = store::list(&w.pool).await.unwrap()[0].id;
+    let story = Story {
+        n: None,
+        builds: vec![],
+        id: "writer".into(),
+        title: "CSV writer".into(),
+        after: vec![],
+        paths: vec!["src/export/**".into(), "tests/test_export.py".into()],
+        spec: "Write rows as CSV.".into(),
+        changes_tests: vec![],
+    };
+    load_stories(&w.pool, feature_id, &[story]).await.unwrap();
+    sqlx::query(
+        "update stories set state = 'building', branch = 'story/3/writer', red_sha = 'red0', \
+         input = 'red CI output', test_files = '{tests/test_export.py}' where feature_id = $1",
+    )
+    .bind(feature_id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    // The Build run has ended well, as the runner records it.
+    sqlx::query(
+        "insert into step_runs (feature_id, story_id, step, input_hash, status, ended_at) \
+         values ($1, 'writer', 'build', 'h', 'succeeded', now())",
+    )
+    .bind(feature_id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+
+    // Saving `green_sha` waits for the lock.
+    w.pool
+        .execute(
+            format!(
+                "create function hold_save() returns trigger language plpgsql as \
+                 $$ begin perform pg_advisory_xact_lock({HOLD_SAVE}); return new; end $$; \
+                 create trigger hold_save before update on stories for each row \
+                 when (new.green_sha is not null) execute function hold_save();"
+            )
+            .as_str(),
+        )
+        .await
+        .unwrap();
+    let mut holder = PgConnection::connect_with(&w.settings.database)
+        .await
+        .unwrap();
+    sqlx::query("select pg_advisory_lock($1)")
+        .bind(HOLD_SAVE)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+
+    let fake = Arc::new(Fake::default());
+    fake.with(|f| {
+        f.build.push_back(StepScript::ok(vec![commit(
+            "Build 3/writer: CSV writer",
+            &[("src/export/csv.py", &["def write(rows): ..."])],
+        )]))
+    });
+    let design = Arc::new(FakeDesign::default());
+    let lane = Arc::new(StoryLane::new(
+        w.pool.clone(),
+        Ports {
+            code: fake.clone(),
+            runner: fake.clone(),
+            queue: fake.clone(),
+            inbox: design.clone(),
+            host: design,
+        },
+    ));
+    let ticking = lane.clone();
+    let tick = tokio::spawn(async move { ticking.tick(feature_id, "writer").await });
+    let mut saving = false;
+    for _ in 0..300 {
+        saving = sqlx::query_scalar(
+            "select exists (select 1 from pg_locks where locktype = 'advisory' and not granted \
+             and database = (select oid from pg_database where datname = current_database()))",
+        )
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+        if saving {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(saving, "the lane did not come to its save");
+    assert_eq!(fake.with(|f| f.pushes.len()), 1, "the step has pushed");
+
+    // The deploy starts now. Watch it until 3 s after it began to wait, or until it ends.
+    let journal = journal_path(&w.settings.home);
+    let state = || {
+        let bytes = std::fs::read(&journal).ok()?;
+        Some(serde_json::from_slice::<Journal>(&bytes).ok()?.state)
+    };
+    let settings = w.settings.clone();
+    let mut running = Box::pin(deploy(&settings, Some(&new), &Quiet));
+    let start = std::time::Instant::now();
+    let mut waiting_since = None;
+    let mut ended = None;
+    while ended.is_none()
+        && start.elapsed() < Duration::from_secs(30)
+        && waiting_since.is_none_or(|t: std::time::Instant| t.elapsed() < Duration::from_secs(3))
+    {
+        ended = tokio::time::timeout(Duration::from_millis(100), &mut running)
+            .await
+            .ok()
+            .map(Result::unwrap);
+        if state() == Some(State::Waiting) {
+            waiting_since.get_or_insert_with(std::time::Instant::now);
+        }
+    }
+    let state_before_save = state();
+
+    // Let the lane save; the deploy goes on.
+    sqlx::query("select pg_advisory_unlock($1)")
+        .bind(HOLD_SAVE)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    tick.await.unwrap().unwrap();
+    let result = match ended {
+        Some(state) => state,
+        None => tokio::time::timeout(Duration::from_secs(60), running)
+            .await
+            .expect("the deploy does not end after the save")
+            .unwrap(),
+    };
+    let log = std::fs::read_dir(w.settings.home.join("deploys"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "log"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .unwrap();
+    lane.tick(feature_id, "writer").await.unwrap();
+    let green: Option<String> =
+        sqlx::query_scalar("select green_sha from stories where feature_id = $1")
+            .bind(feature_id)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    holder.close().await.unwrap();
+    w.done().await;
+
+    assert_eq!(
+        state_before_save,
+        Some(State::Waiting),
+        "the deploy did not wait for the save of the finished step:\n{log}"
+    );
+    assert!(log.contains("backup: "), "{log}");
+    if container.is_some() {
+        assert_eq!(result, State::Done, "{log}");
+    }
+    assert!(green.is_some(), "the result of the step is saved");
+    assert_eq!(fake.with(|f| f.runs.len()), 1, "the step is not run again");
 }
 
 /// The table of crash points: a journal left in a state, the world as it could be then, and

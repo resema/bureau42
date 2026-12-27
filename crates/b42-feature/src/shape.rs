@@ -349,6 +349,10 @@ impl FeatureLane {
 
     /// Do the next unit of work for one feature.
     pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
+        b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await
+    }
+
+    async fn tick_marked(&self, feature_id: i64) -> Result<Outcome> {
         let mut f = store::get(&self.pool, feature_id)
             .await?
             .with_context(|| format!("no feature {feature_id}"))?;
@@ -477,6 +481,7 @@ impl FeatureLane {
         eprintln!("b42: feature {} (#{n}) shape: {}", f.id, pack.listing());
         let hpath = handoff::path(Work::Feature, n, Step::Shape).expect("shape has a handoff");
 
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner

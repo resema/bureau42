@@ -9,6 +9,7 @@ pub mod refs;
 pub mod rotate;
 pub mod settings;
 pub mod shipped;
+pub mod unsaved;
 pub mod usage;
 
 use anyhow::{Context, Result};
