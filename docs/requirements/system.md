@@ -866,16 +866,18 @@ owner until its design pull request merges.
 
 ### SYS-140 How a step asks the owner
 
-WHEN an agent step that writes a handoff starts, THE SYSTEM SHALL tell it to
-mark each question the owner must decide as a list item in `## Next` of the
-handoff that starts with `QUESTION:`. (StR-71. `ASSUMPTION`: the marker.)
+WHEN an agent step other than Shape that writes a handoff starts, THE SYSTEM
+SHALL tell it to mark each question the owner must decide as a list item in
+`## Next` of the handoff that starts with `QUESTION:`. (StR-71. `ASSUMPTION`:
+the marker; Shape is left out, as ADR-0005 has it ask nothing.)
 
 ### SYS-141 A question item
 
-WHEN THE SYSTEM accepts a handoff with marked questions, THE SYSTEM SHALL raise
-for each one, once, an Inbox item of kind `question` with the question word for
-word, what asked it and its context, and the one option `answer`, which it
-refuses without a note. (StR-71. `ASSUMPTION`: kind, option and note.)
+WHEN THE SYSTEM accepts a handoff, other than Shape's, with marked questions,
+THE SYSTEM SHALL raise for each one, once, an Inbox item of kind `question` with
+the question word for word, what asked it and its context, and the one option
+`answer`, which it refuses without a note. (StR-71. `ASSUMPTION`: kind, option
+and note.)
 
 ### SYS-142 Work waits for its answer
 
@@ -887,11 +889,25 @@ merge no pull request of it, and SHALL go on with other work. (StR-72.
 ### SYS-143 The answer in the handoff
 
 WHEN every question of a handoff is answered, THE SYSTEM SHALL write each
-question and its answer word for word into `## Owner answers` of that handoff,
-on its branch and in the stored copy, and give them to the next step before it
-starts. (StR-72. `ASSUMPTION`: the daemon's commit and the prompt.)
+question and its answer word for word into `## Owner answers` of the stored
+copy of that handoff and, where the handoff was committed to a branch, of the
+file on that branch (a `satisfied` Test step commits none, SYS-35), and give
+them to the next step before it starts. (StR-72. `ASSUMPTION`: the daemon's
+commit and the prompt.)
 
 ### SYS-144 A question that no longer matters
 
 WHEN a bug or feature is dropped or its issue is closed, THE SYSTEM SHALL close
 its unanswered question items. (StR-71. `ASSUMPTION`.)
+
+### SYS-145 A question is one more owner touch
+
+THE SYSTEM SHALL raise a question item also where it is a further Inbox item
+than the two of SYS-26, or an owner touch without an exception under SYS-43 or
+SYS-56, and for a bug also beyond the exceptions of ADR-0002, which narrows
+those three requirements and widens that decision. (StR-71. `ASSUMPTION`.)
+
+### SYS-146 Only the owner answers a question
+
+WHILE an auto mode answers Inbox items for an absent owner (#179), THE SYSTEM
+SHALL leave every question item open for the owner. (StR-72. `ASSUMPTION`.)
