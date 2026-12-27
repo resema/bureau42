@@ -2,10 +2,12 @@
 //! ...): the binary, its environment, the error mapping. It has no b42
 //! dependencies, so the merge queue, the wiring and the CLI can all use it.
 
+pub mod limit;
+
 use anyhow::{Result, anyhow};
+pub use limit::is_text_file_busy;
 use serde_json::Value;
-use std::process::{Command as StdCommand, Output, Stdio};
-use tokio::process::Command;
+use std::process::{Command, Output};
 
 /// How to run `gh`. `env` is added to the inherited environment (for example
 /// `GH_CONFIG_DIR`); it is empty by default, so `gh` sees what we see.
@@ -60,18 +62,6 @@ impl std::fmt::Display for GhError {
 
 impl std::error::Error for GhError {}
 
-/// Spawn attempts when the binary is briefly busy (see `is_text_file_busy`).
-const SPAWN_TRIES: u32 = 5;
-const SPAWN_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
-
-/// ETXTBSY: on Linux, exec of a file fails while any process still holds it
-/// open for writing. A script written and run at once can hit this when a
-/// concurrent fork (another thread) briefly inherits the write fd before its
-/// own exec closes it. It clears within milliseconds, so spawn is retried.
-pub fn is_text_file_busy(e: &std::io::Error) -> bool {
-    e.kind() == std::io::ErrorKind::ExecutableFileBusy
-}
-
 /// `gh: Not Found (HTTP 404)` -> 404.
 pub fn http_status(stderr: &str) -> Option<u16> {
     let i = stderr.rfind("(HTTP ")? + 6;
@@ -116,12 +106,16 @@ impl Gh {
 
     fn finish(&self, args: &[String], out: std::io::Result<Output>) -> Result<String, GhError> {
         let joined = args.join(" ");
-        let out = out.map_err(|e| GhError {
-            http: None,
-            args: joined.clone(),
-            stderr: String::new(),
-            stdout: String::new(),
-            spawn: Some(format!("cannot run {}: {e}", self.bin)),
+        let out = out.map_err(|e| {
+            // A killed call did start: it fails like any other failed call.
+            let killed = e.kind() == std::io::ErrorKind::TimedOut;
+            GhError {
+                http: None,
+                args: joined.clone(),
+                stderr: if killed { e.to_string() } else { String::new() },
+                stdout: String::new(),
+                spawn: (!killed).then(|| format!("cannot run {}: {e}", self.bin)),
+            }
         })?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         if out.status.success() {
@@ -137,41 +131,21 @@ impl Gh {
         })
     }
 
-    /// Run `gh <args>`; stdout on success.
-    pub async fn output(&self, args: &[String]) -> Result<String, GhError> {
+    fn command(&self, args: &[String]) -> Command {
         let mut c = Command::new(&self.bin);
         c.args(args).envs(self.env.iter().map(|(k, v)| (k, v)));
-        c.stdin(Stdio::null());
-        let mut tries = 1;
-        let out = loop {
-            let out = c.output().await;
-            match &out {
-                Err(e) if is_text_file_busy(e) && tries < SPAWN_TRIES => {
-                    tries += 1;
-                    tokio::time::sleep(SPAWN_RETRY_PAUSE).await;
-                }
-                _ => break out,
-            }
-        };
+        c
+    }
+
+    /// Run `gh <args>`; stdout on success. Killed at `limit::gh_limit`.
+    pub async fn output(&self, args: &[String]) -> Result<String, GhError> {
+        let out = limit::output_async(self.command(args), limit::gh_limit()).await;
         self.finish(args, out)
     }
 
     /// `output` for synchronous callers.
     pub fn output_blocking(&self, args: &[String]) -> Result<String, GhError> {
-        let mut c = StdCommand::new(&self.bin);
-        c.args(args).envs(self.env.iter().map(|(k, v)| (k, v)));
-        c.stdin(Stdio::null());
-        let mut tries = 1;
-        let out = loop {
-            let out = c.output();
-            match &out {
-                Err(e) if is_text_file_busy(e) && tries < SPAWN_TRIES => {
-                    tries += 1;
-                    std::thread::sleep(SPAWN_RETRY_PAUSE);
-                }
-                _ => break out,
-            }
-        };
+        let out = limit::output(&mut self.command(args), limit::gh_limit(), None);
         self.finish(args, out)
     }
 

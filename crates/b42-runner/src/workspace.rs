@@ -1,20 +1,20 @@
 //! Host-side workspace: a depth-1 clone, so a seeded bug cannot be found in history.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
+use b42_gh::limit::git_output;
 use std::path::Path;
 use std::process::Command;
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .context("cannot run git")?;
+    let what = args.first().unwrap_or(&"");
+    let out = git_output(
+        Command::new("git").arg("-C").arg(dir).args(args),
+        what,
+        None,
+    )?;
     if !out.status.success() {
         bail!(
-            "git {} failed: {}",
-            args.first().unwrap_or(&""),
+            "git {what} failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
@@ -38,20 +38,29 @@ pub fn prepare(remote_url: &str, base: &str, dest: &Path) -> Result<String> {
     if remote_url.starts_with("https://github.com/") {
         cmd.args(GH_CREDENTIALS);
     }
-    let out = cmd
-        .args([
-            "clone",
-            "--depth",
-            "1",
-            "--no-tags",
-            "--single-branch",
-            "--branch",
-            base,
-        ])
-        .arg(remote_url)
-        .arg(dest)
-        .output()
-        .context("cannot run git")?;
+    cmd.args([
+        "clone",
+        "--depth",
+        "1",
+        "--no-tags",
+        "--single-branch",
+        "--branch",
+        base,
+    ])
+    .arg(remote_url)
+    .arg(dest);
+    // git clones into a missing or an empty directory only; only such a one is
+    // ours to clear after a killed clone.
+    let existed = dest.exists();
+    let ours = !existed || std::fs::read_dir(dest).is_ok_and(|mut d| d.next().is_none());
+    let out = git_output(&mut cmd, "clone", None).inspect_err(|_| {
+        if ours {
+            let _ = std::fs::remove_dir_all(dest);
+            if existed {
+                let _ = std::fs::create_dir(dest);
+            }
+        }
+    })?;
     if !out.status.success() {
         bail!(
             "git clone failed: {}",
@@ -71,16 +80,11 @@ pub fn fetch_merge_head(remote_url: &str, dir: &Path, branch: &str) -> Result<St
         if remote_url.starts_with("https://github.com/") {
             cmd.args(GH_CREDENTIALS);
         }
-        let out = cmd
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .output()
-            .context("cannot run git")?;
+        let what = args.first().unwrap_or(&"");
+        let out = git_output(cmd.arg("-C").arg(dir).args(args), what, None)?;
         if !out.status.success() {
             bail!(
-                "git {} failed: {}",
-                args.first().unwrap_or(&""),
+                "git {what} failed: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             );
         }

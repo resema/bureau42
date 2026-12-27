@@ -7,13 +7,13 @@ use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::policy::Policy;
 use b42_bug::ports::*;
 use b42_bug::prompts::tail;
+use b42_gh::limit::git_output_async;
 use b42_queue::gh::{parse_check_runs, parse_pr};
 use b42_queue::{CheckStatus, PrState};
 use b42_runner::trusted::Trusted;
 use base64::Engine;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
 
 /// The artifact the CI of a repository uploads its JUnit report as.
 pub const JUNIT_ARTIFACT: &str = "junit";
@@ -462,11 +462,9 @@ impl CodeHost for GitHub {
         // `dir` is the agent's clone: push from a repository of our own (SYS-61).
         let repo = Trusted::of(dir)?;
         let head = repo.git(&["rev-parse", "HEAD"])?;
-        let out = Command::from(repo.command())
-            .args(push_args(&url, branch, force))
-            .output()
-            .await
-            .context("cannot run git")?;
+        let mut push = repo.command();
+        push.args(push_args(&url, branch, force));
+        let out = git_output_async(push, &format!("push of {branch}")).await?;
         if !out.status.success() {
             bail!(
                 "git push of {branch} failed: {}",
