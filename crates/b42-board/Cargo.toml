@@ -8,6 +8,7 @@ publish.workspace = true
 anyhow.workspace = true
 b42-bug.workspace = true
 b42-feature.workspace = true
+b42-herdr.workspace = true
 b42-store.workspace = true
 b42-inbox.workspace = true
 ratatui.workspace = true
@@ -15,7 +16,6 @@ sqlx.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
-b42-herdr.workspace = true
 png.workspace = true
 ab_glyph.workspace = true
 b42-testdb.workspace = true
