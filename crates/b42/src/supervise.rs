@@ -1,6 +1,7 @@
 //! `b42 supervise` (SYS-65): what runs in the daemon's pane. It starts `b42d`, starts it again
-//! after a crash with a growing pause, and gives up after too many crashes. A clean stop (a
-//! signal, or `b42d` ending with success) starts nothing again.
+//! after a crash with a growing pause, and gives up after too many crashes: it then starts
+//! nothing again, but keeps running until a signal ends it with exit code 1 (ADR-0023). A clean
+//! stop (a signal, or `b42d` ending with success) starts nothing again.
 
 use crate::release;
 use anyhow::{Context, Result};
@@ -99,6 +100,8 @@ pub async fn command() -> Result<i32> {
                 CRASH_WINDOW.as_secs() / 60,
                 log.display()
             ));
+            // It stays in the pane until it is told to end (ADR-0023).
+            stop.asked().await;
             return Ok(1);
         }
         let pause = FIRST_PAUSE * 4u32.pow(crashes.len() as u32 - 1);

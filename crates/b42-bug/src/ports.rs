@@ -266,7 +266,8 @@ pub trait CodeHost: Send + Sync {
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
 }
 
-/// SYS-38: the runner refused to start a run because the plan window is at 85 % or more.
+/// SYS-38: the runner refused to start a run because the plan window is at its limit or
+/// more, or its usage cannot be read.
 /// A runner returns it as the `Err` of `StepRunner::run`. The lanes do not catch it: the tick
 /// ends before the bug or feature is saved, so its state is unchanged (no failed run, rerun,
 /// exception or Inbox item) and the next daemon pass tries again.
