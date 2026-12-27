@@ -1,4 +1,4 @@
-//! Draws the cost pane (SYS-45): the totals, the plan window with the guard's mark at 85 %,
+//! Draws the cost pane (SYS-45): the totals, the plan window with the guard's mark at the limit,
 //! today by step kind, then one row per container (step run), newest first, and under the list
 //! the selected run's detail. Colours and layout follow the other board panes and the
 //! drawing of the data tab (`docs/design/prototypes/board/data-tab.png`).
@@ -11,7 +11,6 @@ use crate::prs_render::wrap;
 use crate::render::{
     BLUE, DIM, GREEN, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, counted, put,
 };
-use b42_store::usage::{GUARD_SHARE, Source};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -273,12 +272,12 @@ fn run_lines(r: &RunRow, selected: bool, w: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// The window bar: used share in cells, the guard's mark at 85 %.
+/// The window bar: used share in cells, the guard's mark at the limit.
 fn bar(v: &CostView, width: usize) -> Line<'static> {
-    let share = v.window.share();
+    let share = v.window.claude_pct.map_or(0.0, |pct| pct / 100.0);
     let colour = if v.window.held() { RED } else { GREEN };
     let used = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
-    let mark = ((GUARD_SHARE * width as f64).round() as usize).min(width.saturating_sub(1));
+    let mark = ((v.window.limit * width as f64).round() as usize).min(width.saturating_sub(1));
     Line::from(
         (0..width)
             .map(|i| {
@@ -346,20 +345,24 @@ impl Widget for Screen<'_> {
 
         // The plan window.
         let win = &v.window;
-        let colour = if win.held() { RED } else { GREEN };
-        let used = format!(
-            "{:.0}% used{}{}",
-            win.share() * 100.0,
-            if win.source == Source::Estimate {
-                " (estimate)"
-            } else {
-                ""
-            },
-            win.frees_at
-                .as_deref()
-                .map(|t| format!(" · resets {t}"))
-                .unwrap_or_default()
-        );
+        let known = win.claude_pct.is_some();
+        let colour = if !known {
+            YELLOW
+        } else if win.held() {
+            RED
+        } else {
+            GREEN
+        };
+        let used = match win.claude_pct {
+            Some(pct) => format!(
+                "{pct:.0}% used{}",
+                win.frees_at
+                    .as_deref()
+                    .map(|t| format!(" · resets {t}"))
+                    .unwrap_or_default()
+            ),
+            None => "not read".to_owned(),
+        };
         let title = "plan window · 5 h";
         let gap = w.saturating_sub(title.chars().count() + used.chars().count());
         row(
@@ -372,7 +375,17 @@ impl Widget for Screen<'_> {
             &mut y,
         );
         row(bar(v, BAR_W.min(w)), None, &mut y);
-        if win.held() {
+        if let (false, Some(why)) = (known, &win.unread) {
+            let note = format!("new runs wait (SYS-38) · the usage cannot be read: {why}");
+            for l in wrap(&note, w) {
+                row(Line::styled(l, bold(RED)), None, &mut y);
+            }
+        } else if !known {
+            let note = "No current reading of the plan usage; it is read before the next run.";
+            for l in wrap(note, w) {
+                row(Line::styled(l, dim()), None, &mut y);
+            }
+        } else if win.held() {
             row(
                 Line::from(vec![
                     Span::styled("new runs wait (SYS-38)", bold(RED)),
@@ -388,16 +401,10 @@ impl Widget for Screen<'_> {
                 &mut y,
             );
         } else {
-            let basis = match win.source {
-                Source::Claude => "The share is read from Claude Code's rate limits.".to_owned(),
-                Source::Estimate => format!(
-                    "ASSUMPTION: the share is estimated from the pu spent (window {:.1} pu).",
-                    win.window_pu
-                ),
-            };
             let note = format!(
-                "New runs wait above {:.0} % (red mark) and start again after the reset. {basis}",
-                GUARD_SHARE * 100.0
+                "New runs wait above {:.0} % (red mark) and start again after the reset. \
+                 The share is read from Claude Code's rate limits.",
+                win.limit * 100.0
             );
             for l in wrap(&note, w) {
                 row(Line::styled(l, dim()), None, &mut y);
@@ -588,7 +595,7 @@ mod tests {
     use crate::cost::CostView;
     use crate::demo;
     use crate::model::Key;
-    use b42_store::usage::{PlanWindow, Source};
+    use b42_store::usage::PlanWindow;
 
     fn cell_fg(app: &CostApp, w: u16, h: u16, needle: &str) -> Color {
         let area = Rect::new(0, 0, w, h);
@@ -617,9 +624,9 @@ mod tests {
             "of $200 · 20.6 % ·",
             "today $3.80 · $4 per",
             "plan window · 5 h",
-            "38% used (estimate) · resets 16:00",
+            "38% used · resets 16:00",
             "New runs wait above 85 % (red mark)",
-            "ASSUMPTION: the share is estimated",
+            "read from Claude Code's rate limits",
             "today by kind",
             "shape             intent, StR, SYS, acceptance demo",
             "0.254    $1.02    0.51 %",
@@ -671,17 +678,14 @@ mod tests {
     #[test]
     fn sys45_a_held_window_says_new_runs_wait_in_red_with_the_free_time() {
         let mut v = demo::cost();
-        v.window = PlanWindow::estimate(2.3, 2.5, Some("16:00".into()));
+        v.window = PlanWindow::read(2.3, 2.5, 92.0, Some("16:00".into()));
         let app = CostApp::new(v);
         let text = frame_text(&app, 120, 44);
         assert!(
             text.contains("new runs wait (SYS-38) · the window frees at 16:00"),
             "{text}"
         );
-        assert!(
-            text.contains("92% used (estimate) · resets 16:00"),
-            "{text}"
-        );
+        assert!(text.contains("92% used · resets 16:00"), "{text}");
         assert!(!text.contains("(red mark)"), "{text}");
         assert_eq!(cell_fg(&app, 120, 44, "new runs wait (SYS-38)"), RED);
         // The mark of the guard stands at 85 % of the bar.
@@ -741,9 +745,7 @@ mod tests {
     fn real_usage_the_pane_names_claude_as_source_and_shows_the_seven_day_window() {
         use b42_store::usage::Limit;
         let mut v = demo::cost();
-        let mut w = PlanWindow::estimate(0.95, 2.5, Some("16:00".into()));
-        w.source = Source::Claude;
-        w.claude_pct = Some(42.0);
+        let mut w = PlanWindow::read(0.95, 2.5, 42.0, Some("16:00".into()));
         w.seven_day = Some(Limit {
             pct: 11.0,
             frees_at: "Mon 09:00".into(),
@@ -751,7 +753,6 @@ mod tests {
         v.window = w;
         let text = frame_text(&CostApp::new(v), 120, 44);
         assert!(text.contains("42% used · resets 16:00"), "{text}");
-        assert!(!text.contains("(estimate) ·"), "{text}");
         assert!(
             text.contains("read from Claude Code's rate limits"),
             "{text}"
@@ -760,16 +761,20 @@ mod tests {
             text.contains("7 days 11 % used · frees Mon 09:00 · no guard on it"),
             "{text}"
         );
-        assert!(!text.contains("ASSUMPTION"), "{text}");
     }
 
     #[test]
-    fn real_usage_the_pane_marks_the_estimate_as_an_assumption_without_a_seven_day_row() {
-        let text = frame_text(&CostApp::new(demo::cost()), 120, 44);
+    fn sys38_the_pane_without_a_reading_shows_no_share_and_says_why() {
+        let mut v = demo::cost();
+        v.window = PlanWindow::unread(2.3, 2.5);
+        v.window.unread = Some("cannot run `claude`".into());
+        let text = frame_text(&CostApp::new(v), 120, 44);
+        assert!(text.contains("not read"), "{text}");
         assert!(
-            text.contains("ASSUMPTION: the share is estimated"),
+            text.contains("the usage cannot be read: cannot run `claude`"),
             "{text}"
         );
+        assert!(!text.contains("% used"), "{text}");
         assert!(!text.contains("7 days"), "{text}");
     }
 }

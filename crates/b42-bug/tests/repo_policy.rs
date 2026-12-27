@@ -7,7 +7,7 @@ use std::process::Command;
 
 /// Globs of `ask` whose files are not there yet: a kind of file that must ask when it first
 /// appears.
-const NOT_YET: &[&str] = &[".cargo/**"];
+const NOT_YET: &[&str] = &[];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

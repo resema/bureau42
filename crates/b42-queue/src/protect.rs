@@ -125,6 +125,28 @@ fn subject(repo: &str, branch: &str, pr: i32) -> String {
     }
 }
 
+/// For a story's pull request, what `drop` means for the stories after it; else nothing.
+async fn story_warning(pool: &PgPool, repo: i64, branch: &str) -> Result<String> {
+    let parts: Vec<&str> = branch.split('/').collect();
+    let ["story", n, id] = parts.as_slice() else {
+        return Ok(String::new());
+    };
+    let Ok(n) = n.parse::<i32>() else {
+        return Ok(String::new());
+    };
+    let feature: Option<i64> =
+        sqlx::query_scalar("select id from features where repo_id = $1 and issue_number = $2")
+            .bind(repo)
+            .bind(n)
+            .fetch_optional(pool)
+            .await?;
+    let Some(feature) = feature else {
+        return Ok(String::new());
+    };
+    let warning = b42_store::dependants::drop_warning(pool, feature, id).await?;
+    Ok(format!("{warning}\n\n"))
+}
+
 /// Raise the item and leave the entry `queued`, waiting for it. Returns subject and title.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask(
@@ -140,10 +162,11 @@ pub(crate) async fn ask(
     let subject = subject(repo, &info.head_ref, pr);
     let title = format!("Protected paths in {repo} #{pr}: {}", info.title);
     let summary: Vec<&str> = info.body.lines().take(SUMMARY_LINES).collect();
+    let warning = story_warning(pool, repo_id, &info.head_ref).await?;
     let body = cut_body(&format!(
         "The pull request \"{}\" ({}) is green and changes protected paths. It merges only on \
          your word.\n\nhttps://github.com/{github}/pull/{pr}\n\nProtected paths touched:\n{}\n\
-         Summary:\n{}\n\nWhat each option does:\n\
+         Summary:\n{}\n\n{warning}What each option does:\n\
          - {APPROVE}: merge it; a later change to these files asks again\n\
          - {SEND_BACK}: your note goes back to the step as new input\n\
          - {DROP}: close the pull request\n",

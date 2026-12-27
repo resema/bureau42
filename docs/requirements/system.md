@@ -327,6 +327,18 @@ under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
 usage is the 0.75 quantile of its last 20 runs with usage, 0.25 pu when it has
 none; a run still `running` after 120 minutes counts no more.
 
+The 85 % is the default: `usage_limit_percent` (1 to 100) in the host's settings
+file `~/.config/bureau42/config.toml` replaces it from the next pass on, without
+a restart. At 100, runs in flight keep nothing free. While the file is not
+valid, no new run starts and the daemon log says why. (Owner, 2026-12-26.)
+
+THE SYSTEM SHALL NOT estimate the plan usage already spent, neither for the
+guard nor in the cost pane or the cost line. WHEN the newest reading of the plan
+usage is older than 30 minutes or its window has reset, THE SYSTEM SHALL read
+the actual usage from Claude Code on the host, at most once a minute after a
+failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
+SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
+
 ### SYS-39 Story paths
 
 IF a story diff changes a file outside the story's `paths`, or a `never:`
@@ -350,9 +362,11 @@ ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): a
 story that is `satisfied` counts as `shipped` here. CI is judged at the merge
 commit of the last shipped story's pull request; when every story is
 `satisfied` there is none, and ASSUMPTION: CI is judged at the current head of
-the default branch. A `dropped` story still keeps the feature from `built`; an
-Inbox item "mark the feature built anyway / leave it" is an open point, not
-built.
+the default branch. ASSUMPTION (#155): a `dropped` story keeps the feature from
+`built` until the owner answers. Once no other story can move on, one Inbox item
+asks: `go on without` drops the waiting stories too, and the feature is `built`
+without them; `drop` drops the feature. With no story `shipped` only `drop` is
+offered.
 
 ### SYS-42 Feature workspace
 

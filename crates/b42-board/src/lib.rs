@@ -20,6 +20,7 @@ pub mod feature;
 pub mod feature_render;
 pub mod inbox;
 pub mod inbox_render;
+pub mod link;
 pub mod model;
 pub mod plan;
 pub mod plan_render;
