@@ -1,3 +1,6 @@
+# Before any story starts, the preparation change must be on main. It is not
+# a story; docs/features/184/handoffs/cut.md lists what it holds.
+
 [[story]]
 id = "scanner"
 n = 1
@@ -6,28 +9,23 @@ title = "b42-scan finds logins, tokens and keys in what is new on a branch"
 after = []
 paths = [
     "crates/b42-scan/**",
-    "crates/b42-wire/Cargo.toml",
-    "crates/b42-bug/Cargo.toml",
-    "crates/b42-acceptance/Cargo.toml",
     "Cargo.toml",
     "Cargo.lock",
     "bureau42.toml",
     "crates/b42-bug/tests/repo_policy.rs",
 ]
 spec = """
-New library crate b42-scan (ADR-0039 points 2 to 4). Given a git repository of
-the daemon's own, the commit to push, the refs the remote already has, the
-branch name and the login values, it returns findings (kind, commit, path,
-line; never the value) or an error that says why the scan did not complete.
-Logins as written and in base64, hex and URL encoding come first, then
-Anthropic, OpenAI, GitHub, npm, crates.io, PyPI and AWS tokens and private key
-blocks. It reads each new commit's raw object, added paths, added lines against
-every parent, and the branch name; diffs forced to text, no renames, external
-diff or textconv. A git error, time limit or size limit is an error. A path or
-branch name that holds a value is returned with it replaced.
-Also add the dependency edges later stories need, so that they touch no
-manifest: b42-wire on b42-scan; b42-bug on b42-scan and b42-agent;
-b42-acceptance on b42-scan.
+Library crate b42-scan (ADR-0039 points 2 to 4); the preparation change left it
+empty on main, with the edges to it. Given a git repository of the daemon's
+own, the commit to push, the refs the remote already has, the branch name and
+the login values, it returns findings (kind, commit, path, line; never the
+value) or an error that says why the scan did not complete. Logins as written
+and in base64, hex and URL encoding come first, then Anthropic, OpenAI, GitHub,
+npm, crates.io, PyPI and AWS tokens and private key blocks. It reads each new
+commit's raw object, added paths, added lines against every parent, and the
+branch name; diffs forced to text, no renames, external diff or textconv. A git
+error, time limit or size limit is an error. A path or branch name that holds a
+value is returned with it replaced.
 Add `crates/b42-scan/**` to `ask` in bureau42.toml (ADR-0021), with a new test
 function in repo_policy.rs showing that a change to the crate asks.
 Done when: tests on local repositories, shallow ones and merges too, with
@@ -39,8 +37,8 @@ finding, each failure as an error, and no value in any result or message.
 [[story]]
 id = "agent-facts"
 n = 2
-builds = ["SYS-101", "SYS-103"]
-title = "Adapters name their API hosts and extra env; Logins holds the logins"
+builds = ["SYS-101"]
+title = "Adapters name their API hosts and extra env"
 after = []
 paths = [
     "crates/b42-agent/src/**",
@@ -52,13 +50,12 @@ paths = [
     "crates/b42-agent-codex/tests/codex.rs",
 ]
 spec = """
-arc42 05 "Interfaces". In b42-agent: `Logins`, the secret values a run got,
-which `Debug` never prints (default: empty); `AgentCli::api_hosts`;
-`Launch.env`, extra variables for the container. The Claude adapter returns
-`api.anthropic.com` and sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
-(`ASSUMPTION`); the Codex adapter returns `api.openai.com`.
+arc42 05 "Interfaces". Add `AgentCli::api_hosts`. The Claude adapter returns
+`api.anthropic.com`, the Codex adapter `api.openai.com`. `Launch.env`, extra
+variables for the container, is on main already and empty: the Claude adapter
+sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in it (`ASSUMPTION`).
 Done when: tests show each adapter's hosts, that only Codex names
-`api.openai.com`, the Claude env, and that `Logins` prints no value.
+`api.openai.com`, and the Claude env.
 """
 
 [[story]]
@@ -96,25 +93,23 @@ paths = [
     "crates/b42-egress/**",
     "images/egress/**",
     ".dockerignore",
-    "crates/b42-runner/Cargo.toml",
-    "crates/b42-acceptance/Cargo.toml",
     "Cargo.toml",
     "Cargo.lock",
     "bureau42.toml",
     "crates/b42-bug/tests/repo_policy.rs",
 ]
 spec = """
-New crate b42-egress, library and binary, no database (ADR-0038 points 2, 3
-and 5). It answers only `CONNECT` to port 443 of an exact listed host name. It
-judges the name before resolving it, refuses IP targets, resolves a listed
-name once, refuses loopback, private, link-local, 100.64/10, multicast and
+Crate b42-egress, library and binary, no database (ADR-0038 points 2, 3 and 5);
+the preparation change left it as an empty library on main, with the edges to
+it. It answers only `CONNECT` to port 443 of an exact listed host name. It
+judges the name before resolving it, refuses IP targets, resolves a listed name
+once, refuses loopback, private, link-local, 100.64/10, multicast and
 unspecified addresses, and connects to the address it checked. It takes its
-list as arguments, prints a ready line, then one JSON line per refusal
-(`host`, `port`, `why`: `not listed`, `port`, `address`, `not connect`), and
-never repeats an invalid name (`invalid name`). The line type is public for
-the runner. images/egress/Dockerfile builds `b42-egress:dev` from the
-repository root. Also add b42-egress as a dependency of b42-runner and
-b42-acceptance (after `scanner` only because both change Cargo.lock).
+list as arguments, prints a ready line, then one JSON line per refusal (`host`,
+`port`, `why`: `not listed`, `port`, `address`, `not connect`), and never
+repeats an invalid name (`invalid name`). The line type is public for the
+runner. images/egress/Dockerfile builds `b42-egress:dev` from the repository
+root. (After `scanner` only because both may change the same files.)
 Add a `.dockerignore` for the image build, and add `crates/b42-egress/**` and
 `.dockerignore` to `ask` in bureau42.toml (ADR-0021; `images/**` asks already),
 with a new test function in repo_policy.rs showing that both ask.
@@ -127,44 +122,34 @@ id = "push-gate"
 n = 5
 builds = ["SYS-103", "SYS-104"]
 title = "Every push of a step is scanned and stopped on a finding"
-after = ["scanner", "agent-facts"]
+after = ["scanner"]
 paths = [
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/trusted.rs",
+    "crates/b42-runner/tests/logins.rs",
     "crates/b42-wire/src/github.rs",
     "crates/b42-wire/src/agent.rs",
     "crates/b42-bug/src/ports.rs",
     "crates/b42-bug/src/fakes.rs",
-    "crates/b42-bug/src/lane.rs",
-    "crates/b42-feature/src/shape.rs",
-    "crates/b42-feature/src/design.rs",
-    "crates/b42-feature/src/cut.rs",
-    "crates/b42-feature/src/story.rs",
-    "crates/b42-feature/src/accept.rs",
-    "crates/b42-feature/src/rebase.rs",
-    "crates/b42-wire/tests/push.rs",
-    "crates/b42-wire/tests/untrusted.rs",
     "crates/b42-wire/tests/push_scan.rs",
 ]
-changes_tests = [
-    "crates/b42-wire/tests/push.rs::push_branch_pushes_head_and_returns_its_sha",
-    "crates/b42-wire/tests/push.rs::a_diverged_branch_needs_force",
-    "crates/b42-wire/tests/untrusted.rs::sys61_push_runs_nothing_from_the_clone_and_pushes_to_the_real_remote",
-]
 spec = """
-ADR-0039 and arc42 06 "A push of a step". `CodeHost::push_branch` takes the
-run's `Logins`; `StepOutcome` and `StepResult` carry them from the runner to
-every caller. GitHub::push_branch fetches all branches of the remote and then
-the clone's `HEAD` into its own repository, scans with b42-scan, and pushes the
-very commit it scanned. A finding or an unfinished scan pushes nothing and
-returns `PushStopped` (in `b42_bug::ports`, beside `PlanWindowHeld`, with the
-finding types re-exported; kind, commit, path, line, or why). The fake code
-host records the logins and can be told to return `PushStopped`. The value
-reaches no log, error or command line.
-The named tests change only for the new argument.
-Done when: tests on a local remote show a clean push arriving, and for a login
-in a file and for a token removed in a later commit: no new commit or branch
-on the remote, and `PushStopped` naming the right commit without the value.
+ADR-0039 and arc42 06 "A push of a step". On main already: `Logins` (b42-agent),
+`CodeHost::push_branch` taking it, `StepOutcome.logins` and `StepResult.logins`
+(always empty) and every caller passing them on. Now the runner fills them with
+the logins the run got, and GitHub::push_branch fetches all branches of the
+remote and then the clone's `HEAD` into its own repository, scans with
+b42-scan, and pushes the very commit it scanned. A finding or an unfinished
+scan pushes nothing and returns `PushStopped` (in `b42_bug::ports`, beside
+`PlanWindowHeld`, with the finding types re-exported; kind, commit, path, line,
+or why). The fake code host records the logins and can be told to return
+`PushStopped`. The value reaches no log, error or command line.
+Every new test must fail before this is built, so a clean push is asserted in
+a test that also asserts a stop.
+Done when: tests show that a run's outcome holds its login, and on a local
+remote that a clean push arrives, while for a login in a file and for a token
+removed in a later commit there is no new commit or branch on the remote and
+`PushStopped` names the right commit without the value.
 """
 
 [[story]]
@@ -228,8 +213,6 @@ paths = [
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/lost.rs",
     "crates/b42-runner/src/cli.rs",
-    "crates/b42-runner/tests/runtime.rs",
-    "crates/b42-runner/tests/interactive.rs",
     "crates/b42-runner/tests/egress_list.rs",
     "bureau42.toml",
     "crates/b42-bug/tests/repo_policy.rs",
@@ -237,19 +220,19 @@ paths = [
 spec = """
 ADR-0038 points 1, 4 and 6 and arc42 07. egress.rs builds the list at each
 start: GitHub and registry entries of feature.md, the adapter's `api_hosts`,
-the owner's `allowed_hosts`. `ContainerSpec` gains the allowed hosts and the
-adapter's env. DockerCli creates an `--internal` network per run and a proxy
-(no rights, read-only, no capabilities, memory limit, no mount, label
+the owner's `allowed_hosts`. `ContainerSpec.allowed_hosts` and `.env` are on
+main already: the runner fills the first with that list; the second carries
+the adapter's env. DockerCli creates an `--internal` network per run and a
+proxy (no rights, read-only, no capabilities, memory limit, no mount, label
 `b42.egress`, `--pull=never`), waits for its ready line, and runs the step on
-that network with the proxy variables and `NO_PROXY`. If any part fails, it
-removes what it made and no step starts, with the reason in the error; the run
-is not recorded. Network and proxy go with the run, headless or interactive,
-and for lost runs at the daemon's start.
+that network with the env, the proxy variables and `NO_PROXY`. If any part
+fails, it removes what it made and no step starts, with the reason in the
+error; the run is not recorded. Network and proxy go with the run, headless or
+interactive, and for lost runs at the daemon's start.
 Add to `ask` in bureau42.toml (ADR-0021) the files that make the list:
 `crates/b42-runner/src/egress.rs`, `crates/b42-store/src/settings.rs`,
 `crates/b42-agent-claude/src/lib.rs` and `crates/b42-agent-codex/src/**`, with a
 new test function in repo_policy.rs showing that each asks.
-In existing test files other than repo_policy.rs only add the new fields to the `ContainerSpec` literals.
 Done when: tests show the list per adapter and with owner entries, a changed
 file counting at the next run, an invalid entry starting nothing, and the
 Docker arguments of step, proxy and network.
@@ -259,7 +242,7 @@ Docker arguments of step, proxy and network.
 id = "refusal-report"
 n = 9
 builds = ["SYS-105"]
-title = "A refused connection is an Inbox item"
+title = "A refused connection is an Inbox item, at most 10 new ones per run"
 after = ["limit-wiring"]
 paths = [
     "crates/b42-runner/src/runtime.rs",
@@ -267,19 +250,26 @@ paths = [
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/fake.rs",
     "crates/b42-runner/tests/refusals.rs",
+    "docs/requirements/system.md",
 ]
 spec = """
 arc42 05, 06 and 08 "Items of the limit". `RunningContainer::refusals()`
 (empty by default; DockerCli reads the proxy's lines; the fake runtime
 produces them). The run loop reads them while the step runs and once after it,
 headless and interactive. One `refused` item per repository and host while
-open, at most 10 new per run, the last saying that more were refused; answer
-`ok`. It names host, port, repository, step and run and the `allowed_hosts`
-entry that allows it, or says the list cannot (other port, refused address).
-The run's logins are replaced in host names. A refusal changes nothing in the
-run.
+open; answer `ok`. It names host, port, repository, step and run and the
+`allowed_hosts` entry that allows it, or says the list cannot (other port,
+refused address). At most 10 new items per run: further refused hosts raise no
+item, they are only counted, and the tenth item says how many more were
+refused. The run's logins are replaced in host names. A refusal changes nothing
+in the run.
+State the cap in SYS-105 (owner, 2026-12-27): add to its text in
+docs/requirements/system.md: "THE SYSTEM SHALL raise at most 10 new such items
+per run; further refused hosts are only counted, and the last item says how
+many there were."
 Done when: tests with the fake runtime show the item's content, no second item
-while open, a new one after `ok`, the cap, and a run that still succeeds.
+while open, a new one after `ok`, for 13 hosts exactly 10 items with the last
+counting 3 more, and a run that still succeeds; SYS-105 states the cap.
 """
 
 [[story]]
