@@ -3,10 +3,12 @@
 //! queue, so that no way into the default branch goes around it.
 
 use crate::forge::{Diff, PrInfo};
+use crate::migrations;
 use anyhow::Result;
 use b42_bug::policy::Policy;
 use b42_inbox::store::{SEND_BACK, cut_body};
 use sqlx::PgPool;
+use std::collections::BTreeSet;
 
 const APPROVE: &str = "approve";
 const DROP: &str = "drop";
@@ -22,8 +24,14 @@ pub(crate) struct Protected {
     pub fingerprint: String,
 }
 
-/// `Err`: the diff touches a `never` path, which wins over `ask`.
-pub(crate) fn judge(policy: &Policy, diff: &Diff, head: &str) -> Result<Option<Protected>, String> {
+/// `Err`: the diff touches a `never` path, which wins over `ask`. `added` are the migrations
+/// main does not have: their number is no part of what the owner approves (bug #173).
+pub(crate) fn judge(
+    policy: &Policy,
+    diff: &Diff,
+    head: &str,
+    added: &BTreeSet<String>,
+) -> Result<Option<Protected>, String> {
     // (path, blob at the head)
     let changed: Vec<(&str, &str)> = diff
         .files
@@ -57,10 +65,34 @@ pub(crate) fn judge(policy: &Policy, diff: &Diff, head: &str) -> Result<Option<P
         .filter(|c| policy.is_ask_path(c.0))
         .collect();
     hit.sort_unstable();
+    let unnumbered = migrations::unnumbered(added);
+    let mut content: Vec<String> = hit
+        .iter()
+        .map(|(p, b)| format!("{} {b}\n", unnumbered.get(*p).map_or(*p, String::as_str)))
+        .collect();
+    content.sort_unstable();
     Ok((!hit.is_empty()).then(|| Protected {
         paths: hit.iter().map(|c| c.0.to_owned()).collect(),
-        fingerprint: hit.iter().map(|(p, b)| format!("{p} {b}\n")).collect(),
+        fingerprint: content.concat(),
     }))
+}
+
+/// The owner's approval of `old` holds for `new`: the queue itself made the one from the
+/// other, by giving migrations new numbers.
+pub(crate) async fn carry(pool: &PgPool, repo: i64, pr: i32, old: &str, new: &str) -> Result<()> {
+    sqlx::query(
+        "update queue_entries e set ask_fingerprint = $4 from inbox_items i
+         where i.id = e.ask_item_id and e.repo_id = $1 and e.pr_number = $2
+           and e.ask_fingerprint = $3 and i.answer = $5",
+    )
+    .bind(repo)
+    .bind(pr)
+    .bind(old)
+    .bind(new)
+    .bind(APPROVE)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Did the owner approve this content of this pull request, on this entry or an earlier one?

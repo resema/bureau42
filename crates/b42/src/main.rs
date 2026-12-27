@@ -102,10 +102,10 @@ enum Command {
         #[command(subcommand)]
         command: BugCommand,
     },
-    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `b42 feature <n>` shows one (steps, stories, DAG)
+    /// Features: `b42 feature "<text>"` opens a feature issue, `b42 feature list` lists them, `earlier`/`later`/`park`/`release` plan one, `b42 feature <n>` shows one (steps, stories, DAG)
     #[command(args_conflicts_with_subcommands = true)]
     Feature(FeatureArgs),
-    /// Milestones: `b42 milestone new "<name>" "<demo>"`, `add`/`move` a feature to a milestone, `rename`, `list`, `report <n>`
+    /// Milestones: `b42 milestone new "<name>" "<demo>"`, `add`/`move` a feature to a milestone, `remove` it, `rename`, `list`, `report <n>`
     Milestone {
         #[command(subcommand)]
         command: MilestoneCommand,
@@ -195,11 +195,38 @@ enum FeatureCommand {
         #[arg(value_parser = names::parse_feature)]
         issue: i32,
     },
-    /// List the recorded features
+    /// List the recorded features: done, now, next in your order, later, dropped
     List {
         #[arg(long)]
         json: bool,
     },
+    /// Swap a feature with the one before it in `next`
+    Earlier(FeatureRef),
+    /// Swap a feature with the one after it in `next`
+    Later(FeatureRef),
+    /// Take a feature of `next` back to `later`
+    Park(FeatureRef),
+    /// Put a feature of `later` at the end of `next`
+    Release(FeatureRef),
+}
+
+/// One recorded feature, as the commands that change it name it.
+#[derive(Args)]
+struct FeatureRef {
+    /// The feature's issue number (`54` or `F54`)
+    #[arg(value_parser = names::parse_feature)]
+    issue: i32,
+    /// The repository `owner/name` or its name, if several have a feature <issue>
+    #[arg(long)]
+    repo: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Plan {
+    Earlier,
+    Later,
+    Park,
+    Release,
 }
 
 #[derive(Subcommand)]
@@ -229,6 +256,8 @@ enum MilestoneCommand {
         #[arg(long)]
         repo: Option<String>,
     },
+    /// Take a feature out of its milestone
+    Remove(FeatureRef),
     /// Give a milestone a new name
     Rename {
         /// The milestone's number (`1` or `M1`)
@@ -736,6 +765,14 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
                 names::milestone(g)
             );
         }
+        MilestoneCommand::Remove(FeatureRef { issue, repo }) => {
+            let id = b42_board::db::resolve_feature(&pool, issue, repo.as_deref()).await?;
+            milestone::remove(&pool, id).await?;
+            println!(
+                "milestone: {} removed from its milestone",
+                names::feature(issue)
+            );
+        }
         MilestoneCommand::Rename { milestone: g, new } => {
             milestone::rename(&pool, g, &new).await?;
             println!(
@@ -768,6 +805,74 @@ async fn milestone(command: MilestoneCommand) -> anyhow::Result<i32> {
     Ok(0)
 }
 
+/// `b42 feature earlier|later|park|release` (F149): then say where the feature is.
+async fn plan_feature(plan: Plan, feature: FeatureRef) -> anyhow::Result<i32> {
+    use b42_feature::roadmap;
+    let pool = b42_store::connect_from_env().await?;
+    let id = b42_board::db::resolve_feature(&pool, feature.issue, feature.repo.as_deref()).await?;
+    match plan {
+        Plan::Earlier => roadmap::earlier(&pool, id).await?,
+        Plan::Later => roadmap::later(&pool, id).await?,
+        Plan::Park => roadmap::park(&pool, id).await?,
+        Plan::Release => roadmap::release(&pool, id).await?,
+    }
+    let at = match roadmap::place(&pool, id).await? {
+        Some(place) => format!("next {place}"),
+        None => "later".to_owned(),
+    };
+    println!("feature: {} is {at}", names::feature(feature.issue));
+    Ok(0)
+}
+
+/// The features in the order of `b42 feature list`, each with its column: done,
+/// now, next by the owner's order, later, dropped; else as recorded.
+async fn by_column(
+    pool: &sqlx::PgPool,
+    features: Vec<b42_feature::store::Feature>,
+) -> anyhow::Result<Vec<(b42_feature::store::Feature, String)>> {
+    use b42_feature::roadmap::{self, Column};
+    let marks: Vec<(i64, bool, Option<i64>)> =
+        sqlx::query_as("select id, started_at is not null, next_rank from features")
+            .fetch_all(pool)
+            .await?;
+    let marks: std::collections::HashMap<i64, (bool, Option<i64>)> = marks
+        .into_iter()
+        .map(|(id, started, rank)| (id, (started, rank)))
+        .collect();
+    let mut rows = Vec::new();
+    for f in features {
+        let (started, rank) = marks.get(&f.id).copied().unwrap_or_default();
+        let column = roadmap::column(f.state()?, started, rank.is_some());
+        let key = match column {
+            Some(Column::Done) => (0, None),
+            Some(Column::Now) => (1, None),
+            Some(Column::Next) => (2, rank),
+            Some(Column::Later) => (3, None),
+            None => (4, None),
+        };
+        rows.push((key, column, f));
+    }
+    // Stable: within a group without a rank the recorded order stays.
+    rows.sort_by_key(|(key, ..)| *key);
+    let mut place = 0;
+    Ok(rows
+        .into_iter()
+        .map(|(_, column, f)| {
+            let text = match column {
+                Some(Column::Done) => "done".to_owned(),
+                Some(Column::Now) => "now".to_owned(),
+                Some(Column::Next) => {
+                    place += 1;
+                    format!("next {place}")
+                }
+                Some(Column::Later) => "later".to_owned(),
+                None => "-".to_owned(),
+            };
+            (f, text)
+        })
+        .collect())
+}
+
 async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
     match (args.command, args.text) {
         (Some(FeatureCommand::Report { issue }), _) => {
@@ -784,9 +889,9 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&fs)?);
             } else {
-                for f in &fs {
+                for (f, column) in by_column(&pool, fs).await? {
                     println!(
-                        "{}\t{} {}\t{}\t{}",
+                        "{}\t{} {}\t{}\t{}\t{column}",
                         f.id,
                         f.repo_name,
                         names::feature(f.issue_number),
@@ -797,6 +902,10 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
+        (Some(FeatureCommand::Earlier(f)), _) => plan_feature(Plan::Earlier, f).await,
+        (Some(FeatureCommand::Later(f)), _) => plan_feature(Plan::Later, f).await,
+        (Some(FeatureCommand::Park(f)), _) => plan_feature(Plan::Park, f).await,
+        (Some(FeatureCommand::Release(f)), _) => plan_feature(Plan::Release, f).await,
         // `b42 feature 4`: the rail of feature 4 (G3 B4). A text of only digits is no idea.
         (None, Some(text)) if names::parse_feature(&text).is_ok() => {
             let n = names::parse_feature(&text).map_err(anyhow::Error::msg)?;
