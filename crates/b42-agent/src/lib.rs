@@ -176,8 +176,29 @@ pub enum AgentEvent {
     TurnEnded,
     /// Activity after a turn ended: the agent works again.
     TurnResumed,
+    /// The agent left a command running in the background; the id is the CLI's. The session is
+    /// not over while one runs (#168).
+    BackgroundStarted(String),
+    /// That command ended or was stopped.
+    BackgroundEnded(String),
     /// The owner typed into the session (not the prompt the runner passed).
     UserText(String),
+    /// The CLI itself says the plan's usage limit is hit (#159), with the reset time it named;
+    /// `None` when that time cannot be read.
+    UsageLimit(Option<ResetClock>),
+}
+
+/// A reset time as a CLI names it: a time of day in a named time zone, without a date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetClock {
+    /// 0 to 23.
+    pub hour: u32,
+    pub minute: u32,
+    /// The zone's name, as written (`UTC`, `Europe/Berlin`).
+    pub zone: String,
+    /// The length of the window the limit is of, when the message says it: the reset cannot
+    /// be further away.
+    pub window_hours: Option<u32>,
 }
 
 /// Stateful, one per run: dedup of repeated usage lives here.
@@ -194,6 +215,43 @@ pub struct PermissionPrompt {
     pub summary: String,
     /// What the tool is about to do, as text.
     pub detail: String,
+}
+
+/// How an adapter asks its CLI on the host for the plan's actual usage: no model turn, no
+/// tokens (SYS-38).
+#[derive(Debug, Clone)]
+pub struct UsageQuery {
+    /// The argv, run on the host with standard input closed.
+    pub command: Vec<String>,
+    /// Reads the command's stdout. Text it does not know is an error, never 0 %.
+    pub parse: fn(&str) -> Result<PlanUsage>,
+}
+
+/// The plan's usage as the CLI reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanUsage {
+    /// The 5 hour window.
+    pub five_hour: UsageWindow,
+    /// The seven day window, when reported.
+    pub seven_day: Option<UsageWindow>,
+}
+
+/// One window: used share in percent and when it resets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageWindow {
+    pub pct: f64,
+    pub resets: ResetTime,
+}
+
+/// A reset time as the CLI prints it: no year, in the named time zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetTime {
+    pub month: u32,
+    pub day: u32,
+    /// 0 to 23.
+    pub hour: u32,
+    pub minute: u32,
+    pub zone: String,
 }
 
 /// One agent CLI. Object safe: no generics, no `async fn`; the runner owns the async loop and
@@ -221,6 +279,11 @@ pub trait AgentCli: Send + Sync {
     /// Interactive only: the file, relative to the run's home, that holds the CLI's own report
     /// of the plan's usage. `None` when the CLI has none.
     fn plan_reading_file(&self) -> Option<&'static str>;
+
+    /// How to ask the CLI on the host for the plan's actual usage. `None` when it cannot say.
+    fn usage_query(&self) -> Option<UsageQuery> {
+        None
+    }
 
     /// Interactive only: a permission request file's text as a prompt for the owner.
     fn permission_prompt(&self, request: &str) -> PermissionPrompt;

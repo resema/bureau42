@@ -1,0 +1,147 @@
+[[story]]
+id = "stuck-kind"
+n = 1
+builds = ["SYS-79"]
+title = "Allow Inbox items of kind stuck and remember what has had one"
+after = []
+paths = [
+    "crates/b42-store/migrations/*stuck*.sql",
+    "crates/b42-store/tests/schema.rs",
+]
+changes_tests = [
+    "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
+]
+spec = """
+Add the next free migration (0039_stuck.sql if still free): the check on
+inbox_items.kind also takes `stuck` (keep every kind it takes now), and a new
+table stuck_things(key text primary key, since timestamptz null, inbox_item_id
+bigint not null, referring to inbox_items), as in arc42 05 "Data".
+Do not touch KINDS in b42-inbox: the observer inserts its items itself.
+Done when: the table list test includes stuck_things, an item of kind stuck
+with the one option `ok` can be inserted, an unknown kind is still refused,
+and a row with a null `since` can be stored.
+"""
+
+[[story]]
+id = "stuck-command"
+n = 2
+builds = [
+    "SYS-70",
+    "SYS-71",
+    "SYS-72",
+    "SYS-73",
+    "SYS-74",
+    "SYS-75",
+    "SYS-76",
+]
+title = "b42 stuck: one read only look that prints what is stuck"
+after = []
+paths = [
+    "crates/b42/src/stuck.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42/tests/stuck.rs",
+    "crates/b42-store/src/refs.rs",
+]
+spec = """
+The look in stuck.rs and the command, as in arc42 05, 06 and 08. The look is a
+public function on a connection, for the observer too: database time, the
+stuck things (kind, key, reference, line, since, whether it waits for an open
+Inbox item) and whether a deploy excuses the daemon. Order: daemon, Inbox
+items, steps, queue entries, each oldest first. Limits are constants in one
+place, reached at that age or older, by the database's clock.
+Daemon: heartbeat 2 min old, or none (`no heartbeat yet`, no since), unless
+deploy_hold is at most 60 min old. Inbox: open 10 min, every kind but `stuck`.
+Step: `running` 30 min. Queue: queued, updating or checking, updated_at 30 min
+old. A step waits when an open `permission` item has subject `run <id>`, a
+queue entry when the item in ask_item_id is open.
+Lines name things as SYS-60 does (refs.rs gets the queue entry's), end with
+`since YYYY-MM-DD HH:MM` in the host's zone, are one line each with control
+characters removed. The read is one read only transaction, runs no migration,
+and connects with database_options(); all of it, the Keychain too, within 10 s.
+Failure: `cannot read the database: <why>` on stdout, no password, exit 1.
+Done when: tests on a TestSchema and the built b42 show each rule just under
+and over its limit, `nothing is stuck` with exit 0, exit 1 otherwise, the
+closed port case, and that no row changed. Demo scenarios 1 to 5.
+"""
+
+[[story]]
+id = "stay-after-giveup"
+n = 3
+builds = ["SYS-77"]
+title = "b42 supervise stays in the pane after it gave up starting b42d"
+after = []
+paths = [
+    "crates/b42/src/supervise.rs",
+    "crates/b42/tests/supervise.rs",
+]
+changes_tests = [
+    "crates/b42/tests/supervise.rs::sys65_after_three_crashes_it_stops_and_says_why",
+]
+spec = """
+ADR-0023 decision 5: after the third crash in 10 minutes it says why as now,
+starts nothing again, keeps running, and on SIGTERM, SIGINT or SIGHUP ends
+with exit code 1. Every other ending stays as SYS-65 has it.
+The changed test sees three starts and no fourth, the message and the three
+errors in daemon.log, the process still running, and exit 1 on a signal. Allow
+other lines on the pane. The test helper also sets B42_DATABASE_URL to a
+closed port and B42_DB_KEYCHAIN_ITEM to an absent item, so that no test of
+`b42 supervise` can reach the live database.
+"""
+
+[[story]]
+id = "observer-pass"
+n = 4
+builds = ["SYS-78", "SYS-79"]
+title = "One pass of the observer: pane lines, raise and close its items"
+after = ["stuck-kind", "stuck-command"]
+paths = [
+    "crates/b42/src/observer.rs",
+    "crates/b42/src/stuck.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/tests/observer.rs",
+]
+spec = """
+observer.rs: one pass as a public function, without timer, as in arc42 06 and
+08. It takes a way to connect, the memory of the last pass and a Notifier, and
+returns the pane lines. It connects anew, takes the look of stuck.rs under the
+10 s limit and closes.
+Lines: each thing that became stuck, each that cleared, then the sign of life
+with time and number. One line each, no control characters, no password.
+Raise for a daemon, step or queue entry that waits for no open item and has no
+row: item (kind stuck, subject = reference, no repo_id, option `ok`, self
+contained body with the advice of arc42 08) and row in one transaction, then
+the toast. Close: a row whose key and since are not in the look: answer a
+still open item `cleared` (appended to its options) with a note, delete the
+row. While a deploy excuses the daemon, leave its row and item. A failed look
+writes nothing, clears nothing, keeps the memory and says it cannot read the
+database. It writes only its own items and stuck_things.
+Done when: tests on a TestSchema with a fake notifier show one item per thing
+across a new memory and after `ok`, a new one after clearing and getting stuck
+again, no item about an Inbox item or a waiting step or entry, the close, the
+unreadable case, and that `b42 stuck` does not count the observer's items.
+"""
+
+[[story]]
+id = "observer-timer"
+n = 5
+builds = ["SYS-77", "SYS-78"]
+title = "b42 supervise runs the observer every minute"
+after = ["stay-after-giveup", "observer-pass"]
+paths = [
+    "crates/b42/src/supervise.rs",
+    "crates/b42/src/observer.rs",
+    "crates/b42/tests/observer_supervise.rs",
+]
+spec = """
+`b42 supervise` starts the observer in a task of its own: first pass after one
+minute, then one a minute, with the herdr toast notifier. It goes on after the
+give-up and ends when supervise ends. A slow or failed pass, the Keychain read
+included, never delays starting, restarting or stopping b42d. Each pane line is
+written in one call to the pane only, never to daemon.log, and writing to a
+closed pane does not fail.
+Done when: a test runs the built `b42 supervise` with a fake b42d on a test
+database (never the live one) for a bit over a minute and sees the observer's
+line on the pane, also after a give-up, and none in daemon.log; a signal still
+ends it at once. All scenarios of the acceptance demo of feature.md pass.
+"""

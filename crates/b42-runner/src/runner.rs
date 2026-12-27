@@ -2,6 +2,7 @@
 
 use crate::error::RunnerError;
 use crate::permission::PermissionWatch;
+use crate::plan_usage;
 use crate::rate_limits::RateLimitWatch;
 use crate::runtime::{
     ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource, container_name,
@@ -11,10 +12,11 @@ use crate::spec::StepSpec;
 use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
-use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
+use b42_agent::{AgentCli, AgentEvent, ResetClock, SessionRef, StepRequest, Usage};
 use b42_store::hold;
 use b42_store::usage::{self, window_pu_from_env};
 use sqlx::PgPool;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -41,7 +43,7 @@ pub struct StepOutcome {
     pub run_id: i64,
     /// `succeeded` or `failed`.
     pub status: String,
-    /// `budget`, `timeout`, `agent-error` or None.
+    /// `budget`, `timeout`, `usage-limit`, `agent-error` or None.
     pub exit_reason: Option<String>,
     pub base_sha: String,
     /// Along the first parent, newest first.
@@ -89,6 +91,7 @@ async fn typed_text_of_last_run(pool: &PgPool, spec: &StepSpec) -> Result<Option
     };
     let row: Option<(i64, Option<String>)> = sqlx::query_as(&format!(
         "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 and story_id is not distinct from $3 \
+         and (exit_reason is distinct from 'usage-limit' or trim(coalesce(typed_text, '')) <> '') \
          order by id desc limit 1"
     ))
     .bind(owner_id)
@@ -113,21 +116,27 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
 }
 
 fn refused(g: usage::Guard) -> anyhow::Error {
+    if let Some(hold) = g.window.usage_limit {
+        return RunnerError::UsageLimit(hold).into();
+    }
     RunnerError::UsageGuard {
         used_pu: g.window.used_pu,
         window_pu: g.window.window_pu,
         share: g.window.share(),
+        unread: g.window.unread,
         basis: g.window.source,
         reserved: g.reserved,
+        limit: g.window.limit,
         frees_at: g.window.frees_at,
     }
     .into()
 }
 
-/// `run_step` with the plan window size given (SYS-38). A window that the runs in flight and
-/// this one would take to 85 % or more refuses the run with [`RunnerError::UsageGuard`]
-/// ([`usage::guard`]): before anything is cloned, and again, atomically, when the run is
-/// recorded. Runs already in flight are not touched.
+/// `run_step` with the plan window size given (SYS-38). With no current reading of the plan
+/// usage it is read first ([`plan_usage::refresh`]). A window that the runs in flight and this
+/// one would take to its limit (85 % by default) or more, or one that cannot be read, refuses
+/// the run with [`RunnerError::UsageGuard`] ([`usage::guard`]): before anything is cloned, and
+/// again, atomically, when the run is recorded. Runs already in flight are not touched.
 pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     pool: &PgPool,
     runtime: &R,
@@ -140,6 +149,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     if let Some(sha) = hold::held(pool).await? {
         return Err(RunnerError::Held { sha }.into());
     }
+    plan_usage::refresh(pool, agent).await?;
     let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
     if early.held() {
         return Err(refused(early));
@@ -260,7 +270,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
             // A run with nothing typed has the same input and is refused here.
             let _ = std::fs::remove_dir_all(&staging);
             let existing: i64 = sqlx::query_scalar(&format!(
-                "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3"
+                "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3 \
+                 and exit_reason is distinct from 'usage-limit'"
             ))
             .bind(owner_id)
             .bind(spec.step.as_str())
@@ -401,14 +412,18 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut usage = Usage::default();
     let mut reason: Option<&str> = None;
     let mut stopped_idle = false;
+    // Set when the CLI said the usage limit is hit; inside, the reset time it named.
+    let mut limit: Option<Option<ResetClock>> = None;
     let deadline = tokio::time::sleep(spec.wall_timeout);
     tokio::pin!(deadline);
     if let Some(sid) = session_id {
-        // Interactive: tail the session JSONL; the run is over when the last turn ended and
-        // nothing new arrived for the grace (a typed line resets it), or the container exited.
+        // Interactive: tail the session JSONL; the run is over when the last turn ended, no
+        // background command runs (#168) and nothing new arrived for the grace (a typed line
+        // resets it), or the container exited.
         let mut tail = SessionTail::new(agent, &home_dir, SessionRef(sid.to_owned()));
         let mut turn_ended = false;
         let mut typed_text: Vec<String> = Vec::new();
+        let mut background: HashSet<String> = HashSet::new();
         let mut last_new = Instant::now();
         let poll =
             (spec.idle_grace / 4).clamp(Duration::from_millis(10), Duration::from_millis(500));
@@ -440,16 +455,27 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 let _ = r.poll(pool).await;
             }
             for l in tail.poll().context("cannot read the session file")? {
-                let l = token.redact(&l);
-                writeln!(transcript, "{l}")?;
+                writeln!(transcript, "{}", token.redact(&l))?;
                 last_new = Instant::now();
                 let typed_before = typed_text.len();
+                // The line as written: redacting first can break it. What is kept of an
+                // event's text is redacted below.
                 for ev in decoder.feed(&l) {
                     match ev {
                         AgentEvent::Usage(u) => usage.add(&u),
                         AgentEvent::TurnEnded => turn_ended = true,
                         AgentEvent::TurnResumed => turn_ended = false,
-                        AgentEvent::UserText(t) => typed_text.push(t),
+                        AgentEvent::UserText(t) => typed_text.push(token.redact(&t)),
+                        // The first message names the time; a second one must not undo it.
+                        AgentEvent::UsageLimit(reset) => {
+                            limit.get_or_insert(reset);
+                        }
+                        AgentEvent::BackgroundStarted(id) => {
+                            background.insert(id);
+                        }
+                        AgentEvent::BackgroundEnded(id) => {
+                            background.remove(&id);
+                        }
                     }
                 }
                 if typed_text.len() != typed_before {
@@ -463,6 +489,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                     .await
                     .context("cannot mark the run as typed into")?;
                 }
+                // Claude Code would wait for the reset until the step limit (#159).
+                if limit.is_some() {
+                    running.kill().await?;
+                    reason = Some("usage-limit");
+                    break 'run;
+                }
                 if usage.total_tokens() > spec.budget_tokens {
                     running.kill().await?;
                     reason = Some("budget");
@@ -472,7 +504,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             if over || !alive {
                 break;
             }
-            if turn_ended && last_new.elapsed() >= spec.idle_grace {
+            if turn_ended && background.is_empty() && last_new.elapsed() >= spec.idle_grace {
                 running.stop().await?;
                 stopped_idle = true;
                 // One more pass picks up what was written while it stopped.
@@ -497,12 +529,20 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 line = running.next_line() => match line? {
                     None => break,
                     Some(l) => {
-                        let l = token.redact(&l);
-                        writeln!(transcript, "{l}")?;
+                        writeln!(transcript, "{}", token.redact(&l))?;
                         for ev in decoder.feed(&l) {
-                            if let AgentEvent::Usage(u) = ev {
-                                usage.add(&u);
+                            match ev {
+                                AgentEvent::Usage(u) => usage.add(&u),
+                                AgentEvent::UsageLimit(reset) => {
+                                    limit.get_or_insert(reset);
+                                }
+                                _ => {}
                             }
+                        }
+                        if limit.is_some() {
+                            running.kill().await?;
+                            reason = Some("usage-limit");
+                            break;
                         }
                         if usage.total_tokens() > spec.budget_tokens {
                             running.kill().await?;
@@ -547,6 +587,10 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         .map(str::to_owned)
         .collect();
 
+    // Before the reason below, which makes the hold visible to the guard.
+    if let Some(Some(r)) = &limit {
+        usage::record_limit_reset(pool, run_id, r.hour, r.minute, &r.zone, r.window_hours).await?;
+    }
     sqlx::query(
         "update step_runs set status = $2, exit_reason = $3, transcript_path = $4, \
          tokens_in = $5, tokens_out = $6, cache_read = $7, cache_write = $8, \

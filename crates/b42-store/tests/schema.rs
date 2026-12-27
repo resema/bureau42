@@ -36,17 +36,22 @@ async fn sys12_migrations_create_all_tables() {
             "deploys",
             "feature_checks",
             "feature_ids",
+            "feature_requirements",
             "features",
             "inbox_items",
             "milestones",
             "monitor",
             "monitor_bugs",
             "plan_usage_readings",
+            "plan_view",
             "queue_entries",
             "repos",
+            "requirement_heads",
+            "requirements",
             "step_runs",
             "stories",
-            "story_numbers"
+            "story_numbers",
+            "stuck_things"
         ]
     );
     db.drop().await;
@@ -351,5 +356,430 @@ async fn sys12_the_rename_to_milestones_and_stories_keeps_the_rows() {
     .await
     .unwrap();
     assert_eq!(old_names, 0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_an_item_of_kind_stuck_with_the_one_option_ok_can_be_inserted() {
+    let db = TestDb::migrated().await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('stuck', 'daemon', 't', '{ok}')",
+    )
+    .await
+    .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_the_kind_check_adds_stuck_keeps_the_others_and_refuses_unknown() {
+    let db = TestDb::migrated().await;
+    let ins = |kind: &str| {
+        format!(
+            "insert into inbox_items (kind, subject, title, options) \
+             values ('{kind}', 's', 't', '{{ok}}')"
+        )
+    };
+    for kind in [
+        "intent",
+        "cut",
+        "question",
+        "exception",
+        "decision",
+        "permission",
+        "deploy",
+        "stuck",
+    ] {
+        db.exec(&ins(kind)).await.unwrap();
+    }
+    assert!(db.exec(&ins("bogus")).await.is_err());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_a_stuck_thing_with_a_null_since_can_be_stored() {
+    let db = TestDb::migrated().await;
+    let item: i64 = sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('stuck', 'daemon', 't', '{ok}') returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into stuck_things (key, since, inbox_item_id) \
+         values ('daemon', null, $1)",
+    )
+    .bind(item)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let row: (String, bool, i64) =
+        sqlx::query_as("select key, since is null, inbox_item_id from stuck_things")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, ("daemon".into(), true, item));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f141_stuck_things_has_one_row_per_key_that_refers_to_an_inbox_item() {
+    let db = TestDb::migrated().await;
+    let columns: Vec<(String, String, String)> = sqlx::query_as(
+        "select column_name::text, data_type::text, is_nullable::text \
+         from information_schema.columns \
+         where table_schema = $1 and table_name = 'stuck_things' \
+         order by ordinal_position",
+    )
+    .bind(&db.schema)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let column = |name: &str, kind: &str, nullable: &str| {
+        (name.to_string(), kind.to_string(), nullable.to_string())
+    };
+    assert_eq!(
+        columns,
+        [
+            column("key", "text", "NO"),
+            column("since", "timestamp with time zone", "YES"),
+            column("inbox_item_id", "bigint", "NO"),
+        ]
+    );
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('stuck', 'demo#16', 't', '{ok}')",
+    )
+    .await
+    .unwrap();
+    db.exec(
+        "insert into stuck_things (key, since, inbox_item_id) \
+         select 'run 1', now(), id from inbox_items",
+    )
+    .await
+    .unwrap();
+    assert!(
+        db.exec(
+            "insert into stuck_things (key, since, inbox_item_id) \
+             select 'run 1', null, id from inbox_items",
+        )
+        .await
+        .is_err(),
+        "key is the primary key"
+    );
+    assert!(
+        db.exec(
+            "insert into stuck_things (key, since, inbox_item_id) \
+             select 'run 2', now(), max(id) + 1 from inbox_items",
+        )
+        .await
+        .is_err(),
+        "inbox_item_id refers to inbox_items"
+    );
+    db.drop().await;
+}
+
+/// The last migration that exists before the one of F149.
+const BEFORE_ROADMAP: i64 = 41;
+
+/// A schema as it is before the roadmap's migration, with one repository.
+async fn before_roadmap() -> TestDb {
+    let db = TestDb::empty().await;
+    let before: Vec<_> = b42_store::MIGRATOR
+        .iter()
+        .filter(|m| m.version <= BEFORE_ROADMAP)
+        .cloned()
+        .collect();
+    let old = sqlx::migrate::Migrator {
+        migrations: before.into(),
+        ..sqlx::migrate!("./migrations")
+    };
+    old.run(&db.pool).await.unwrap();
+    db.exec(REPO).await.unwrap();
+    db
+}
+
+/// A feature of the one repository, in `state`.
+async fn feature(db: &TestDb, number: i32, state: &str) -> i64 {
+    sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, $1, 't', $2 from repos returning id",
+    )
+    .bind(number)
+    .bind(state)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn f149_a_feature_recorded_afterwards_has_no_rank_and_no_start() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    let id = feature(&db, 1, "idea").await;
+    let row: (bool, bool) =
+        sqlx::query_as("select next_rank is null, started_at is null from features where id = $1")
+            .bind(id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, (true, true));
+    let columns: Vec<(String, String, String)> = sqlx::query_as(
+        "select column_name::text, data_type::text, is_nullable::text \
+         from information_schema.columns \
+         where table_schema = $1 and table_name = 'features' \
+         and column_name in ('next_rank', 'started_at') order by column_name",
+    )
+    .bind(&db.schema)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(columns.len(), 2, "{columns:?}");
+    assert!(["integer", "bigint"].contains(&columns[0].1.as_str()));
+    assert_eq!(columns[0].2, "YES", "next_rank is nullable");
+    assert_eq!(columns[1].1, "timestamp with time zone");
+    assert_eq!(columns[1].2, "YES", "started_at is nullable");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_the_switch_starts_what_has_left_idea_has_a_pr_or_a_shape_run() {
+    let db = before_roadmap().await;
+    // Not started: recorded and nothing else.
+    feature(&db, 1, "idea").await;
+    // Started although in `idea`: a pull request, or a Shape run (sent back at T1).
+    let with_pr = feature(&db, 2, "idea").await;
+    sqlx::query("update features set pr_number = 7 where id = $1")
+        .bind(with_pr)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    for (number, status) in [(3, "succeeded"), (4, "failed")] {
+        let id = feature(&db, number, "idea").await;
+        sqlx::query(
+            "insert into step_runs (feature_id, step, input_hash, status) \
+             values ($1, 'shape', 'h', $2)",
+        )
+        .bind(id)
+        .bind(status)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    // Started: every state but `idea`.
+    let left_idea = [
+        "shaped",
+        "intent-ok",
+        "designed",
+        "cut",
+        "cut-ok",
+        "planned",
+        "building",
+        "built",
+        "accepted",
+        "exception",
+        "dropped",
+    ];
+    for (number, state) in (5..).zip(left_idea) {
+        feature(&db, number, state).await;
+    }
+
+    b42_store::migrate(&db.pool).await.unwrap();
+
+    let rows: Vec<(i32, bool, bool)> = sqlx::query_as(
+        "select issue_number, started_at is not null, next_rank is null \
+         from features order by issue_number",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    // (issue number, started, no rank)
+    let want: Vec<(i32, bool, bool)> = (1..=15).map(|n| (n, n != 1, true)).collect();
+    assert_eq!(rows, want);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_a_sequence_gives_the_ranks_in_rising_order() {
+    let db = TestDb::migrated().await;
+    // Sequences that are not the key of some other column.
+    let sequences: Vec<String> = sqlx::query_scalar(
+        "select c.relname::text from pg_class c \
+         join pg_namespace n on n.oid = c.relnamespace \
+         where n.nspname = $1 and c.relkind = 'S' and not exists ( \
+             select 1 from pg_depend d \
+             left join pg_attribute a \
+               on a.attrelid = d.refobjid and a.attnum = d.refobjsubid \
+             where d.objid = c.oid and d.deptype in ('a', 'i') \
+             and a.attname is distinct from 'next_rank')",
+    )
+    .bind(&db.schema)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        sequences.len(),
+        1,
+        "one sequence for the ranks: {sequences:?}"
+    );
+    db.exec(REPO).await.unwrap();
+    let first = feature(&db, 1, "idea").await;
+    let second = feature(&db, 2, "idea").await;
+    for id in [first, second] {
+        sqlx::query("update features set next_rank = nextval($1::regclass) where id = $2")
+            .bind(&sequences[0])
+            .bind(id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let rising: bool = sqlx::query_scalar(
+        "select a.next_rank < b.next_rank from features a, features b \
+         where a.id = $1 and b.id = $2",
+    )
+    .bind(first)
+    .bind(second)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert!(rising);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_plan_view_is_one_row_of_selection_link_and_window() {
+    let db = TestDb::migrated().await;
+    // The migration may have made the row already; there is never a second one.
+    let _ = db.exec("insert into plan_view default values").await;
+    assert!(
+        db.exec("insert into plan_view default values")
+            .await
+            .is_err()
+    );
+    let n: i64 = sqlx::query_scalar("select count(*) from plan_view")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let columns: Vec<String> = sqlx::query_scalar(
+        "select column_name::text from information_schema.columns \
+         where table_schema = $1 and table_name = 'plan_view' \
+         and column_name in ('feature_id', 'link', 'open_window') \
+         and is_nullable = 'YES' order by column_name",
+    )
+    .bind(&db.schema)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(columns, ["feature_id", "link", "open_window"]);
+    // A selected feature can be stored.
+    db.exec(REPO).await.unwrap();
+    let id = feature(&db, 1, "idea").await;
+    sqlx::query("update plan_view set feature_id = $1")
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.drop().await;
+}
+
+/// The default branch's requirement has no feature; a branch's has one. Its id,
+/// title, text, file and, for a SYS, the StR its entry names are kept.
+#[tokio::test]
+async fn f149_requirements_are_kept_for_the_default_branch_and_per_feature() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    let first = feature(&db, 1, "idea").await;
+    let second = feature(&db, 2, "idea").await;
+    for owner in [None, Some(first), Some(second)] {
+        for (id, str_id) in [("StR-1", None), ("SYS-1", Some("StR-1"))] {
+            sqlx::query(
+                "insert into requirements \
+                 (repo_id, feature_id, id, title, text, file, str_id) \
+                 select id, $1, $2, 'title', 'text', 'docs/system.md', $3 from repos",
+            )
+            .bind(owner)
+            .bind(id)
+            .bind(str_id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "insert into requirement_heads (repo_id, feature_id, head) \
+             select id, $1, 'abc' from repos",
+        )
+        .bind(owner)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let n: (i64, i64) = sqlx::query_as(
+        "select (select count(*) from requirements), \
+         (select count(*) from requirement_heads)",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, (6, 3));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_rows_of_a_feature_go_with_the_feature() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    let gone = feature(&db, 1, "idea").await;
+    let kept = feature(&db, 2, "idea").await;
+    for owner in [None, Some(gone), Some(kept)] {
+        sqlx::query(
+            "insert into requirements (repo_id, feature_id, id, title, text, file) \
+             select id, $1, 'SYS-1', 't', 'x', 'f.md' from repos",
+        )
+        .bind(owner)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "insert into requirement_heads (repo_id, feature_id, head) \
+             select id, $1, 'abc' from repos",
+        )
+        .bind(owner)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    for owner in [gone, kept] {
+        sqlx::query(
+            "insert into feature_requirements (feature_id, requirement_id) \
+             values ($1, 'SYS-1')",
+        )
+        .bind(owner)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+
+    sqlx::query("delete from features where id = $1")
+        .bind(gone)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    for table in ["requirements", "requirement_heads"] {
+        let left: Vec<Option<i64>> = sqlx::query_scalar(&format!(
+            "select feature_id from {table} order by feature_id nulls first"
+        ))
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(left, [None, Some(kept)], "{table}");
+    }
+    let left: Vec<i64> = sqlx::query_scalar("select feature_id from feature_requirements")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, [kept]);
     db.drop().await;
 }

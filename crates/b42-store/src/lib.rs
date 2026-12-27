@@ -1,11 +1,13 @@
 //! Postgres access for bureau42: connection and embedded migrations.
 
 pub mod database;
+pub mod dependants;
 pub mod heartbeat;
 pub mod hold;
 pub mod keychain;
 pub mod refs;
 pub mod rotate;
+pub mod settings;
 pub mod shipped;
 pub mod usage;
 

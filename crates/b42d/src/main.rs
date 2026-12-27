@@ -17,6 +17,7 @@ const MILESTONE_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
 const MONITOR_EVERY: Duration = Duration::from_secs(60);
 const OFFER_EVERY: Duration = Duration::from_secs(60);
+const USAGE_EVERY: Duration = Duration::from_secs(30);
 
 /// `b42` next to this binary, else the one on `PATH`.
 fn b42_path() -> PathBuf {
@@ -115,6 +116,23 @@ async fn report_loop(pool: sqlx::PgPool) {
             eprintln!("{line}");
         }
         tokio::time::sleep(b42_store::heartbeat::PASS_EVERY).await;
+    }
+}
+
+/// SYS-38: keep a current reading of the plan usage, for the guard and the cost pane: read it
+/// when the last one expired, and after a failure try again a minute later.
+async fn usage_loop(pool: sqlx::PgPool) {
+    use b42_runner::plan_usage::{Refresh, refresh};
+    let agent = b42_agents::plan_agent();
+    loop {
+        match refresh(&pool, agent.as_ref()).await {
+            Ok(Refresh::Failed(why)) => {
+                eprintln!("b42d: cannot read the plan usage, no new run starts: {why}");
+            }
+            Ok(Refresh::Read | Refresh::NotDue) => {}
+            Err(e) => eprintln!("b42d: plan usage: {e:#}"),
+        }
+        tokio::time::sleep(USAGE_EVERY).await;
     }
 }
 
@@ -302,6 +320,7 @@ async fn run() -> anyhow::Result<()> {
         _ = pane_loop(pool.clone()) => {}
         // U3: heartbeat and sidebar tokens.
         _ = report_loop(pool.clone()) => {}
+        _ = usage_loop(pool.clone()) => {}
     }
     pool.close().await;
     Ok(())
@@ -309,6 +328,7 @@ async fn run() -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() {
+    b42_store::settings::enable();
     Cli::parse();
     if let Err(e) = run().await {
         eprintln!("b42d: {e:#}");

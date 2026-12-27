@@ -7,17 +7,18 @@ on:
   # (markdown.yml still does). playbooks/ and demo/ stay in: the binaries embed them with
   # include_str!. `paths`, not `paths-ignore`, because only `paths` takes `!` patterns; the
   # last matching pattern wins, so the two re-includes must stay below the excludes.
-  # scripts/mergechain.sh and the `push` paths below encode the same rule: change them together.
+  # scripts/mergechain.sh encodes the same rule: change them together.
   pull_request:
-    paths: &code
+    paths:
       - "**"
       - "!**.md"
       - "!docs/**"
       - "playbooks/**"
       - "demo/**"
+  # Every commit on main, docs too: a lane compares its new tests with the `junit` report of the
+  # main commit it starts from, and the merge of a feature's design changes only docs.
   push:
     branches: [main]
-    paths: *code
   workflow_call:
   workflow_dispatch:
   # Cache warm-up: PR caches can only read what main saved.

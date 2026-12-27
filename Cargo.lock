@@ -289,6 +289,7 @@ name = "b42-gh"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "serde_json",
  "tempfile",
  "tokio",
@@ -352,6 +353,7 @@ dependencies = [
  "b42-agent",
  "b42-agent-claude",
  "b42-confined",
+ "b42-gh",
  "b42-inbox",
  "b42-store",
  "b42-testdb",
@@ -372,10 +374,12 @@ dependencies = [
  "b42-testdb",
  "base64",
  "hmac",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "tokio",
+ "toml",
 ]
 
 [[package]]
