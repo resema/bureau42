@@ -2,6 +2,13 @@
 
 ## State
 
+- Fifth run, after the owner's note on two contradictions, both fixed in
+  `docs/requirements/system.md`:
+  - SYS-93: the pull request test for ADRs and stakeholder requirements now
+    applies only to `intent`, `cut` and protected-path items; other items get
+    the answer test, so a failed Design or Cut step can still be retried.
+  - SYS-97 and SYS-98: a `deny` and a deploy approval offer only `keep`.
+  - `feature.md` already said both and is unchanged. No new ID.
 - Fourth run, after the Check step's three findings, all fixed:
   - `keep` and `undo` pull requests now go through the merge queue under
     SYS-62; a protected revert needs the owner's approval (SYS-93, SYS-98).
@@ -33,6 +40,7 @@
   and never when they touch the policy, CI, the build, scripts, agent rules,
   playbooks or migrations; bug fixes too.
 - ASSUMPTION: a deploy approval is critical and cannot be undone.
+- ASSUMPTION: a `deny` and a deploy approval offer only `keep`, no `undo`.
 - ASSUMPTION: `drop`, `go on without`, stuck notices, releasing a feature and
   merging a `decision` pull request wait.
 - ASSUMPTION: no new money limit; one retry per thing and one send back per
@@ -58,6 +66,9 @@ Of 2026-12-27:
 - Bug fixes: auto mode decides their items, including the protected-path merge,
   within these rules.
 - Everything else in the table stays an assumption to confirm.
+- Note on the rerun: the ADR and stakeholder requirement pull request test
+  applies only to `intent`, `cut` and protected-path items, the answer test to
+  the others; a `deny` and a deploy offer only `keep` (still an assumption).
 
 ## Next
 

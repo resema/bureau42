@@ -896,8 +896,9 @@ on, and that these count as new input.)
 
 ### SYS-93 What stays with the owner
 
-WHILE auto mode is on, THE SYSTEM SHALL leave to the owner every item whose
-answer or pull request adds or changes an ADR or a stakeholder requirement,
+WHILE auto mode is on, THE SYSTEM SHALL leave to the owner every `intent`,
+`cut` and protected-path item whose pull request adds or changes an ADR or a
+stakeholder requirement, every other item whose answer adds or changes one,
 every deploy and protected-path merge with a high risk of losing data, `drop`,
 `go on without`, `allow`, `stuck` items, the release of a feature, the merge
 of a `decision` pull request and every item of a pull request that `keep` or
@@ -942,15 +943,18 @@ decisions that the owner has neither kept nor undone in one list. (StR-22.
 ### SYS-97 Review
 
 WHEN the owner switches auto mode off, THE SYSTEM SHALL show the critical list
-and let the owner keep or undo each decision, there or later. (StR-22.
-`ASSUMPTION`: the review blocks nothing and can be resumed.)
+and let the owner keep or undo each decision, there or later, offering only
+`keep` for a `deny` and for a deploy approval. (StR-22. `ASSUMPTION`: the
+review blocks nothing and can be resumed, and a `deny` and a deploy approval
+have no `undo`.)
 
 ### SYS-98 Undo
 
-WHEN the owner undoes a decision, THE SYSTEM SHALL stop the work it let through
-that is not merged, revert in one pull request what was merged because of it,
-merge that revert under SYS-62 like any other pull request, put the question to
-the owner again, and raise an Inbox exception where it cannot do so. (StR-22.
+WHEN the owner undoes a decision for which SYS-97 offers `undo`, THE SYSTEM
+SHALL stop the work it let through that is not merged, revert in one pull
+request what was merged because of it, merge that revert under SYS-62 like any
+other pull request, put the question to the owner again, and raise an Inbox
+exception where it cannot do so. (StR-22.
 `ASSUMPTION`: the whole entry; the owner's `undo` is no approval of a protected
 path, a deploy is not rolled back, and a migration that has run is not
 removed.)
