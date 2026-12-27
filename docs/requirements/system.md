@@ -881,11 +881,12 @@ database. (StR-61, StR-62.)
 
 ### SYS-132 The rehearsal does what the deploy does
 
-WHEN a rehearsal runs, THE SYSTEM SHALL migrate its database with the new
-build, start the old build in its herdr with `b42 up`, stop it and its herdr,
-start the new build, stop it and start the old build again, restoring the dump
-first if a migration ran, and SHALL require after each start a heartbeat of
-that build. (StR-61. `ASSUMPTION`: the old build is started first.)
+WHEN a rehearsal runs, THE SYSTEM SHALL start the old build in its herdr with
+`b42 up` on the unmigrated database, stop it and its herdr, start the new build,
+which migrates the database, stop it and start the old build again, restoring
+the dump first if a migration ran, and SHALL require after each start a
+heartbeat of that build. (StR-61. `ASSUMPTION`: the old build is started
+first.)
 
 ### SYS-133 A rehearsal cannot act
 

@@ -2,8 +2,12 @@
 
 ## State
 
-- Drafted `docs/features/199/feature.md` with vision, assumptions and four
+- Drafted `docs/features/199/feature.md` with vision, assumptions and five
   acceptance scenarios.
+- Rerun after a Check finding: the rehearsal migrated its copy before the old
+  build started on it, so every deploy with a migration would have failed. Now
+  the old build starts on the unmigrated copy and the new build migrates it at
+  `start new`. The `migrate` step is gone; SYS-132 is changed to match.
 - Added StR-61 and StR-62, and SYS-130 to SYS-136. Reused SYS-12, SYS-64,
   SYS-66 and SYS-67 unchanged.
 - No code and no tests changed; nothing was run.
@@ -18,6 +22,8 @@
   work and its processes have no GitHub login, Docker or `claude`; no flag.
 - ASSUMPTION: neither the owner's herdr nor bureau42's live herdr is touched.
 - ASSUMPTION: it starts the old build first, then the new, then the old.
+- ASSUMPTION: the new build migrates the copy when it starts; there is no
+  migration step of its own.
 - ASSUMPTION: a rehearsal that cannot run blocks the deploy, with no skip.
 - ASSUMPTION: the rest is listed in `feature.md`.
 
@@ -47,5 +53,9 @@ For Design:
 - Not verified: that an empty `GH_CONFIG_DIR` leaves `gh` with no login on the
   host (its token may be in the Keychain), and that herdr runs a second server
   beside the live one without sharing anything.
-- Emptying the copy means faults that only real rows cause at start are not
-  found; migrations on real data are still run.
+- Emptying the copy means faults that only real rows cause, at start or in a
+  migration, are not found by the rehearsal. The deploy's own trial still runs
+  the migrations on real data, after the hold (SYS-64).
+- `b42d` runs its migrator at start (`crates/b42d/src/main.rs`) and nothing
+  sets `ignore_missing` (`crates/b42-store/src/lib.rs`): no build may start on
+  a copy that a newer build migrated.

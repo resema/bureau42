@@ -24,9 +24,14 @@ Time and the hold of new work:
 
 What the rehearsal does:
 
-- ASSUMPTION: the steps are, in order: `dump`, `restore`, `migrate`, `empty`,
+- ASSUMPTION: the steps are, in order: `dump`, `restore`, `empty`,
   `start old`, `stop old`, `start new`, `stop new`, `start old again`,
   `remove`. These are the names the log and the Inbox use.
+- ASSUMPTION: there is no migration step of its own. The old build starts on
+  the unmigrated copy, and the new build migrates it at `start new`, as on the
+  live switch. An old daemon refuses a database that holds a migration it does
+  not know. A migration that fails on the emptied copy shows at `start new`;
+  on real rows, migrations are still tried after the hold (SYS-64).
 - ASSUMPTION: it starts the old build first, so that the new build meets a
   herdr with a session of the old one, as the live switch does. A fault like
   #196 may not show on a herdr that starts empty.
@@ -89,6 +94,13 @@ the live ones.
 - When the owner runs `b42 deploy B`
 - Then the log shows each rehearsal step passing before A stops, B goes live,
   and no rehearsal herdr, folder or database is left
+
+### A build with a migration passes the rehearsal
+
+- Given a running instance on build A and a healthy build B with a new migration
+- When the owner runs `b42 deploy B`
+- Then A starts in the rehearsal, B migrates the copy, A starts again on the
+  restored dump, and B goes live
 
 ### A build that starts no daemon never reaches live
 
