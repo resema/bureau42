@@ -6,6 +6,10 @@
   scenarios.
 - Added StR-51 to StR-53 and SYS-120 to SYS-127. Reused SYS-15, SYS-28,
   SYS-37, SYS-38 and SYS-45. SYS-38 and SYS-37 are narrowed once this merges.
+- Rerun after the Check step, both findings fixed. SYS-124 now counts expected
+  spend only while a Codex run is in flight. The note in `system.md` narrows
+  only SYS-38's rules on the plan window, unreadable usage and a hit usage
+  limit; a settings file that is not valid still stops Claude and Codex runs.
 - Read in the code: every run passes `usage::guard` (`runner.rs`); the story
   scheduler also asks Claude's window before any story run (`Slots::take`,
   `crates/b42-feature/src/sched.rs`), so changing the runner alone is not
@@ -31,6 +35,7 @@
 
 - Owner, 2026-12-27 (issue #190): "I want to be able to use claude and codex in
   parallel in b42."
+- No owner answer on the rerun; its note carried the two findings of Check.
 
 ## Next
 

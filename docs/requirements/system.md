@@ -863,8 +863,10 @@ drawing. (StR-11, StR-12.)
 
 From [the feature](../features/190/feature.md). ASSUMPTION: not approved by the
 owner until its design pull request merges. Once it does, SYS-120 and SYS-121
-narrow SYS-38 to the runs of Claude, and SYS-122 narrows the story cap of
-SYS-37 (`ASSUMPTION`).
+narrow to the runs of Claude only these rules of SYS-38: the plan window, usage
+that cannot be read and a hit usage limit. Its rule on a settings file that is
+not valid stays for every run: while it is not valid, no Claude run and no Codex
+run starts. SYS-122 narrows the story cap of SYS-37 (`ASSUMPTION`).
 
 ### SYS-120 A Codex run passes Claude's limits
 
@@ -891,9 +893,9 @@ and count a run recorded before this as Claude's. (StR-51, StR-52.)
 
 ### SYS-124 The Codex budget
 
-WHILE today's Codex spend, the spend expected of the Codex runs in flight and
-that of the new run together reach `codex_daily_budget_usd` of the host's
-settings file, or, with no Codex run in flight, today's spend alone reaches it,
+WHILE today's Codex spend alone reaches `codex_daily_budget_usd` of the host's
+settings file, or, with at least one Codex run in flight, today's spend, the
+spend expected of the runs in flight and that of the new run together reach it,
 THE SYSTEM SHALL start no Codex run, let the runs in flight finish and hold no
 Claude run for it. (StR-52. `ASSUMPTION`: all of it, with a default of $10, a
 day in the host's time zone and the expected spend as in the feature.)
