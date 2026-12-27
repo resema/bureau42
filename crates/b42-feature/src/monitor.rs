@@ -14,6 +14,7 @@
 use crate::accept::{bug_marker, check_accept_evidence};
 use anyhow::Result;
 use async_trait::async_trait;
+use b42_bug::ci_outage;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{CiStatus, CodeHost, FailedTest, IssueForge, RepoRef};
 use b42_bug::prompts::tail;
@@ -175,7 +176,21 @@ impl Monitor {
             return Ok(());
         }
         let at = format!("main {}", short(&head));
-        row.status = match self.code.main_ci_status(repo, &head).await? {
+        let status = self.code.main_ci_status(repo, &head).await?;
+        if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+            ci_outage::ran(&self.pool, repo.id, &head).await?;
+        }
+        row.status = match status {
+            // #182: nothing was tested. The lanes tell the owner; the monitor has no Inbox.
+            CiStatus::NotStarted { reason, .. } => {
+                if ci_outage::waits(&self.pool, repo.id, &head).await?
+                    && let Err(e) = self.code.restart_ci(repo, &head).await
+                {
+                    eprintln!("b42: cannot run CI of {head} again: {e:#}");
+                }
+                row.status = format!("{at}: CI does not run: {reason}");
+                return Ok(());
+            }
             CiStatus::Pending => {
                 row.status = format!("{at} waits for CI");
                 return Ok(());
