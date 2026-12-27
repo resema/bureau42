@@ -1,9 +1,10 @@
 //! `b42 supervise` (SYS-65): what runs in the daemon's pane. It starts `b42d`, starts it again
 //! after a crash with a growing pause, and gives up after too many crashes: it then starts
 //! nothing again, but keeps running until a signal ends it with exit code 1 (ADR-0023). A clean
-//! stop (a signal, or `b42d` ending with success) starts nothing again.
+//! stop (a signal, or `b42d` ending with success) starts nothing again. The observer runs
+//! beside all of this, also after the give-up, until the process ends (SYS-77).
 
-use crate::release;
+use crate::{observer, release};
 use anyhow::{Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,9 @@ pub async fn command() -> Result<i32> {
     ]);
     let log = home.join("daemon.log");
     std::fs::File::create(&log)?;
+    if let Err(e) = observer::start() {
+        say(&format!("cannot start the observer: {e:#}"));
+    }
     let mut crashes: Vec<Instant> = Vec::new();
     loop {
         let path = b42d(&home)?;

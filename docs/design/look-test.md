@@ -204,8 +204,8 @@ where the text stands and what the sample data says:
 - The totals are five columns of 23 cells with three wrapped lines under each
   value (the `CI today` column shows only when the data has CI minutes), the
   plan window bar is 40 cells wide, its headline reads
-  `38% used (estimate) · resets 16:00` when the share is estimated and has no
-  tag when it is read from Claude Code's rate limits (owner, 2026-12-25), the
+  `38% used · resets 16:00` with the share read from Claude Code, which is
+  never estimated (owner, 2026-12-26, #145), the
   kinds table has a `tokens / min` column and one `fix · reproduce` row, and the
   containers table has the drawing's column positions (a long result such as
   `agent error` wraps).
@@ -241,8 +241,8 @@ drawing's words:
   period (the drawing says 30 s).
 - cost pane: the third line of the run detail lacks the drawing's `container
   b42-run-35` (the container name is not stored per run); the bottom hint
-  line stays; the plan window note says how the share is known (estimate
-  or Claude Code's rate limits) instead of the drawing's one sentence.
+  line stays; the plan window note says where the share is read from, or why
+  new runs wait, instead of the drawing's one sentence.
 
 ## The board and runs tabs aligned with the drawing
 
