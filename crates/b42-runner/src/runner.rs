@@ -16,6 +16,7 @@ use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
 use b42_store::hold;
 use b42_store::usage::{self, window_pu_from_env};
 use sqlx::PgPool;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -409,11 +410,13 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let deadline = tokio::time::sleep(spec.wall_timeout);
     tokio::pin!(deadline);
     if let Some(sid) = session_id {
-        // Interactive: tail the session JSONL; the run is over when the last turn ended and
-        // nothing new arrived for the grace (a typed line resets it), or the container exited.
+        // Interactive: tail the session JSONL; the run is over when the last turn ended, no
+        // background command runs (#168) and nothing new arrived for the grace (a typed line
+        // resets it), or the container exited.
         let mut tail = SessionTail::new(agent, &home_dir, SessionRef(sid.to_owned()));
         let mut turn_ended = false;
         let mut typed_text: Vec<String> = Vec::new();
+        let mut background: HashSet<String> = HashSet::new();
         let mut last_new = Instant::now();
         let poll =
             (spec.idle_grace / 4).clamp(Duration::from_millis(10), Duration::from_millis(500));
@@ -455,6 +458,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                         AgentEvent::TurnEnded => turn_ended = true,
                         AgentEvent::TurnResumed => turn_ended = false,
                         AgentEvent::UserText(t) => typed_text.push(t),
+                        AgentEvent::BackgroundStarted(id) => {
+                            background.insert(id);
+                        }
+                        AgentEvent::BackgroundEnded(id) => {
+                            background.remove(&id);
+                        }
                     }
                 }
                 if typed_text.len() != typed_before {
@@ -477,7 +486,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             if over || !alive {
                 break;
             }
-            if turn_ended && last_new.elapsed() >= spec.idle_grace {
+            if turn_ended && background.is_empty() && last_new.elapsed() >= spec.idle_grace {
                 running.stop().await?;
                 stopped_idle = true;
                 // One more pass picks up what was written while it stopped.
