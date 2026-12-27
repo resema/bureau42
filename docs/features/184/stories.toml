@@ -11,6 +11,8 @@ paths = [
     "crates/b42-acceptance/Cargo.toml",
     "Cargo.toml",
     "Cargo.lock",
+    "bureau42.toml",
+    "crates/b42-bug/tests/repo_policy.rs",
 ]
 spec = """
 New library crate b42-scan (ADR-0039 points 2 to 4). Given a git repository of
@@ -26,6 +28,8 @@ branch name that holds a value is returned with it replaced.
 Also add the dependency edges later stories need, so that they touch no
 manifest: b42-wire on b42-scan; b42-bug on b42-scan and b42-agent;
 b42-acceptance on b42-scan.
+Add `crates/b42-scan/**` to `ask` in bureau42.toml (ADR-0021), with a new test
+function in repo_policy.rs showing that a change to the crate asks.
 Done when: tests on local repositories, shallow ones and merges too, with
 values built at run time, show each kind and encoding, a token added in one
 commit and removed in the next (names the first), a clean range with no
@@ -96,6 +100,8 @@ paths = [
     "crates/b42-acceptance/Cargo.toml",
     "Cargo.toml",
     "Cargo.lock",
+    "bureau42.toml",
+    "crates/b42-bug/tests/repo_policy.rs",
 ]
 spec = """
 New crate b42-egress, library and binary, no database (ADR-0038 points 2, 3
@@ -109,6 +115,9 @@ never repeats an invalid name (`invalid name`). The line type is public for
 the runner. images/egress/Dockerfile builds `b42-egress:dev` from the
 repository root. Also add b42-egress as a dependency of b42-runner and
 b42-acceptance (after `scanner` only because both change Cargo.lock).
+Add a `.dockerignore` for the image build, and add `crates/b42-egress/**` and
+`.dockerignore` to `ask` in bureau42.toml (ADR-0021; `images/**` asks already),
+with a new test function in repo_policy.rs showing that both ask.
 Done when: in-process tests with a fake lookup and dialler show a listed host
 tunnelled, each refusal and its line, and no lookup for a refused name.
 """
@@ -222,6 +231,8 @@ paths = [
     "crates/b42-runner/tests/runtime.rs",
     "crates/b42-runner/tests/interactive.rs",
     "crates/b42-runner/tests/egress_list.rs",
+    "bureau42.toml",
+    "crates/b42-bug/tests/repo_policy.rs",
 ]
 spec = """
 ADR-0038 points 1, 4 and 6 and arc42 07. egress.rs builds the list at each
@@ -234,7 +245,11 @@ that network with the proxy variables and `NO_PROXY`. If any part fails, it
 removes what it made and no step starts, with the reason in the error; the run
 is not recorded. Network and proxy go with the run, headless or interactive,
 and for lost runs at the daemon's start.
-In existing test files only add the new fields to the `ContainerSpec` literals.
+Add to `ask` in bureau42.toml (ADR-0021) the files that make the list:
+`crates/b42-runner/src/egress.rs`, `crates/b42-store/src/settings.rs`,
+`crates/b42-agent-claude/src/lib.rs` and `crates/b42-agent-codex/src/**`, with a
+new test function in repo_policy.rs showing that each asks.
+In existing test files other than repo_policy.rs only add the new fields to the `ContainerSpec` literals.
 Done when: tests show the list per adapter and with owner entries, a changed
 file counting at the next run, an invalid entry starting nothing, and the
 Docker arguments of step, proxy and network.
@@ -283,13 +298,15 @@ paths = [
     "crates/b42-runner/tests/docker_limit.rs",
 ]
 spec = """
-arc42 08 "Tests of the limit and the scan". A test that runs only with
-`B42_DOCKER_TESTS` set starts a container through DockerCli and shows: a
-listed host is answered and an unlisted one refused with its line; a direct
-connection to an address and to the live database's port fails; an unlisted
-name is not looked up; nothing is left after the run. CI builds
-`b42-egress:dev` and sets the variable; a test without Docker reads ci.yml and
-checks both, so it fails until then. README says to build the image before the
+arc42 08 "Tests of the limit and the scan". Docker tests start a container
+through DockerCli and show: a listed host is answered and an unlisted one
+refused with its line; a direct connection to an address and to the live
+database's port fails; an unlisted name is not looked up; nothing is left after
+the run. They run when `B42_DOCKER_TESTS` is set. Without it they fail if
+`GITHUB_ACTIONS` is set, and skip only outside CI, so they are red in CI until
+ci.yml builds the image and sets the variable. CI builds `b42-egress:dev` and
+sets the variable; a test without Docker reads ci.yml and checks both, so it
+also fails until then. README says to build the image before the
 first step after a deploy and after b42-egress changes. Fix what the real
 container shows.
 Done when: CI is green with the Docker test run, and every scenario of
