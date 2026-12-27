@@ -117,8 +117,8 @@ the table above does not rate them. Times are issue to merged.
 - #154, #155, #158 and #159 touch protected paths and waited overnight for the
   owner's approval. All four miss 60 min.
 - #158: bureau42's queue merged #165. A flaw (a note opened by `send back`
-  lost a leading "n") was fixed by hand in #170. ASSUMPTION: the run notes
-  also call #158 merged by hand; the queue's record does not show that.
+  lost a leading "n") was fixed by hand in #170; #165 itself was not merged
+  by hand.
 - #159: `main` was merged into the branch by hand, one test was added and the
   migration was renumbered twice (0040, 0042, 0043). Inbox 94 and 96 asked
   again after such updates. bureau42's queue then merged #166.
@@ -137,7 +137,7 @@ The deploy of `6bee8c6` (2026-12-27, migrations 0040, 0041 and 0043) waited
 daemon ran the same Build again (run 231). Cause, confirmed in the code: the
 deploy waits for running steps and merging queue entries, not for the lane's
 work after a step. ASSUMPTION: the push of run 230 finished as an orphan
-process. No bug was filed for it at the time of writing.
+process. Filed as bug #175 on 2026-12-27.
 
 ## Feature
 
