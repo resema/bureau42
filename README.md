@@ -39,6 +39,10 @@ export B42_TEST_DATABASE_URL=postgres://postgres:b42test@localhost:5443/postgres
 cargo test
 ```
 
+`.cargo/config.toml` points `B42_USAGE_CLAUDE` at no program, so that nothing
+cargo runs asks the real `claude`. A daemon started with `cargo run` therefore
+reads no usage and starts no run.
+
 Run it for real, in bureau42's own herdr (the owner's herdr is not touched,
 see `herdr/README.md`):
 
@@ -86,6 +90,7 @@ usage_limit_percent = 85
 | `B42_RUNS_DIR` | `~/.local/share/bureau42/runs` | Where agent runs keep their files |
 | `B42_STEP_BUDGET_TOKENS` | `5000000` | Token budget of one agent step |
 | `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step |
+| `B42_USAGE_CLAUDE` | `claude` | Program asked for the plan usage (SYS-38) |
 | `B42_AGENT_IMAGE` | `b42-agent:dev` | Docker image of the agent |
 
 Without `B42_DATABASE_URL`, `b42` and `b42d` connect to `127.0.0.1:5442` as

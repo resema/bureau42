@@ -1,9 +1,9 @@
 //! Git operations against a remote URL, by shelling out to the `git` CLI.
 
 use anyhow::{Context, Result, bail};
-use std::io::Write;
+use b42_gh::limit::git_output;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// A remote repository reached through the `git` CLI.
 pub struct Remote {
@@ -24,26 +24,12 @@ impl Remote {
         let mut cmd = Command::new("git");
         cmd.args(args)
             .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("GIT_TERMINAL_PROMPT", "0");
         if let Some(d) = dir {
             cmd.current_dir(d);
         }
-        let mut child = cmd.spawn().context("cannot run git")?;
-        if let Some(s) = stdin {
-            child
-                .stdin
-                .take()
-                .context("git stdin")?
-                .write_all(s.as_bytes())?;
-        }
-        let out = child.wait_with_output()?;
+        // `args[0]` only: a URL may hold a token.
+        let out = git_output(&mut cmd, args[0], stdin)?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let line = err

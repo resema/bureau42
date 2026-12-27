@@ -8,7 +8,7 @@ use b42_runner::fake::{FakeRuntime, FakeToken};
 use b42_runner::permission::{DIR_REL, PermissionWatch};
 use b42_runner::rate_limits::RateLimitWatch;
 use b42_runner::{RunMode, RunRequest, Step, StepSpec, run_step};
-use common::{TestDb, remote, test_db};
+use common::{TestDb, remote, test_db, test_db_unread};
 use std::os::unix::fs::symlink;
 use std::sync::Arc;
 use std::time::Duration;
@@ -89,7 +89,7 @@ async fn run_row(db: &TestDb) -> i64 {
 
 #[tokio::test]
 async fn sys61_a_symlinked_usage_file_is_no_reading() {
-    let db = test_db().await;
+    let db = test_db_unread().await;
     let run = run_row(&db).await;
     let home = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();

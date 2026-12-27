@@ -1,6 +1,10 @@
 //! The data of the bureau42 panel and the pure functions that turn it into
 //! rows. No database types: [`crate::db`] or [`crate::demo`] fills it.
 
+use crate::link::{Link, Shared};
+use std::cell::RefCell;
+use std::rc::Rc;
+
 /// One screen's worth of data.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoardView {
@@ -317,9 +321,8 @@ impl BoardView {
         }
     }
 
-    /// The command that answers the needs-you item at `index`. `b42 inbox`
-    /// has no way to open on one item yet, so the panel names the command
-    /// instead of running it.
+    /// The command that answers the needs-you item at `index`: what the panel
+    /// names when it cannot hand the item to the inbox pane.
     pub fn answer_command(&self, index: usize) -> Option<String> {
         let n = self.needs_you.get(index)?;
         Some(format!("b42 inbox answer {} {}", n.id, n.options.join("|")))
@@ -334,20 +337,98 @@ pub struct App {
     pub selected: usize,
     /// Shown in the footer instead of the key hint, until the next key.
     pub message: Option<String>,
+    /// The inbox item selected in "needs you"; the selection follows it.
+    picked: Option<i64>,
+    /// The selection shared with the inbox pane; `None` when the panel works
+    /// alone.
+    shared: Option<Shared>,
 }
 
 impl App {
     pub fn new(data: BoardView) -> App {
+        let picked = data.needs_you.first().map(|n| n.id);
         App {
             data,
+            picked,
             ..App::default()
         }
     }
 
-    /// New data from a refresh; the selection stays inside the list.
+    /// Share the selection with the inbox pane.
+    pub fn with_link(mut self, link: Rc<RefCell<dyn Link>>) -> App {
+        let mut shared = Shared::new(link);
+        shared.pull();
+        self.shared = Some(shared);
+        if !self.follow() {
+            self.publish();
+        }
+        self
+    }
+
+    /// New data from a refresh; the selection stays on its item, else inside
+    /// the list.
     pub fn set_data(&mut self, data: BoardView) {
         self.data = data;
+        if let Some(s) = self.shared.as_mut() {
+            s.pull();
+        }
+        self.place();
         self.clamp();
+    }
+
+    /// Take the inbox pane's pick.
+    pub fn sync(&mut self) -> bool {
+        let news = self.shared.as_mut().is_some_and(Shared::pull);
+        // A pick this list lacks may be newer than the list: reload once.
+        !self.follow() && news
+    }
+
+    fn index_of(&self, id: Option<i64>) -> Option<usize> {
+        self.data.needs_you.iter().position(|n| Some(n.id) == id)
+    }
+
+    fn follow(&mut self) -> bool {
+        let want = self.shared.as_ref().and_then(|s| s.want);
+        let Some(index) = self.index_of(want).filter(|_| self.view == View::Needs) else {
+            return false;
+        };
+        self.selected = index;
+        self.picked = want;
+        if let Some(s) = self.shared.as_mut() {
+            s.want = None;
+        }
+        true
+    }
+
+    /// Put the "needs you" selection where it belongs after the list changed.
+    fn place(&mut self) {
+        if self.view != View::Needs || self.follow() {
+            return;
+        }
+        if let Some(index) = self.index_of(self.picked) {
+            self.selected = index;
+        } else {
+            self.clamp();
+            let before = self.picked;
+            self.picked = self.data.needs_you.get(self.selected).map(|n| n.id);
+            if self.picked != before {
+                self.publish();
+            }
+        }
+    }
+
+    fn publish(&mut self) {
+        if let (Some(s), Some(id)) = (self.shared.as_mut(), self.picked) {
+            s.publish(id);
+        }
+    }
+
+    /// The selection moved in the list.
+    fn moved(&mut self) {
+        if self.view == View::Needs {
+            self.picked = self.data.needs_you.get(self.selected).map(|n| n.id);
+            self.publish();
+        }
     }
 
     fn clamp(&mut self) {
@@ -359,6 +440,14 @@ impl App {
         if view != self.view {
             self.view = view;
             self.selected = 0;
+            // Alone, a view starts at its top; coupled, "needs you" starts on
+            // the item the inbox pane shows.
+            if view == View::Needs {
+                if self.shared.is_none() {
+                    self.picked = self.data.needs_you.first().map(|n| n.id);
+                }
+                self.place();
+            }
         }
     }
 
@@ -375,16 +464,23 @@ impl App {
             }
             Key::Down => {
                 self.selected =
-                    (self.selected + 1).min(self.data.count(self.view).saturating_sub(1))
+                    (self.selected + 1).min(self.data.count(self.view).saturating_sub(1));
+                self.moved();
             }
-            Key::Up => self.selected = self.selected.saturating_sub(1),
+            Key::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                self.moved();
+            }
             Key::Esc => return true,
             Key::Char(_) | Key::Backspace | Key::PageUp | Key::PageDown => {}
             Key::Enter => {
                 if self.view == View::Needs
                     && let Some(cmd) = self.data.answer_command(self.selected)
                 {
-                    self.message = Some(format!("answer: {cmd}"));
+                    self.moved();
+                    if !self.shared.as_ref().is_some_and(Shared::enter) {
+                        self.message = Some(format!("answer: {cmd}"));
+                    }
                 }
             }
         }
