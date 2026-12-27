@@ -328,18 +328,17 @@ async fn resolve(s: &Settings, want: Option<&str>) -> Result<String> {
     };
     let src = s.home.join("build/src");
     let git = |dir: &Path, args: &[&str]| -> Result<String> {
-        let out = Command::new("git")
-            .args([
-                "-c",
-                "credential.helper=",
-                "-c",
-                "credential.helper=!gh auth git-credential",
-            ])
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .context("cannot run git")?;
+        let mut cmd = Command::new("git");
+        cmd.args([
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.helper=!gh auth git-credential",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0");
+        let out = b42_gh::limit::git_output(&mut cmd, args.first().unwrap_or(&""), None)?;
         anyhow::ensure!(
             out.status.success(),
             "git {} failed: {}",

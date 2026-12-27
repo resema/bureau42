@@ -6,6 +6,7 @@
 //! a repository that is not trusted: it takes programs from the protected configuration only.
 
 use anyhow::{Context, Result, bail};
+use b42_gh::limit::git_output;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -70,7 +71,7 @@ impl Trusted {
 }
 
 fn output(cmd: &mut Command, what: &str) -> Result<String> {
-    let out = cmd.output().context("cannot run git")?;
+    let out = git_output(cmd, what, None)?;
     if !out.status.success() {
         bail!(
             "git {what} failed: {}",

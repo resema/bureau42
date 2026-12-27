@@ -332,11 +332,19 @@ file `~/.config/bureau42/config.toml` replaces it from the next pass on, without
 a restart. At 100, runs in flight keep nothing free. While the file is not
 valid, no new run starts and the daemon log says why. (Owner, 2026-12-26.)
 
+THE SYSTEM SHALL NOT estimate the plan usage already spent, neither for the
+guard nor in the cost pane or the cost line. WHEN the newest reading of the plan
+usage is older than 30 minutes or its window has reset, THE SYSTEM SHALL read
+the actual usage from Claude Code on the host, at most once a minute after a
+failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
+SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
+
 IF a run hits Claude's usage limit, THEN THE SYSTEM SHALL end it with the reason
 `usage-limit`, treat it as a wait and not as a failure, and start no run before
 the reset time Claude named. (Issue #159.) ASSUMPTION: the message is a
 transcript line of the model `<synthetic>`; when its reset time cannot be read,
-the wait ends with the next usage reading, after 30 minutes at the latest.
+the guard decides from the next valid reading, and the wait for the limit itself
+ends after 30 minutes at the latest.
 
 ### SYS-39 Story paths
 
@@ -361,9 +369,11 @@ ASSUMPTION (owner's decision 2026-12-24, text not yet confirmed, no ID yet): a
 story that is `satisfied` counts as `shipped` here. CI is judged at the merge
 commit of the last shipped story's pull request; when every story is
 `satisfied` there is none, and ASSUMPTION: CI is judged at the current head of
-the default branch. A `dropped` story still keeps the feature from `built`; an
-Inbox item "mark the feature built anyway / leave it" is an open point, not
-built.
+the default branch. ASSUMPTION (#155): a `dropped` story keeps the feature from
+`built` until the owner answers. Once no other story can move on, one Inbox item
+asks: `go on without` drops the waiting stories too, and the feature is `built`
+without them; `drop` drops the feature. With no story `shipped` only `drop` is
+offered.
 
 ### SYS-42 Feature workspace
 
@@ -764,3 +774,87 @@ in the observer nor in `b42 stuck`. (StR-2. Owner, 2026-12-26: the observer
 writes only its own items, an exception to "by the daemon only" of SYS-12, and
 raises no item about an item. `ASSUMPTION`: no choice is offered, and a step or
 entry that waits for an item gets none.)
+
+## Feature 149: a roadmap in the Plan tab, and planning in it
+
+From [the feature](../features/149/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. Once it does, SYS-80 and SYS-81
+replace the tree and the marking of SYS-55, SYS-85 replaces its "no way to take
+a feature out of its milestone", and SYS-82 and SYS-83 replace the start of
+Shape on recording in SYS-17. SYS-80 and SYS-81 also replace SYS-60's sentence
+that the Plan tab prints each story's level in the build order (`ASSUMPTION`:
+the drawing has no levels); the rest of SYS-60 holds. SYS-85 narrows SYS-51: a
+feature in `done` can no longer be put into or moved to a milestone
+(`ASSUMPTION`).
+
+### SYS-80 The roadmap
+
+THE SYSTEM SHALL show in the Plan tab a roadmap with one row per milestone, a
+last row for the features without one, and the columns `done` (accepted), `now`
+(started and not accepted), `next` (released and not started, in the owner's
+order) and `later` (parked), leaving out dropped features. (StR-11.)
+
+### SYS-81 What a feature shows
+
+THE SYSTEM SHALL show each feature on the roadmap with its state, its stories
+with theirs, the day of acceptance when it is in `done`, and its place when it
+is in `next`, and SHALL show no estimate and no date for anything not done.
+(StR-11.)
+
+### SYS-82 A new idea waits
+
+WHEN a feature is recorded, THE SYSTEM SHALL put it into `later` and SHALL start
+no step for it until the owner releases it. (StR-12.)
+
+### SYS-83 The next feature in the owner's order
+
+WHILE a repository has fewer features in `now` than its feature cap
+(`ASSUMPTION`: 2, `feature_cap` in `bureau42.toml`), THE SYSTEM SHALL start the
+first of that repository's features in the owner's order of `next`, whatever its
+issue number. (StR-12.)
+
+### SYS-84 Order, park and release
+
+WHEN the owner moves a feature of `next` earlier or later, parks it, or releases
+a feature of `later`, THE SYSTEM SHALL keep the new column and order in
+Postgres, putting a released feature last in `next`, and SHALL refuse each of
+these for a feature that has started. (StR-12. `ASSUMPTION`: the last two
+rules.)
+
+### SYS-85 Planning on the selected feature
+
+THE SYSTEM SHALL let the owner, in the Plan tab, order, park or release the
+selected feature, move it to a milestone or to none, create a milestone and file
+a new idea, and SHALL offer no action that the feature's column does not allow,
+moving a feature in `done` being refused also by `b42 milestone add`, `move` and
+`remove`. (StR-12. `ASSUMPTION`: a feature in `done` cannot be moved; this
+narrows SYS-51.)
+
+### SYS-86 Every planning action is a command
+
+THE SYSTEM SHALL offer every planning action of the Plan tab also as a `b42`
+command with the same rules, where `b42 feature "<text>" --milestone M<n>` opens
+no issue for an unknown milestone and otherwise opens it, records the feature
+and puts it into that milestone before it ends, and SHALL tell the plan chat
+these commands and to run one that changes something only after the owner's yes.
+(StR-12. `ASSUMPTION`: the option and its steps; the yes is not enforced.)
+
+### SYS-87 The requirements of the selected feature
+
+WHEN a feature is selected in the Plan tab, THE SYSTEM SHALL list the
+stakeholder and system requirements it fulfils by ID and title, and say so when
+it has none yet. (StR-13.)
+
+### SYS-88 A requirement's window
+
+WHEN the owner opens a listed requirement, THE SYSTEM SHALL show in a window its
+full text, whether it is fulfilled, the linked requirements, each of which can
+be opened, the stories that build it with their states, and the feature and file
+it is from. (StR-13.)
+
+### SYS-89 The tab follows the drawing
+
+THE SYSTEM SHALL lay out the Plan tab as the approved drawing, with the roadmap
+on top and the selected feature and the plan chat below it, let every action of
+the pane be done by key, and check the tab in the look test against that
+drawing. (StR-11, StR-12.)

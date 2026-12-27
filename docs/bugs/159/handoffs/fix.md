@@ -10,7 +10,7 @@ with `-D warnings` pass. No test file is changed or added.
   the model `<synthetic>`. The runner kills the run with `usage-limit`.
 - The lanes get `PlanWindowHeld`: the work item stays, no Inbox item, no rerun
   used up.
-- Migration 0040 adds `step_runs.limit_reset_at`. A `usage-limit` row no longer
+- Migration 0042 adds `step_runs.limit_reset_at`. A `usage-limit` row no longer
   refuses the same input (SYS-9) and does not count as the last typed-into run.
 - The guard holds until the reset. The reason and time show in the daemon log,
   the cost line and the cost pane. The feed says `waits`, and the story report

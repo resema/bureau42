@@ -17,7 +17,12 @@
 //!   changes and a later pass asks again. The runner asks the window once more, counting the
 //!   runs in flight (`b42_store::usage::guard`);
 //! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
-//!   feature is `built` (SYS-41).
+//!   feature is `built` (SYS-41);
+//! - when a story is `dropped` and no other story can move on, one Inbox item asks the owner
+//!   how to go on (#155). ASSUMPTION, its answers: `go on without` drops the waiting stories and
+//!   marks every dropped one `left_out`, which no longer keeps the feature from `built`; `drop`
+//!   hands the feature to the feature lane as an exception answered `drop`. With no story
+//!   `shipped` only `drop` is offered.
 //!
 //! A pass starts what it can and returns (Owner, 2026-12-25). Each story, and the Accept step of
 //! each `built` feature, is driven by a task of its own that outlives the pass; while it lives no
@@ -29,8 +34,8 @@
 //! holds an advisory lock for as long as it lives (ASSUMPTION: one daemon per database).
 //!
 //! A story in `exception` or `dropped` is neither, so only its dependants wait (design
-//! section 2); a `dropped` story also keeps the feature from `built` (ASSUMPTION: the Inbox
-//! item that would let the owner mark it built anyway is an open point, not built). A cycle or an unknown `after` id raises a feature exception: Cut checks
+//! section 2); a `dropped` story also keeps the feature from `built` until the owner answers
+//! `go on without`. A cycle or an unknown `after` id raises a feature exception: Cut checks
 //! it, this is the defensive second check.
 //!
 //! "Run this story's steps" is the [`StoryStepper`] port (B2's `StoryLane`). The scheduler
@@ -57,6 +62,9 @@ pub const READY: &str = "ready";
 pub const SHIPPED: &str = "shipped";
 pub const SATISFIED: &str = "satisfied";
 pub const WAITING: &str = "waiting";
+pub const DROPPED: &str = "dropped";
+/// The answer that builds a feature without its dropped stories (#155).
+pub const GO_ON_WITHOUT: &str = "go on without";
 
 /// A tick that keeps advancing stops after this many, until the next pass.
 const MAX_TICKS_PER_STORY: usize = 8;
@@ -159,6 +167,15 @@ struct StoryRow {
     id: String,
     after: Vec<String>,
     state: String,
+    /// Dropped, and the owner said to go on without it.
+    left_out: bool,
+}
+
+impl StoryRow {
+    /// Nothing of it is left to wait for before the feature is `built`.
+    fn done(&self) -> bool {
+        self.state == SHIPPED || self.state == SATISFIED || self.left_out
+    }
 }
 
 impl Scheduler {
@@ -300,15 +317,21 @@ impl Scheduler {
     }
 
     async fn stories(&self, feature_id: i64) -> Result<Vec<StoryRow>> {
-        let rows: Vec<(String, Vec<String>, String)> = sqlx::query_as(
-            "select story_id, after, state from stories where feature_id = $1 order by position",
+        let rows: Vec<(String, Vec<String>, String, bool)> = sqlx::query_as(
+            "select story_id, after, state, left_out from stories where feature_id = $1 \
+             order by position",
         )
         .bind(feature_id)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, after, state)| StoryRow { id, after, state })
+            .map(|(id, after, state, left_out)| StoryRow {
+                id,
+                after,
+                state,
+                left_out,
+            })
             .collect())
     }
 
@@ -353,11 +376,17 @@ impl Scheduler {
             }
         }
 
-        if stories
-            .iter()
-            .all(|s| s.state == SHIPPED || s.state == SATISFIED)
-        {
+        if stories.iter().all(StoryRow::done) {
             return self.built(&mut f, repo).await;
+        }
+
+        // A story is dropped and no other can move on: every unfinished one waits for it.
+        let stuck = stories.iter().any(|s| s.state == DROPPED)
+            && stories
+                .iter()
+                .all(|s| [SHIPPED, SATISFIED, DROPPED, WAITING].contains(&s.state.as_str()));
+        if stuck {
+            return self.after_drop(&mut f, repo, &stories).await;
         }
 
         // Exceptions first: this tick runs no agent, it takes the owner's answer. A retry puts
@@ -429,8 +458,95 @@ impl Scheduler {
         Ok(true)
     }
 
-    /// Every story is shipped or satisfied: `built` once CI on the default branch is green
-    /// (SYS-41).
+    /// Ask the owner, once, how a feature with a dropped story goes on, and act on the answer
+    /// (#155). The feature stays `building` while the item is open.
+    async fn after_drop(
+        &self,
+        f: &mut Feature,
+        repo: &RepoRef,
+        stories: &[StoryRow],
+    ) -> Result<()> {
+        let Some(item) = f.inbox_item_id else {
+            return self.ask_after_drop(f, stories).await;
+        };
+        let Some(a) = self.inbox.answer(item).await? else {
+            return Ok(());
+        };
+        match a.option.as_str() {
+            GO_ON_WITHOUT => {
+                sqlx::query(
+                    "update stories set state = $2, left_out = true \
+                     where feature_id = $1 and state not in ($3, $4)",
+                )
+                .bind(f.id)
+                .bind(DROPPED)
+                .bind(SHIPPED)
+                .bind(SATISFIED)
+                .execute(&self.pool)
+                .await?;
+                f.inbox_item_id = None;
+                store::save(&self.pool, f).await?;
+                self.built(f, repo).await
+            }
+            // Dropping closes the pull request and the issue, which is the feature lane's: it
+            // takes the answer of this same item from the `exception` state.
+            DROP => {
+                f.transition(State::Exception)?;
+                store::save(&self.pool, f).await
+            }
+            other => anyhow::bail!("unknown answer {other:?} about the dropped story of a feature"),
+        }
+    }
+
+    async fn ask_after_drop(&self, f: &mut Feature, stories: &[StoryRow]) -> Result<()> {
+        let names = |state: &str| {
+            let ids: Vec<&str> = stories
+                .iter()
+                .filter(|s| s.state == state)
+                .map(|s| s.id.as_str())
+                .collect();
+            ids.join(", ")
+        };
+        let (dropped, waiting) = (names(DROPPED), names(WAITING));
+        let n = f.issue_number;
+        let waits = if waiting.is_empty() {
+            "No story waits for it.".to_owned()
+        } else {
+            format!("Waiting for it, directly or through others: {waiting}.")
+        };
+        let go_on = stories.iter().any(|s| s.state == SHIPPED);
+        let mut body = format!(
+            "Feature F{n} \"{}\" cannot be accepted as planned.\n\n\
+             Dropped: {dropped}.\n{waits}\nNo other story can move on.\n\n\
+             What each option does:\n",
+            f.title
+        );
+        let mut options = Vec::new();
+        if go_on {
+            body.push_str(&format!(
+                "- {GO_ON_WITHOUT}: the waiting stories are dropped too; the feature is built \
+                 with the stories that shipped, and Accept runs\n"
+            ));
+            options.push(GO_ON_WITHOUT);
+        }
+        body.push_str(&format!("- {DROP}: the feature is dropped\n"));
+        options.push(DROP);
+        let id = self
+            .inbox
+            .raise(
+                "exception",
+                &format!("feature #{n}"),
+                &format!("F{n}: how to go on without {dropped}?"),
+                &body,
+                &options,
+            )
+            .await?;
+        f.inbox_item_id = Some(id);
+        store::save(&self.pool, f).await
+    }
+
+    /// Every story is shipped, satisfied or left out: `built` once CI on the default branch is
+    /// green (SYS-41).
     async fn built(&self, f: &mut Feature, repo: &RepoRef) -> Result<()> {
         // ASSUMPTION: "main" is judged at the merge commit of the story shipped last. When no
         // story shipped (all satisfied) there is no merge commit: ASSUMPTION, main is judged at

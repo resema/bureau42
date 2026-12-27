@@ -1,8 +1,10 @@
 //! SYS-65: `b42 supervise` with fake `b42d` scripts in a temporary `B42_HOME`.
 
 use b42::release;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A home whose current release has `b42d` as its daemon; `$dir` in it is the home.
@@ -24,6 +26,9 @@ fn supervise(home: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_b42"))
         .arg("supervise")
         .env("B42_HOME", home)
+        // No test of `b42 supervise` may reach the live database: a closed port, an absent item.
+        .env("B42_DATABASE_URL", "postgres://x:x@127.0.0.1:1/none")
+        .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -49,22 +54,85 @@ fn text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+/// A `b42 supervise` that does not end by itself: killed when the test ends.
+struct Pane {
+    child: Child,
+    said: Arc<Mutex<String>>,
+}
+
+impl Pane {
+    /// Reads the pane while the process runs.
+    fn new(mut child: Child) -> Self {
+        let said = Arc::new(Mutex::new(String::new()));
+        let into = said.clone();
+        let stderr = BufReader::new(child.stderr.take().unwrap());
+        std::thread::spawn(move || {
+            for line in stderr.lines().map_while(Result::ok) {
+                let mut said = into.lock().unwrap();
+                said.push_str(&line);
+                said.push('\n');
+            }
+        });
+        Pane { child, said }
+    }
+
+    fn said(&self) -> String {
+        self.said.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Pane {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 #[test]
 fn sys65_after_three_crashes_it_stops_and_says_why() {
-    let home = home("echo >>$dir/starts; echo 'cannot bind' >&2; exit 3");
     let at = Instant::now();
-    let out = supervise(home.path()).wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(starts(home.path()), 3);
+    let mut panes = ["-TERM", "-INT", "-HUP"].map(|signal| {
+        let home = home("echo >>$dir/starts; echo 'cannot bind' >&2; exit 3");
+        let pane = Pane::new(supervise(home.path()));
+        (signal, home, pane)
+    });
+    for (_, _, pane) in &panes {
+        wait_for(|| pane.said().contains("crashed 3 times"));
+    }
     // Pauses of 1 s and 4 s.
     assert!(at.elapsed() >= Duration::from_secs(5));
-    let said = text(&out);
-    assert!(
-        said.contains("crashed 3 times") && said.contains("exit status: 3"),
-        "{said}"
-    );
-    let log = std::fs::read_to_string(home.path().join("daemon.log")).unwrap();
-    assert_eq!(log.matches("cannot bind").count(), 3);
+
+    // Longer than a third pause would be (16 s): no fourth start, and it keeps running.
+    std::thread::sleep(Duration::from_secs(17));
+    for (signal, home, pane) in &mut panes {
+        assert_eq!(pane.child.try_wait().unwrap(), None, "{signal}");
+        assert_eq!(starts(home.path()), 3, "{signal}");
+        let said = pane.said();
+        assert!(said.contains("exit status: 3"), "{said}");
+        let log = std::fs::read_to_string(home.path().join("daemon.log")).unwrap();
+        assert_eq!(log.matches("cannot bind").count(), 3, "{log}");
+    }
+
+    for (signal, home, pane) in &mut panes {
+        let pid = pane.child.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args([*signal, &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let asked = Instant::now();
+        let status = loop {
+            if let Some(status) = pane.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(asked.elapsed() < Duration::from_secs(20), "{signal}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(status.code(), Some(1), "{signal}");
+        assert_eq!(starts(home.path()), 3, "{signal}");
+    }
 }
 
 #[test]

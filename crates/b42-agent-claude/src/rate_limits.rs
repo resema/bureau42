@@ -12,8 +12,9 @@
 //!
 //! `ASSUMPTION`: the status line fires in our interactive container runs, and every run logs in
 //! with the owner's claude.ai subscription (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude
-//! setup-token`). With an API key `rate_limits` is absent and the estimate stays in use.
-//! Headless (`-p`) runs have no status line; their runs add no reading.
+//! setup-token`). With an API key `rate_limits` is absent and only `/usage` gives
+//! readings ([`crate::plan_usage`]). Headless (`-p`) runs have no status line; their runs add no
+//! reading.
 
 use serde_json::{Value, json};
 

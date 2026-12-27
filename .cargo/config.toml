@@ -1,0 +1,5 @@
+# SYS-38: what cargo runs (tests, and the binaries they start) never starts the real `claude`
+# to read the plan usage (#145). A test with a fake `claude` sets this to the fake's path. A
+# daemon started through `cargo run` cannot read the usage either; run the built binary.
+[env]
+B42_USAGE_CLAUDE = "claude-is-off-under-cargo"
