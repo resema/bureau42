@@ -1,7 +1,7 @@
 # 6. Runtime view
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F179 (ADR-0033, ADR-0034).
+ADR-0030) and F179 (ADR-0034, ADR-0035).
 
 ## `b42 stuck`
 
@@ -137,12 +137,14 @@ would lose what it wrote). The numbers here are `ASSUMPTION`.
 2. Classify. A case that waits gets its `auto_left` row and no run.
 3. Apply the rules that need no agent: ADR and StR files, data loss, protected
    files, the repository, the once-only limits. A hit is `auto_left`, no run.
-4. Run `decide` (90 seconds). Its pack holds the item, the diff (for a deploy,
-   from the running build to the one offered) and the changed migrations. A
-   diff over 400 000 characters cannot be rated and is not run.
-5. Gate the proposal. In one transaction, only if auto mode is still on and the
-   item still open: write the answer as `bureau42` and the record. Else write
-   nothing.
+4. Run `decide` (90 seconds), restricted as in ADR-0035 point 6. Its pack
+   holds the item, the diff (for a deploy, from the running build to the one
+   offered) and the changed migrations. A diff over 400 000 characters cannot
+   be rated and is not run.
+5. Gate the proposal. A run that had another tool or mode, or whose proposal
+   holds the token, gives none. In one transaction, only if auto mode is still
+   on and the item still open: write the answer as `bureau42` and the record.
+   Else write nothing.
 
 A run refused by the usage guard or stopped by the usage limit leaves no
 `auto_left` row, so a later pass tries again. Any other failure does.

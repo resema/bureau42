@@ -1,7 +1,7 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F179 (ADR-0033, ADR-0034). Earlier blocks are described in the
+ADR-0030) and F179 (ADR-0034, ADR-0035). Earlier blocks are described in the
 ADRs. All names of new items below are `ASSUMPTION`.
 
 ## Stuck look and observer
@@ -136,7 +136,11 @@ b42-bug, b42-feature, b42-queue
                 the note's author; carry out an undo (ADR-0034)
 b42-board       banner, the switch key
 b42             `b42 auto on|off|review|keep|undo`
-playbooks       decide.md
+b42-agent       a restricted launch; refused unless an adapter has one
+b42-agent-claude  its command line and the check of the first line
+b42-runner      runs `decide` restricted; no token in the proposal
+b42-pack        names bureau42's note `30-auto-note.md`
+playbooks       decide.md (new); the note's wording in the others
 b42-store       one migration (next free number)
 ```
 
