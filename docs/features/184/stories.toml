@@ -1,0 +1,297 @@
+[[story]]
+id = "scanner"
+n = 1
+builds = ["SYS-103", "SYS-104"]
+title = "b42-scan finds logins, tokens and keys in what is new on a branch"
+after = []
+paths = [
+    "crates/b42-scan/**",
+    "crates/b42-wire/Cargo.toml",
+    "crates/b42-bug/Cargo.toml",
+    "crates/b42-acceptance/Cargo.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+spec = """
+New library crate b42-scan (ADR-0039 points 2 to 4). Given a git repository of
+the daemon's own, the commit to push, the refs the remote already has, the
+branch name and the login values, it returns findings (kind, commit, path,
+line; never the value) or an error that says why the scan did not complete.
+Logins as written and in base64, hex and URL encoding come first, then
+Anthropic, OpenAI, GitHub, npm, crates.io, PyPI and AWS tokens and private key
+blocks. It reads each new commit's raw object, added paths, added lines against
+every parent, and the branch name; diffs forced to text, no renames, external
+diff or textconv. A git error, time limit or size limit is an error. A path or
+branch name that holds a value is returned with it replaced.
+Also add the dependency edges later stories need, so that they touch no
+manifest: b42-wire on b42-scan; b42-bug on b42-scan and b42-agent;
+b42-acceptance on b42-scan.
+Done when: tests on local repositories, shallow ones and merges too, with
+values built at run time, show each kind and encoding, a token added in one
+commit and removed in the next (names the first), a clean range with no
+finding, each failure as an error, and no value in any result or message.
+"""
+
+[[story]]
+id = "agent-facts"
+n = 2
+builds = ["SYS-101", "SYS-103"]
+title = "Adapters name their API hosts and extra env; Logins holds the logins"
+after = []
+paths = [
+    "crates/b42-agent/src/**",
+    "crates/b42-agent/tests/contract.rs",
+    "crates/b42-agent-claude/src/lib.rs",
+    "crates/b42-agent-claude/src/launch.rs",
+    "crates/b42-agent-claude/tests/egress.rs",
+    "crates/b42-agent-codex/src/**",
+    "crates/b42-agent-codex/tests/codex.rs",
+]
+spec = """
+arc42 05 "Interfaces". In b42-agent: `Logins`, the secret values a run got,
+which `Debug` never prints (default: empty); `AgentCli::api_hosts`;
+`Launch.env`, extra variables for the container. The Claude adapter returns
+`api.anthropic.com` and sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+(`ASSUMPTION`); the Codex adapter returns `api.openai.com`.
+Done when: tests show each adapter's hosts, that only Codex names
+`api.openai.com`, the Claude env, and that `Logins` prints no value.
+"""
+
+[[story]]
+id = "settings-and-kind"
+n = 3
+builds = ["SYS-101", "SYS-105"]
+title = "allowed_hosts in the host's settings and the Inbox kind `refused`"
+after = []
+paths = [
+    "crates/b42-store/src/settings.rs",
+    "crates/b42-store/migrations/*refused*.sql",
+    "crates/b42-store/tests/schema.rs",
+    "crates/b42-store/tests/allowed_hosts.rs",
+]
+spec = """
+settings.rs gets a public read of `allowed_hosts`: the owner's exact host
+names, read anew at each call, empty without a file or entry. An invalid entry
+(wildcard, scheme, port, path, IP address, no valid host name) or an invalid
+file is an error. `Settings` also accepts the `[agent]` table that b42-agents
+reads from the same file (design handoff), so one file can hold both.
+One migration with the next free number adds the inbox kind `refused` and
+keeps the others.
+Done when: tests show the reads, each refused entry, a file with `[agent]`,
+`allowed_hosts` and `usage_limit_percent` together, a changed file counting at
+the next read, and that a `refused` item can be inserted.
+"""
+
+[[story]]
+id = "proxy"
+n = 4
+builds = ["SYS-100"]
+title = "b42-egress: a proxy that lets through only listed hosts"
+after = ["scanner"]
+paths = [
+    "crates/b42-egress/**",
+    "images/egress/**",
+    ".dockerignore",
+    "crates/b42-runner/Cargo.toml",
+    "crates/b42-acceptance/Cargo.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+spec = """
+New crate b42-egress, library and binary, no database (ADR-0038 points 2, 3
+and 5). It answers only `CONNECT` to port 443 of an exact listed host name. It
+judges the name before resolving it, refuses IP targets, resolves a listed
+name once, refuses loopback, private, link-local, 100.64/10, multicast and
+unspecified addresses, and connects to the address it checked. It takes its
+list as arguments, prints a ready line, then one JSON line per refusal
+(`host`, `port`, `why`: `not listed`, `port`, `address`, `not connect`), and
+never repeats an invalid name (`invalid name`). The line type is public for
+the runner. images/egress/Dockerfile builds `b42-egress:dev` from the
+repository root. Also add b42-egress as a dependency of b42-runner and
+b42-acceptance (after `scanner` only because both change Cargo.lock).
+Done when: in-process tests with a fake lookup and dialler show a listed host
+tunnelled, each refusal and its line, and no lookup for a refused name.
+"""
+
+[[story]]
+id = "push-gate"
+n = 5
+builds = ["SYS-103", "SYS-104"]
+title = "Every push of a step is scanned and stopped on a finding"
+after = ["scanner", "agent-facts"]
+paths = [
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/trusted.rs",
+    "crates/b42-wire/src/github.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-wire/tests/push.rs",
+    "crates/b42-wire/tests/untrusted.rs",
+    "crates/b42-wire/tests/push_scan.rs",
+]
+changes_tests = [
+    "crates/b42-wire/tests/push.rs::push_branch_pushes_head_and_returns_its_sha",
+    "crates/b42-wire/tests/push.rs::a_diverged_branch_needs_force",
+    "crates/b42-wire/tests/untrusted.rs::sys61_push_runs_nothing_from_the_clone_and_pushes_to_the_real_remote",
+]
+spec = """
+ADR-0039 and arc42 06 "A push of a step". `CodeHost::push_branch` takes the
+run's `Logins`; `StepOutcome` and `StepResult` carry them from the runner to
+every caller. GitHub::push_branch fetches all branches of the remote and then
+the clone's `HEAD` into its own repository, scans with b42-scan, and pushes the
+very commit it scanned. A finding or an unfinished scan pushes nothing and
+returns `PushStopped` (in `b42_bug::ports`, beside `PlanWindowHeld`, with the
+finding types re-exported; kind, commit, path, line, or why). The fake code
+host records the logins and can be told to return `PushStopped`. The value
+reaches no log, error or command line.
+The named tests change only for the new argument.
+Done when: tests on a local remote show a clean push arriving, and for a login
+in a file and for a token removed in a later commit: no new commit or branch
+on the remote, and `PushStopped` naming the right commit without the value.
+"""
+
+[[story]]
+id = "bug-stop"
+n = 6
+builds = ["SYS-104", "SYS-106"]
+title = "A stopped push of a bug step is an Inbox exception"
+after = ["push-gate"]
+paths = [
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/tests/stopped_push.rs",
+]
+spec = """
+Both pushes of the bug lane (reproduce and fix) turn `PushStopped` into the
+bug's exception at once, without the automatic rerun: it names the kind,
+commit, file and line, or why the scan did not complete, never the value, and
+offers `retry` and `drop`. `retry` runs the step again with the finding as new
+input (SYS-9); `drop` as for other exceptions. No pull request is opened or
+changed.
+Done when: lane tests with the fake code host show the item, its options, both
+answers, and that the lane run does not fail.
+"""
+
+[[story]]
+id = "feature-stop"
+n = 7
+builds = ["SYS-104", "SYS-106"]
+title = "A stopped push of a feature step is an Inbox exception"
+after = ["push-gate"]
+paths = [
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-feature/tests/stopped_push.rs",
+]
+spec = """
+Every `push_branch` caller of b42-feature (Shape, Design, Cut, Rebase, the
+story steps and Accept) turns `PushStopped` into the exception of its own work
+item, feature or story, at once and without the automatic rerun, with the
+same content and the options `retry` and `drop` as in arc42 06 point 6. No
+pull request is opened or changed.
+Done when: tests with the fake code host show the item for each caller, a
+`retry` that reruns the step with the finding (not the value) as input, and a
+`drop`.
+"""
+
+[[story]]
+id = "limit-wiring"
+n = 8
+builds = ["SYS-100", "SYS-101", "SYS-102"]
+title = "Every step container runs behind its own proxy, or not at all"
+after = ["proxy", "agent-facts", "settings-and-kind", "push-gate"]
+paths = [
+    "crates/b42-runner/src/runtime.rs",
+    "crates/b42-runner/src/egress.rs",
+    "crates/b42-runner/src/lib.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/lost.rs",
+    "crates/b42-runner/src/cli.rs",
+    "crates/b42-runner/tests/runtime.rs",
+    "crates/b42-runner/tests/interactive.rs",
+    "crates/b42-runner/tests/egress_list.rs",
+]
+spec = """
+ADR-0038 points 1, 4 and 6 and arc42 07. egress.rs builds the list at each
+start: GitHub and registry entries of feature.md, the adapter's `api_hosts`,
+the owner's `allowed_hosts`. `ContainerSpec` gains the allowed hosts and the
+adapter's env. DockerCli creates an `--internal` network per run and a proxy
+(no rights, read-only, no capabilities, memory limit, no mount, label
+`b42.egress`, `--pull=never`), waits for its ready line, and runs the step on
+that network with the proxy variables and `NO_PROXY`. If any part fails, it
+removes what it made and no step starts, with the reason in the error; the run
+is not recorded. Network and proxy go with the run, headless or interactive,
+and for lost runs at the daemon's start.
+In existing test files only add the new fields to the `ContainerSpec` literals.
+Done when: tests show the list per adapter and with owner entries, a changed
+file counting at the next run, an invalid entry starting nothing, and the
+Docker arguments of step, proxy and network.
+"""
+
+[[story]]
+id = "refusal-report"
+n = 9
+builds = ["SYS-105"]
+title = "A refused connection is an Inbox item"
+after = ["limit-wiring"]
+paths = [
+    "crates/b42-runner/src/runtime.rs",
+    "crates/b42-runner/src/egress.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/fake.rs",
+    "crates/b42-runner/tests/refusals.rs",
+]
+spec = """
+arc42 05, 06 and 08 "Items of the limit". `RunningContainer::refusals()`
+(empty by default; DockerCli reads the proxy's lines; the fake runtime
+produces them). The run loop reads them while the step runs and once after it,
+headless and interactive. One `refused` item per repository and host while
+open, at most 10 new per run, the last saying that more were refused; answer
+`ok`. It names host, port, repository, step and run and the `allowed_hosts`
+entry that allows it, or says the list cannot (other port, refused address).
+The run's logins are replaced in host names. A refusal changes nothing in the
+run.
+Done when: tests with the fake runtime show the item's content, no second item
+while open, a new one after `ok`, the cap, and a run that still succeeds.
+"""
+
+[[story]]
+id = "limit-proof"
+n = 10
+builds = ["SYS-100", "SYS-102"]
+title = "A real container is shut in, and the acceptance demo passes"
+after = ["refusal-report", "bug-stop", "feature-stop"]
+paths = [
+    ".github/workflows/ci.yml",
+    "README.md",
+    "images/egress/**",
+    "crates/b42-egress/src/**",
+    "crates/b42-runner/src/runtime.rs",
+    "crates/b42-runner/src/egress.rs",
+    "crates/b42-runner/tests/docker_limit.rs",
+]
+spec = """
+arc42 08 "Tests of the limit and the scan". A test that runs only with
+`B42_DOCKER_TESTS` set starts a container through DockerCli and shows: a
+listed host is answered and an unlisted one refused with its line; a direct
+connection to an address and to the live database's port fails; an unlisted
+name is not looked up; nothing is left after the run. CI builds
+`b42-egress:dev` and sets the variable; a test without Docker reads ci.yml and
+checks both, so it fails until then. README says to build the image before the
+first step after a deploy and after b42-egress changes. Fix what the real
+container shows.
+Done when: CI is green with the Docker test run, and every scenario of
+feature.md's acceptance demo passes.
+"""
