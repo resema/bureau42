@@ -862,7 +862,7 @@ drawing. (StR-11, StR-12.)
 ## Feature 188: start a chosen bug first
 
 From [the feature](../features/188/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. SYS-117 adds a list of bugs to the
+owner until its design pull request merges. SYS-116 adds a list of bugs to the
 drawing that SYS-89 names (`ASSUMPTION`).
 
 ### SYS-110 Put a bug first

@@ -2,6 +2,9 @@
 
 ## State
 
+- Rerun after the Check step: the section intro in `system.md` now names
+  SYS-116, not SYS-117, as what adds the list of bugs to the drawing that SYS-89
+  names. No requirement entry, assumption or scenario changed.
 - Wrote `docs/features/188/feature.md` (vision, assumptions, five demo
   scenarios).
 - Added StR-41 and SYS-110 to SYS-117.
