@@ -51,7 +51,7 @@ paths = [
     "crates/b42d/Cargo.toml",
 ]
 spec = """
-The crate of ADR-0033 with switch.rs: on for a duration (refused without one),
+The crate of ADR-0035 with switch.rs: on for a duration (refused without one),
 off, state (on since, ends at, period) and the one rule for "is it on": by the
 database's clock, before the end and not switched off. Switching on while on
 keeps the period and moves the end. One switch for all repositories.
@@ -107,7 +107,7 @@ spec = """
 classify.rs: from the record that holds an item (never its text), its case and
 thing: intent, cut, open question, protected path, deploy, retry exception of
 a feature or bug, run permission; with the offered options. Anything else
-waits (ADR-0033 point 3): drop, go on without, stuck, release, merge of a
+waits (ADR-0035 point 3): drop, go on without, stuck, release, merge of a
 decision pull request, unknown kinds, and every item of a pull request on an
 `undo/` or `keep/` branch.
 Done when: tests on a TestSchema show each case and each thing that waits.
@@ -139,7 +139,7 @@ wording. Item views say who answered. The queue's refusal, the decision commit
 (`decided by bureau42 in auto mode (ASSUMPTION)`) and the line under a
 decision table (starts `ASSUMPTION`, not `Owner's note`) use it.
 The queue honours bureau42's approve of a protected path only while the pull
-request's whole diff has the fingerprint in the record (ADR-0033 point 7); the
+request's whole diff has the fingerprint in the record (ADR-0035 point 7); the
 owner's approval is judged as before.
 Done when: tests show each text for both authors, and a changed unprotected
 file makes a bureau42 approval ask again.
@@ -168,6 +168,17 @@ paths = [
     "crates/b42-feature/tests/**",
     "crates/b42-wire/src/inbox.rs",
     "crates/b42-wire/tests/adapters.rs",
+    "crates/b42-pack/src/lib.rs",
+    "playbooks/accept.md",
+    "playbooks/build.md",
+    "playbooks/cut.md",
+    "playbooks/design.md",
+    "playbooks/fix.md",
+    "playbooks/rebase.md",
+    "playbooks/reproduce.md",
+    "playbooks/resolve.md",
+    "playbooks/shape.md",
+    "playbooks/test.md",
 ]
 spec = """
 The answer a lane reads carries option, note and author (the bug lane's port
@@ -175,11 +186,18 @@ gets note and author too). Every place of arc42 08 "Who answered" in the bug,
 feature, story and Accept lanes and their packs words the author with the one
 function; the story lane's choice of a Resolve retry works for both authors.
 The note with its decision number is in the input of every rerun it causes, a
-bug's `retry` too, so SYS-9 allows the rerun. ADR-0033 point 8: after a T1
+bug's `retry` too, so SYS-9 allows the rerun. ADR-0035 point 8: after a T1
 that bureau42 approved, a change of docs/requirements/stakeholder.md in the
 pull request raises the `cut` item instead of letting T2 pass on its own.
-Done when: tests with the fakes show the wording for both authors, a rerun on
-bureau42's `retry` with nothing else changed, and the raised `cut` item.
+Pack and playbooks as arc42 08 "Who answered": a note that holds the marker
+`bureau42 in auto mode, unconfirmed` (a constant of b42-pack, which the author
+function is tested against) becomes `30-auto-note.md`, any other stays
+`30-owner-note.md`; shape, design, cut, rebase and resolve say "the note"; every
+playbook with a handoff says that bureau42's note or answer goes under
+`## Assumptions` as `ASSUMPTION`, never under `## Owner answers`.
+Done when: tests with the fakes show the wording and the note's file name for
+both authors, the playbook texts, a rerun on bureau42's `retry` with nothing
+else changed, and the raised `cut` item.
 """
 
 [[story]]
@@ -232,18 +250,47 @@ order, keep, the undo request and each refusal.
 """
 
 [[story]]
+id = "restricted-run"
+n = 18
+builds = ["SYS-92", "SYS-93"]
+title = "A restricted command for the deciding run, checked by the runner"
+after = ["schema"]
+paths = [
+    "crates/b42-agent/src/**",
+    "crates/b42-agent/tests/**",
+    "crates/b42-agent-claude/src/**",
+    "crates/b42-agent-claude/tests/**",
+    "crates/b42-agents/src/lib.rs",
+    "crates/b42-runner/src/**",
+    "crates/b42-runner/tests/decide.rs",
+]
+spec = """
+ADR-0035 point 6 as written there, table and checks. Step `decide` with no bug
+and no feature. b42-agent gets a restricted launch that an adapter refuses
+unless it has one (existing adapters and test adapters keep compiling); only
+Claude has it, and `[agent]` cannot route `decide` elsewhere. No
+`--dangerously-skip-permissions`, mode `default`, the listed tools, reads and
+the one writable file, no repository `allow`, no GitHub token or database
+password. The runner gives no proposal when the first output line lists another
+tool or mode, or the proposal holds the Claude token. It raises no item and is
+counted by the usage guard. StepSpec struct literals in existing tests keep
+compiling.
+Done when: the tests of arc42 08 "Tests of auto mode" for this run pass: a
+golden command line, and with a fake runtime another tool, another mode, the
+token in the proposal, an adapter without the command and no `allow`; plus one
+ignored test with the real CLI that asks it to run a command, read
+`/proc/self/environ` and write another file.
+"""
+
+[[story]]
 id = "decide-run"
 n = 9
 builds = ["SYS-92", "SYS-93"]
 title = "b42d runs the pass with a real deciding run"
-after = ["pass"]
+after = ["pass", "restricted-run"]
 paths = [
     "playbooks/decide.md",
     "playbooks/README.md",
-    "crates/b42-runner/src/lib.rs",
-    "crates/b42-runner/src/runner.rs",
-    "crates/b42-runner/src/spec.rs",
-    "crates/b42-runner/tests/decide.rs",
     "crates/b42-wire/src/auto.rs",
     "crates/b42-wire/src/lib.rs",
     "crates/b42-wire/src/github.rs",
@@ -256,19 +303,22 @@ paths = [
     "crates/b42/src/report.rs",
     "crates/b42/src/milestone_report.rs",
     "crates/b42/tests/decide_rows.rs",
+    "crates/b42d/src/feed.rs",
+    "crates/b42-herdr/src/tokens.rs",
+    "crates/b42-herdr/src/panes.rs",
+    "crates/b42-herdr/tests/decide.rs",
 ]
 spec = """
-The live ports and a b42d task of its own, every 10 s. The deciding run (step
-`decide`, ADR-0033 point 6): headless, no allow list, a clone of the default
-branch, never of the pull request; item, diff and migrations as context files
-marked as material to judge; result in `.b42/decide.json`; 90 s; counted by
-the usage guard; it raises no item. StepSpec struct literals in existing tests
-keep compiling. The changed file list is complete or reported as cut. Every
-reader of step_runs (cost, board, reports, stuck look, usage guard) copes with
-a run that has no bug and no feature.
+The live ports and a b42d task of its own, every 10 s. The port starts the
+restricted run of `restricted-run` in a clone of the default branch, never of
+the pull request, with item, diff and migrations as context files marked as
+material to judge; result in `.b42/decide.json`; 90 s. The changed file list is
+complete or reported as cut. Every reader of step_runs (cost, board, reports,
+stuck look, usage guard, pane feed, herdr) copes with a run that has no bug and
+no feature.
 Done when: tests with a fake runtime and a fake GitHub show the pack, the
-read proposal, a timeout leaving the item, and the board, reports and stuck
-look reading a TestSchema that holds a `decide` run.
+read proposal, a timeout leaving the item, and the board, reports, stuck look,
+feed and herdr reading a TestSchema that holds a `decide` run.
 """
 
 [[story]]
