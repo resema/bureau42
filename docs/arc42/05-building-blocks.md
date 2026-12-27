@@ -1,8 +1,9 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F179 (ADR-0034, ADR-0035). Earlier blocks are described in the
-ADRs. All names of new items below are `ASSUMPTION`.
+ADR-0030) and F179 (ADR-0034 to ADR-0036; ADR-0033 is superseded). Earlier
+blocks are described in the ADRs. All names of new items below are
+`ASSUMPTION`.
 
 ## Stuck look and observer
 

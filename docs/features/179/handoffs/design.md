@@ -4,8 +4,12 @@
 
 - Added auto mode to arc42 sections 5, 6 and 8.
 - ADRs: ADR-0035 replaces ADR-0033 as a whole, with the same point numbers.
-  ADR-0034 (undo by revert pull request, rewind in the lane) stands. ADR-0033
-  is unchanged on the branch. All are `proposed`.
+  ADR-0034 (undo by revert pull request, rewind in the lane) stands. ADR-0036
+  is new. All four are `proposed`.
+- ADR-0036: the `decide` run is an exception to ADR-0009. It is headless and
+  has a read-only follow pane on the Runs tab.
+- ADR-0036 also records that ADR-0033 is superseded. The ADR-0033 file is
+  unchanged, since Design only adds ADRs, so it still reads `proposed`.
 - The main shape: a new crate `b42-auto`, a pass in `b42d` beside the lanes,
   answers written to the same Inbox row with an author, new tables and one
   migration.
@@ -14,8 +18,8 @@
   checks, and says what token and network it keeps.
 - arc42 08 now says what changes in the pack and in each playbook so that
   bureau42's note never reads as the owner's.
-- `stories.toml` is unchanged: Design may not edit it. It does not yet cover
-  the two points above (see Next).
+- `stories.toml` is unchanged: Design may not edit it. Its stories cite
+  ADR-0035, which still holds.
 - No code, requirement or `feature.md` changed. Nothing was run, tested or
   measured.
 
@@ -25,6 +29,8 @@
   a 90 second run timeout and a 400 000 character limit on the diff.
 - ASSUMPTION: the deciding run is headless, works in a clone of the default
   branch and gets the changes as context files.
+- ASSUMPTION: the whole of ADR-0036. The follow pane needs no new pane logic,
+  as the code gives every running run without a story a pane (read, not run).
 - ASSUMPTION: Claude Code 2.1.358 takes the flags and path rules of ADR-0035
   point 6, and its first output line names the tools and the mode. If not, the
   runs give no proposal or the restriction is weaker than written.
@@ -53,21 +59,12 @@ within these rules.
 
 ## Next
 
-For Cut (`stories.toml` must change):
+For the build:
 
-- `decide-run` (F179.9) builds and tests ADR-0035 point 6. Add to its paths
-  `crates/b42-agent/src/lib.rs`, `crates/b42-agent-claude/src/**` and
-  `crates/b42-agent-claude/tests/**`, and replace "headless, no allow list" in
-  its spec with point 6 and its tests (arc42 08 "Tests of auto mode").
-- One story, `author-lanes` (F179.6) for instance, takes the pack and the
-  playbooks of arc42 08 "Who answered". Add to its paths
-  `crates/b42-pack/src/lib.rs` and `playbooks/` `accept.md`, `build.md`,
-  `cut.md`, `design.md`, `fix.md`, `rebase.md`, `reproduce.md`, `resolve.md`,
-  `shape.md`, `test.md`. No existing test has to change.
-- Specs that cite ADR-0033 should cite ADR-0035; the point numbers match.
-- Add `crates/b42-auto/**` to `ask` in `bureau42.toml`, and `undo/` and `keep/`
-  to CI's push branches and the queue's required checks. All are protected
-  paths.
+- `restricted-run` and `decide-run` build ADR-0035 point 6. `decide-run` also
+  covers the pane of ADR-0036; a `decide` run keeps no session to attach to.
+- `undo/` and `keep/` must be in CI's push branches and the queue's required
+  checks. These are protected paths.
 - This feature's own migration changes the step check of `step_runs`, so by its
   own rule its deploy is high risk and waits.
 - `step_runs` rows without bug or feature are new: check every reader of the
