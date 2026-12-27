@@ -95,6 +95,11 @@ pub fn repo_dir() -> PathBuf {
         .unwrap_or_else(|| ".".into())
 }
 
+/// The whole command typed into `plan-chat` (ADR-0029 point 5).
+pub fn plan_chat_command() -> String {
+    todo!()
+}
+
 /// A pane of the layout: its label and what runs in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
