@@ -797,6 +797,7 @@ impl FeatureLane {
         let mut previous: Option<String> = None;
         let mut report: Option<Report> = None;
         for _ in 0..2 {
+            b42_store::unsaved::mark(&self.pool).await?;
             let res = self
                 .ports
                 .runner

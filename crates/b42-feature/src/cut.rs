@@ -572,6 +572,7 @@ impl FeatureLane {
 
         let hpath = handoff::path(Work::Feature, n, Step::Cut).expect("cut has a handoff");
         let policy = self.policy(repo).await?;
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner
