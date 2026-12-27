@@ -20,6 +20,13 @@
 - New tests for body edits and the single Inbox item are unit tests at the
   end of `github.rs`. No test file changed.
 - The GraphQL query has only run against a fake `gh`, never real GitHub.
+- After the merge queue ended `Failed: conflict with main`, this step started
+  on a branch whose head is `Merge branch 'main' into bug/183`. The fix was
+  already there and no code changed now.
+- On that head: `cargo nextest run --workspace --profile ci` ran 1130 tests,
+  all passed, 1 skipped, the three `outsiders` tests among them.
+  `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets -- -D warnings` pass.
 
 ## Assumptions
 
@@ -42,6 +49,8 @@ none
 
 ## Next
 
+- The clone has no local or remote-tracking `main`, so whether the branch now
+  merges cleanly with the latest `main` was not checked. Queue it again.
 - Before the repository goes public, try the query on one real issue: edit
   its body from a second account after setting the label, and see that it is
   skipped.
