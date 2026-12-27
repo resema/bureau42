@@ -143,7 +143,9 @@ owner      b42            Postgres            feature lanes     bug lane
  |             |              |-- ok, if room ---->|               |
 ```
 
-1. `b42 bug start` sets the choice and prints what the bug waits for.
+1. `b42 bug start` sets the choice and prints what the bug waits for. While the
+   plan usage is not known or cannot be read, it says so and promises no start
+   on the next pass (arc42 05 "What it waits for").
 2. From then on every other reservation is refused while the choice holds. The
    refused lane leaves its work as it is and asks again on its next pass.
 3. The bug lane of the repository ticks the chosen bug first, before intake, so
