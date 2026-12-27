@@ -60,6 +60,11 @@ pub enum Report {
     /// Why there is no readable report.
     Missing(String),
     Cases(Vec<TestCase>),
+    /// As [`CiStatus::NotStarted`].
+    NotStarted {
+        url: String,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +78,12 @@ pub enum CiStatus {
         failed: Vec<FailedTest>,
         /// Tail of the CI log; may be empty, then the test messages stand in.
         log: String,
+    },
+    /// GitHub never started the failed jobs (#182): nothing was tested.
+    NotStarted {
+        url: String,
+        /// GitHub's words.
+        reason: String,
     },
 }
 
@@ -264,6 +275,10 @@ pub trait CodeHost: Send + Sync {
     async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>>;
     /// CI of the default branch at `sha`.
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
+    /// Ask for the failed CI runs of `sha` to run again. A host that cannot does nothing.
+    async fn restart_ci(&self, _repo: &RepoRef, _sha: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// SYS-38: the runner refused to start a run because the plan window is at its limit or
