@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use sqlx::PgPool;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The workspace bureau42 keeps in its own herdr.
 pub const WORKSPACE: &str = "bureau";
@@ -809,13 +810,34 @@ pub fn parse_foreground(json: &str) -> Result<Vec<Vec<String>>> {
 /// True when a foreground process of `pane` matches. When herdr cannot say,
 /// true: better no restart than a second daemon.
 pub fn pane_runs(h: &Herdr, pane: &str, matches: impl Fn(&[String]) -> bool) -> bool {
-    match h
-        .run(&["pane", "process-info", "--pane", pane])
+    ask_pane_runs(h, pane, &matches).unwrap_or(true)
+}
+
+fn ask_pane_runs(h: &Herdr, pane: &str, matches: impl Fn(&[String]) -> bool) -> Result<bool> {
+    h.run(&["pane", "process-info", "--pane", pane])
         .and_then(|out| parse_foreground(&out))
-    {
-        Ok(procs) => procs.iter().any(|argv| matches(argv)),
-        Err(_) => true,
+        .map(|procs| procs.iter().any(|argv| matches(argv)))
+}
+
+/// ASSUMPTION: a herdr that just started answers `process-info` within 5 s.
+const ASKS: u32 = 25;
+const ASK_PAUSE: Duration = Duration::from_millis(200);
+
+/// Like [`pane_runs`], but an answer that cannot be read is asked again for a short while (right
+/// after it starts, herdr cannot say). `None`: it still cannot.
+pub fn pane_runs_asked_again(
+    h: &Herdr,
+    pane: &str,
+    matches: impl Fn(&[String]) -> bool,
+) -> Option<bool> {
+    for left in (0..ASKS).rev() {
+        match ask_pane_runs(h, pane, &matches) {
+            Ok(runs) => return Some(runs),
+            Err(e) if left == 0 => eprintln!("b42: herdr cannot say what runs in {pane}: {e:#}"),
+            Err(_) => std::thread::sleep(ASK_PAUSE),
+        }
     }
+    None
 }
 
 fn program_is(argv: &[String], name: &str) -> bool {

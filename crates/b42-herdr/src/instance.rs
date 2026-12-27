@@ -358,7 +358,8 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
         && let Some(old) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(LEGACY_DAEMON_LABEL))
-        && panes::pane_runs(s, &old.id, panes::is_daemon)
+        // When herdr cannot say, it runs: better no daemon pane than a command typed beside it.
+        && panes::pane_runs_asked_again(s, &old.id, panes::is_daemon).unwrap_or(true)
     {
         eprintln!("b42: the daemon still runs in the old pane `{LEGACY_DAEMON_LABEL}`; not moved");
         return Ok(());
@@ -366,7 +367,8 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
     // The strip (SYS-46): the daemon pane is found, moved or made. A daemon that lives on in
     // its pane is left alone; a pane made now, or left a plain shell by a herdr restart, gets it.
     let (pane, made) = ensure_strip(s, ws, &layout_opts(o).strip())?;
-    if made || !panes::pane_runs(s, &pane, panes::is_daemon) {
+    // When herdr cannot say, the daemon is started: its lock keeps a second one from running.
+    if made || !panes::pane_runs_asked_again(s, &pane, panes::is_daemon).unwrap_or(false) {
         start_daemon_pane(s, &pane, daemon)?;
         r.daemon_started = true;
     }
