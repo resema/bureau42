@@ -100,6 +100,12 @@ fn adapter(name: &str) -> Option<Adapter> {
     }
 }
 
+/// The adapter that reads the plan usage for the daemon: the plan window is the Claude
+/// account's, whatever the steps run on.
+pub fn plan_agent() -> Arc<dyn AgentCli> {
+    Arc::new(b42_agent_claude::ClaudeAgent)
+}
+
 /// What one step runs on.
 #[derive(Clone)]
 pub struct Route {

@@ -9,7 +9,7 @@ use b42_runner::fake::{FakeRuntime, FakeToken};
 use b42_runner::rate_limits::RateLimitWatch;
 use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step_with_window};
 use b42_store::usage::{Source, parse_reading_file};
-use common::{fixture_lines, remote, test_db};
+use common::{fixture_lines, remote, test_db_unread};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -127,7 +127,7 @@ async fn readings(db: &common::TestDb) -> i64 {
 
 #[tokio::test]
 async fn real_usage_the_watch_records_a_reading_once_per_change() {
-    let db = test_db().await;
+    let db = test_db_unread().await;
     let run_id: i64 = sqlx::query_scalar(
         "insert into step_runs (bug_id, step, input_hash, status) \n         values ($1, 'reproduce', 'w', 'running') returning id",
     )
@@ -188,8 +188,8 @@ async fn seed_reading(db: &common::TestDb, pct: f64, resets_in: i64) {
 }
 
 #[tokio::test]
-async fn real_usage_a_reading_at_85_percent_holds_the_guard_with_a_low_estimate() {
-    let db = test_db().await;
+async fn real_usage_a_reading_at_85_percent_holds_the_guard_with_no_run_recorded() {
+    let db = test_db_unread().await;
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
@@ -221,7 +221,7 @@ async fn real_usage_a_reading_at_85_percent_holds_the_guard_with_a_low_estimate(
 
 #[tokio::test]
 async fn real_usage_a_reading_under_85_percent_lets_a_run_start() {
-    let db = test_db().await;
+    let db = test_db_unread().await;
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
@@ -241,15 +241,21 @@ async fn real_usage_a_reading_under_85_percent_lets_a_run_start() {
 }
 
 #[tokio::test]
-async fn real_usage_a_stale_reading_falls_back_to_the_estimate() {
-    let db = test_db().await;
+async fn real_usage_a_reading_past_its_reset_is_not_judged_by_and_no_run_starts_unread() {
+    let db = test_db_unread().await;
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
-    // The old reading said 99 %, but its window has reset: the estimate (0 pu) decides.
-    seed_reading(&db, 99.0, -60).await;
+    // The old reading said 10 %, but its window has reset. The new read has just failed, so
+    // nothing is asked here.
+    seed_reading(&db, 10.0, -60).await;
+    let mut conn = db.pool.acquire().await.unwrap();
+    b42_store::usage::record_read_failure(&mut conn, "down for the test")
+        .await
+        .unwrap();
+    drop(conn);
     let req = request(&url, runs.path(), db.bug_id);
-    run_step_with_window(
+    let err = run_step_with_window(
         &db.pool,
         &rt,
         &FakeToken("t".into()),
@@ -258,6 +264,20 @@ async fn real_usage_a_stale_reading_falls_back_to_the_estimate() {
         2.5,
     )
     .await
-    .unwrap();
-    assert_eq!(rt.starts(), 1);
+    .unwrap_err();
+    assert!(
+        matches!(
+            err.downcast_ref::<RunnerError>(),
+            Some(RunnerError::UsageGuard {
+                basis: Source::Unread,
+                ..
+            })
+        ),
+        "{err:#}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "waiting: the plan usage cannot be read (down for the test), no new run starts"
+    );
+    assert_eq!(rt.starts(), 0);
 }
