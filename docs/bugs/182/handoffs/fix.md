@@ -18,8 +18,14 @@
 - State is in the new column `repos.ci_outage` (migration 0044), module
   `b42_bug::ci_outage`. No new table: a schema test lists the tables.
 - `b42-bug` now depends on `serde_json`.
-- `cargo fmt --check`, `cargo clippy -D warnings` and the full nextest run
-  pass: 1068 passed, 1 skipped.
+- The merge queue had ended `Failed: conflict with main`. The head of
+  `bug/182`, commit `298013e`, already merges `main` (parent `8301faa`). No
+  conflict markers are left, and only one migration is numbered 0044.
+- On 2026-12-27, on `298013e`: `b42-postgres`, then `cargo nextest run
+  --workspace --profile ci --no-fail-fast`: 1126 passed, 1 skipped, the
+  `bug182` test among them. `cargo fmt --all --check` and `cargo clippy
+  --workspace --all-targets -- -D warnings` pass.
+- This step changed only this handoff, no code and no test.
 - Only the story lane's Test step is covered by a test (`bug182.rs`). No test
   covers the rerun, the merge queue, the bug or Accept lanes, the monitor, or
   CI running again after an outage.
@@ -36,6 +42,8 @@
   before.
 - ASSUMPTION: the Inbox item stays open until the owner answers it; it is not
   closed when CI runs again.
+- ASSUMPTION: `8301faa` is still the head of `main`. It could not be checked:
+  `git fetch origin main` failed for lack of GitHub credentials.
 
 ## Owner answers
 
@@ -43,13 +51,9 @@ none
 
 ## Next
 
-- Not resolved: the merge queue ended `Failed: conflict with main`. The clone
-  is shallow, holds no `main`, and `git fetch origin main` failed for lack of
-  GitHub credentials. `bug/182` must be rebased onto `main` where `main` can
-  be read. The conflicting files are not known.
-- On 2026-12-27 the full test run on this branch, without `main`, passed
-  again: 1068 passed, 1 skipped.
-- When rebasing, check that `main` has no other migration numbered 0044.
+- If the merge queue reports a conflict again, `main` has moved past
+  `8301faa`; merge it where `main` can be read.
+- The full test run takes about 11 minutes; a 10 minute limit is too short.
 - The token `gh` uses needs the right to rerun workflows (`actions: write`);
   without it the refusal is only logged and the owner reruns CI by hand.
 - Steps already stopped by the outage of 2026-12-27 (F149.10, F149
