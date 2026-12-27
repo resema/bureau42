@@ -2,11 +2,11 @@
 
 The owner routes some steps to Claude and others to Codex, and both run at the
 same time. Claude runs wait for Claude's plan window. Codex runs wait for a
-money budget of their own. A full limit on one side holds nothing on the other,
-and the board and the cost pane show both.
+money budget of their own. A full limit on one side stops no run of the other,
+within the caps on work at once, and the board and the cost pane show both.
 
 Serves: StR-51, StR-52, StR-53
-Reuses: SYS-15, SYS-28, SYS-37, SYS-38, SYS-45
+Reuses: SYS-15, SYS-28, SYS-29, SYS-37, SYS-38, SYS-45, SYS-83
 
 ## Assumptions
 
@@ -67,6 +67,25 @@ Runs at once (the bug lane and the feature lane are decided, see below):
 - ASSUMPTION: a story that only waits for a full limit takes no place of
   `story_cap` from a run of the other CLI. More than 3 stories can then be
   begun, but no more than 3 runs go on at once. This narrows SYS-37.
+- ASSUMPTION: the feature cap (SYS-83, 2 features in `now`) stays as it is, and
+  a feature that only waits for a full limit counts against it. So with two
+  such features in `now`, no feature of `next` starts, also one whose Shape is
+  routed to the CLI with room. Not counting them would let a full window empty
+  `next` into `now`.
+
+Interactive and headless runs:
+
+- ASSUMPTION: `B42_RUN_MODE` acts on Claude runs only. With `interactive`,
+  Claude runs keep their interactive panes (ADR-0009), and Codex runs run
+  headless. Today the variable sets the mode of every step, and the Codex
+  adapter refuses `interactive`, so every Codex step fails then.
+- ASSUMPTION: a Codex run therefore takes no typing, asks for no permission and
+  raises no permission item. Codex headless first is the owner's decision
+  (2026-12-24, Q6 A of `docs/design/codex-cli-adapter.md`). ADR-0009 says that
+  every agent step is an interactive Claude session and is not amended here.
+- ASSUMPTION: the run pane of a Codex run follows it (SYS-29). The follow view
+  reads Claude's output format, so it may show little; this feature does not
+  change that.
 
 The rest:
 
@@ -76,7 +95,6 @@ The rest:
   SYS-45 stay Claude's. Codex dollars are shown apart and not added to them.
 - ASSUMPTION: "the board" is the `b42 board` pane.
 - ASSUMPTION: the cost line shows both limits too.
-- ASSUMPTION: Codex runs stay headless, so `B42_RUN_MODE` is not `interactive`.
 - ASSUMPTION: a real Codex run works with the API key in the Keychain item
   `bureau42-codex-api-key`. None has been recorded yet; the adapter was built
   from the documentation.
@@ -119,6 +137,12 @@ Scenario: both run at once
 - Given room in both limits, a bug at reproduce and a feature at Shape
 - When the daemon makes its next pass
 - Then the cost pane shows a Codex run and a Claude run going on together
+
+Scenario: Claude stays interactive beside Codex
+
+- Given `B42_RUN_MODE=interactive`, a bug at reproduce and a feature at Shape
+- When the daemon makes its next pass
+- Then the Shape pane takes typing, and the reproduce run goes on headless
 
 Scenario: Codex runs take nothing from Claude's window
 

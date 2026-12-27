@@ -3,12 +3,16 @@
 ## State
 
 - Drafted `docs/features/190/feature.md`: vision, assumptions, what is decided,
-  six acceptance scenarios.
-- Added StR-51 to StR-53 and SYS-120 to SYS-127. Reused SYS-15, SYS-28,
-  SYS-37, SYS-38 and SYS-45. SYS-38 and SYS-37 are narrowed once this merges.
-- An earlier rerun fixed both findings of Check (SYS-124, and the note in
+  seven acceptance scenarios.
+- Added StR-51 to StR-53 and SYS-120 to SYS-128. Reused SYS-15, SYS-28,
+  SYS-29, SYS-37, SYS-38, SYS-45 and SYS-83. SYS-38 and SYS-37 are narrowed
+  once this merges; SYS-83 is not.
+- An earlier rerun fixed two findings of Check (SYS-124, and the note in
   `system.md` on which rules of SYS-38 are narrowed).
-- This rerun applied the owner's two fixes. The cost line is what
+- This rerun fixed two more findings of Check. `B42_RUN_MODE` now acts on Claude
+  runs only (SYS-128). A feature that waits for a limit counts against the
+  feature cap (SYS-122, the vision).
+- An earlier rerun applied the owner's two fixes. The cost line is what
   `b42 cost --line` prints (intent and SYS-127). `[agent]` is read from the
   same file as the settings. The one-step bug and feature lanes are now decided,
   no longer assumed.
@@ -30,6 +34,9 @@
 - ASSUMPTION: `story_cap` and Accept stay, and the cap counts both CLIs.
 - ASSUMPTION: a story that only waits for a limit does not use up `story_cap`
   against the other CLI.
+- ASSUMPTION: a feature that only waits for a limit counts against the feature
+  cap of SYS-83.
+- ASSUMPTION: `B42_RUN_MODE` acts on Claude runs only; Codex runs are headless.
 - ASSUMPTION: the $200 monthly budget and the pu figures stay Claude's.
 - ASSUMPTION: the cost line shows both limits.
 - ASSUMPTION: #189 is merged first.
@@ -56,6 +63,13 @@ For the owner, at T1:
   to correct it, for example a new SYS entry that deprecates that part.
 - Is money per day the right limit, and is $10 the right default? The other
   choices were money per month and a number of runs at once.
+- Two features in `now` that wait for Claude's window stop a new feature from
+  starting, also one whose Shape is routed to Codex. The other choice is to
+  narrow SYS-83 so that they do not count.
+- Codex runs have no interactive pane, typing or permission prompts. ADR-0009
+  says every agent step is an interactive Claude session; your Q6 A of
+  2026-12-24 makes Codex headless. Amend ADR-0009 if you want that written
+  there.
 - You would have to enter the Codex prices yourself. bureau42 cannot read them
   from Codex, and this draft makes none up.
 - No real Codex run has been recorded (`docs/design/codex-cli-adapter.md`,
@@ -64,6 +78,12 @@ For the owner, at T1:
 
 For Design and Cut:
 
+- The runner picks a step's mode from `B42_RUN_MODE` alone (`spec.rs`,
+  `runner.rs`). SYS-128 needs it to follow the adapter's `interactive`
+  capability too, before the run gets a session id.
+- The feature cap is built by #149's story `lane-order`, not by this feature.
+  A run held by the Codex budget must undo a claim as a held window does
+  (ADR-0030).
 - Until #189 is merged, the code reads `[agent]` from `$B42_CONFIG` only
   (`crates/b42-agents/src/lib.rs`, whose module text says so too).
 - Doc comments in `crates/b42-board/src/cost.rs`, `db.rs`, `lib.rs` and

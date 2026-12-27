@@ -866,7 +866,8 @@ owner until its design pull request merges. Once it does, SYS-120 and SYS-121
 narrow to the runs of Claude only these rules of SYS-38: the plan window, usage
 that cannot be read and a hit usage limit. Its rule on a settings file that is
 not valid stays for every run: while it is not valid, no Claude run and no Codex
-run starts. SYS-122 narrows the story cap of SYS-37 (`ASSUMPTION`).
+run starts. SYS-122 narrows the story cap of SYS-37 and leaves the feature cap
+of SYS-83 as it is (`ASSUMPTION`).
 
 ### SYS-120 A Codex run passes Claude's limits
 
@@ -883,13 +884,14 @@ Claude runs only, in the usage in flight and in the usage expected of a step.
 
 WHILE work waits for the limit of one CLI, THE SYSTEM SHALL go on starting work
 routed to the other, counting no story that only waits against the story cap,
-and never running more story runs at once than that cap. (StR-51.
-`ASSUMPTION`: the rule about the cap.)
+never running more story runs at once than that cap, and starting no feature
+of `next` beyond the feature cap of SYS-83, which counts a waiting feature too.
+(StR-51. `ASSUMPTION`: the rules about both caps.)
 
 ### SYS-123 The CLI of each run
 
-THE SYSTEM SHALL record with every step run which CLI it runs on, from its start,
-and count a run recorded before this as Claude's. (StR-51, StR-52.)
+THE SYSTEM SHALL record with every step run which CLI it runs on, from its
+start, and count a run recorded before this as Claude's. (StR-51, StR-52.)
 
 ### SYS-124 The Codex budget
 
@@ -919,3 +921,10 @@ THE SYSTEM SHALL show on the board, in the cost pane and in the cost line that
 against its budget, and which of the two limits makes work wait. (StR-53. The
 `runs` tab has no cost line, removed on 2026-12-24; SYS-45 still places one
 there.)
+
+### SYS-128 The run mode per CLI
+
+WHILE `B42_RUN_MODE` is `interactive`, THE SYSTEM SHALL run each Claude run as
+an interactive session and each Codex run headless. (StR-51. Codex headless:
+owner, 2026-12-24, Q6 A of the Codex design. `ASSUMPTION`: that the variable
+then acts on Claude runs only.)
