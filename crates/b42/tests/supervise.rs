@@ -1,5 +1,7 @@
 //! SYS-65: `b42 supervise` with fake `b42d` scripts in a temporary `B42_HOME`.
 
+mod common;
+
 use b42::release;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -86,6 +88,21 @@ impl Drop for Pane {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Bug #198: a test that panics leaves nothing running, also not a `b42d` that ignores SIGTERM.
+#[test]
+fn bug198_a_failed_supervise_test_leaves_no_fake_daemon() {
+    let home = home("trap '' TERM; echo >>$dir/starts; while :; do sleep 0.1; done");
+    let failed = std::panic::catch_unwind(|| {
+        let _pane = Pane::new(supervise(home.path()));
+        wait_for(|| starts(home.path()) == 1);
+        assert!(!common::under(home.path()).is_empty(), "no daemon seen");
+        panic!("the test fails here");
+    });
+    let why = failed.unwrap_err();
+    assert_eq!(why.downcast_ref(), Some(&"the test fails here"));
+    common::assert_none_left(home.path());
 }
 
 #[test]
