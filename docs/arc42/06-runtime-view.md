@@ -1,7 +1,7 @@
 # 6. Runtime view
 
-This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F179 (ADR-0033, ADR-0034).
 
 ## `b42 stuck`
 
@@ -125,3 +125,59 @@ A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
 and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
+
+## One pass of auto mode (F179)
+
+Every 10 seconds, in `b42d`, beside the lanes so that a long step delays no
+answer. It does nothing while auto mode is off or a deploy holds (a rollback
+would lose what it wrote). The numbers here are `ASSUMPTION`.
+
+1. Take open items without an `auto_left` row for this period, oldest first, up
+   to 3 runs at a time.
+2. Classify. A case that waits gets its `auto_left` row and no run.
+3. Apply the rules that need no agent: ADR and StR files, data loss, protected
+   files, the repository, the once-only limits. A hit is `auto_left`, no run.
+4. Run `decide` (90 seconds). Its pack holds the item, the diff (for a deploy,
+   from the running build to the one offered) and the changed migrations. A
+   diff over 400 000 characters cannot be rated and is not run.
+5. Gate the proposal. In one transaction, only if auto mode is still on and the
+   item still open: write the answer as `bureau42` and the record. Else write
+   nothing.
+
+A run refused by the usage guard or stopped by the usage limit leaves no
+`auto_left` row, so a later pass tries again. Any other failure does.
+
+```text
+lane        Inbox row          decide pass        run        GitHub
+ |-- raise ----->|                  |              |            |
+ |               |<-- open? --------|              |            |
+ |               |                  |-- files, diff ----------->|
+ |               |                  |-- pack ----->|            |
+ |               |                  |<- proposal --|            |
+ |               |<- answer+record -|  (on, open)  |            |
+ |<-- answer ----|                  |              |            |
+```
+
+## Switching and the end
+
+`b42 auto on --for 8h` and the board key write `auto_mode`. It is on while the
+database's clock is before the end and nobody switched it off; no timer has to
+fire. `off`, and the board after switching off, show the critical list.
+
+## Keep and undo
+
+`keep` marks the record. For an open question it also asks the decision lane to
+remove the unconfirmed mark, on the branch or by a `keep/<n>` pull request.
+
+`undo` of a merged protected path of a bug:
+
+```text
+owner       auto_undos     bug lane          queue             owner
+ | undo 4 ----->|              |                |                |
+ |              |<-- tick -----|                |                |
+ |              |              |-- revert PR -->|-- SYS-62 item->|
+ |              |              |                |<-- approve ----|
+ |              |              |<-- merged -----|                |
+ |              |              |-- fix again on a fresh branch ->|
+ |              |              |                |-- SYS-62 item->|
+```
