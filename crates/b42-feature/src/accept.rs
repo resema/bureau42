@@ -390,6 +390,10 @@ impl AcceptLane {
     /// `Waiting`: CI, the queue or the owner's answer is not in yet. `Stopped`: nothing more
     /// happens (`accepted`, `dropped`, or a feature that is not `built`).
     pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
+        b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await
+    }
+
+    async fn tick_marked(&self, feature_id: i64) -> Result<Outcome> {
         let mut f = feature_store::get(&self.pool, feature_id)
             .await?
             .with_context(|| format!("no feature {feature_id}"))?;
@@ -573,6 +577,7 @@ impl AcceptLane {
                 .await;
         };
         let (prompt, pack) = accept_prompt(n, &f.title, &demo, &policy, a.input.as_deref());
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner

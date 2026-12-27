@@ -134,6 +134,10 @@ impl Lane {
 
     /// Do the next unit of work for one bug.
     pub async fn tick(&self, bug_id: i64) -> Result<Outcome> {
+        b42_store::unsaved::until_saved(self.tick_marked(bug_id)).await
+    }
+
+    async fn tick_marked(&self, bug_id: i64) -> Result<Outcome> {
         let mut bug = store::get(&self.pool, bug_id)
             .await?
             .with_context(|| format!("no bug {bug_id}"))?;
@@ -368,6 +372,7 @@ impl Lane {
             .expect("reproduce has a handoff");
         let (prompt, pack) =
             prompts::reproduce(&Self::issue(bug), &policy, bug.input.as_deref(), &hpath);
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner
@@ -539,6 +544,7 @@ impl Lane {
             bug.input.as_deref().unwrap_or(""),
             &hpath,
         );
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner

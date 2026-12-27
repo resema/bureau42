@@ -868,6 +868,10 @@ impl StoryLane {
     /// scheduler makes. `Advanced`: tick again. `Waiting`: CI or the owner's answer is not in
     /// yet. `Stopped`: nothing more happens in this lane (`shipped`, `satisfied`, `dropped`).
     pub async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
+        b42_store::unsaved::until_saved(self.tick_marked(feature_id, story_id)).await
+    }
+
+    async fn tick_marked(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
         let mut s = get(&self.pool, feature_id, story_id)
             .await?
             .with_context(|| format!("no story {story_id} in feature {feature_id}"))?;
@@ -1083,6 +1087,7 @@ impl StoryLane {
             s.input.as_deref(),
             &hpath,
         );
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner
@@ -1322,6 +1327,7 @@ impl StoryLane {
         let br = s.branch.clone().context("building without branch")?;
         let hpath = handoff_path(n, &s.story_id, Step::Build);
         let (prompt, pack) = build_prompt(n, s, &policy, s.input.as_deref().unwrap_or(""), &hpath);
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner
@@ -1676,6 +1682,7 @@ impl StoryLane {
             s.input.as_deref().unwrap_or(""),
             &hpath,
         );
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner

@@ -238,6 +238,7 @@ impl FeatureLane {
         eprintln!("b42: feature {} (#{n}) design: {}", f.id, pack.listing());
         let hpath = handoff::path(Work::Feature, n, Step::Design).expect("design has a handoff");
 
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner

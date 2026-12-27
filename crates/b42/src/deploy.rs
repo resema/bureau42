@@ -530,8 +530,9 @@ impl Deploy<'_> {
         release::install(home, sha, &target.join("release"))
     }
 
-    /// Wait until no step runs and no queue entry is in flight. A daemon that has not been seen
-    /// for two minutes runs nothing (ASSUMPTION): what its rows say is stale.
+    /// Wait until no step runs, no lane still has to save a step's result, and no queue entry is
+    /// in flight. A daemon that has not been seen for two minutes runs nothing (ASSUMPTION):
+    /// what its rows say is stale.
     async fn wait_idle(&self) -> Result<()> {
         let pool = self.pool().await?;
         let start = Instant::now();
@@ -542,7 +543,10 @@ impl Deploy<'_> {
             )
             .fetch_one(&pool)
             .await?;
-            if running == 0 && merging == 0 {
+            // A run that ended is not done with until its lane has saved the result. A lane
+            // marks itself before its run, and so before the hold refuses new ones.
+            let unsaved = b42_store::unsaved::any(&pool).await?;
+            if running == 0 && merging == 0 && !unsaved {
                 return Ok(());
             }
             let beat = b42_store::heartbeat::read(&pool).await?;
@@ -552,7 +556,12 @@ impl Deploy<'_> {
             }
             anyhow::ensure!(
                 start.elapsed() < self.s.wait_limit,
-                "still {running} steps running and {merging} queue entries in flight after {} min",
+                "still {running} steps running, {merging} queue entries in flight{} after {} min",
+                if unsaved {
+                    " and a step's result not saved"
+                } else {
+                    ""
+                },
                 self.s.wait_limit.as_secs() / 60
             );
             tokio::time::sleep(self.s.poll).await;
