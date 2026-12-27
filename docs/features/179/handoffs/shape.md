@@ -2,6 +2,14 @@
 
 ## State
 
+- Sixth run, after the Check step's two findings, both fixed:
+  - SYS-97: on request the owner lists every recorded decision, critical or
+    not, and keeps or undoes it, as StR-22 says. `feature.md` says the same,
+    adds `b42 auto review --all` and one demo scenario.
+  - SYS-92: covers every `deploy`, `decision` and run `permission` item; "of a
+    feature or of a bug" now applies only to `intent`, `cut` and `retry`
+    exceptions.
+  - No new ID. Nothing was run or tested.
 - Fifth run, after the owner's note on two contradictions, both fixed in
   `docs/requirements/system.md`:
   - SYS-93: the pull request test for ADRs and stakeholder requirements now
@@ -46,6 +54,8 @@
 - ASSUMPTION: no new money limit; one retry per thing and one send back per
   step each time auto mode is on.
 - ASSUMPTION: that one retry or send back counts as new input (widens SYS-9).
+- ASSUMPTION: the owner can list every recorded decision on request
+  (`b42 auto review --all`) and keep or undo it.
 - ASSUMPTION: `keep` and `undo` are no approval of a protected path; `send
   back` or `drop` on a revert ends the `undo` in an exception.
 
@@ -69,6 +79,8 @@ Of 2026-12-27:
 - Note on the rerun: the ADR and stakeholder requirement pull request test
   applies only to `intent`, `cut` and protected-path items, the answer test to
   the others; a `deny` and a deploy offer only `keep` (still an assumption).
+- Note on the sixth run: the Check step's two findings (see State). It holds no
+  new owner answer.
 
 ## Next
 

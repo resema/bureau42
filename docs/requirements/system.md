@@ -882,9 +882,9 @@ when and until when. (StR-21.)
 
 ### SYS-92 bureau42 answers
 
-WHILE auto mode is on, WHEN an Inbox item of kind `intent`, `cut`, `decision`
-or `deploy`, an `exception` that offers `retry` or a run `permission` item, of a
-feature or of a bug, is open, THE SYSTEM SHALL within 2 minutes answer it with
+WHILE auto mode is on, WHEN any `deploy`, `decision` or run `permission` item,
+or an `intent`, `cut` or `retry`-offering `exception` item of a feature or of a
+bug, is open, THE SYSTEM SHALL within 2 minutes answer it with
 `approve` or `send back` (`intent`, `cut`), an offered option (`decision`),
 `approve` (`deploy`), `retry` (`exception`) or `deny` (`permission`), or leave
 it open for the owner where SYS-93 says so or no such answer can be given, and
@@ -943,10 +943,11 @@ decisions that the owner has neither kept nor undone in one list. (StR-22.
 ### SYS-97 Review
 
 WHEN the owner switches auto mode off, THE SYSTEM SHALL show the critical list
-and let the owner keep or undo each decision, there or later, offering only
-`keep` for a `deny` and for a deploy approval. (StR-22. `ASSUMPTION`: the
-review blocks nothing and can be resumed, and a `deny` and a deploy approval
-have no `undo`.)
+and let the owner keep or undo each decision, there or later, and on request
+list every recorded decision, critical or not, to keep or undo in the same way,
+offering only `keep` for a `deny` and for a deploy approval. (StR-22.
+`ASSUMPTION`: the list of every decision on request, the review blocks nothing
+and can be resumed, and a `deny` and a deploy approval have no `undo`.)
 
 ### SYS-98 Undo
 

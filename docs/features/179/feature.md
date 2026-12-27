@@ -2,8 +2,9 @@
 
 The owner switches auto mode on when they leave, for a time they set. bureau42
 then answers what it would have asked them and writes each decision down. Back
-again, the owner goes through the critical ones: keep or undo. A change to an
-ADR or a stakeholder requirement, and a high risk of losing data, still wait.
+again, the owner goes through the critical ones: keep or undo, and can do the
+same with any other. A change to an ADR or a stakeholder requirement, and a
+high risk of losing data, still wait.
 
 Serves: StR-21, StR-22, StR-23
 Reuses: SYS-9, SYS-10, SYS-12, SYS-20, SYS-30, SYS-38, SYS-62, SYS-64, SYS-66,
@@ -130,6 +131,9 @@ What is critical:
   sends back T1, T2 or a protected-path merge, or answers an open question;
   also when the deciding agent says it is unsure or that the decision cannot
   be fully undone. The other decisions are recorded but not in the list.
+- ASSUMPTION: the owner can also list every recorded decision, critical or not,
+  and keep or undo it in the same way. A decision the owner has neither kept
+  nor undone stays marked unconfirmed.
 
 How it decides:
 
@@ -150,7 +154,8 @@ How it decides:
 Time and switching:
 
 - ASSUMPTION: the commands are `b42 auto on --for <time>` (such as `8h`),
-  `off`, `review`, `keep <n>` and `undo <n>`. `on` without a time is refused.
+  `off`, `review`, `keep <n>` and `undo <n>`. `review` shows the critical
+  list, `review --all` every recorded decision. `on` without a time is refused.
   In the board one key switches off, and switches on after asking for the
   time.
 - ASSUMPTION: there is no longest time. Switching on again while it is on sets
@@ -228,6 +233,12 @@ Scenario: review and undo
 - When the owner runs `b42 auto off` and undoes that decision
 - Then a pull request reverts the merge, and the owner is asked again
 - And the revert merges only after the owner approves its protected-path item
+
+Scenario: a decision that is not critical can be reviewed too
+
+- Given auto mode answered `retry`, and did not report it unsure or final
+- When the owner runs `b42 auto review --all` and keeps that decision
+- Then `b42 auto review` never listed it, and it now reads as the owner's
 
 Scenario: the time runs out
 
