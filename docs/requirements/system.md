@@ -914,6 +914,8 @@ SHALL NOT start the run and SHALL say which price is missing. (StR-52.
 
 ### SYS-127 Both limits on screen
 
-THE SYSTEM SHALL show on the board, in the cost pane and in the cost line both
-Claude's plan window and today's Codex spend against its budget, and which of
-the two limits makes work wait. (StR-53.)
+THE SYSTEM SHALL show on the board, in the cost pane and in the cost line that
+`b42 cost --line` prints both Claude's plan window and today's Codex spend
+against its budget, and which of the two limits makes work wait. (StR-53. The
+`runs` tab has no cost line, removed on 2026-12-24; SYS-45 still places one
+there.)

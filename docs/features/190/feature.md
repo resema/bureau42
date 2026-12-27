@@ -56,21 +56,14 @@ Routing and fallback:
   design's later chooser (Q3) is not part of this.
 - ASSUMPTION: routing stays per step name, for every repository, and is read
   when the daemon starts, as today.
-- ASSUMPTION: the `[agent]` table is still read only from `$B42_CONFIG`. So a
-  host that routes to Codex keeps both in the file `$B42_CONFIG` names.
 - ASSUMPTION: #189 is merged first, so that one file can hold `[agent]`, the
   limit of Claude and the keys above.
 
-Runs at once:
+Runs at once (the bug lane and the feature lane are decided, see below):
 
-- What the code does today, per repository: the bug lane runs one agent step at
-  a time; the feature lane (Shape, Check, Design, Cut) one; stories up to
-  `story_cap`, 3 by default (Test, Build, Resolve); Accept one per `built`
-  feature, outside that cap. Nothing limits the runs across repositories.
-- ASSUMPTION: these stay. They count the runs of both CLIs together. So in the
-  bug lane or the feature lane, a running Claude step still makes the next
-  step of that lane wait, also a Codex one. "In parallel" means across lanes,
-  stories and repositories.
+- ASSUMPTION: `story_cap` and the rule of Accept stay, and `story_cap` counts
+  the runs of both CLIs together. So "in parallel" means across lanes, stories
+  and repositories.
 - ASSUMPTION: a story that only waits for a full limit takes no place of
   `story_cap` from a run of the other CLI. More than 3 stories can then be
   begun, but no more than 3 runs go on at once. This narrows SYS-37.
@@ -81,19 +74,39 @@ The rest:
   the same-input rule (SYS-9) and a settings file that is not valid (SYS-38).
 - ASSUMPTION: the pu figures, the $4 per pu and the $200 monthly budget of
   SYS-45 stay Claude's. Codex dollars are shown apart and not added to them.
-- ASSUMPTION: "the board" is the `b42 board` pane; the one-line cost overview
-  of the `runs` tab shows both too.
+- ASSUMPTION: "the board" is the `b42 board` pane.
+- ASSUMPTION: the cost line shows both limits too.
 - ASSUMPTION: Codex runs stay headless, so `B42_RUN_MODE` is not `interactive`.
 - ASSUMPTION: a real Codex run works with the API key in the Keychain item
   `bureau42-codex-api-key`. None has been recorded yet; the adapter was built
   from the documentation.
 
+## Decided, and how it is today
+
+The settings file. The `[agent]` table is read from the same file as the
+settings, `~/.config/bureau42/config.toml` or the file `$B42_CONFIG` names, as
+bug #189 asks (owner, 2026-12-27). Today the code reads `[agent]` from
+`$B42_CONFIG` only (`crates/b42-agents/src/lib.rs`); #189 changes that.
+
+Runs at once. Today, per repository: the bug lane runs one agent step at a
+time; the feature lane (Shape, Check, Design, Cut) one; stories up to
+`story_cap`, 3 by default (Test, Build, Resolve); Accept one per `built`
+feature, outside that cap. Nothing limits the runs across repositories. The
+bug lane and the feature lane stay at one step at a time for both CLIs (owner,
+2026-12-27). So a running Claude step there still makes the next step of that
+lane wait, also a Codex one.
+
+The cost line. It is what `b42 cost --line` prints. The `runs` tab has no cost
+line; it was removed on 2026-12-24 (`docs/design/UI-board-in-herdr.md`).
+SYS-45 still places a one-line cost overview on the `runs` tab. This feature
+does not change SYS-45; the disagreement is the owner's to settle.
+
 ## Acceptance demo
 
-Before the scenarios: `$B42_CONFIG` names a file that routes `reproduce` and
-`test` to Codex with a priced model, the Codex key is in the Keychain, and a
-demo repository is registered. "Claude's window is full" means
-`usage_limit_percent = 1` with a current reading above 1 %.
+Before the scenarios: the settings file routes `reproduce` and `test` to Codex
+with a priced model, the Codex key is in the Keychain, and a demo repository is
+registered. "Claude's window is full" means `usage_limit_percent = 1` with a
+current reading above 1 %.
 
 Scenario: Codex starts while Claude's window is full
 
@@ -128,5 +141,5 @@ Scenario: waiting stories do not block Codex
 Scenario: both limits on screen
 
 - Given a finished Codex run today and a current reading of Claude's usage
-- When the owner opens the board and the cost pane
-- Then both show Claude's window in percent and Codex's dollars of the budget
+- When the owner opens the board and the cost pane and runs `b42 cost --line`
+- Then all three show Claude's window in percent and Codex's spend and budget
