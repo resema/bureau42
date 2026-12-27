@@ -858,3 +858,60 @@ THE SYSTEM SHALL lay out the Plan tab as the approved drawing, with the roadmap
 on top and the selected feature and the plan chat below it, let every action of
 the pane be done by key, and check the tab in the look test against that
 drawing. (StR-11, StR-12.)
+
+## Feature 190: Claude and Codex runs in parallel
+
+From [the feature](../features/190/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. Once it does, SYS-120 and SYS-121
+narrow SYS-38 to the runs of Claude, and SYS-122 narrows the story cap of
+SYS-37 (`ASSUMPTION`).
+
+### SYS-120 A Codex run passes Claude's limits
+
+WHEN a step routed to Codex is due, THE SYSTEM SHALL start it whatever Claude's
+plan window, its readability or a hit Claude usage limit say. (StR-51.)
+
+### SYS-121 Claude's window counts Claude only
+
+WHEN THE SYSTEM judges whether a Claude run may start, THE SYSTEM SHALL count
+Claude runs only, in the usage in flight and in the usage expected of a step.
+(StR-51.)
+
+### SYS-122 Waiting work holds nothing back
+
+WHILE work waits for the limit of one CLI, THE SYSTEM SHALL go on starting work
+routed to the other, counting no story that only waits against the story cap,
+and never running more story runs at once than that cap. (StR-51.
+`ASSUMPTION`: the rule about the cap.)
+
+### SYS-123 The CLI of each run
+
+THE SYSTEM SHALL record with every step run which CLI it runs on, from its start,
+and count a run recorded before this as Claude's. (StR-51, StR-52.)
+
+### SYS-124 The Codex budget
+
+WHILE today's Codex spend, the spend expected of the Codex runs in flight and
+that of the new run together reach `codex_daily_budget_usd` of the host's
+settings file, or, with no Codex run in flight, today's spend alone reaches it,
+THE SYSTEM SHALL start no Codex run, let the runs in flight finish and hold no
+Claude run for it. (StR-52. `ASSUMPTION`: all of it, with a default of $10, a
+day in the host's time zone and the expected spend as in the feature.)
+
+### SYS-125 What a Codex run costs
+
+WHEN a Codex run ends, THE SYSTEM SHALL record its cost in dollars from its
+tokens and the owner's prices for its model, and SHALL record the spend expected
+of its step when it reported no tokens. (StR-52. `ASSUMPTION`: both rules.)
+
+### SYS-126 No price, no Codex run
+
+IF the model of a Codex step has no price in the settings file, THEN THE SYSTEM
+SHALL NOT start the run and SHALL say which price is missing. (StR-52.
+`ASSUMPTION`.)
+
+### SYS-127 Both limits on screen
+
+THE SYSTEM SHALL show on the board, in the cost pane and in the cost line both
+Claude's plan window and today's Codex spend against its budget, and which of
+the two limits makes work wait. (StR-53.)

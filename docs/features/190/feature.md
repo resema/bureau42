@@ -1,0 +1,132 @@
+# Claude and Codex runs in parallel, each with its own limit
+
+The owner routes some steps to Claude and others to Codex, and both run at the
+same time. Claude runs wait for Claude's plan window. Codex runs wait for a
+money budget of their own. A full limit on one side holds nothing on the other,
+and the board and the cost pane show both.
+
+Serves: StR-51, StR-52, StR-53
+Reuses: SYS-15, SYS-28, SYS-37, SYS-38, SYS-45
+
+## Assumptions
+
+The Codex limit:
+
+- ASSUMPTION: it is a money budget per calendar day, in the host's time zone,
+  not a number of runs at once and not a budget per month.
+- ASSUMPTION: it is `codex_daily_budget_usd` in the file that holds
+  `usage_limit_percent` (`~/.config/bureau42/config.toml`, or `$B42_CONFIG`).
+  Without the key it is $10. At 0 no Codex run starts. A change counts from the
+  next pass on, without a restart.
+- ASSUMPTION: Codex reports tokens and no price, so the owner enters the prices
+  in the same file, per model, in dollars per million tokens. bureau42 ships no
+  price list:
+
+  ```toml
+  codex_daily_budget_usd = 10
+
+  [codex_price."<model>"]
+  input = 0.0         # the owner's figures, not real prices
+  cached_input = 0.0
+  output = 0.0
+  ```
+
+- ASSUMPTION: a step routed to Codex must name its `model`. Today it may name
+  none, and Codex then picks one that bureau42 cannot price. A Codex run whose
+  model has no price does not start, and bureau42 says why.
+- ASSUMPTION: a new Codex run starts only if today's spend, the spend expected
+  of the Codex runs in flight and that of the new run stay under the budget.
+  With none in flight, today's spend alone decides. A run is never stopped for
+  the budget, so a day can end above it.
+- ASSUMPTION: the expected spend of a step is the 0.75 quantile of its last 20
+  Codex runs with usage, and $1 when there is none, as SYS-38 does for Claude.
+- ASSUMPTION: a Codex run that ended without reporting its tokens (killed by a
+  timeout, crashed) counts at the expected spend, not at $0.
+- ASSUMPTION: the spend is that of bureau42's own runs, computed from their
+  tokens. It is not OpenAI's bill, and other use of the key is not in it.
+- ASSUMPTION: a run belongs to the day it started on.
+- ASSUMPTION: an error from OpenAI for a rate limit or an empty account stays a
+  failed step, as today. Only bureau42's budget makes a Codex run wait.
+
+Routing and fallback:
+
+- ASSUMPTION: only the routing in `[agent]` decides which CLI runs a step. A
+  Claude step never falls back to Codex while Claude's window is full, and a
+  Codex step never falls back to Claude while the budget is used up. The
+  design's later chooser (Q3) is not part of this.
+- ASSUMPTION: routing stays per step name, for every repository, and is read
+  when the daemon starts, as today.
+- ASSUMPTION: the `[agent]` table is still read only from `$B42_CONFIG`. So a
+  host that routes to Codex keeps both in the file `$B42_CONFIG` names.
+- ASSUMPTION: #189 is merged first, so that one file can hold `[agent]`, the
+  limit of Claude and the keys above.
+
+Runs at once:
+
+- What the code does today, per repository: the bug lane runs one agent step at
+  a time; the feature lane (Shape, Check, Design, Cut) one; stories up to
+  `story_cap`, 3 by default (Test, Build, Resolve); Accept one per `built`
+  feature, outside that cap. Nothing limits the runs across repositories.
+- ASSUMPTION: these stay. They count the runs of both CLIs together. So in the
+  bug lane or the feature lane, a running Claude step still makes the next
+  step of that lane wait, also a Codex one. "In parallel" means across lanes,
+  stories and repositories.
+- ASSUMPTION: a story that only waits for a full limit takes no place of
+  `story_cap` from a run of the other CLI. More than 3 stories can then be
+  begun, but no more than 3 runs go on at once. This narrows SYS-37.
+
+The rest:
+
+- ASSUMPTION: what holds both today still holds both: a deploy's hold (SYS-64),
+  the same-input rule (SYS-9) and a settings file that is not valid (SYS-38).
+- ASSUMPTION: the pu figures, the $4 per pu and the $200 monthly budget of
+  SYS-45 stay Claude's. Codex dollars are shown apart and not added to them.
+- ASSUMPTION: "the board" is the `b42 board` pane; the one-line cost overview
+  of the `runs` tab shows both too.
+- ASSUMPTION: Codex runs stay headless, so `B42_RUN_MODE` is not `interactive`.
+- ASSUMPTION: a real Codex run works with the API key in the Keychain item
+  `bureau42-codex-api-key`. None has been recorded yet; the adapter was built
+  from the documentation.
+
+## Acceptance demo
+
+Before the scenarios: `$B42_CONFIG` names a file that routes `reproduce` and
+`test` to Codex with a priced model, the Codex key is in the Keychain, and a
+demo repository is registered. "Claude's window is full" means
+`usage_limit_percent = 1` with a current reading above 1 %.
+
+Scenario: Codex starts while Claude's window is full
+
+- Given Claude's window is full, and a bug whose next step is fix
+- When a second bug is filed
+- Then its reproduce run starts on Codex, and no fix run starts on Claude
+
+Scenario: both run at once
+
+- Given room in both limits, a bug at reproduce and a feature at Shape
+- When the daemon makes its next pass
+- Then the cost pane shows a Codex run and a Claude run going on together
+
+Scenario: Codex runs take nothing from Claude's window
+
+- Given a Codex run going on, and Claude's window just under its limit
+- When a Claude step is due and no Claude run is going on
+- Then the Claude run starts
+
+Scenario: the Codex budget is used up
+
+- Given `codex_daily_budget_usd = 0` and room in Claude's window
+- When a reproduce step and a Shape step are due
+- Then Shape starts, reproduce waits, and the log names the Codex budget
+
+Scenario: waiting stories do not block Codex
+
+- Given three stories waiting to Build on Claude, its window full, and one ready
+- When the daemon makes its next pass
+- Then the fourth story's Test run starts on Codex
+
+Scenario: both limits on screen
+
+- Given a finished Codex run today and a current reading of Claude's usage
+- When the owner opens the board and the cost pane
+- Then both show Claude's window in percent and Codex's dollars of the budget
