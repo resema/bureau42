@@ -32,3 +32,8 @@ they release it. (Issue #149.)
 
 The owner reads which requirements a feature fulfils, their full text, whether
 they are fulfilled and which stories build them. (Issue #149.)
+
+### StR-41 Say which bug is next
+
+The owner says which bug bureau42 works on next, from the command line or the
+Plan tab, and sees that choice until work on it has started. (Issue #188.)
