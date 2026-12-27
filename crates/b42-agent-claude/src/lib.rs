@@ -144,6 +144,14 @@ impl EventDecoder for ClaudeDecoder {
             Some(false) => events.push(AgentEvent::TurnResumed),
             None => {}
         }
+        if let Some(id) = s.background_started {
+            events.push(AgentEvent::BackgroundStarted(id));
+        }
+        events.extend(
+            s.background_ended
+                .into_iter()
+                .map(AgentEvent::BackgroundEnded),
+        );
         if let Some(t) = s.typed_text {
             events.push(AgentEvent::UserText(t));
         }
