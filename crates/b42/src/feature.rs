@@ -2,6 +2,7 @@
 
 use crate::forge::{Forge, NewIssue};
 use anyhow::Result;
+use sqlx::PgPool;
 
 pub const FEATURE_LABEL: &str = "feature";
 
@@ -26,6 +27,18 @@ pub fn open(forge: &dyn Forge, repo: &str, text: &str) -> Result<NewIssue> {
     }
     forge.ensure_label(repo, FEATURE_LABEL)?;
     forge.create_issue(repo, &title, &body, FEATURE_LABEL)
+}
+
+/// File a new idea, for `b42 feature "<text>"` and the pane's `i`. With a
+/// milestone (and the database to write it in), the feature is recorded and put
+/// into that milestone too.
+pub async fn new_idea(
+    forge: &dyn Forge,
+    repo: &str,
+    text: &str,
+    milestone: Option<(&PgPool, i64)>,
+) -> Result<NewIssue> {
+    todo!()
 }
 
 #[cfg(test)]
