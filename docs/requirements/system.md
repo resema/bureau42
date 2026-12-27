@@ -332,6 +332,13 @@ file `~/.config/bureau42/config.toml` replaces it from the next pass on, without
 a restart. At 100, runs in flight keep nothing free. While the file is not
 valid, no new run starts and the daemon log says why. (Owner, 2026-12-26.)
 
+THE SYSTEM SHALL NOT estimate the plan usage already spent, neither for the
+guard nor in the cost pane or the cost line. WHEN the newest reading of the plan
+usage is older than 30 minutes or its window has reset, THE SYSTEM SHALL read
+the actual usage from Claude Code on the host, at most once a minute after a
+failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
+SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
+
 ### SYS-39 Story paths
 
 IF a story diff changes a file outside the story's `paths`, or a `never:`
