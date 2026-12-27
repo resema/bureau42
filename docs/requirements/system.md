@@ -876,8 +876,8 @@ hold.)
 
 WHEN a rehearsal starts, THE SYSTEM SHALL give it its own `B42_HOME`, its own
 herdr with its own `XDG_CONFIG_HOME` and no inherited `HERDR_*`, and its own
-database in the test database container, restored from a fresh dump of the live
-database. (StR-61, StR-62.)
+database container with a new random password, published on 127.0.0.1 only and
+restored from a fresh dump of the live database. (StR-61, StR-62.)
 
 ### SYS-132 The rehearsal does what the deploy does
 
@@ -900,8 +900,9 @@ and no flag.)
 
 IF a rehearsal step fails or cannot run, THEN THE SYSTEM SHALL end the deploy
 as failed with the live daemon running, and SHALL raise an Inbox exception that
-names the step, the reason and the last log lines. (StR-61. `ASSUMPTION`: there
-is no option to skip the rehearsal.)
+names the step, the reason, the last log lines and the command that installs the
+release by hand. (StR-61, StR-63. `ASSUMPTION`: `b42 deploy` has no option to
+skip the rehearsal.)
 
 ### SYS-135 A rehearsal ends in time
 
@@ -912,5 +913,14 @@ at the step it is in. (StR-61. `ASSUMPTION`: 10 minutes.)
 
 WHEN a rehearsal ends, passed or failed, and WHEN `b42 deploy` finds one left
 by a deploy that died, THE SYSTEM SHALL stop its daemon and herdr and remove
-its folder, database and dump. (StR-62. `ASSUMPTION`: the logs are kept in the
-deploy log.)
+its folder, database container and dump. (StR-62. `ASSUMPTION`: the logs are
+kept in the deploy log.)
+
+### SYS-137 Install a release by hand
+
+WHEN a person runs `b42 install <sha>` for a built release while no deploy runs,
+THE SYSTEM SHALL back up the database and check that the backup restores, end
+any unfinished deploy and lift its hold, stop the daemon and its herdr, point
+`current` at the release, start it and wait up to 2 minutes for its heartbeat,
+and without one SHALL go back as SYS-64 does and report the failure. (StR-63.
+`ASSUMPTION`: the backup, the way back and the ending of an unfinished deploy.)

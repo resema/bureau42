@@ -44,3 +44,8 @@ says which step failed. (Owner, 2026-12-27, issue #199.)
 Trying a deploy changes nothing that the owner or the live bureau42 has: no
 GitHub write, no agent run, not the owner's herdr, and nothing of it is left
 afterwards. (Owner, 2026-12-27, issue #199.)
+
+### StR-63 The owner can install a release by hand
+
+When a rehearsal blocks a deploy, the owner has a tested way to install the
+release all the same, and the Inbox says how. (Owner, 2026-12-27, issue #199.)

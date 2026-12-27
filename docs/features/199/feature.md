@@ -4,9 +4,10 @@ A deploy is tried on a second bureau42 before it touches the live one. The
 rehearsal has its own herdr and its own copy of the database, starts and stops
 herdr for real, goes to the new build and back, and waits for a heartbeat each
 time. A deploy that cannot come up, or cannot go back, is stopped while the
-live daemon still runs, and the Inbox says at which step.
+live daemon still runs, and the Inbox says at which step. When the owner has
+to install a release all the same, one tested command does it by hand.
 
-Serves: StR-61, StR-62
+Serves: StR-61, StR-62, StR-63
 Reuses: SYS-12, SYS-64, SYS-66, SYS-67
 
 ## Assumptions
@@ -24,7 +25,7 @@ Time and the hold of new work:
 
 What the rehearsal does:
 
-- ASSUMPTION: the steps are, in order: `dump`, `restore`, `empty`,
+- ASSUMPTION: the steps are, in order: `database`, `dump`, `restore`, `empty`,
   `start old`, `stop old`, `start new`, `stop new`, `start old again`,
   `remove`. These are the names the log and the Inbox use.
 - ASSUMPTION: there is no migration step of its own. The old build starts on
@@ -66,22 +67,52 @@ Herdr:
 
 The copy of the database:
 
-- ASSUMPTION: it goes into the test database container (`test-db` in
-  `compose.yaml`), which the rehearsal starts if it is not running. A database
-  of its own is made and dropped; the container is left running.
-- ASSUMPTION: the owner accepts that live's data is in that container for up to
-  10 minutes. It has a known password, so an agent container that runs then
-  could read it. The live database stays closed (SYS-67).
+- ASSUMPTION: it goes into a Postgres container made for this one rehearsal
+  and removed with it, not into `test-db` as the issue says. The superuser of
+  `test-db` has a known password and could read every database in it, so a
+  password on one database there would protect nothing. (Owner, 2026-12-27:
+  no live data behind a known password; a container of its own is allowed.)
+- ASSUMPTION: the container has a new random password each time, keeps its data
+  in memory and publishes its port on 127.0.0.1 only. The password is in no
+  file, command line or log; only the rehearsal's processes get it, in their
+  environment. Agent runs go on meanwhile, without it.
+- ASSUMPTION: Docker shows that password to whoever may inspect containers. An
+  agent container has no access to Docker.
+- ASSUMPTION: the dump file of the rehearsal is readable by the owner's user
+  only and is removed with the rehearsal.
 
 Failing:
 
-- ASSUMPTION: a rehearsal that cannot run (no Docker, no test database, no
-  herdr) counts as failed. No deploy goes on unrehearsed.
-- ASSUMPTION: there is no option to skip it. If the running build itself cannot
-  restart, `start old` fails and also blocks the deploy that would fix it; that
-  one is installed by hand (README, Deploy).
+- ASSUMPTION: a rehearsal that cannot run (no Docker, no container, no herdr)
+  counts as failed. No deploy goes on unrehearsed.
+- ASSUMPTION: `b42 deploy` has no option to skip it. If the running build
+  itself cannot restart, `start old` fails and also blocks the deploy that
+  would fix it; that one is installed by hand (below).
 - ASSUMPTION: the deploy that brings this feature live is not rehearsed, since
   the old `b42` runs it.
+
+Installing by hand:
+
+- ASSUMPTION: it is a command, `b42 install <sha>`, so that it can be tested.
+  It takes a release that is already built (`$B42_HOME/releases/<sha>/`; a
+  blocked rehearsal leaves one). It stops the daemon and its herdr, moves
+  `current`, starts, and waits 2 minutes for a heartbeat of that commit. The
+  README documents it.
+- ASSUMPTION: only a person runs it, never the daemon or an agent (SYS-66). It
+  runs in a session of its own, so that stopping herdr does not stop it.
+- ASSUMPTION: before it stops anything it backs up the database and checks that
+  the backup restores, since the new build may migrate. It neither rehearses
+  nor waits for running work; a step that runs then is cut off.
+- ASSUMPTION: without a heartbeat it goes back as a deploy does: the old
+  release, and the backup only if a migration ran (SYS-64). If the old one does
+  not come up either, it says so and keeps the backup.
+- ASSUMPTION: it ends a deploy that died half way and lifts its hold, so that a
+  later `b42 deploy` does not undo the hand install. It refuses while a deploy
+  runs.
+- ASSUMPTION: the Inbox item of a blocked rehearsal gives the full command with
+  both commits, `$B42_HOME/releases/<running sha>/b42 install <new sha>`, and
+  says that it skips the rehearsal. When the build itself failed, there is no
+  release to name; a failed build never reaches a rehearsal.
 
 ## Acceptance demo
 
@@ -93,7 +124,7 @@ the live ones.
 - Given a running instance on build A and a healthy build B
 - When the owner runs `b42 deploy B`
 - Then the log shows each rehearsal step passing before A stops, B goes live,
-  and no rehearsal herdr, folder or database is left
+  and no rehearsal herdr, folder, dump or container is left
 
 ### A build with a migration passes the rehearsal
 
@@ -123,3 +154,22 @@ the live ones.
 - When the rehearsal of a deploy runs
 - Then no GitHub write and no agent run happens, the container still runs, and
   the live rows are as the live daemon left them
+
+### No known password opens the copy
+
+- Given a rehearsal that holds the copy of the live database
+- When another container logs in to it with `b42test` or with no password
+- Then the login is refused, and `test-db` holds no copy of live
+
+### A blocked deploy is installed by hand
+
+- Given build A that cannot restart and a deploy of B blocked at `start old`
+- When the owner runs the command that the Inbox item gives
+- Then A stops, `current` points at B, B beats within 2 minutes, and a backup
+  of the database is in `backups/`
+
+### A hand install of a bad build goes back
+
+- Given a running build A and a built release B that starts no daemon
+- When the owner runs `b42 install B`
+- Then `current` points at A again, A beats, and the command fails and says why
