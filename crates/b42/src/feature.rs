@@ -1,7 +1,8 @@
 //! `b42 feature "<text>"` (SYS-16): open a GitHub issue labelled `feature`.
 
 use crate::forge::{Forge, NewIssue};
-use anyhow::Result;
+use anyhow::{Context, Result};
+use b42_feature::{milestone, names, store};
 use sqlx::PgPool;
 
 pub const FEATURE_LABEL: &str = "feature";
@@ -38,7 +39,59 @@ pub async fn new_idea(
     text: &str,
     milestone: Option<(&PgPool, i64)>,
 ) -> Result<NewIssue> {
-    todo!()
+    let Some((pool, milestone)) = milestone else {
+        return open(forge, repo, text);
+    };
+    // Everything that can refuse is asked before the issue exists.
+    if !milestone::list(pool)
+        .await?
+        .iter()
+        .any(|m| m.id == milestone)
+    {
+        return crate::refuse(format!("no milestone {}", names::milestone(milestone)));
+    }
+    let repo_id: Option<i64> = sqlx::query_scalar("select id from repos where github = $1")
+        .bind(repo)
+        .fetch_optional(pool)
+        .await?;
+    let Some(repo_id) = repo_id else {
+        return crate::refuse(format!("{repo} is not a registered repository"));
+    };
+    let issue = open(forge, repo, text)?;
+    record(pool, repo_id, &issue, text, milestone)
+        .await
+        .with_context(|| {
+            format!(
+                "the issue {url} is open, but the database write failed: intake records the \
+                 feature without a milestone; then put it in with \
+                 `b42 milestone add {m} {n} --repo {repo}`",
+                url = issue.url,
+                m = names::milestone(milestone),
+                n = issue.number,
+            )
+        })?;
+    Ok(issue)
+}
+
+/// Record the feature of `issue` as intake would and put it into `milestone`.
+async fn record(
+    pool: &PgPool,
+    repo_id: i64,
+    issue: &NewIssue,
+    text: &str,
+    milestone: i64,
+) -> Result<()> {
+    let number = i32::try_from(issue.number)?;
+    let (title, body) = title_and_body(text);
+    // Intake may have been first; the row is then there already.
+    store::insert_new(pool, repo_id, number, &title, &body).await?;
+    let id: i64 =
+        sqlx::query_scalar("select id from features where repo_id = $1 and issue_number = $2")
+            .bind(repo_id)
+            .bind(number)
+            .fetch_one(pool)
+            .await?;
+    milestone::add(pool, milestone, id).await
 }
 
 #[cfg(test)]
