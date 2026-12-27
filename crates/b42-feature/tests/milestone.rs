@@ -361,3 +361,140 @@ async fn g4_b6_a_milestone_with_features_is_all_or_nothing() {
         .unwrap();
     db.drop().await;
 }
+
+// Feature #149: take a feature out of its milestone; an accepted feature stays put.
+
+/// Everything a refused call must leave alone: every feature's row and every milestone's.
+async fn snapshot(db: &TestDb) -> (Vec<String>, Vec<String>) {
+    let features = sqlx::query_scalar("select f::text from features f order by f.id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    let milestones = sqlx::query_scalar("select g::text from milestones g order by g.id")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    (features, milestones)
+}
+
+async fn accept(db: &TestDb, feature: i64) {
+    sqlx::query("update features set state = 'accepted' where id = $1")
+        .bind(feature)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+}
+
+fn assert_refused_as_accepted(e: anyhow::Error, reference: &str) {
+    let e = e.to_string();
+    assert!(e.contains(reference) && e.contains("accepted"), "{e}");
+}
+
+#[tokio::test]
+async fn f149_remove_leaves_the_feature_without_a_milestone() {
+    let db = db_with_features(2).await;
+    milestone::create(&db.pool, "A", "a").await.unwrap();
+    milestone::add(&db.pool, 1, 1).await.unwrap();
+    milestone::add(&db.pool, 1, 2).await.unwrap();
+
+    milestone::remove(&db.pool, 1).await.unwrap();
+
+    assert_eq!(milestone_of(&db, 1).await, None);
+    assert_eq!(
+        milestone_of(&db, 2).await.as_deref(),
+        Some("A"),
+        "the other feature stays"
+    );
+    assert_eq!(milestone::list(&db.pool).await.unwrap()[0].features, 1);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_remove_refuses_a_feature_without_a_milestone() {
+    let db = db_with_features(1).await;
+    milestone::create(&db.pool, "A", "a").await.unwrap();
+    let before = snapshot(&db).await;
+
+    let e = milestone::remove(&db.pool, 1)
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(e.contains("demo F1") && e.contains("no milestone"), "{e}");
+    assert_eq!(snapshot(&db).await, before);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_add_refuses_an_accepted_feature() {
+    let db = db_with_features(2).await;
+    milestone::create(&db.pool, "A", "a").await.unwrap();
+    milestone::create(&db.pool, "B", "b").await.unwrap();
+    milestone::add(&db.pool, 1, 2).await.unwrap();
+    accept(&db, 1).await;
+    accept(&db, 2).await;
+    let before = snapshot(&db).await;
+
+    let e = milestone::add(&db.pool, 1, 1).await.unwrap_err();
+    assert_refused_as_accepted(e, "demo F1");
+    let e = milestone::add(&db.pool, 2, 2).await.unwrap_err();
+    assert_refused_as_accepted(e, "demo F2");
+
+    assert_eq!(snapshot(&db).await, before);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_move_to_refuses_an_accepted_feature() {
+    let db = db_with_features(1).await;
+    milestone::create(&db.pool, "A", "a").await.unwrap();
+    milestone::create(&db.pool, "B", "b").await.unwrap();
+    milestone::add(&db.pool, 1, 1).await.unwrap();
+    accept(&db, 1).await;
+    let before = snapshot(&db).await;
+
+    let e = milestone::move_to(&db.pool, 2, 1).await.unwrap_err();
+
+    assert_refused_as_accepted(e, "demo F1");
+    assert_eq!(snapshot(&db).await, before);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_remove_refuses_an_accepted_feature() {
+    let db = db_with_features(1).await;
+    milestone::create(&db.pool, "A", "a").await.unwrap();
+    milestone::add(&db.pool, 1, 1).await.unwrap();
+    accept(&db, 1).await;
+    let before = snapshot(&db).await;
+
+    let e = milestone::remove(&db.pool, 1).await.unwrap_err();
+
+    assert_refused_as_accepted(e, "demo F1");
+    assert_eq!(snapshot(&db).await, before);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f149_create_with_refuses_an_accepted_feature_and_writes_nothing() {
+    let db = db_with_features(3).await;
+    milestone::create(&db.pool, "Old", "o").await.unwrap();
+    milestone::add(&db.pool, 1, 3).await.unwrap();
+    accept(&db, 2).await;
+    accept(&db, 3).await;
+    let before = snapshot(&db).await;
+
+    // Feature 1 may move and comes first: its write must not survive the refusal.
+    let e = milestone::create_with(&db.pool, "New", "n", &[1, 2])
+        .await
+        .unwrap_err();
+    assert_refused_as_accepted(e, "demo F2");
+    assert_eq!(snapshot(&db).await, before, "without a milestone");
+
+    let e = milestone::create_with(&db.pool, "New", "n", &[1, 3])
+        .await
+        .unwrap_err();
+    assert_refused_as_accepted(e, "demo F3");
+    assert_eq!(snapshot(&db).await, before, "with a milestone");
+    db.drop().await;
+}
