@@ -339,6 +339,13 @@ the actual usage from Claude Code on the host, at most once a minute after a
 failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
 SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
 
+IF a run hits Claude's usage limit, THEN THE SYSTEM SHALL end it with the reason
+`usage-limit`, treat it as a wait and not as a failure, and start no run before
+the reset time Claude named. (Issue #159.) ASSUMPTION: the message is a
+transcript line of the model `<synthetic>`; when its reset time cannot be read,
+the guard decides from the next valid reading, and the wait for the limit itself
+ends after 30 minutes at the latest.
+
 ### SYS-39 Story paths
 
 IF a story diff changes a file outside the story's `paths`, or a `never:`

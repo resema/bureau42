@@ -299,13 +299,30 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     // SYS-38: nothing started; the lanes leave the work as it is (see
                     // `b42_bug::ports::PlanWindowHeld`) and the next pass asks again.
                     // SYS-64: a deploy's hold waits the same way.
-                    Some(RunnerError::UsageGuard { .. } | RunnerError::Held { .. }) => Err(
-                        anyhow::Error::new(b42_bug::ports::PlanWindowHeld(e.to_string())),
-                    ),
+                    // #159: so does a hit usage limit.
+                    Some(
+                        RunnerError::UsageGuard { .. }
+                        | RunnerError::Held { .. }
+                        | RunnerError::UsageLimit(_),
+                    ) => Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(
+                        e.to_string(),
+                    ))),
                     None => Err(e),
                 };
             }
         };
+        // #159: the run that hit the usage limit is no failure either. The work item stays as
+        // it is and nothing of the run is taken over.
+        if o.exit_reason.as_deref() == Some("usage-limit") {
+            let why = match b42_store::usage::limit_hold(&self.pool).await? {
+                Some(hold) => RunnerError::UsageLimit(hold).to_string(),
+                None => "waiting: Claude's usage limit was hit".to_owned(),
+            };
+            return Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(format!(
+                "{why} (run {})",
+                o.run_id
+            ))));
+        }
         let status = if o.status == "succeeded" {
             p::StepStatus::Succeeded
         } else {
