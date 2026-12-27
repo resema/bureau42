@@ -2,15 +2,18 @@
 name = "b42-bug"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
 b42-confined.workspace = true
 async-trait.workspace = true
+b42-store.workspace = true
 globset.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 # `fakes`: a run that takes time.
 tokio.workspace = true
@@ -18,6 +21,5 @@ toml.workspace = true
 
 [dev-dependencies]
 b42-inbox.workspace = true
-b42-store.workspace = true
 tokio.workspace = true
 b42-testdb.workspace = true

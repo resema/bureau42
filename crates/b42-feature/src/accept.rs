@@ -40,6 +40,7 @@ use crate::state::State;
 use crate::store as feature_store;
 use crate::story::failure_text;
 use anyhow::{Context, Result};
+use b42_bug::ci_outage;
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
 use b42_bug::policy::Policy;
@@ -390,6 +391,10 @@ impl AcceptLane {
     /// `Waiting`: CI, the queue or the owner's answer is not in yet. `Stopped`: nothing more
     /// happens (`accepted`, `dropped`, or a feature that is not `built`).
     pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
+        b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await
+    }
+
+    async fn tick_marked(&self, feature_id: i64) -> Result<Outcome> {
         let mut f = feature_store::get(&self.pool, feature_id)
             .await?
             .with_context(|| format!("no feature {feature_id}"))?;
@@ -543,6 +548,40 @@ impl AcceptLane {
         Ok(true)
     }
 
+    /// CI of `sha` did not start (#182): the step is not judged. Ask for CI again when due,
+    /// tell the owner once, and wait; the CI timeout starts over when CI runs.
+    async fn ci_not_started(
+        &self,
+        a: &AcceptRow,
+        repo: &RepoRef,
+        sha: &str,
+        url: &str,
+        reason: &str,
+    ) -> Result<Outcome> {
+        self.ci_waits
+            .lock()
+            .unwrap()
+            .remove(&(a.feature_id, sha.to_owned()));
+        if ci_outage::waits(&self.pool, repo.id, sha).await?
+            && let Err(e) = self.ports.code.restart_ci(repo, sha).await
+        {
+            eprintln!("b42: cannot run CI of {sha} again: {e:#}");
+        }
+        if ci_outage::claim_tell(&self.pool, repo.id).await? {
+            let (subject, title, body) = ci_outage::item(&repo.github, reason, url);
+            let raised = self
+                .ports
+                .inbox
+                .raise("exception", &subject, &title, &body, ci_outage::OPTIONS)
+                .await;
+            if let Err(e) = raised {
+                ci_outage::untell(&self.pool, repo.id).await?;
+                return Err(e);
+            }
+        }
+        Ok(Outcome::Waiting)
+    }
+
     // ready: run Accept, check the commit (SYS-47), push `accept/<n>`.
     async fn accept(
         &self,
@@ -573,6 +612,7 @@ impl AcceptLane {
                 .await;
         };
         let (prompt, pack) = accept_prompt(n, &f.title, &demo, &policy, a.input.as_deref());
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner
@@ -633,7 +673,14 @@ impl AcceptLane {
     ) -> Result<Outcome> {
         let n = f.issue_number;
         let sha = a.head_sha.clone().context("testing without head_sha")?;
-        match self.ports.code.ci_status(repo, &sha).await? {
+        let status = self.ports.code.ci_status(repo, &sha).await?;
+        if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+            ci_outage::ran(&self.pool, repo.id, &sha).await?;
+        }
+        match status {
+            CiStatus::NotStarted { url, reason } => {
+                self.ci_not_started(a, repo, &sha, &url, &reason).await
+            }
             CiStatus::Pending => {
                 if !self.ci_wait_expired(a, repo, &sha).await? {
                     return Ok(Outcome::Waiting);
@@ -921,7 +968,14 @@ impl AcceptLane {
                     return Ok(Outcome::Waiting);
                 };
                 let policy = self.policy(repo).await?;
-                match self.ports.code.main_ci_status(repo, &sha).await? {
+                let status = self.ports.code.main_ci_status(repo, &sha).await?;
+                if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+                    ci_outage::ran(&self.pool, repo.id, &sha).await?;
+                }
+                match status {
+                    CiStatus::NotStarted { url, reason } => {
+                        self.ci_not_started(a, repo, &sha, &url, &reason).await
+                    }
                     CiStatus::Pending => Ok(Outcome::Waiting),
                     CiStatus::Success { .. } => self.accepted(a, f, sha).await,
                     // Owner decision 2026-12-25: a bug, not an exception. The monitor opens it

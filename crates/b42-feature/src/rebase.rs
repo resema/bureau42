@@ -185,6 +185,7 @@ impl FeatureLane {
                 .join("\n")
         );
         let hpath = handoff::path(Work::Feature, n, Step::Rebase).expect("rebase has a handoff");
+        b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
             .runner

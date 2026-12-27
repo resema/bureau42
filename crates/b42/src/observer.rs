@@ -1,10 +1,47 @@
-//! One pass of the observer (SYS-78, SYS-79, ADR-0023): the pane lines, and its own items.
+//! The observer (SYS-77 to SYS-79, ADR-0023): its timer, and one pass with the pane lines and
+//! its own items.
 
 use crate::stuck::{self, Kind, Look, Stuck};
 use anyhow::Result;
-use b42_inbox::Notifier;
+use b42_inbox::{HerdrNotifier, Notifier};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
+use std::io::Write;
+use std::time::Duration;
+use tokio::time::{Instant, MissedTickBehavior};
+
+/// The time to the first pass, and from one pass to the next.
+const EVERY: Duration = Duration::from_secs(60);
+
+/// Start the observer beside the caller; it runs until the process ends.
+///
+/// Its task has a runtime and a thread of its own: a pass that blocks (the toast) then holds
+/// up nothing else, and the caller's runtime does not wait at its end for a Keychain read
+/// that is still running.
+pub fn start() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    std::thread::Builder::new()
+        .name("observer".to_owned())
+        .spawn(move || runtime.block_on(watch()))?;
+    Ok(())
+}
+
+async fn watch() {
+    let notifier = HerdrNotifier::from_env();
+    let mut memory = Memory::default();
+    let mut timer = tokio::time::interval_at(Instant::now() + EVERY, EVERY);
+    // After the host slept, one pass and not all the missed ones.
+    timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        timer.tick().await;
+        for line in pass(b42_store::database_options, &mut memory, &notifier).await {
+            // One call for the whole line; the pane may be gone already.
+            let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+        }
+    }
+}
 
 /// What the pane was told at the last pass.
 #[derive(Debug, Default)]

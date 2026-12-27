@@ -20,6 +20,8 @@ pub mod monitor;
 pub mod names;
 pub mod ports;
 pub mod rebase;
+pub mod requirements;
+pub mod roadmap;
 pub mod sched;
 pub mod shape;
 pub mod state;
