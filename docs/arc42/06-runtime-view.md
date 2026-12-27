@@ -1,7 +1,7 @@
 # 6. Runtime view
 
-This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
 
 ## `b42 stuck`
 
@@ -125,3 +125,43 @@ A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
 and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
+
+## A bug is put first while the plan window is full
+
+```text
+owner      b42            Postgres            feature lanes     bug lane
+ | bug start 2 |-- row ------>|                    |               |
+ |<-- "first, waits" ---------|                    |               |
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- wait: window --->|               |
+ |       window frees         |                    |               |
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- wait: #2 first ->|               |
+ |             |              |<-- reserve reproduce #2 -----------|
+ |             |              |-- run recorded, row deleted ------>|
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- ok, if room ---->|               |
+```
+
+1. `b42 bug start` sets the choice and prints what the bug waits for.
+2. From then on every other reservation is refused while the choice holds. The
+   refused lane leaves its work as it is and asks again on its next pass.
+3. The bug lane of the repository ticks the chosen bug first, before intake, so
+   a failing intake cannot leave it unticked.
+4. Recording its run deletes the choice. The others start as before.
+
+A lane run of that repository that is in another bug's step finishes it first.
+The chosen bug is taken on the next lane run at the latest.
+
+## The chosen bug waits for CI
+
+The bug is `reproducing`: the choice does not hold, and others start. The poll
+moves it to `red`; from then on the choice holds, and the next lane run starts
+the fix, which ends the choice.
+
+## The chosen bug cannot start
+
+The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
+`done` (its test is green already) or `exception`, or the tick failed for
+another reason than a wait, as with an unreadable `bureau42.toml`. The bug
+lane deletes the choice and the daemon log says which bug and why.

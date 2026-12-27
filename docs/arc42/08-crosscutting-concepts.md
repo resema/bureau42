@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
-This file so far holds only the concepts of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
 
 ## What is stuck
 
@@ -109,3 +109,29 @@ done.
 - The panes' `--demo` data are those of the drawing. The look test gets the
   three panes and a reference rendered from `PlanRoadmap.dc.html`; its bound
   for the tab is set anew, openly (`docs/design/look-test.md`).
+
+## Holds on new runs
+
+A new run can be held by a deploy (SYS-64), the plan window or a hit usage
+limit (SYS-38), and a bug put first (ADR-0043). All are judged where the run is
+recorded, under one lock, and all reach a lane as the same wait. A lane
+therefore never treats a hold as a failure and needs no rule of its own for a
+new one. Runs in flight, the merge queue and steps without an agent run are not
+held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
+
+## A bug put first
+
+- The command and the key are the owner's writes, made directly like the other
+  planning writes, and count as no touch in the reports (`ASSUMPTION`).
+- The plan chat gets `b42 bug start` in its start command and the rule to run
+  it only after the owner's yes (SYS-86). Nothing enforces the yes.
+- Bug titles in the board and the Plan tab are untrusted text, treated as in
+  "Text in the Plan tab".
+
+## Tests of a bug put first
+
+- A fake `StepRunner` passes by the reservation. A test of the hold or of the
+  choice ending on start runs the real `run_step` with a fake container runtime
+  on a `TestSchema`.
+- The look test's Plan tab reference gains the list `bugs`, which the approved
+  drawing does not have (`ASSUMPTION`: openly in `docs/design/look-test.md`).
