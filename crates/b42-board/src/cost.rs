@@ -621,6 +621,33 @@ mod tests {
     }
 
     #[test]
+    fn bug159_the_line_names_a_hit_usage_limit_with_and_without_a_reading() {
+        let hold = |mut w: PlanWindow| {
+            w.usage_limit = Some(b42_store::usage::LimitHold {
+                until: "22:00".into(),
+                reset_read: true,
+            });
+            w.frees_at = Some("22:00".into());
+            w
+        };
+        let read = line(0.0, 0.0, &hold(PlanWindow::read(0.1, 2.5, 100.0, None)));
+        assert!(
+            read.contains("100 % (claude) · Claude usage limit hit · runs wait, free 22:00"),
+            "{read}"
+        );
+        let mut w = hold(PlanWindow::unread(0.1, 2.5));
+        w.unread = Some("cannot run `claude`".into());
+        let unread = line(0.0, 0.0, &w);
+        assert!(
+            unread.contains(
+                "Claude usage limit hit · runs wait, free 22:00 · usage cannot be read: cannot run"
+            ),
+            "{unread}"
+        );
+        assert!(!unread.contains('%') && !unread.contains("NaN"), "{unread}");
+    }
+
+    #[test]
     fn cost_keys_move_the_selection_scroll_the_handoff_and_quit() {
         let mut app = CostApp::new(demo::cost());
         app.key(Key::PageDown);

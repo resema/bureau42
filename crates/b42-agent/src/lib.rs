@@ -176,6 +176,11 @@ pub enum AgentEvent {
     TurnEnded,
     /// Activity after a turn ended: the agent works again.
     TurnResumed,
+    /// The agent left a command running in the background; the id is the CLI's. The session is
+    /// not over while one runs (#168).
+    BackgroundStarted(String),
+    /// That command ended or was stopped.
+    BackgroundEnded(String),
     /// The owner typed into the session (not the prompt the runner passed).
     UserText(String),
     /// The CLI itself says the plan's usage limit is hit (#159), with the reset time it named;
