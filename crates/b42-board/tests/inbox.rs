@@ -63,15 +63,15 @@ async fn u6_send_back_needs_the_note_and_stores_it() {
     p.key(Key::Char('s'));
     assert_eq!(answer_of(&db, "demo F21").await, (None, None));
     assert!(p.message.as_deref().unwrap().contains("needs a note"));
-    p.key(Key::Char('n'));
-    for c in "round per line".chars() {
+    // The note line is open: a leading `n` is text, too.
+    for c in "no round per line".chars() {
         p.key(Key::Char(c));
     }
     p.key(Key::Enter);
     p.key(Key::Char('s'));
     assert_eq!(
         answer_of(&db, "demo F21").await,
-        (Some("send back".into()), Some("round per line".into()))
+        (Some("send back".into()), Some("no round per line".into()))
     );
 }
 
