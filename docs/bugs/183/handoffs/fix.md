@@ -20,16 +20,23 @@
 - New tests for body edits and the single Inbox item are unit tests at the
   end of `github.rs`. No test file changed.
 - The GraphQL query has only run against a fake `gh`, never real GitHub.
-- After the merge queue ended `Failed: conflict with main`, this step started
-  on a branch whose head is `Merge branch 'main' into bug/183`. The fix was
-  already there and no code changed now.
-- On that head: `cargo nextest run --workspace --profile ci` ran 1130 tests,
-  all passed, 1 skipped, the three `outsiders` tests among them.
-  `cargo fmt --all -- --check` and
+- The merge queue ended `Failed: conflict with main`. This step did **not**
+  resolve or check that conflict: the clone holds one grafted commit
+  (`ced9715`) and no `main`, and `git fetch origin main` failed for lack of
+  GitHub credentials. Only this handoff changed now.
+- No conflict markers are in the tracked files.
+- On `ced9715`: `cargo nextest run --workspace --profile ci` ran 1130 tests,
+  1129 passed, 1 failed, 1 skipped. The three `outsiders` tests passed.
+- The failure was `f141 the_observer_shows_that_it_is_alive`. Its lines came
+  60 s apart, but their printed times were 18:25, 18:27 and 18:30. Run alone
+  right after, it passed.
+- `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets -- -D warnings` pass.
 
 ## Assumptions
 
+- ASSUMPTION: the observer test failed because the machine's wall clock jumped
+  during the run. This was inferred from the printed times, not measured.
 - ASSUMPTION: bureau42 runs as the account that owns `owner/name`. In a
   repository owned by an organisation every issue would be skipped.
 - ASSUMPTION: GitHub's GraphQL schema has the fields named above, records
@@ -49,8 +56,9 @@ none
 
 ## Next
 
-- The clone has no local or remote-tracking `main`, so whether the branch now
-  merges cleanly with the latest `main` was not checked. Queue it again.
+- Before queueing again, merge the latest `main` into `bug/183` from a clone
+  that has it, or give this step a clone with `main` and its history. If the
+  conflict is still there, queueing as is will fail the same way.
 - Before the repository goes public, try the query on one real issue: edit
   its body from a second account after setting the label, and see that it is
   skipped.
