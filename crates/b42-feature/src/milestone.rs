@@ -57,7 +57,8 @@ async fn create_in(conn: &mut PgConnection, name: &str, demo: &str) -> Result<i6
 
 /// Create an open milestone and put every feature of `features` in it, in one transaction: if one
 /// feature may not move (the rules of [`add`] and [`move_to`]) nothing is written, not even the
-/// milestone. A feature without a milestone is added, one with a milestone is moved.
+/// milestone. A feature without a milestone is added, one with a milestone is moved. An accepted
+/// feature is refused.
 pub async fn create_with(pool: &PgPool, name: &str, demo: &str, features: &[i64]) -> Result<i64> {
     let mut tx = pool.begin().await?;
     let milestone = create_in(&mut tx, name, demo).await?;
@@ -78,7 +79,8 @@ pub async fn create_with(pool: &PgPool, name: &str, demo: &str, features: &[i64]
 
 /// Give a feature without a milestone its milestone. A feature that has one is refused: use
 /// [`move_to`]. A dropped feature is refused: it has no milestone (owner, 2026-12-25; `store::save`
-/// clears the link when a feature is dropped, and the column check keeps it clear).
+/// clears the link when a feature is dropped, and the column check keeps it clear). An accepted
+/// feature stays put: [`add`], [`move_to`] and [`remove`] refuse it (`ASSUMPTION`: narrows SYS-51).
 pub async fn add(pool: &PgPool, milestone: i64, feature: i64) -> Result<()> {
     add_in(&mut *pool.acquire().await?, milestone, feature).await
 }
@@ -87,7 +89,7 @@ async fn add_in(conn: &mut PgConnection, milestone: i64, feature: i64) -> Result
     check_milestone(&mut *conn, milestone).await?;
     let r = sqlx::query(
         "update features set milestone_id = $1, updated_at = now() \
-         where id = $2 and milestone_id is null and state <> 'dropped'",
+         where id = $2 and milestone_id is null and state not in ('dropped', 'accepted')",
     )
     .bind(milestone)
     .bind(feature)
@@ -108,7 +110,8 @@ async fn move_in(conn: &mut PgConnection, milestone: i64, feature: i64) -> Resul
     check_milestone(&mut *conn, milestone).await?;
     let r = sqlx::query(
         "update features set milestone_id = $1, updated_at = now() \
-         where id = $2 and milestone_id is not null and milestone_id <> $1 and state <> 'dropped'",
+         where id = $2 and milestone_id is not null and milestone_id <> $1 \
+         and state not in ('dropped', 'accepted')",
     )
     .bind(milestone)
     .bind(feature)
@@ -122,10 +125,21 @@ async fn move_in(conn: &mut PgConnection, milestone: i64, feature: i64) -> Resul
 
 /// Take a feature out of its milestone.
 pub async fn remove(pool: &PgPool, feature: i64) -> Result<()> {
-    todo!()
+    let mut conn = pool.acquire().await?;
+    let r = sqlx::query(
+        "update features set milestone_id = null, updated_at = now() \
+         where id = $1 and milestone_id is not null and state <> 'accepted'",
+    )
+    .bind(feature)
+    .execute(&mut *conn)
+    .await?;
+    if r.rows_affected() == 1 {
+        return Ok(());
+    }
+    refusal(&mut conn, feature, "remove").await
 }
 
-/// Why an `add` or `move` changed no row. A feature is named by its reference (`demo F23`), as
+/// Why an `add`, `move` or `remove` changed no row. A feature is named by its reference (`demo F23`), as
 /// the board shows it; one that does not exist has none, so its id stays.
 async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()> {
     let row: Option<(String, String, Option<i64>)> = sqlx::query_as(
@@ -138,6 +152,10 @@ async fn refusal(conn: &mut PgConnection, feature: i64, verb: &str) -> Result<()
     match row {
         None => bail!("no feature {feature}"),
         Some((r, s, _)) if s == "dropped" => bail!("{r} is dropped; it has no milestone"),
+        Some((r, s, _)) if s == "accepted" => {
+            bail!("{r} is accepted; its milestone cannot change")
+        }
+        Some((r, _, None)) if verb == "remove" => bail!("{r} has no milestone"),
         Some((r, _, Some(g))) if verb == "add" => {
             bail!("{r} is already in milestone M{g}; use `milestone move`")
         }
