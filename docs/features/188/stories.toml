@@ -27,12 +27,18 @@ number: table `bug_first`, at most one row (`bug_id`, deleted with its bug, and
 - read the choice; delete it;
 - whether it holds: the bug is `recorded` or `red` and has no run `running`,
   read from `bugs` and `step_runs` each time;
-- what it waits for, the first that applies: deploy hold; hit usage limit, then
-  plan window, as `usage::guard` judges the step (reproduce or fix), with the
-  reset time when read, and no window wait without a current reading; CI while
-  `reproducing`; the running step of another bug of its repository; nothing.
+- what it waits for, the first that applies, in the order and words of arc42 05
+  "What it waits for": deploy hold; hit usage limit, with its end; no current
+  reading, `the plan usage cannot be read: <why>` or `the plan usage is not
+  known yet`, without a time; plan window, as `usage::guard` judges the step
+  (reproduce or fix), with the reset time when the window alone is at the limit
+  and none when only runs in flight leave no room; CI while `reproducing`; the
+  running step of another bug of its repository; nothing. If the window cannot
+  be judged, as with an invalid settings file, that error is the wait. It reads
+  nothing from Claude Code and never answers "nothing" on an error.
 Done when: the table list test includes `bug_first`, and tests on a TestSchema
-show each refusal, replace and repeat, each case of holds and of the wait, and
+show each refusal, replace and repeat, each case of holds and of the wait (an
+unread usage, an unknown one and a window that cannot be judged among them), and
 that deleting the bug removes the choice.
 """
 
@@ -107,13 +113,15 @@ paths = [
 spec = """
 `b42 bug start <issue> [--repo]` calls the choose function of first.rs.
 `<issue>` is the issue number, not the row id of `b42 bug show`. It prints that
-the bug is first and what it waits for, with the reset time where known, or
-that it starts on the daemon's next pass. A refusal prints why, changes nothing
-and exits non-zero.
+the bug is first and what it waits for, with the reset time where known, or,
+with nothing to wait for, that it starts on the daemon's next pass. While the
+plan usage is not known or cannot be read it says so and promises no start. A
+refusal prints why, changes nothing and exits non-zero.
 Done when: tests run the built b42 on a TestSchema: #2 is chosen; at 90 % plan
-usage the answer names the plan window; a done bug #1 is refused as done; an
-unknown number and one in two repositories are refused, and `--repo` chooses.
-Demo "a finished bug is refused".
+usage the answer names the plan window; without a reading it says the usage is
+not known yet; a done bug #1 is refused as done; an unknown number and one in
+two repositories are refused, and `--repo` chooses. Demo "a finished bug is
+refused".
 """
 
 [[story]]
@@ -186,8 +194,9 @@ is not done or dropped, the chosen one marked. `j`/`k` reach it. A selected bug
 is the new nullable `plan_view.bug_id` (migration, next free number), set
 instead of `feature_id`; `plan-selected` shows its number, title and state.
 Titles lose control characters and are cut to the pane. The `--demo` data get
-sample bugs, and docs/design/look-test.md says openly that the drawing has no
-list `bugs`; the look test stays green.
+sample bugs, the look test's Plan tab reference gains the list `bugs` (arc42 08
+"Tests of a bug put first"), and docs/design/look-test.md says openly that the
+approved drawing has no such list; the look test stays green.
 Done when: tests on a TestSchema show the list without done and dropped bugs,
 the mark, and selection by `j`/`k` from the features to a bug and back, seen
 by `plan-selected`.
@@ -206,6 +215,7 @@ paths = [
     "crates/b42-board/src/tui.rs",
     "crates/b42/src/main.rs",
     "crates/b42-board/tests/start_key.rs",
+    "crates/b42-board/tests/look/**",
 ]
 spec = """
 `s` on a selected bug, in either pane through the shared key handler, calls the
