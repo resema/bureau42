@@ -29,7 +29,9 @@ exhaust the plan window.
    (`B42_PLAN_WINDOW_PU`), not in `bureau42.toml`, because the plan window
    belongs to the Claude account and every repository shares it. The owner
    asked for the real usage instead of a guessed size; that source is being
-   found.
+   found. Amended 2026-12-26 (owner, #145): the source is the actual usage
+   and nothing is estimated; see the amendment below, which replaces the
+   `ASSUMPTION` on the source above.
 5. The scheduler is plain daemon code, no LLM (RC4).
 6. **The daemon checks paths.** It rejects a slice diff that touches a file
    outside the slice's `paths`, or a `never:` path; one rerun with the
@@ -54,8 +56,8 @@ exhaust the plan window.
   nothing.
 - Bad: a child waits for its parent's queue and CI, which is most of the wall
   time (G1 results).
-- Open: the guard may be blind. Compare its estimate with the plan's real
-  window.
+- Closed (#145): the guard may be blind. It now reads the plan's real window
+  (amendment of 2026-12-26).
 
 ## Amendment (2026-12-25): runs in flight count, and a pass does not wait
 
@@ -74,3 +76,24 @@ The owner asked to fix both, as open points of the scheduler (PR #108).
    each owns one story (or one feature's Accept step), so decision 3's cap
    holds across passes and features, and features of a repository may run side
    by side. A slot that frees is taken by the next pass.
+
+## Amendment (2026-12-26): the usage is read, never estimated (#145)
+
+The guard dropped a reading after 30 minutes and fell back to an estimate. A
+reading came only from a running step, so a high estimate blocked the guard by
+itself. The owner decided: read the actual usage, do not estimate.
+
+1. With no current reading (older than 30 minutes, or its window has reset),
+   bureau42 runs `claude -p "/usage" --output-format json` on the host. It
+   starts no model turn. The figures are recorded as the readings of runs are.
+2. If that fails, or the text is not in the known form, no new run starts. The
+   daemon log and the cost pane say why. The next try is a minute later at the
+   earliest.
+3. The daemon also reads when a reading expires, so the cost pane, which only
+   reads the database, has a figure.
+4. The guard no longer adds headless runs that ended after the newest reading:
+   that was an estimate of spent usage. Such a run shows with the next reading.
+5. `B42_PLAN_WINDOW_PU` remains only to convert the usage expected of runs in
+   flight into a share of the window.
+6. The 85 % is the default. `usage_limit_percent` in the host's settings file
+   (SYS-38) replaces it, also against the usage read here.

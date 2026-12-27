@@ -27,8 +27,8 @@ struct FakeStepper {
     run_to: Mutex<Option<&'static str>>,
     /// Runs going on now, and the most there were at once.
     runs: Mutex<(usize, usize)>,
-    /// Plan usage a run reports when it ends.
-    run_usage: Mutex<Option<f64>>,
+    /// The plan usage read once a run has ended, in percent.
+    read_after_run: Mutex<Option<f64>>,
     /// A tick of these stories waits until the test lets it go on.
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// The first tick of these stories panics.
@@ -89,17 +89,9 @@ impl StoryStepper for FakeStepper {
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 self.runs.lock().unwrap().0 -= 1;
-                let usage = *self.run_usage.lock().unwrap();
-                if let Some(pu) = usage {
-                    sqlx::query(
-                        "insert into step_runs (feature_id, step, input_hash, status, plan_usage) \
-                         values ($1, 'test', $2, 'succeeded', $3)",
-                    )
-                    .bind(feature_id)
-                    .bind(story_id)
-                    .bind(pu)
-                    .execute(&self.pool)
-                    .await?;
+                let read = *self.read_after_run.lock().unwrap();
+                if let Some(pct) = read {
+                    b42_testdb::seed_usage_reading(&self.pool, pct).await;
                 }
             }
             if resolve {
@@ -180,7 +172,7 @@ async fn world(stories: &[(&str, &[&str])], refuse: bool) -> World {
         refuse,
         run_to: Mutex::default(),
         runs: Mutex::default(),
-        run_usage: Mutex::default(),
+        read_after_run: Mutex::default(),
         gates: Mutex::default(),
         panics: Mutex::default(),
     });
@@ -397,7 +389,7 @@ async fn sys38_a_window_that_closes_during_a_pass_starts_no_further_run() {
     let w = world(&[("a", &[]), ("b", &[])], false).await;
     w.fake.with(|s| s.config = Some("story_cap = 1\n".into()));
     *w.stepper.run_to.lock().unwrap() = Some("green");
-    *w.stepper.run_usage.lock().unwrap() = Some(1.9);
+    *w.stepper.read_after_run.lock().unwrap() = Some(88.0);
     w.pass().await;
     w.pass().await;
     let s = w.states().await;
@@ -412,14 +404,7 @@ async fn sys38_a_window_that_closes_during_a_pass_starts_no_further_run() {
 #[tokio::test]
 async fn sys38_held_window_starts_nothing_and_is_no_failure() {
     let w = world(&[("a", &[]), ("b", &[])], false).await;
-    sqlx::query(
-        "insert into step_runs (feature_id, step, input_hash, status, plan_usage) \
-         values ($1, 'shape', 'h', 'succeeded', 1.9)",
-    )
-    .bind(w.feature)
-    .execute(&w.db.pool)
-    .await
-    .unwrap();
+    b42_testdb::seed_usage_reading(&w.db.pool, 88.0).await;
     w.pass().await;
     let s = w.states().await;
     // Ready is set (no run), nothing is started.

@@ -20,6 +20,7 @@ struct World {
 async fn world(name: &str) -> World {
     let db = TestDb::migrated().await;
     let repo_id = db.repo("demo", "o/r").await;
+    b42_testdb::seed_usage_reading(&db.pool, 10.0).await;
     let bug_id: i64 = sqlx::query_scalar(
         "insert into bugs (repo_id, issue_number, title, state) values ($1, 7, 't', 'recorded') returning id",
     )

@@ -2,13 +2,27 @@
 //! `B42_TEST_DATABASE_URL`, dropped when the guard goes out of scope, also when the test
 //! panics. A live bureau42 database is refused.
 
-use sqlx::{Connection, Executor, PgConnection};
+use sqlx::{Connection, Executor, PgConnection, PgPool};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Environment variable naming the test database.
 pub const URL_ENV: &str = "B42_TEST_DATABASE_URL";
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// A current reading of the plan usage at `pct` percent, its window two hours from the reset
+/// (SYS-38), so that a run can start without anything asking Claude Code. The schema must be
+/// migrated.
+pub async fn seed_usage_reading(pool: &PgPool, pct: f64) {
+    sqlx::query(
+        "insert into plan_usage_readings (at, five_hour_pct, five_hour_resets_at) \
+         values (now(), $1, now() + interval '2 hours')",
+    )
+    .bind(pct)
+    .execute(pool)
+    .await
+    .unwrap();
+}
 
 /// A schema of its own; dropping the value drops it.
 pub struct TestSchema {

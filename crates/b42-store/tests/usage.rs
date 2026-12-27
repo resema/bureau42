@@ -33,8 +33,16 @@ async fn sys38_window_sums_runs_of_the_last_five_hours() {
     run(&db, "d", None, 0.1).await; // in flight: no usage yet
     let w = b42_store::usage::plan_window(&db.pool, 2.0).await.unwrap();
     assert!((w.used_pu - 1.7).abs() < 1e-9, "{w:?}");
-    assert!(w.held());
-    let at = w.frees_at.expect("oldest run in the window");
+    // The sum is not the usage of the window: no share is known from it and nothing frees.
+    assert_eq!((w.source, w.claude_pct), (Source::Unread, None));
+    assert!(w.share().is_nan() && w.frees_at.is_none(), "{w:?}");
+    assert!(guard(&db, 2.0, "fix").await.held());
+    // With a reading, the reading decides, whatever the runs add up to.
+    read(&db, 10.0).await;
+    let w = b42_store::usage::plan_window(&db.pool, 2.0).await.unwrap();
+    assert!((w.used_pu - 1.7).abs() < 1e-9, "{w:?}");
+    assert_eq!((w.share(), w.held()), (0.1, false));
+    let at = w.frees_at.expect("the reading's reset time");
     assert_eq!(at.len(), 5, "{at}");
     db.drop().await;
 }
@@ -45,6 +53,13 @@ fn now_plus(secs: i64) -> i64 {
         .unwrap()
         .as_secs() as i64
         + secs
+}
+
+/// Record a reading of `pct` percent taken now, its window an hour from its reset.
+async fn read(db: &TestDb, pct: f64) {
+    let now = db_now(db).await;
+    let r = reading(now, Some((pct, now + 3600)), None);
+    record_reading(&db.pool, None, &r).await.unwrap();
 }
 
 /// The database's clock. A container's clock can lag behind the host's after a sleep, so a test
@@ -66,24 +81,23 @@ fn reading(at: i64, five: Option<(f64, i64)>, seven: Option<(f64, i64)>) -> Read
 }
 
 use b42_store::usage::{
-    FALLBACK_RUN_PU, Guard, IN_FLIGHT_MINUTES, RawLimit, Reading, Source, record_reading,
+    FALLBACK_RUN_PU, Guard, IN_FLIGHT_MINUTES, RawLimit, Reading, Source, read_due,
+    record_read_failure, record_reading,
 };
 
 #[tokio::test]
-async fn real_usage_a_valid_reading_replaces_the_estimate_and_holds_from_85_percent() {
+async fn real_usage_a_valid_reading_gives_the_share_and_holds_from_85_percent() {
     let db = TestDb::migrated().await;
     db.exec(REPO).await.unwrap();
     db.exec(BUG).await.unwrap();
-    // No reading: the estimate.
+    // No reading: no share, and no run starts.
     run(&db, "a", Some(0.5), 1.0).await;
     let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
-    assert_eq!(
-        (w.source, w.claude_pct, w.held()),
-        (Source::Estimate, None, false)
-    );
+    assert_eq!((w.source, w.claude_pct), (Source::Unread, None));
     assert_eq!(w.seven_day, None);
+    assert!(guard(&db, 2.5, "fix").await.held());
 
-    // 42 % from Claude, with the seven day window; the estimate would say 20 %.
+    // 42 % from Claude, with the seven day window; the runs add up to 20 %.
     let r = reading(
         now_plus(-60),
         Some((42.0, now_plus(3600))),
@@ -98,21 +112,24 @@ async fn real_usage_a_valid_reading_replaces_the_estimate_and_holds_from_85_perc
     assert_eq!(w.frees_at.as_deref().map(str::len), Some(5));
     assert_eq!(w.seven_day.unwrap().pct, 11.0);
 
-    // A newer reading at 85 % holds, however little the estimate says.
+    // A newer reading at 85 % holds, however little the runs add up to.
     let r = reading(now_plus(-10), Some((85.0, now_plus(3600))), None);
     record_reading(&db.pool, None, &r).await.unwrap();
     let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
     assert_eq!((w.source, w.held()), (Source::Claude, true));
-    assert!(w.used_pu < 1.0, "the estimate's figure is kept: {w:?}");
+    assert!(
+        (w.used_pu - 0.5).abs() < 1e-9,
+        "the runs' sum is kept: {w:?}"
+    );
     db.drop().await;
 }
 
 #[tokio::test]
-async fn real_usage_a_reading_after_its_reset_falls_back_to_the_estimate() {
+async fn real_usage_a_reading_after_its_reset_is_no_reading() {
     let db = TestDb::migrated().await;
     db.exec(REPO).await.unwrap();
     db.exec(BUG).await.unwrap();
-    run(&db, "a", Some(2.3), 1.0).await; // estimate: 92 %
+    run(&db, "a", Some(0.1), 1.0).await; // 4 % of the window: must not stand in for it
     let r = reading(
         now_plus(-7200),
         Some((10.0, now_plus(-5))),
@@ -120,21 +137,20 @@ async fn real_usage_a_reading_after_its_reset_falls_back_to_the_estimate() {
     );
     record_reading(&db.pool, None, &r).await.unwrap();
     let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
-    assert_eq!(
-        (w.source, w.claude_pct, w.held()),
-        (Source::Estimate, None, true)
-    );
+    assert_eq!((w.source, w.claude_pct), (Source::Unread, None));
+    assert!(w.share().is_nan() && w.frees_at.is_none(), "{w:?}");
     assert_eq!(w.seven_day, None);
+    assert!(guard(&db, 2.5, "fix").await.held());
     db.drop().await;
 }
 
 #[tokio::test]
-async fn real_usage_a_reading_with_only_seven_day_leaves_the_five_hour_estimated() {
+async fn real_usage_a_reading_with_only_seven_day_leaves_the_five_hour_unread() {
     let db = TestDb::migrated().await;
     let r = reading(now_plus(-5), None, Some((70.0, now_plus(86_400))));
     record_reading(&db.pool, None, &r).await.unwrap();
     let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
-    assert_eq!(w.source, Source::Estimate);
+    assert_eq!((w.source, w.claude_pct), (Source::Unread, None));
     assert_eq!(w.seven_day.unwrap().pct, 70.0);
     db.drop().await;
 }
@@ -144,7 +160,7 @@ async fn real_usage_a_reading_expires_after_30_minutes_without_a_new_one() {
     let db = TestDb::migrated().await;
     db.exec(REPO).await.unwrap();
     db.exec(BUG).await.unwrap();
-    run(&db, "a", Some(0.5), 1.0).await; // estimate: 20 %
+    run(&db, "a", Some(0.5), 1.0).await; // 20 % of the window
     let minutes = b42_store::usage::READING_TTL_MINUTES as i64;
     assert_eq!(minutes, 30);
     let now = db_now(&db).await;
@@ -167,11 +183,10 @@ async fn real_usage_a_reading_expires_after_30_minutes_without_a_new_one() {
         .await
         .unwrap();
     let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
-    assert_eq!(
-        (w.source, w.claude_pct, w.held()),
-        (Source::Estimate, None, false)
-    );
+    assert_eq!((w.source, w.claude_pct), (Source::Unread, None));
+    assert!(w.share().is_nan(), "{w:?}");
     assert_eq!(w.seven_day, None);
+    assert!(guard(&db, 2.5, "fix").await.held());
     db.drop().await;
 }
 
@@ -249,6 +264,7 @@ async fn sys38_runs_in_flight_and_the_new_one_count_at_their_expected_usage() {
     for (hash, pu) in [("a", 0.1), ("b", 0.1), ("c", 0.1), ("d", 0.9)] {
         run(&db, hash, Some(pu), 1.0).await;
     }
+    read(&db, 64.0).await;
     // Nothing in flight: the window alone decides.
     let g = guard(&db, 1.875, "fix").await;
     assert_eq!(g.reserved, 0.0);
@@ -280,6 +296,7 @@ async fn sys38_a_run_that_stayed_running_too_long_holds_nothing() {
 async fn sys38_tasks_at_the_same_time_cannot_take_the_same_room() {
     let db = with_a_bug().await;
     // Room for three runs of the fallback 0.25 pu under 85 % of 1.0.
+    read(&db, 0.0).await;
     let tries = (0..8).map(|i| {
         let pool = db.pool.clone();
         tokio::spawn(async move {
@@ -309,7 +326,7 @@ async fn sys38_tasks_at_the_same_time_cannot_take_the_same_room() {
 }
 
 #[tokio::test]
-async fn sys38_a_headless_run_that_ended_after_the_reading_is_added_to_it() {
+async fn sys38_a_headless_run_that_ended_after_the_reading_is_not_added_to_it() {
     let db = with_a_bug().await;
     record_reading(
         &db.pool,
@@ -329,7 +346,32 @@ async fn sys38_a_headless_run_that_ended_after_the_reading_is_added_to_it() {
         .await
         .unwrap();
     }
+    // Both runs would be 20 % of the window; the share stays the one read.
     let g = guard(&db, 2.5, "fix").await;
-    assert!((g.window.share() - 0.8).abs() < 1e-9, "{g:?}");
+    assert!((g.window.share() - 0.6).abs() < 1e-9, "{g:?}");
+    assert!(!g.held(), "{g:?}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys38_a_failed_read_is_tried_again_after_a_minute() {
+    let db = TestDb::migrated().await;
+    let mut conn = db.pool.acquire().await.unwrap();
+    assert!(read_due(&mut conn).await.unwrap());
+    record_read_failure(&mut conn, "no claude").await.unwrap();
+    assert!(!read_due(&mut conn).await.unwrap());
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!(w.unread.as_deref(), Some("no claude"));
+
+    db.exec("update plan_usage_readings set at = at - interval '61 seconds'")
+        .await
+        .unwrap();
+    assert!(read_due(&mut conn).await.unwrap());
+    // A reading clears the reason.
+    read(&db, 10.0).await;
+    assert!(!read_due(&mut conn).await.unwrap());
+    let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
+    assert_eq!((w.unread, w.claude_pct), (None, Some(10.0)));
+    drop(conn);
     db.drop().await;
 }

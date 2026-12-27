@@ -2,7 +2,8 @@ mod common;
 use b42_agent_claude::ClaudeAgent;
 use b42_runner::fake::{FakeRuntime, FakeToken};
 use b42_runner::{RunRequest, RunnerError, Step, StepSpec, run_step, run_step_with_window};
-use common::{fixture_lines, git, remote, test_db};
+use b42_testdb::seed_usage_reading;
+use common::{fixture_lines, git, remote, test_db, test_db_unread};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -394,12 +395,13 @@ async fn run_count(db: &common::TestDb) -> i64 {
 
 #[tokio::test]
 async fn sys38_a_window_at_85_percent_starts_nothing() {
-    let db = test_db().await;
+    let db = test_db_unread().await;
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
-    // 2.2 of 2.5 pu is 88 %.
-    seed_usage(&db, 2.2).await;
+    // 88 % read; the recorded run alone would be 4 %.
+    seed_usage_reading(&db.pool, 88.0).await;
+    seed_usage(&db, 0.1).await;
     let spec = StepSpec::new(Step::Fix, db.bug_id, "fix it");
     let err = run_step_with_window(
         &db.pool,
@@ -414,7 +416,7 @@ async fn sys38_a_window_at_85_percent_starts_nothing() {
     let guard = err.downcast_ref::<RunnerError>();
     assert!(
         matches!(guard, Some(RunnerError::UsageGuard { used_pu, window_pu, .. })
-            if (*used_pu - 2.2).abs() < 1e-9 && *window_pu == 2.5),
+            if (*used_pu - 0.1).abs() < 1e-9 && *window_pu == 2.5),
         "{err:#}"
     );
     assert!(
@@ -431,12 +433,13 @@ async fn sys38_a_window_at_85_percent_starts_nothing() {
 
 #[tokio::test]
 async fn sys38_a_window_under_85_percent_starts_the_run() {
-    let db = test_db().await;
+    let db = test_db_unread().await;
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
-    // 2.1 of 2.5 pu is 84 %.
-    seed_usage(&db, 2.1).await;
+    // 84 % read; the recorded run alone would be 267 % of the window.
+    seed_usage_reading(&db.pool, 84.0).await;
+    seed_usage(&db, 6.675).await;
     let spec = StepSpec::new(Step::Fix, db.bug_id, "fix it");
     let o = run_step_with_window(
         &db.pool,
@@ -454,11 +457,12 @@ async fn sys38_a_window_under_85_percent_starts_the_run() {
 
 #[tokio::test]
 async fn sys38_a_run_in_flight_holds_back_one_that_would_pass_85_percent() {
-    let db = test_db().await;
+    let db = test_db_unread().await;
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
-    // 1.5 of 2.5 pu is 60 %; one run in flight and this one are expected at 0.5 pu each.
+    // 60 % read; one run in flight and this one are expected at 0.5 pu each of 2.5 pu.
+    seed_usage_reading(&db.pool, 60.0).await;
     for hash in ["x", "y", "z"] {
         seed_usage_row(&db, hash, 0.5).await;
     }

@@ -243,14 +243,19 @@ async fn sys45_the_cost_line_has_today_the_window_and_the_runs_in_flight() {
         "5 seconds",
     )
     .await;
+    // $2.28 at $4 per pu. Without a reading the window has no share, whatever the runs used.
     let line = load_cost_line(&db.pool).await.unwrap();
-    // 0.57 pu of the 2.5 pu window is 23 %; $2.28 at $4 per pu.
     assert!(
-        line.starts_with(
-            "cost  today 0.57 pu · $2.28   plan window 23 % (estimate) · runs wait at 85 %"
-        ),
+        line.starts_with("cost  today 0.57 pu · $2.28   plan window not read   running now"),
         "{line}"
     );
+    b42_testdb::seed_usage_reading(&db.pool, 23.0).await;
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(
+        line.starts_with("cost  today 0.57 pu · $2.28   plan window 23 % (claude) · frees "),
+        "{line}"
+    );
+    assert!(line.contains(" · runs wait at 85 %   "), "{line}");
     assert!(line.ends_with("running now 0.07 pu   4 data ›"), "{line}");
     db.drop().await;
 }
@@ -397,7 +402,7 @@ async fn sys45_the_db_pane_of_an_empty_database_watches_nothing_and_has_no_heart
 }
 
 #[tokio::test]
-async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_fall_back_when_it_is_stale() {
+async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_show_none_when_it_is_stale() {
     let db = TestDb::migrated().await;
     seed(&db).await;
     feature_run(
@@ -427,7 +432,7 @@ async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_fall_back_whe
     assert_eq!(v.window.claude_pct, Some(42.0));
     assert_eq!(v.window.seven_day.as_ref().map(|s| s.pct), Some(11.0));
 
-    // The window rolled: only the estimate (0.5 of 2.5 pu is 20 %) is left.
+    // The window rolled: no share is left, and the runs' 0.5 pu (20 %) does not stand in.
     db.exec(
         "update plan_usage_readings set five_hour_resets_at = now() - interval '1 minute', \
              seven_day_resets_at = now() - interval '1 minute'",
@@ -435,8 +440,9 @@ async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_fall_back_whe
     .await
     .unwrap();
     let line = load_cost_line(&db.pool).await.unwrap();
-    assert!(line.contains("plan window 20 % (estimate)"), "{line}");
-    assert_eq!(load_cost(&db.pool).await.unwrap().window.seven_day, None);
+    assert!(line.contains("plan window not read   "), "{line}");
+    let w = load_cost(&db.pool).await.unwrap().window;
+    assert_eq!((w.claude_pct, w.frees_at, w.seven_day), (None, None, None));
 
     // A reading that is 31 minutes old is not shown as (claude), even before its window resets.
     db.exec(
@@ -447,7 +453,21 @@ async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_fall_back_whe
     .await
     .unwrap();
     let line = load_cost_line(&db.pool).await.unwrap();
-    assert!(line.contains("plan window 20 % (estimate)"), "{line}");
+    assert!(line.contains("plan window not read   "), "{line}");
+    // A read that failed since is shown with its reason.
+    let mut conn = db.pool.acquire().await.unwrap();
+    b42_store::usage::record_read_failure(&mut conn, "no claude")
+        .await
+        .unwrap();
+    drop(conn);
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(
+        line.contains("plan window unknown · runs wait, usage cannot be read: no claude   "),
+        "{line}"
+    );
+    db.exec("delete from plan_usage_readings where read_error is not null")
+        .await
+        .unwrap();
     db.exec("update plan_usage_readings set at = now() - interval '29 minutes'")
         .await
         .unwrap();
