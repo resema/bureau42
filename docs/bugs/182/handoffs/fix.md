@@ -43,6 +43,13 @@ none
 
 ## Next
 
+- Not resolved: the merge queue ended `Failed: conflict with main`. The clone
+  is shallow, holds no `main`, and `git fetch origin main` failed for lack of
+  GitHub credentials. `bug/182` must be rebased onto `main` where `main` can
+  be read. The conflicting files are not known.
+- On 2026-12-27 the full test run on this branch, without `main`, passed
+  again: 1068 passed, 1 skipped.
+- When rebasing, check that `main` has no other migration numbered 0044.
 - The token `gh` uses needs the right to rerun workflows (`actions: write`);
   without it the refusal is only logged and the owner reruns CI by hand.
 - Steps already stopped by the outage of 2026-12-27 (F149.10, F149
