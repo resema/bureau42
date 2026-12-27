@@ -12,7 +12,7 @@ use crate::spec::StepSpec;
 use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
-use b42_agent::{AgentCli, AgentEvent, SessionRef, StepRequest, Usage};
+use b42_agent::{AgentCli, AgentEvent, ResetClock, SessionRef, StepRequest, Usage};
 use b42_store::hold;
 use b42_store::usage::{self, window_pu_from_env};
 use sqlx::PgPool;
@@ -43,7 +43,7 @@ pub struct StepOutcome {
     pub run_id: i64,
     /// `succeeded` or `failed`.
     pub status: String,
-    /// `budget`, `timeout`, `agent-error` or None.
+    /// `budget`, `timeout`, `usage-limit`, `agent-error` or None.
     pub exit_reason: Option<String>,
     pub base_sha: String,
     /// Along the first parent, newest first.
@@ -91,6 +91,7 @@ async fn typed_text_of_last_run(pool: &PgPool, spec: &StepSpec) -> Result<Option
     };
     let row: Option<(i64, Option<String>)> = sqlx::query_as(&format!(
         "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 and story_id is not distinct from $3 \
+         and (exit_reason is distinct from 'usage-limit' or trim(coalesce(typed_text, '')) <> '') \
          order by id desc limit 1"
     ))
     .bind(owner_id)
@@ -115,6 +116,9 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
 }
 
 fn refused(g: usage::Guard) -> anyhow::Error {
+    if let Some(hold) = g.window.usage_limit {
+        return RunnerError::UsageLimit(hold).into();
+    }
     RunnerError::UsageGuard {
         used_pu: g.window.used_pu,
         window_pu: g.window.window_pu,
@@ -266,7 +270,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
             // A run with nothing typed has the same input and is refused here.
             let _ = std::fs::remove_dir_all(&staging);
             let existing: i64 = sqlx::query_scalar(&format!(
-                "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3"
+                "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3 \
+                 and exit_reason is distinct from 'usage-limit'"
             ))
             .bind(owner_id)
             .bind(spec.step.as_str())
@@ -407,6 +412,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut usage = Usage::default();
     let mut reason: Option<&str> = None;
     let mut stopped_idle = false;
+    // Set when the CLI said the usage limit is hit; inside, the reset time it named.
+    let mut limit: Option<Option<ResetClock>> = None;
     let deadline = tokio::time::sleep(spec.wall_timeout);
     tokio::pin!(deadline);
     if let Some(sid) = session_id {
@@ -448,16 +455,21 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 let _ = r.poll(pool).await;
             }
             for l in tail.poll().context("cannot read the session file")? {
-                let l = token.redact(&l);
-                writeln!(transcript, "{l}")?;
+                writeln!(transcript, "{}", token.redact(&l))?;
                 last_new = Instant::now();
                 let typed_before = typed_text.len();
+                // The line as written: redacting first can break it. What is kept of an
+                // event's text is redacted below.
                 for ev in decoder.feed(&l) {
                     match ev {
                         AgentEvent::Usage(u) => usage.add(&u),
                         AgentEvent::TurnEnded => turn_ended = true,
                         AgentEvent::TurnResumed => turn_ended = false,
-                        AgentEvent::UserText(t) => typed_text.push(t),
+                        AgentEvent::UserText(t) => typed_text.push(token.redact(&t)),
+                        // The first message names the time; a second one must not undo it.
+                        AgentEvent::UsageLimit(reset) => {
+                            limit.get_or_insert(reset);
+                        }
                         AgentEvent::BackgroundStarted(id) => {
                             background.insert(id);
                         }
@@ -476,6 +488,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                     .execute(pool)
                     .await
                     .context("cannot mark the run as typed into")?;
+                }
+                // Claude Code would wait for the reset until the step limit (#159).
+                if limit.is_some() {
+                    running.kill().await?;
+                    reason = Some("usage-limit");
+                    break 'run;
                 }
                 if usage.total_tokens() > spec.budget_tokens {
                     running.kill().await?;
@@ -511,12 +529,20 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 line = running.next_line() => match line? {
                     None => break,
                     Some(l) => {
-                        let l = token.redact(&l);
-                        writeln!(transcript, "{l}")?;
+                        writeln!(transcript, "{}", token.redact(&l))?;
                         for ev in decoder.feed(&l) {
-                            if let AgentEvent::Usage(u) = ev {
-                                usage.add(&u);
+                            match ev {
+                                AgentEvent::Usage(u) => usage.add(&u),
+                                AgentEvent::UsageLimit(reset) => {
+                                    limit.get_or_insert(reset);
+                                }
+                                _ => {}
                             }
+                        }
+                        if limit.is_some() {
+                            running.kill().await?;
+                            reason = Some("usage-limit");
+                            break;
                         }
                         if usage.total_tokens() > spec.budget_tokens {
                             running.kill().await?;
@@ -561,6 +587,10 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         .map(str::to_owned)
         .collect();
 
+    // Before the reason below, which makes the hold visible to the guard.
+    if let Some(Some(r)) = &limit {
+        usage::record_limit_reset(pool, run_id, r.hour, r.minute, &r.zone, r.window_hours).await?;
+    }
     sqlx::query(
         "update step_runs set status = $2, exit_reason = $3, transcript_path = $4, \
          tokens_in = $5, tokens_out = $6, cache_read = $7, cache_write = $8, \

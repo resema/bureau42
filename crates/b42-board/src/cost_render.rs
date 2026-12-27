@@ -346,10 +346,10 @@ impl Widget for Screen<'_> {
         // The plan window.
         let win = &v.window;
         let known = win.claude_pct.is_some();
-        let colour = if !known {
-            YELLOW
-        } else if win.held() {
+        let colour = if win.held() {
             RED
+        } else if !known {
+            YELLOW
         } else {
             GREEN
         };
@@ -375,11 +375,18 @@ impl Widget for Screen<'_> {
             &mut y,
         );
         row(bar(v, BAR_W.min(w)), None, &mut y);
+        if let Some(hold) = &win.usage_limit {
+            for l in wrap(&format!("new runs wait (SYS-38): {hold}"), w) {
+                row(Line::styled(l, bold(RED)), None, &mut y);
+            }
+        }
         if let (false, Some(why)) = (known, &win.unread) {
             let note = format!("new runs wait (SYS-38) · the usage cannot be read: {why}");
             for l in wrap(&note, w) {
                 row(Line::styled(l, bold(RED)), None, &mut y);
             }
+        } else if win.usage_limit.is_some() {
+            // Said above: none of the notes below holds while the usage limit does.
         } else if !known {
             let note = "No current reading of the plan usage; it is read before the next run.";
             for l in wrap(note, w) {
