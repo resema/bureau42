@@ -1138,3 +1138,78 @@ kept as first. (StR-41. `ASSUMPTION`: the place, the fields and the mark.)
 WHEN the owner presses `s` on a selected bug in the Plan tab, THE SYSTEM SHALL
 do what `b42 bug start` does for it, with the same refusals shown in the pane.
 (StR-41. `ASSUMPTION`: the key.)
+
+## Feature 230: add an agent CLI in one place
+
+From [the feature](../features/230/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. Once it does, SYS-166 narrows
+SYS-38 for a CLI without usage readings, SYS-165 narrows SYS-44, and SYS-169
+replaces the named vendor APIs of SYS-101 (`ASSUMPTION`).
+
+### SYS-160 The places a new CLI touches
+
+THE SYSTEM SHALL let an agent CLI be added by changing only its own adapter
+crate, one arm of the registry, one install step in the agent image, one entry
+in the host's settings file and its credential in the Keychain item the adapter
+names, as `docs/how-to/add-an-agent-cli.md` describes with a template adapter
+crate. (StR-91. `ASSUMPTION`: the template compiles and is tested.)
+
+### SYS-161 A run is read by its own adapter
+
+WHEN THE SYSTEM reads, shows or meters a step run, THE SYSTEM SHALL use the
+adapter of the agent recorded for that run, also after the settings route the
+step elsewhere. (StR-92.)
+
+### SYS-162 No CLI's facts outside its adapter
+
+THE SYSTEM SHALL take the plan limits, the cost figures and the pane titles of
+a run from the adapter of its agent or make them the same for every agent, and
+SHALL run every agent in its container as one neutral user. (StR-92.
+`ASSUMPTION`: the neutral user `agent`.)
+
+### SYS-163 CI fails on a named adapter
+
+WHEN shipped code or a dependency outside the registry and the adapter crates
+names an adapter crate, THE SYSTEM SHALL fail CI of bureau42's repository and
+name the file and the crate. (StR-92. `ASSUMPTION`: tests and dev-dependencies
+are not checked.)
+
+### SYS-164 A CLI without interactive mode
+
+WHEN a step would run interactively and its adapter has no interactive mode,
+THE SYSTEM SHALL run it headless and follow its output in its run pane. (StR-92.
+`ASSUMPTION`: the whole entry.)
+
+### SYS-165 A CLI without permission prompts
+
+WHERE an adapter has no permission prompts, THE SYSTEM SHALL run its CLI with
+every tool allowed inside the step's container and raise no permission item for
+it. (StR-92. `ASSUMPTION`: the whole entry.)
+
+### SYS-166 A CLI without usage readings
+
+WHERE an adapter has no usage readings, THE SYSTEM SHALL start its runs with no
+plan window, count them in no other agent's window, estimate no usage, pu or
+dollars for them and say in the cost pane that there is no reading. (StR-92.
+`ASSUMPTION`: the whole entry; a limit the CLI reports when hit still makes its
+runs wait.)
+
+### SYS-167 A CLI that chooses its own session id
+
+WHERE an adapter cannot take a session id from THE SYSTEM, THE SYSTEM SHALL
+record the id the CLI reports, or none, and SHALL find the run's pane and
+transcript without one chosen in advance. (StR-92. `ASSUMPTION`: the whole
+entry.)
+
+### SYS-168 One contract for every adapter
+
+THE SYSTEM SHALL test every adapter in the workspace against the same contract,
+a recorded stream and the fallback of each capability it lacks included. (StR-91,
+StR-92. `ASSUMPTION`: the fallbacks are part of the contract.)
+
+### SYS-169 A new CLI stays inside the step's limits
+
+THE SYSTEM SHALL take from a step's adapter the hosts its CLI needs and the
+forms of its login, and SHALL apply them to the allowed list of that step's
+container and to the scan of its pushes, as SYS-101 and SYS-103 require. (StR-31,
+StR-32, StR-91. `ASSUMPTION`: the whole entry.)
