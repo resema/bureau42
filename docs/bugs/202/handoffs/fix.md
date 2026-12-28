@@ -14,10 +14,15 @@
 - An `updating` that never ends is reported after 30 minutes, as before. An
   entry whose Inbox item is open still shows as waiting.
 - SYS-74 in `docs/requirements/system.md` says the new rules.
+- Checked again on 2026-12-28 at 04cbaa2 (`main` merged into `bug/202`):
+  the fix was already there, so no code changed in this run.
 - After `b42-postgres`, `cargo nextest run --workspace --profile ci
-  --no-fail-fast`: 1127 tests passed, 1 skipped. `cargo clippy --workspace
-  --all-targets -- -D warnings` and `cargo fmt --all --check` are clean.
-- No test file changed.
+  --no-fail-fast`: 1149 tests passed, 1 skipped, the two `sys74_bug202_*`
+  tests among them. `cargo clippy --workspace --all-targets -- -D warnings`
+  and `cargo fmt --all --check` are clean.
+- No test file changed by the fix.
+- The CI output given to this run was only `The fix step produced no
+  commit.` It names no failing check, and none was reproduced here.
 
 ## Assumptions
 
