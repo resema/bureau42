@@ -316,6 +316,13 @@ pub fn check_story_test_commit(
     Ok(RedCommit { files, stubs })
 }
 
+/// Does a send-back note ask for a test? ASSUMPTION: it does when it has the word `test` or
+/// `tests`; the owner has not confirmed this.
+pub fn asks_for_test(note: &str) -> bool {
+    note.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("test") || w.eq_ignore_ascii_case("tests"))
+}
+
 /// The red acceptance test an issue body's hidden marker names
 /// (`<!-- b42:acceptance feature=<n> test=<path>::<name> -->`, written by
 /// `b42_feature::accept::bug_marker`).
@@ -441,10 +448,27 @@ pub enum FixVerdict {
 /// `never` path, any file the reproduce commit touched, or any file under the
 /// test paths (the prompt says "without changing any test file").
 pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]) -> FixVerdict {
+    check_fix_allowing(policy, commits, repro_files, &[])
+}
+
+/// [`check_fix`] after a send-back that asks for a test: the test files in `allowed` may be
+/// changed too, never one of `repro_files`.
+pub fn check_fix_allowing(
+    policy: &Policy,
+    commits: &[CommitInfo],
+    repro_files: &[String],
+    allowed: &[String],
+) -> FixVerdict {
     if commits.is_empty() {
         return FixVerdict::Reject("The fix step produced no commit.".into());
     }
-    let files: Vec<&String> = commits.iter().flat_map(|c| &c.files).collect();
+    // A renamed path is only in `removed`, not in `files`.
+    let mut files: Vec<&String> = commits
+        .iter()
+        .flat_map(|c| c.files.iter().chain(c.removed.keys()))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
     let never: Vec<_> = files.iter().filter(|f| policy.is_never_path(f)).collect();
     if !never.is_empty() {
         return FixVerdict::Never(format!(
@@ -458,7 +482,7 @@ pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]
     }
     let tests: Vec<_> = files
         .iter()
-        .filter(|f| repro_files.contains(f) || policy.is_test_path(f))
+        .filter(|f| repro_files.contains(f) || (policy.is_test_path(f) && !allowed.contains(f)))
         .collect();
     if !tests.is_empty() {
         return FixVerdict::Reject(format!(
