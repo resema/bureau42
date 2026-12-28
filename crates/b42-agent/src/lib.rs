@@ -254,6 +254,24 @@ pub struct ResetTime {
     pub zone: String,
 }
 
+impl ResetTime {
+    /// No reset time: a window nothing is used of yet names none.
+    pub fn unnamed() -> ResetTime {
+        ResetTime {
+            month: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            zone: String::new(),
+        }
+    }
+
+    /// Whether the CLI named a time.
+    pub fn is_named(&self) -> bool {
+        self.month != 0
+    }
+}
+
 /// One agent CLI. Object safe: no generics, no `async fn`; the runner owns the async loop and
 /// calls this with plain data.
 pub trait AgentCli: Send + Sync {
