@@ -1,8 +1,8 @@
 # 5. Building block view
 
-This file so far holds only the blocks of F141 (ADR-0023) and F149 (ADR-0029,
-ADR-0030). Earlier blocks are described in the ADRs. All names of new items
-below are `ASSUMPTION`.
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0053). Earlier blocks are described in the ADRs. All
+names of new items below are `ASSUMPTION`.
 
 ## Stuck look and observer
 
@@ -119,3 +119,62 @@ feature is its branch's before the merge. The default branch's entry wins.
 Rows of a feature go with the feature, and when it is dropped.
 
 The day in `done` is `accepts.accepted_at`, which exists already.
+
+## A limit per agent CLI (F190)
+
+```text
+b42-agent           Capabilities: adds `billed_per_token`
+b42-agent-claude    false
+b42-agent-codex     true
+b42-store
+  usage.rs          the plan window; counts Claude's runs only
+  budget.rs         new: the Codex budgets, prices, spend and cost
+  settings.rs       adds the budget keys and `codex_price`
+  migrations/       next free number: `agent`, `cost_usd`, `cost_estimated`
+b42-runner          picks the limit and the run mode from the capabilities
+b42-feature         sched.rs asks a gate per story step
+b42-wire            implements the gate with the agent registry
+b42-board           both limits on the board, cost pane and cost line
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Plan window (`usage`) | judges a Claude run, as before | as before |
+| Budget (`budget`) | judges a Codex run, prices its tokens | nothing |
+| Runner | asks one of the two, records the run | `step_runs` |
+| Gate | says why a run of a step would wait now | nothing |
+| Scheduler | caps runs; skips waiting stories in the cap | as before |
+| Panes and cost line | show window, spend and budgets | nothing |
+
+No new crate, dependency or process.
+
+### Interfaces
+
+The budget takes a database connection, the step and the model. It returns
+either the model's price and the expected spend, or why the run waits: no price
+for the model, the month's budget or the day's budget.
+
+The gate is a port of `b42-feature`: given a step, it returns nothing or the
+reason why a run of that step would wait now. `b42-wire` implements it: it
+looks up the step's CLI in the registry and asks that CLI's limit, the same
+judgment the runner makes, without recording a run. A scheduler without a gate
+of its own judges every step by Claude's window.
+
+### Data
+
+| Column of `step_runs` | Meaning |
+| --- | --- |
+| `agent` | `claude` or `codex`; default `claude`, so old rows are Claude's |
+| `cost_usd` | dollars of a Codex run; null for a Claude run |
+| `cost_estimated` | true while `cost_usd` is the expected spend |
+
+Settings file of the host, read at each use:
+
+| Key | Meaning |
+| --- | --- |
+| `codex_monthly_budget_usd` | 0 or more; $10 without the key |
+| `codex_daily_budget_usd` | 0 or more; no daily limit without the key |
+| `codex_price."<model>"` | `input`, `cached_input`, `output`, $ per million |
+
+`ASSUMPTION`: a price entry needs all three. The settings file takes these keys
+and `[agent]` together, which needs #189.

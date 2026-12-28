@@ -1,7 +1,7 @@
 # 6. Runtime view
 
-This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0053).
 
 ## `b42 stuck`
 
@@ -125,3 +125,59 @@ A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
 and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
+
+## A step run starts on its CLI (F190)
+
+The lane or scheduler routes the step by `[agent]`, as before. The runner then:
+
+1. Stops if a deploy holds new steps (SYS-64).
+2. Judges the limit of the step's CLI, before anything is cloned:
+   - Claude: reads the plan usage if due, then asks the plan window;
+   - Codex: asks the budget. Claude's window, its readability and a hit usage
+     limit are not looked at.
+3. Takes the run mode: interactive only if `B42_RUN_MODE` says so and the CLI
+   can do it, else headless.
+4. In one transaction, under the one admission lock: judges the limit again,
+   reads the deploy hold and inserts the run with its `agent`. A Codex run is
+   inserted with the expected spend as `cost_usd`, marked estimated.
+5. Runs the container. At the end of a Codex run that reported tokens, it
+   replaces `cost_usd` with the tokens times the price read in step 4 and
+   clears the mark. Otherwise the expected spend stays.
+
+A refusal records nothing and changes no state of the work. The lane treats it
+as a wait, logs the reason, and a later pass asks again. A missing price is
+such a wait.
+
+## Claude's window is full, Codex has room
+
+```text
+pass         lane or scheduler        runner                  Postgres
+ | bug fix ------>|-- fix (claude) ------>|-- window full ------->|
+ |                |<-- waits -------------|                       |
+ | next bug ----->|-- reproduce (codex) ->|-- budget has room --->|
+ |                |                       |-- insert, run ------->|
+```
+
+The bug sweep goes on to the next bug after a wait. A lane still runs one agent
+step at a time, so a running step there delays the next one of either CLI.
+
+## The scheduler starts stories
+
+For each story whose next tick starts a run (`ready`: Test; `building` without
+a green commit: Build; `queued` with input: Resolve):
+
+1. Ask the gate for that step. If it gives a reason, take no slot and log the
+   reason once per pass and reason.
+2. Else count the slots. A `building` story with no run going on whose Build
+   the gate holds counts for nothing; other `testing` and `building` stories
+   count as before.
+3. With a slot under `story_cap`, start the run.
+
+So more than `story_cap` stories can be begun. No more than `story_cap` story
+runs go on at once, both CLIs together, because every run takes a slot.
+
+## The feature lane under a full limit
+
+A Shape run held by either limit undoes the claim and claims nothing more in
+this lane run, as under "The lane takes the next feature". A feature already in
+`now` that waits for a later step counts against the feature cap.
