@@ -41,8 +41,8 @@ provider's limit does not hold the other's work. (Owner, 2026-12-27, issue
 
 ### StR-52 A limit of its own for Codex
 
-The owner bounds what Codex runs may use, apart from Claude's plan window.
-(Issue #190. `ASSUMPTION`: the bound is money per day.)
+The owner bounds what Codex runs may use, apart from Claude's plan window, in
+money per month and per day. (Owner, 2026-12-27, issue #190.)
 
 ### StR-53 See both limits
 

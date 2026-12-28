@@ -867,7 +867,8 @@ narrow to the runs of Claude only these rules of SYS-38: the plan window, usage
 that cannot be read and a hit usage limit. Its rule on a settings file that is
 not valid stays for every run: while it is not valid, no Claude run and no Codex
 run starts. SYS-122 narrows the story cap of SYS-37 and leaves the feature cap
-of SYS-83 as it is (`ASSUMPTION`).
+of SYS-83 as it is (`ASSUMPTION`). SYS-122 also says when the hold of a bug put
+first (F188, ADR-0043, neither in this branch) counts (`ASSUMPTION`).
 
 ### SYS-120 A Codex run passes Claude's limits
 
@@ -884,9 +885,12 @@ Claude runs only, in the usage in flight and in the usage expected of a step.
 
 WHILE work waits for the limit of one CLI, THE SYSTEM SHALL go on starting work
 routed to the other, counting no story that only waits against the story cap,
-never running more story runs at once than that cap, and starting no feature
-of `next` beyond the feature cap of SYS-83, which counts a waiting feature too.
-(StR-51. `ASSUMPTION`: the rules about both caps.)
+never running more story runs at once than that cap, starting no feature of
+`next` beyond the feature cap of SYS-83, which counts a waiting feature too, and
+letting a bug put first (F188, ADR-0043) hold runs of either CLI only while that
+bug's own step could start, so no Codex run while it waits for a full Claude
+window.
+(StR-51. `ASSUMPTION`: the rules about both caps and the bug put first.)
 
 ### SYS-123 The CLI of each run
 
@@ -895,12 +899,14 @@ start, and count a run recorded before this as Claude's. (StR-51, StR-52.)
 
 ### SYS-124 The Codex budget
 
-WHILE today's Codex spend alone reaches `codex_daily_budget_usd` of the host's
-settings file, or, with at least one Codex run in flight, today's spend, the
-spend expected of the runs in flight and that of the new run together reach it,
-THE SYSTEM SHALL start no Codex run, let the runs in flight finish and hold no
-Claude run for it. (StR-52. `ASSUMPTION`: all of it, with a default of $10, a
-day in the host's time zone and the expected spend as in the feature.)
+WHILE the Codex spend of this month reaches `codex_monthly_budget_usd` ($10
+without the key) or that of today reaches `codex_daily_budget_usd` of the host's
+settings file, counting, with at least one Codex run in flight, also the spend
+expected of the runs in flight and of the new run, THE SYSTEM SHALL start no
+Codex run, let the runs in flight finish and hold no Claude run for it. (StR-52.
+Both keys, each optional, and the $10: owner, 2026-12-27. `ASSUMPTION`: no daily
+limit without the daily key, calendar days and months in the host's time zone,
+and the expected spend as in the feature.)
 
 ### SYS-125 What a Codex run costs
 
@@ -917,10 +923,10 @@ SHALL NOT start the run and SHALL say which price is missing. (StR-52.
 ### SYS-127 Both limits on screen
 
 THE SYSTEM SHALL show on the board, in the cost pane and in the cost line that
-`b42 cost --line` prints both Claude's plan window and today's Codex spend
-against its budget, and which of the two limits makes work wait. (StR-53. The
-`runs` tab has no cost line, removed on 2026-12-24; SYS-45 still places one
-there.)
+`b42 cost --line` prints both Claude's plan window and the Codex spend of this
+month and of today, each against its budget where it has one, and which limit
+makes work wait. (StR-53. The `runs` tab has no cost line, removed on
+2026-12-24; SYS-45 still places one there.)
 
 ### SYS-128 The run mode per CLI
 
