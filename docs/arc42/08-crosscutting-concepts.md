@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0063).
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
 
 ## What is stuck
 
@@ -158,7 +158,7 @@ without a push is not scanned. The owner is asked to accept this
 ## Text from strangers (#209)
 
 - Text of an issue reaches a step only through the stored copy of a feature or
-  bug, and the copy is written only from accepted text (ADR-0064). No step
+  bug, and the copy is written only from accepted text (ADR-0065). No step
   reads comments.
 - The monitor and Accept read issues that are not accepted, to find open ones
   and their markers. They pass none of that text on.
@@ -189,3 +189,5 @@ without a push is not scanned. The owner is asked to accept this
 - The two listings are tested: the owner's open `bug` issue that someone else
   edited is in `open_bugs` and not in `intake_bugs`; the monitor keeps its row
   open and opens no second issue; Accept does not report it as dropped.
+- A recorded issue that someone else then edits is tested too: the stored copy
+  stays, the work goes on, and there is one item over two passes.

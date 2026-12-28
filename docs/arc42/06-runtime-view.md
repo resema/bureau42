@@ -2,7 +2,7 @@
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149
 (ADR-0029, ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209
-(ADR-0063).
+(ADR-0065).
 
 ## `b42 stuck`
 
@@ -188,18 +188,25 @@ and Accept list open `bug` issues without these steps: an issue that is not
 accepted is still open for them.
 
 1. Read the issue and its adoption, if any.
-2. With no adoption: accepted if the owner wrote it and nobody else changed it
-   (#207).
+2. With no adoption: accepted if the owner wrote it and nobody else changed its
+   title or body. This check is new with this feature; PR #207 is not on the
+   default branch (ADR-0065).
 3. With an adoption: accepted if nobody but the owner changed it after
    `changed_at`, and either the owner did or title and body equal the stored
    ones.
 4. Accepted: record the text just checked, unless the issue is recorded
-   already. Close an item still open that says it is left alone.
-5. Not accepted: record nothing, and tell the owner once, as #207 does. The
-   item names the issue and `b42 adopt <issue>` (SYS-156), with `--repo` if
-   more than one repository is registered.
+   already. Close an item still open that says it is left alone, and clear the
+   "told" mark.
+5. Not accepted: record nothing, and tell the owner once. The item names the
+   issue and `b42 adopt <issue>` (SYS-156), with `--repo` if more than one
+   repository is registered.
 
 Step 4 also closes an item that a pass raised while the command ran.
+
+An issue that is recorded already and then edited by someone else takes step 5
+too. Its feature or bug keeps the stored title and body and goes on with them,
+started or not; the item says so. Only `b42 adopt` replaces the copy, and only
+while no step has taken the text (ADR-0065).
 
 ## The bug lane takes a text (#209)
 
