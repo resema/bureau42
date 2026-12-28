@@ -13,6 +13,10 @@
   1 skipped. Afterwards one line of `settings.rs` was joined for `cargo fmt`.
 - `cargo clippy -p b42-store --all-targets -- -D warnings` and
   `cargo fmt --all --check` are clean.
+- The test and clippy results above are from the earlier attempt, which ran
+  past 1200 s. The retry did not build or test again. It read the code against
+  the spec, found no `todo!()` or `unimplemented!()` in `b42-store/src`, ran
+  `cargo fmt --all --check` (clean) and changed only this handoff.
 
 ## Assumptions
 
@@ -29,7 +33,9 @@
 
 ## Owner answers
 
-none
+- Owner's note on the retry: build and test only the touched crates; if the
+  work is already committed, do not rebuild, check it and commit only a handoff
+  update.
 
 ## Next
 
