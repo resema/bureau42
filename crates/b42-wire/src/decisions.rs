@@ -115,33 +115,38 @@ impl DecisionSync {
         Ok(())
     }
 
-    /// Open PRs with the `decision` label.
+    /// Open PRs with the `decision` label, from every page: others' PRs must
+    /// not push a decision PR out of sight (#210).
     async fn decision_prs(&self, github: &str) -> Result<Vec<Pr>> {
-        let v = self
-            .gh
-            .api(
-                "GET",
-                &format!("repos/{github}/pulls?state=open&per_page=100"),
-                &[],
-            )
-            .await
-            .map_err(api_err)?;
-        Ok(v.as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .filter(|p| {
-                p["labels"]
-                    .as_array()
-                    .is_some_and(|l| l.iter().any(|l| l["name"] == LABEL))
-            })
-            .filter_map(|p| {
-                Some(Pr {
-                    number: p["number"].as_i64()? as i32,
-                    branch: p["head"]["ref"].as_str()?.to_owned(),
-                })
-            })
-            .collect())
+        let first = format!("repos/{github}/pulls?state=open&per_page=100");
+        let mut out = Vec::new();
+        for page in 1.. {
+            let path = match page {
+                1 => first.clone(),
+                _ => format!("{first}&page={page}"),
+            };
+            let v = self.gh.api("GET", &path, &[]).await.map_err(api_err)?;
+            let pulls = v.as_array().map(Vec::as_slice).unwrap_or_default();
+            out.extend(
+                pulls
+                    .iter()
+                    .filter(|p| {
+                        p["labels"]
+                            .as_array()
+                            .is_some_and(|l| l.iter().any(|l| l["name"] == LABEL))
+                    })
+                    .filter_map(|p| {
+                        Some(Pr {
+                            number: p["number"].as_i64()? as i32,
+                            branch: p["head"]["ref"].as_str()?.to_owned(),
+                        })
+                    }),
+            );
+            if pulls.len() < 100 {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// The markdown files under `docs/` the PR changes (not removes).
@@ -403,6 +408,18 @@ impl DecisionSync {
             .map_err(api_err)?;
         if v["state"] != "open" {
             anyhow::bail!("the PR is not open any more");
+        }
+        // The commit goes to `branch` of this repository, so the head must be
+        // there. GitHub sends `"repo": null` for a deleted fork (#210).
+        // ASSUMPTION: an answer without the `repo` key passes, as the fakes of
+        // the u10 tests leave it out.
+        let elsewhere = v["head"].get("repo").is_some_and(|r| {
+            !r["full_name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(github))
+        });
+        if elsewhere {
+            anyhow::bail!("the head of the PR is not in {github}");
         }
         let branch = v["head"]["ref"].as_str().context("PR without head ref")?;
         let (text, sha) = self
