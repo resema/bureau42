@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F190 (ADR-0054).
+ADR-0030) and F190 (ADR-0054, ADR-0055).
 
 ## What is stuck
 
@@ -118,6 +118,9 @@ done.
 | Codex month or day budget, missing price | no | yes |
 | Deploy hold, same input, invalid settings file | yes | yes |
 | `story_cap`, one step per bug or feature lane | yes | yes |
+
+`story_cap` bounds the story runs going on; a story that only waits for a full
+limit does not count (ADR-0055).
 
 There is no fallback: only `[agent]` picks the CLI. A bug put first (F188,
 ADR-0043) holds runs only while the gate would let that bug's own step start;

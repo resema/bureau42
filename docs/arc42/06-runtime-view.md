@@ -1,7 +1,7 @@
 # 6. Runtime view
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F190 (ADR-0054).
+ADR-0030) and F190 (ADR-0054, ADR-0055).
 
 ## `b42 stuck`
 
@@ -174,7 +174,14 @@ a green commit: Build; `queued` with input: Resolve):
 3. With a slot under `story_cap`, start the run.
 
 So more than `story_cap` stories can be begun. No more than `story_cap` story
-runs go on at once, both CLIs together, because every run takes a slot.
+runs go on at once, both CLIs together, because every run takes a slot
+(ADR-0055, amending ADR-0013).
+
+The gate reads no plan usage itself; it judges by the recorded reading. The
+daemon's usage loop keeps that current: every 30 seconds it reads when a
+reading is due, whether or not any run starts (ADR-0013, amendment of
+2026-12-26). So a Claude story held for an expired reading is judged anew on a
+pass after the next successful read.
 
 ## The feature lane under a full limit
 

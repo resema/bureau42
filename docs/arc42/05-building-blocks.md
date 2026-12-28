@@ -1,8 +1,8 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F190 (ADR-0054). Earlier blocks are described in the ADRs. All
-names of new items below are `ASSUMPTION`.
+ADR-0030) and F190 (ADR-0054, ADR-0055). Earlier blocks are described in the
+ADRs. All names of new items below are `ASSUMPTION`.
 
 ## Stuck look and observer
 
@@ -158,7 +158,9 @@ The gate is a port of `b42-feature`: given a step, it returns nothing or the
 reason why a run of that step would wait now. `b42-wire` implements it: it
 looks up the step's CLI in the registry and asks that CLI's limit, the same
 judgment the runner makes, without recording a run. A scheduler without a gate
-of its own judges every step by Claude's window.
+of its own judges every step by Claude's window. The gate only reads what is
+recorded; the plan usage is kept current by the daemon's usage loop in `b42d`,
+as before.
 
 ### Data
 
