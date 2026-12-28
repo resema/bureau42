@@ -579,10 +579,97 @@ mod u7 {
     const PANES_WITH_NEW_PLAN_PANE: &str = r#"{"result":{"panes":[{"label":"b42d","pane_id":"w2:p1","tab_id":"w2:t1"},{"pane_id":"w2:p20","tab_id":"w2:t2"}]}}"#;
     const PLAN_TAB_CREATED: &str = r#"{"result":{"tabs":[{"label":"1","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t2","workspace_id":"w2"}]}}"#;
 
+    /// The words a POSIX shell makes of `cmd`, as when it is typed into a pane.
+    fn shell_words(cmd: &str) -> Vec<String> {
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("printf '%s\\0' {cmd}"))
+            .current_dir(tmp("shell-words"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "the shell refuses: {cmd}");
+        let out = String::from_utf8(out.stdout).unwrap();
+        out.strip_suffix('\0')
+            .unwrap()
+            .split('\0')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The system prompt in `plan_chat_command()`: the command is `claude
+    /// --append-system-prompt <text>`, with the text as one shell word.
+    fn prompt() -> String {
+        let cmd = layout::plan_chat_command();
+        // One line: it is typed into a pane (and the fake herdr logs lines).
+        assert!(!cmd.contains('\n'), "{cmd}");
+        let mut words = shell_words(&cmd);
+        assert_eq!(words.len(), 3, "{words:?}");
+        assert_eq!(words[..2], ["claude", "--append-system-prompt"]);
+        words.pop().unwrap()
+    }
+
+    fn assert_names_the_commands_and_the_rule(text: &str) {
+        for c in [
+            "b42 feature list",
+            "b42 feature earlier",
+            "b42 feature later",
+            "b42 feature park",
+            "b42 feature release",
+            "b42 feature \"<text>\" --milestone",
+            "b42 milestone new",
+            "b42 milestone add",
+            "b42 milestone move",
+            "b42 milestone remove",
+        ] {
+            assert!(text.contains(c), "`{c}` is not named: {text}");
+        }
+        assert!(
+            text.to_lowercase()
+                .contains("only after the owner says yes"),
+            "the rule to wait for a yes is missing: {text}"
+        );
+    }
+
+    #[test]
+    fn f149_the_chat_plans_the_plan_chat_command_names_the_planning_commands() {
+        assert_names_the_commands_and_the_rule(&prompt());
+    }
+
+    #[test]
+    fn f149_plan_chat_a_running_claude_with_the_prompt_is_still_recognised() {
+        let words = shell_words(&layout::plan_chat_command());
+        assert!(Kind::PlanChat.is_running(&words), "{words:?}");
+        let mut node = vec!["node".to_owned(), "/u/bin/claude".to_owned()];
+        node.extend_from_slice(&words[1..]);
+        assert!(Kind::PlanChat.is_running(&node), "{node:?}");
+    }
+
     // One test: it changes PATH, which the others of this module read.
     #[test]
     fn layout_fresh_idempotent_and_restart() {
+        let plan_chat = layout::plan_chat_command();
+        assert_names_the_commands_and_the_rule(&prompt());
+
+        // without `claude` on PATH both chats stay a shell
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let without = std::env::join_paths(
+            std::env::split_paths(&path).filter(|d| !d.join("claude").is_file()),
+        )
+        .unwrap();
+        // SAFETY: the tests of this module run in one thread (see `serial`).
+        unsafe { std::env::set_var("PATH", without) };
+        let none = (Kind::PlanChat.command(&opts()), Kind::Chat.command(&opts()));
+        // SAFETY: as above.
+        unsafe { std::env::set_var("PATH", path) };
+        assert_eq!(none, (None, None));
+
         with_claude();
+        assert_eq!(
+            Kind::PlanChat.command(&opts()).as_deref(),
+            Some(plan_chat.as_str())
+        );
+        assert_eq!(Kind::Chat.command(&opts()).as_deref(), Some("claude"));
+        let run_plan_chat = format!("pane run w1:p15 {plan_chat}");
 
         // fresh
         let root = tmp("u7-fresh");
@@ -640,7 +727,7 @@ mod u7 {
                 "pane rename w2:p20 plan",
                 "pane run w2:p20 '/bin/b42' plan",
                 "pane rename w1:p15 plan-chat",
-                "pane run w1:p15 claude",
+                run_plan_chat.as_str(),
                 // The data tab (SYS-45) comes after the plan tab.
                 "pane list --workspace w2",
                 "tab list",
@@ -670,7 +757,15 @@ mod u7 {
         proc(&f, &root, "w2:p3", "/bin/b42 steps");
         proc(&f, &root, "w2:p4", "/bin/b42 prs");
         proc(&f, &root, "w2:p6", "/bin/b42 plan");
-        proc(&f, &root, "w2:p7", "claude");
+        // the plan chat as it runs: `claude` with the prompt as one argument
+        std::fs::write(
+            root.join("proc-w2:p7.json"),
+            serde_json::json!({"result": {"process_info": {"foreground_processes": [
+                {"argv": shell_words(&plan_chat)}
+            ]}}})
+            .to_string(),
+        )
+        .unwrap();
         proc(&f, &root, "w2:p8", "/bin/b42 cost");
         proc(&f, &root, "w2:p9", "/bin/b42 db");
         let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
@@ -710,6 +805,7 @@ mod u7 {
             .into_iter()
             .filter(|c| c.starts_with("pane run"))
             .collect();
+        let restart_plan_chat = format!("pane run w2:p7 {plan_chat}");
         assert_eq!(
             runs,
             vec![
@@ -718,7 +814,7 @@ mod u7 {
                 "pane run w2:p2 claude",
                 "pane run w2:p4 '/bin/b42' prs",
                 "pane run w2:p6 '/bin/b42' plan",
-                "pane run w2:p7 claude",
+                restart_plan_chat.as_str(),
                 "pane run w2:p8 '/bin/b42' cost",
                 "pane run w2:p9 '/bin/b42' db",
             ]
@@ -753,6 +849,10 @@ mod u7 {
             t.contains(&"pane rename w2:p20 plan".to_owned())
                 && t.contains(&"pane rename w1:p9 plan-chat".to_owned()),
             "the two panes are labelled: {t:?}"
+        );
+        assert!(
+            t.contains(&format!("pane run w1:p9 {plan_chat}")),
+            "the added plan chat gets the command: {t:?}"
         );
         // a workspace from before SYS-45: `up` adds the data tab, once, after the plan tab
         let root = tmp("s45-old");

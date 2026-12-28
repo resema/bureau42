@@ -2,6 +2,7 @@
 //! SYS-9). A tick does at most one step of work, writes the result to
 //! `bugs`, and never blocks on an external wait: waits are polls.
 
+use crate::ci_outage;
 use crate::handoff::{self, Work};
 use crate::policy::{self, FixVerdict, Policy};
 use crate::ports::*;
@@ -387,6 +388,40 @@ impl Lane {
             .await
     }
 
+    /// CI of `sha` did not start (#182): the step is not judged. Ask for CI again when due,
+    /// tell the owner once, and wait; the CI timeout starts over when CI runs.
+    async fn ci_not_started(
+        &self,
+        bug: &Bug,
+        repo: &RepoRef,
+        sha: &str,
+        url: &str,
+        reason: &str,
+    ) -> Result<Outcome> {
+        self.ci_waits
+            .lock()
+            .unwrap()
+            .remove(&(bug.id, sha.to_string()));
+        if ci_outage::waits(&self.pool, repo.id, sha).await?
+            && let Err(e) = self.ports.code.restart_ci(repo, sha).await
+        {
+            eprintln!("b42: cannot run CI of {sha} again: {e:#}");
+        }
+        if ci_outage::claim_tell(&self.pool, repo.id).await? {
+            let (subject, title, body) = ci_outage::item(&repo.github, reason, url);
+            let raised = self
+                .ports
+                .inbox
+                .raise_exception(&subject, &title, &body, ci_outage::OPTIONS)
+                .await;
+            if let Err(e) = raised {
+                ci_outage::untell(&self.pool, repo.id).await?;
+                return Err(e);
+            }
+        }
+        Ok(Outcome::Waiting)
+    }
+
     // recorded: run `reproduce`, check the commit, push the branch.
     async fn reproduce(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         if self.close_if_green(bug, repo).await? {
@@ -453,7 +488,14 @@ impl Lane {
     // reproducing: wait for CI on the reproduce commit (red proof, SYS-3).
     async fn check_red(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let sha = bug.red_sha.clone().context("reproducing without red_sha")?;
-        match self.ports.code.ci_status(repo, &sha).await? {
+        let status = self.ports.code.ci_status(repo, &sha).await?;
+        if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+            ci_outage::ran(&self.pool, repo.id, &sha).await?;
+        }
+        match status {
+            CiStatus::NotStarted { url, reason } => {
+                self.ci_not_started(bug, repo, &sha, &url, &reason).await
+            }
             CiStatus::Pending => {
                 self.ci_pending(bug, repo, &sha, State::Recorded, "reproduce")
                     .await
@@ -492,6 +534,11 @@ impl Lane {
                             .ci_pending(bug, repo, &base_sha, State::Recorded, "base")
                             .await;
                     }
+                    Report::NotStarted { url, reason } => {
+                        return self
+                            .ci_not_started(bug, repo, &base_sha, &url, &reason)
+                            .await;
+                    }
                     Report::Missing(why) => {
                         let m = format!(
                             "there is no test report of the base commit {base_sha}, so no test \
@@ -502,9 +549,13 @@ impl Lane {
                             .await;
                     }
                 };
+                ci_outage::ran(&self.pool, repo.id, &base_sha).await?;
                 let head = match self.ports.code.test_report(repo, &sha).await? {
                     Report::Cases(c) => c,
                     Report::Pending => return Ok(Outcome::Waiting),
+                    Report::NotStarted { url, reason } => {
+                        return self.ci_not_started(bug, repo, &sha, &url, &reason).await;
+                    }
                     Report::Missing(why) => {
                         let m = format!(
                             "there is no test report of the reproduce commit: {why}\n\n{text}"
@@ -717,7 +768,14 @@ impl Lane {
     // fixing: wait for CI on the fix's head (green proof, SYS-5).
     async fn check_green(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let sha = bug.green_sha.clone().context("fixing without green_sha")?;
-        match self.ports.code.ci_status(repo, &sha).await? {
+        let status = self.ports.code.ci_status(repo, &sha).await?;
+        if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+            ci_outage::ran(&self.pool, repo.id, &sha).await?;
+        }
+        match status {
+            CiStatus::NotStarted { url, reason } => {
+                self.ci_not_started(bug, repo, &sha, &url, &reason).await
+            }
             CiStatus::Pending => self.ci_pending(bug, repo, &sha, State::Red, "fix").await,
             CiStatus::Success { url } => {
                 bug.green_ci_url = Some(url);
@@ -777,7 +835,14 @@ impl Lane {
     // queued: wait for the merge, then for CI on main, then close (SYS-6, SYS-7).
     async fn queued(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         if let Some(merge) = bug.merge_sha.clone() {
-            return match self.ports.code.main_ci_status(repo, &merge).await? {
+            let status = self.ports.code.main_ci_status(repo, &merge).await?;
+            if matches!(status, CiStatus::Success { .. } | CiStatus::Failure { .. }) {
+                ci_outage::ran(&self.pool, repo.id, &merge).await?;
+            }
+            return match status {
+                CiStatus::NotStarted { url, reason } => {
+                    self.ci_not_started(bug, repo, &merge, &url, &reason).await
+                }
                 CiStatus::Pending => {
                     if !self.ci_wait_expired(bug, repo, &merge).await? {
                         return Ok(Outcome::Waiting);
