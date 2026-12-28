@@ -19,9 +19,13 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 struct Settings {
     /// From how many percent of the plan window on new runs wait (SYS-38).
     usage_limit_percent: Option<f64>,
+    /// The `[agent]` table of the same file (#189). `b42-agents` reads and checks it.
+    #[serde(rename = "agent")]
+    _agent: Option<toml::Table>,
 }
 
-/// Read the settings from now on; `b42` and `b42d` call it when they start.
+/// Read the settings from now on; `b42` and `b42d` call it when they start. `b42-agents` finds
+/// its `[agent]` table by the same rule for the path: change both together.
 pub fn enable() {
     let set = |v: &str| std::env::var_os(v).filter(|p| !p.is_empty());
     let file = set(FILE_ENV)
