@@ -62,6 +62,12 @@ fn usage_limit_in(text: &str) -> Result<Option<f64>> {
     Ok(Some(pct / 100.0))
 }
 
+/// The owner's exact host names that step containers may reach besides the built-in ones; empty:
+/// no file or no entry. An invalid entry or file is an error.
+pub fn allowed_hosts() -> Result<Vec<String>> {
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
