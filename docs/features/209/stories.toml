@@ -1,6 +1,10 @@
 # Order against feature 179 (ASSUMPTION: its plan was not readable when this
 # was cut; only the Check finding's quote of `undo-bug` was): 179 goes first in every file both features touch. s1, s5, s3 and s4
 # start only from a default branch that has all of 179 merged. s2 need not wait.
+#
+# PR #207 (author check, issue #183) is not on the default branch, so this
+# feature adds the author check and the "left alone" Inbox item as its own rules
+# (ASSUMPTION). Where ADR-0064 or arc42 rely on #207, the specs here hold.
 
 [[story]]
 id = "s1"
@@ -34,22 +38,24 @@ no named author, or an incomplete history, counts as someone else's.
 Store (`b42-store`, one migration, next free number): `adoptions` as in arc42
 5, replaced when adopted again, and `bugs.text_taken_at`, set by the migration
 for every bug that has a row in `step_runs` or is not `recorded`. Read and write
-functions that can run in a caller's transaction. Also what intake and
-`b42 adopt` need for the "left alone" Inbox item of one repository and issue:
-raise it once, close it with an answer, and forget that it was told. If the
-author check of PR #207 already keeps such a mark or item, use it instead of
-adding a second one.
-The database refuses an answer that is not among the item's options. A new item
-has `adopted` among them, names each option and what it does (SYS-30), is of an
-existing kind, and has a subject that no handling of answers selects. Closing
-adds `adopted` to the options first where it is missing, as on an item #207
-raised. If 179 gave Inbox answers an author, the close takes it from the caller
-and stores it as 179 defines.
+functions that can run in a caller's transaction.
+The "left alone" Inbox item is this design's own rule, since PR #207 is not on
+the default branch (ASSUMPTION). Store what intake and `b42 adopt` need for it:
+at most one item per repository and issue; raise it once, also after the owner
+answered it; close it with the answer `adopted`; and forget that it was told, so
+that it can be raised again. The database refuses an answer that is not among
+the item's options. The item has the options `leave` (close the item, the issue
+stays left alone) and `adopted` (set by `b42 adopt`; answering it by hand adopts
+nothing), names each and what it does (SYS-30), is of an existing kind, and has
+a subject that no handling of answers selects. If #207 is on the default branch
+by then, use its mark and item instead of adding a second one, and add `adopted`
+to the options of its item before closing it. If 179 gave Inbox answers an
+author, the close takes it from the caller and stores it as 179 defines.
 Done when tests show: each author; each order of changes; a change in the same
 second as the adoption; a change undone; a row replaced on a second adoption;
-the migration's mark on bugs that existed before it; the item raised once,
-closed, and raised again after it is forgotten; an open item without the
-`adopted` option closed with it.
+the migration's mark on bugs that existed before it; the item raised once, not
+raised again after the owner answered it, closed, and raised again after it is
+forgotten.
 """
 
 [[story]]
@@ -147,10 +153,12 @@ records (arc42 5 and 6, "Intake of an issue"; ADR-0064 decisions 5 and 6).
 `IssueForge::intake_bugs` is new, without a default body, and returns the
 accepted bugs; the bug lane's intake uses it. `open_features` returns the
 accepted features. `open_bugs` keeps listing every open `bug` issue for the
-monitor and Accept, and neither raises nor closes an item. Build on the author
-check of PR #207 where it is on the default branch, and move its filter out of
-`open_bugs`; where it is not, this story adds the check. The owner is the
-account #207 names, else the owner part of `owner/name`.
+monitor and Accept, and neither raises nor closes an item. PR #207 is not on the
+default branch (ASSUMPTION), so this story adds the author check, at intake
+only, and the "left alone" item of s1 as this design's own rule. The owner is
+the owner part of `owner/name` (ASSUMPTION). If #207 is on the default branch by
+then, build on it: move its filter out of `open_bugs` and take the owner it
+names.
 Accepted: the checked title and body are handed on, and an open "left alone"
 item of the issue is closed. Not accepted: nothing is recorded, and one Inbox
 item tells the owner, self-contained (SYS-30), naming the issue and
