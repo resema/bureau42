@@ -1,0 +1,210 @@
+[[story]]
+id = "run-cli"
+n = 1
+builds = ["SYS-123", "SYS-121"]
+title = "Every step run records its CLI; Claude's limits count Claude only"
+after = []
+paths = [
+    "crates/b42-store/migrations/**",
+    "crates/b42-store/src/usage.rs",
+    "crates/b42-store/tests/schema.rs",
+    "crates/b42-store/tests/usage.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/tests/usage.rs",
+    "crates/b42-runner/tests/runner.rs",
+]
+spec = """
+A migration (next free number) adds to `step_runs`: `agent` (text, not null,
+default `claude`), `cost_usd` (null for a Claude run) and `cost_estimated`
+(boolean). The runner writes `agent` (the adapter's id) in the insert.
+The plan window's in-flight sum, expected usage, `used_pu` and the hold of a
+hit usage limit read only rows with `agent = 'claude'`.
+Done when: on a TestSchema, a running or finished `codex` row changes neither
+what the guard reserves nor what it expects of a Claude step; a row from before
+the migration counts as Claude's; a run has its CLI while it is `running`.
+"""
+
+[[story]]
+id = "codex-budget"
+n = 2
+builds = ["SYS-124", "SYS-125", "SYS-126"]
+title = "The Codex budget: settings keys, prices, spend and judgment"
+after = ["run-cli"]
+paths = [
+    "crates/b42-store/src/budget.rs",
+    "crates/b42-store/src/settings.rs",
+    "crates/b42-store/src/lib.rs",
+    "crates/b42-store/tests/budget.rs",
+    "crates/b42-store/tests/settings.rs",
+]
+spec = """
+Settings: `codex_monthly_budget_usd` (0 or more, $10 without it),
+`codex_daily_budget_usd` (0 or more, no daily limit without it) and
+`codex_price."<model>"` with `input`, `cached_input`, `output` in dollars per
+million tokens, all three needed. The file keeps `[agent]` readable (#189) and
+is read at each use; an invalid one is an error, so no run starts.
+A new `budget` module judges a Codex run of a step and model, under the same
+admission lock as the plan window: it returns the price and the expected spend
+(0.75 quantile of the step's last 20 Codex runs with a cost that is not
+estimated, $1 with none), or why the run waits. The reasons name the missing
+price (or the missing model), the "monthly Codex budget" or the "daily Codex
+budget". It also prices tokens (uncached input, cached input, output).
+Spend is `cost_usd` of Codex runs started in the host's calendar day or month.
+A run `running` under 120 minutes is in flight, not spend; an older one is
+spend. With none in flight a budget holds when spend reaches it; else when
+spend, the in-flight expected spend and the new run's together reach it.
+Done when: TestSchema tests with rows of both CLIs and a test settings file show
+each rule, a budget of 0 holding, and both budgets needing room.
+"""
+
+[[story]]
+id = "runner-limit"
+n = 3
+builds = ["SYS-120", "SYS-124", "SYS-125", "SYS-126", "SYS-128"]
+title = "The runner picks the limit and run mode per CLI and records cost"
+after = ["codex-budget"]
+paths = [
+    "crates/b42-agent/src/lib.rs",
+    "crates/b42-agent/src/fake.rs",
+    "crates/b42-agent-claude/src/lib.rs",
+    "crates/b42-agent-codex/src/lib.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/error.rs",
+    "crates/b42-runner/tests/budget.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-wire/tests/agent.rs",
+]
+spec = """
+`Capabilities` gains `billed_per_token` (Claude false, Codex true); the runner
+branches on it, not on a name. A billed run asks only the budget: no plan usage
+read, no window, no hit usage limit (SYS-120). The deploy hold and the
+same-input rule hold both. Judged early and again in the insert's transaction.
+The run is inserted with the expected spend in `cost_usd`, marked estimated.
+At the end of a run that reported tokens it gets tokens times the price read at
+the start and the mark is cleared; else the expected spend stays.
+The mode is interactive only if `B42_RUN_MODE` says so and the CLI can;
+otherwise headless, with no session id.
+A budget refusal is a new `RunnerError` whose text is the budget's reason; the
+wiring maps it to `PlanWindowHeld`, so work keeps its state and nothing is
+recorded.
+Done when (fake container runtime, no Codex key, no call to OpenAI): with
+Claude's window full or unread a Codex run starts and a Claude run does not; a
+running Codex run does not hold a Claude run just under the limit; budget 0 and
+a missing price refuse a Codex run and hold no Claude run; a killed run keeps
+its estimate; with mode interactive a Codex run runs headless.
+"""
+
+[[story]]
+id = "story-gate"
+n = 4
+builds = ["SYS-122"]
+title = "The scheduler asks a gate per story step"
+after = ["runner-limit"]
+paths = [
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-feature/src/lib.rs",
+    "crates/b42-feature/src/ports.rs",
+    "crates/b42-feature/tests/sched.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/lib.rs",
+    "crates/b42-wire/src/gate.rs",
+    "crates/b42-wire/src/lib.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/src/routing.rs",
+    "crates/b42-wire/tests/gate.rs",
+    "crates/b42d/src/main.rs",
+]
+spec = """
+A gate port of `b42-feature` says, for a step, why a run of it would wait now,
+or nothing. `b42-wire` implements it: the step's CLI and model from the
+registry, then the same judgment the runner makes, recording no run. The daemon
+gives the scheduler this gate; without one the scheduler judges by Claude's
+window as before.
+Before a Test, Build or Resolve run the scheduler asks the gate. With a reason
+it takes no slot and logs the reason once per pass and reason. A `building`
+story with no run going on whose Build the gate holds counts for nothing in the
+story cap. No more than the cap of story runs go on at once, both CLIs
+together. The deploy hold stays.
+If F188's hold for a bug put first is on main when this is built, it holds only
+while the gate would let that bug's own step start.
+Done when: three stories waiting to Build on a full Claude window do not stop a
+fourth story's Test routed to Codex; runs never exceed the cap.
+"""
+
+[[story]]
+id = "cost-limits"
+n = 5
+builds = ["SYS-127"]
+title = "Cost pane and cost line show both limits"
+after = ["codex-budget"]
+paths = [
+    "crates/b42-board/src/cost.rs",
+    "crates/b42-board/src/cost_render.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/tests/cost.rs",
+    "crates/b42-board/tests/db.rs",
+]
+spec = """
+The loaders of the cost pane and of `b42 cost --line` read the Codex spend of
+this month and of today and the budgets from the settings file. Both show them
+beside Claude's window, each against its budget where it has one, and mark the
+limit that makes work wait. In the line the Codex part comes after
+`running now ... pu` and before `4 data ›`. The pane names the CLI of each run
+and shows a Codex run's dollars, marked when estimated. Codex dollars are not
+added to pu, $4 per pu or the $200 budget.
+The `--demo` data carry no Codex figures, and without them nothing of Codex is
+drawn, so the demo line and the look test stay as they are.
+Done when: TestSchema tests with rows of both CLIs show the figures, the marks
+for a used-up day and month, a Codex and a Claude run going on together, and
+pu totals without Codex dollars.
+"""
+
+[[story]]
+id = "board-limits"
+n = 6
+builds = ["SYS-127"]
+title = "The board shows both limits"
+after = ["cost-limits"]
+paths = [
+    "crates/b42-board/src/model.rs",
+    "crates/b42-board/src/render.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/tests/db.rs",
+    "crates/b42-board/tests/limits.rs",
+]
+spec = """
+The `b42 board` pane shows Claude's plan window and the Codex spend of this
+month and of today, each against its budget where it has one, and marks which
+limit makes work wait. Same source and settings as the cost pane.
+The `--demo` board carries no limits, and without them nothing is drawn, so the
+look test stays as it is.
+Done when: a board loaded from a TestSchema with a finished Codex run and a
+current Claude reading renders all of them, also in a narrow pane, and marks a
+used-up budget and a full window.
+"""
+
+[[story]]
+id = "lanes-demo"
+n = 7
+builds = ["SYS-120", "SYS-122"]
+title = "Lanes name the limit a run waits for; the acceptance demo passes"
+after = ["story-gate", "board-limits"]
+paths = [
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-wire/tests/two_limits.rs",
+]
+spec = """
+The log lines of the bug lane, the feature lane, the stories and Accept give the
+refusal's own reason and no longer say "plan window" for a run that waits for a
+Codex budget or price. After a wait the bug sweep goes on to the next bug; a
+Shape run held by either limit leaves the feature as it was.
+Done when: every scenario of the acceptance demo of `feature.md` holds, with
+`reproduce` and `test` routed to Codex with a priced model: tests drive the
+lanes and scheduler with a fake container runtime and a test settings file, for
+those not already proven by the earlier stories. The "needs F188" scenario
+counts only if F188 is on main.
+"""
