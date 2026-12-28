@@ -86,7 +86,8 @@ the start and the mark is cleared; else the expected spend stays.
 A run is interactive only if its step's spec asks for it (`B42_RUN_MODE`) and
 the CLI can; otherwise it is headless, with no session id (ADR-0054). The runner
 never turns a headless spec interactive: a step that another decision makes
-headless (`decide`, ADR-0036, if on main) stays headless on Claude too.
+headless (`decide`, ADR-0036, if on main) stays headless on Claude too
+(ADR-0056).
 A budget refusal is a new `RunnerError` whose text is the budget's reason; the
 wiring maps it to `PlanWindowHeld`, so work keeps its state and nothing is
 recorded.
@@ -132,7 +133,7 @@ pass judges again.
 Before a Test, Build or Resolve run the scheduler asks the gate. With a reason
 it takes no slot and logs the reason once per pass and reason. The story cap
 leaves out only a `building` story with `green_sha` empty, no run going on and a
-Build the gate holds (ADR-0054, ADR-0055). Every other story counts as before,
+Build the gate holds (ADR-0055, ADR-0056). Every other story counts as before,
 also one waiting for CI on its Build head (`green_sha` set). No more than the
 cap of story runs go on at once, both CLIs together. The deploy hold stays.
 The status line of ADR-0053 reads superseded by ADR-0054 (number kept).
