@@ -1143,8 +1143,10 @@ do what `b42 bug start` does for it, with the same refusals shown in the pane.
 
 From [the feature](../features/230/feature.md). ASSUMPTION: not approved by the
 owner until its design pull request merges. Once it does, SYS-166 narrows
-SYS-38 for a CLI without usage readings, SYS-165 narrows SYS-44, and SYS-169
-replaces the named vendor APIs of SYS-101 (`ASSUMPTION`).
+SYS-15, SYS-38 and SYS-45 for a CLI without usage readings, SYS-165 narrows
+SYS-44, SYS-169 replaces the named vendor APIs of SYS-101, and SYS-164 amends
+[ADR-0009](../arc42/09-decisions/ADR-0009-run-panes-are-interactive.md) for a
+CLI without interactive mode (`ASSUMPTION`).
 
 ### SYS-160 The places a new CLI touches
 
@@ -1189,10 +1191,10 @@ it. (StR-92. `ASSUMPTION`: the whole entry.)
 ### SYS-166 A CLI without usage readings
 
 WHERE an adapter has no usage readings, THE SYSTEM SHALL start its runs with no
-plan window, count them in no other agent's window, estimate no usage, pu or
-dollars for them and say in the cost pane that there is no reading. (StR-92.
-`ASSUMPTION`: the whole entry; a limit the CLI reports when hit still makes its
-runs wait.)
+plan window, count them in no other agent's window, record no plan usage for
+them (not zero), estimate no usage, pu or dollars, leave them out of the pu,
+dollar and budget figures and say so in the cost pane. (StR-92. `ASSUMPTION`:
+the whole entry; a limit the CLI reports when hit still makes its runs wait.)
 
 ### SYS-167 A CLI that chooses its own session id
 
@@ -1204,12 +1206,12 @@ entry.)
 ### SYS-168 One contract for every adapter
 
 THE SYSTEM SHALL test every adapter in the workspace against the same contract,
-a recorded stream and the fallback of each capability it lacks included. (StR-91,
-StR-92. `ASSUMPTION`: the fallbacks are part of the contract.)
+a recorded stream and the fallback of each capability it lacks included.
+(StR-91, StR-92. `ASSUMPTION`: the fallbacks are part of the contract.)
 
 ### SYS-169 A new CLI stays inside the step's limits
 
 THE SYSTEM SHALL take from a step's adapter the hosts its CLI needs and the
 forms of its login, and SHALL apply them to the allowed list of that step's
-container and to the scan of its pushes, as SYS-101 and SYS-103 require. (StR-31,
-StR-32, StR-91. `ASSUMPTION`: the whole entry.)
+container and to the scan of its pushes, as SYS-101 and SYS-103 require.
+(StR-31, StR-32, StR-91. `ASSUMPTION`: the whole entry.)

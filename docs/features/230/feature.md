@@ -1,9 +1,10 @@
 # Add an agent CLI in one place
 
 A third or fourth agent CLI is added to bureau42 by following one guide, in a
-few known places. Nothing else in bureau42 knows which CLIs exist, so the owner
-depends on no vendor. A CLI that can do less than Claude Code still runs. A
-fake third CLI, added by the guide alone, proves it.
+few known places. No step run depends on a particular CLI, so no step ties the
+owner to one vendor. A CLI that can do less than Claude Code still runs. A fake
+third CLI, added by the guide alone, proves it. The owner's two chat panes stay
+on Claude Code (see the assumptions).
 
 Serves: StR-31, StR-32, StR-91, StR-92
 Reuses: StR-31, StR-32, SYS-15, SYS-29, SYS-38, SYS-44, SYS-45, SYS-101, SYS-103
@@ -52,8 +53,13 @@ Neutral places:
 
 - ASSUMPTION: the container user and its home become the neutral `agent` and
   `/home/agent`, one for all CLIs, not one per adapter.
-- ASSUMPTION: the plan chat pane stays a Claude Code session. It is the owner's
-  own chat, not a step run. The issue does not name it.
+- ASSUMPTION: the `chat` pane of the board tab stays a Claude Code session. It
+  starts `claude`. It is the owner's own chat, not a step run.
+- ASSUMPTION: the `plan-chat` pane of the plan tab stays a Claude Code session
+  too. It starts `claude` with a planning prompt, and is no step run either.
+- ASSUMPTION: so "no lock-in" does not cover the two chat panes. Without
+  `claude` on the host's `PATH` each stays a shell. The CI check does not see
+  them, as they name the program and no adapter crate.
 - ASSUMPTION: the CI check covers shipped code and its dependencies. Tests
   under `tests/` and dev-dependencies may still name an adapter.
 
@@ -73,6 +79,20 @@ Fallbacks:
   none; the run pane is found by the run, not by the id.
 - ASSUMPTION: token usage is not an optional capability: every adapter reports
   tokens, or the step budget cannot hold.
+
+What it changes in earlier decisions, approved with this design:
+
+- ASSUMPTION: ADR-0009 (every agent step is an interactive session) is amended:
+  it holds for a CLI with an interactive mode, and a CLI without one runs
+  headless (SYS-164). The design records the amendment in an ADR.
+- ASSUMPTION: SYS-15 is narrowed: for a CLI without usage readings a run records
+  model, tokens and wall time, and no plan usage, not even zero (SYS-166).
+- ASSUMPTION: SYS-45 is narrowed: such runs have no pu or dollars, so the pu and
+  dollar figures and the share of the monthly budget leave them out, and the
+  cost pane says so (SYS-166).
+- ASSUMPTION: SYS-38 is narrowed (no plan window for such a CLI, SYS-166),
+  SYS-44 too (no prompts to avoid, SYS-165), and SYS-169 replaces the named
+  vendor APIs of SYS-101.
 
 ## Acceptance demo
 

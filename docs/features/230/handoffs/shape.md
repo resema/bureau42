@@ -7,6 +7,9 @@
 - Added StR-91, StR-92 and SYS-160 to SYS-169.
 - Reused StR-31, StR-32, SYS-15, SYS-29, SYS-38, SYS-44, SYS-45, SYS-101 and
   SYS-103.
+- Rerun after Check: all three findings fixed. The intent now names what it
+  narrows (SYS-15, SYS-38, SYS-44, SYS-45, SYS-101), says it amends ADR-0009,
+  and names both chat panes.
 - Docs only. No code, test or ADR changed, and the guide and the template
   adapter are not written. Nothing was run or tested.
 - Seen in the code at `7878d5d`:
@@ -19,9 +22,11 @@
   - `b42-agent` holds `AGENT_HOME = "/home/claude"`.
   - The Codex adapter has all four capabilities off and refuses an interactive
     run.
-  - In `crates/b42-herdr`, the Claude tie found is the plan chat's command
-    (`layout.rs`); no run pane title naming Claude was found, although the
+  - In `crates/b42-herdr`, `layout.rs` starts `claude` in two panes, `chat`
+    and `plan-chat`; no run pane title naming Claude was found, although the
     issue says pane titles are Claude's.
+  - The Codex adapter records a `plan_usage` of 0 per run
+    (`b42-agent-codex/src/decode.rs`); SYS-166 asks for none.
 - Disagreements between documents and code:
   - `docs/design/codex-cli-adapter.md` puts `[agent]` in `bureau42.toml`; the
     code reads the host's settings file only. The feature follows the code.
@@ -40,7 +45,10 @@
   its container.
 - ASSUMPTION: the adapter declares the CLI's hosts and login forms.
 - ASSUMPTION: the fake's registry arm exists in test builds only.
-- ASSUMPTION: the container user becomes `agent`; the plan chat stays Claude.
+- ASSUMPTION: the container user becomes `agent`.
+- ASSUMPTION: both chat panes, `chat` and `plan-chat`, stay Claude Code.
+- ASSUMPTION: SYS-164 amends ADR-0009; SYS-166 narrows SYS-15, SYS-38 and
+  SYS-45.
 - ASSUMPTION: the CI check leaves tests and dev-dependencies alone.
 
 The full list is in `feature.md`.
@@ -58,10 +66,14 @@ For the owner, at T1:
 
 - The main guess: a CLI without usage readings is held by no plan window. It
   can then spend without limit until the CLI itself reports one. SYS-166
-  narrows SYS-38, your decision.
+  narrows SYS-38, your decision. Its runs are also missing from the pu, dollar
+  and budget figures (SYS-15, SYS-45 narrowed). This covers Codex too, as far
+  as its adapter has no usage readings.
 - The second: a CLI without permission prompts never asks you (SYS-165).
-- The plan chat stays on Claude Code. If "no lock-in" covers it too, it needs a
-  requirement of its own.
+- A CLI without interactive mode runs headless, which amends ADR-0009
+  (SYS-164).
+- Both chat panes stay on Claude Code. If "no lock-in" covers them too, that
+  needs a requirement of its own.
 
 For Design and Cut:
 
