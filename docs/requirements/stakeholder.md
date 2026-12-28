@@ -47,3 +47,13 @@ owner's Claude login. (Owner, issue #184.)
 
 The owner learns in the Inbox what was refused or stopped, and widens the list
 of allowed places themselves. (Owner, issue #184.)
+
+### StR-81 Take on someone else's issue
+
+The owner lets bureau42 work on an issue someone else wrote, one issue at a
+time, and nobody else can. (Issue #209.)
+
+### StR-82 Work only on text the owner accepted
+
+bureau42 does not act on text in an issue that someone else wrote or changed
+unless the owner adopted that text. (Issue #209; `ASSUMPTION`: the wording.)
