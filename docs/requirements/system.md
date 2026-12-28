@@ -339,6 +339,12 @@ the actual usage from Claude Code on the host, at most once a minute after a
 failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
 SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
 
+THE SYSTEM SHALL NOT start a run on a reading older than a few minutes; it
+SHALL read the usage again first. WHEN the usage read has a week line and no
+current-session line, THE SYSTEM SHALL take the 5-hour window as 0 % used.
+(Issue #208.) ASSUMPTION: "a few minutes" is 5, and the usage is read anew
+from 4 minutes on; the cost pane still shows a reading for 30 minutes.
+
 IF a run hits Claude's usage limit, THEN THE SYSTEM SHALL end it with the reason
 `usage-limit`, treat it as a wait and not as a failure, and start no run before
 the reset time Claude named. (Issue #159.) ASSUMPTION: the message is a
