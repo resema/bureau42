@@ -12,6 +12,10 @@
 - Runs in flight still count.
 - The full test command passed (1149 passed, 1 skipped). `cargo fmt --check`
   and clippy with `-D warnings` are clean.
+- Checked again on 2026-12-28, after the report "The fix step produced no
+  commit": the fix was already on the branch (`36435c7`). The full test
+  command (1149 passed, 1 skipped, about 11 minutes), `fmt` and clippy passed
+  again. No code or test changed in this second pass.
 - Expected behaviour 2 has no rule of its own. A larger window makes each
   reservation about 14 times smaller, so a large step is held much closer to
   the limit than before. Near the limit, smaller steps of other lanes can
