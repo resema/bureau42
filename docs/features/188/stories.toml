@@ -56,6 +56,7 @@ paths = [
     "crates/b42-wire/tests/agent.rs",
     "crates/b42-feature/src/sched.rs",
     "crates/b42-feature/tests/sched.rs",
+    "docs/arc42/08-crosscutting-concepts.md",
 ]
 spec = """
 arc42 08 "Holds on new runs" and ADR-0043. While the choice holds, `run_step`
@@ -66,7 +67,12 @@ no Inbox item. Recording the chosen bug's run deletes the choice in the same
 transaction. Plan window, deploy hold and usage limit apply to the chosen bug
 as before. Runs in flight are not touched. In sched.rs no story takes a slot
 while the choice holds.
-Done when: tests run the real `run_step` with a fake container runtime on a
+Also correct the last sentences of arc42 08 "Holds on new runs" (owner,
+2026-12-27): a deploy hold also holds new merges (SYS-64, the claim in
+crates/b42-queue/src/engine.rs); only the bug put first, the plan window and
+the usage limit leave the merge queue alone. Runs in flight and steps without
+an agent run stay not held. This is a text change and needs no test.
+Done when: that section says so, and tests run the real `run_step` with a fake container runtime on a
 TestSchema (arc42 08 "Tests of a bug put first"): another bug's run and a
 feature's run are refused and leave no run row; the chosen bug's run is
 recorded and the choice is gone, after which the others start; with the window
@@ -148,19 +154,44 @@ choice is deleted. Demo "the board names it until it starts".
 """
 
 [[story]]
+id = "f149-gate"
+n = 9
+builds = ["SYS-116"]
+title = "Gate: the F149 stories this plan builds on are merged"
+after = ["command", "board-line"]
+paths = ["crates/b42-board/tests/f149_gate.rs"]
+spec = """
+A gate, not a build (owner, 2026-12-27: the order must be enforced). It writes
+no test and no code, and it makes no scenario of the demo pass. The Test step
+looks at the default branch for all three:
+- `layout::plan_chat_command()` (F149 `chat-prompt`);
+- the command `b42 plan-selected` (F149 `roadmap-tab`);
+- the keys `K`, `J`, `p`, `m`, `n`, `i` on the selected feature, with their
+  tests (F149 `pane-actions`, planned in
+  `crates/b42-board/tests/plan_keys.rs`).
+If all three are there: commit nothing and give the verdict `satisfied`, naming
+existing tests that cover each of them, among them tests of the keys. If any is
+missing: commit nothing and write NO `.b42/test.json`. Say in the handoff what
+is missing. The rejection, also of the rerun, is intended: it raises an
+exception to the owner, who answers `retry` once F149 is merged. Never give
+`satisfied` for a part that is missing, and never write a test, a stub or code
+to get past the gate.
+Done when: the story is `satisfied`.
+"""
+
+[[story]]
 id = "chat-command"
 n = 6
 builds = ["SYS-86"]
 title = "The plan chat is told b42 bug start"
-after = ["command"]
+after = ["command", "f149-gate"]
 paths = [
     "crates/b42-herdr/src/layout.rs",
     "crates/b42-herdr/tests/chat_bug_start.rs",
 ]
 spec = """
-Needs `layout::plan_chat_command()` of F149 (story `chat-prompt`) on the
-default branch (`ASSUMPTION`: merged before this story runs). Its text also
-names `b42 bug start <issue>` among the commands that change something, so the
+Builds on `layout::plan_chat_command()` of F149 (story `chat-prompt`), which
+`f149-gate` has found on the default branch. Its text also names `b42 bug start <issue>` among the commands that change something, so the
 chat runs it only after the owner's yes.
 Done when: a test finds `b42 bug start` in the returned command.
 """
@@ -170,7 +201,7 @@ id = "plan-bugs"
 n = 7
 builds = ["SYS-116"]
 title = "The Plan tab lists the bugs, marks the chosen one and selects one"
-after = ["command", "board-line"]
+after = ["command", "board-line", "f149-gate"]
 paths = [
     "crates/b42-store/migrations/*plan_bug*.sql",
     "crates/b42-board/src/plan.rs",
@@ -186,9 +217,9 @@ paths = [
     "docs/design/look-test.md",
 ]
 spec = """
-Built on the three-pane Plan tab of F149 (story `roadmap-tab`, and after
-`pane-actions`), which must be on the default branch (`ASSUMPTION`: merged
-before this story runs). arc42 05 "Plan tab". The pane `roadmap` lists below
+Built on the three-pane Plan tab of F149 (stories `roadmap-tab` and
+`pane-actions`), which `f149-gate` has found on the default branch. arc42 05
+"Plan tab". The pane `roadmap` lists below
 the milestone rows, in a list `bugs`, number, title and state of every bug that
 is not done or dropped, the chosen one marked. `j`/`k` reach it. A selected bug
 is the new nullable `plan_view.bug_id` (migration, next free number), set
