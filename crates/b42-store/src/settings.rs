@@ -19,6 +19,12 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 struct Settings {
     /// From how many percent of the plan window on new runs wait (SYS-38).
     usage_limit_percent: Option<f64>,
+    /// Hosts that step containers may reach besides the built-in ones (SYS-101).
+    #[serde(default)]
+    allowed_hosts: Vec<String>,
+    /// `b42-agents` reads this table from the same file; it is only accepted here.
+    #[serde(rename = "agent")]
+    _agent: Option<toml::Table>,
 }
 
 /// Read the settings from now on; `b42` and `b42d` call it when they start.
@@ -40,6 +46,11 @@ pub fn enable_file(file: PathBuf) {
 /// The share of the plan window at which new runs wait, 0.01 to 1.0; `None`: not set. A file
 /// that is not valid is an error, not a silent default.
 pub fn usage_limit() -> Result<Option<f64>> {
+    Ok(read(usage_limit_in)?.flatten())
+}
+
+/// What `parse` makes of the settings file as it is now; `None`: no file.
+fn read<T>(parse: impl FnOnce(&str) -> Result<T>) -> Result<Option<T>> {
     let Some(file) = FILE.get() else {
         return Ok(None);
     };
@@ -48,7 +59,9 @@ pub fn usage_limit() -> Result<Option<f64>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
     };
-    usage_limit_in(&text).with_context(|| format!("invalid settings in {}", file.display()))
+    parse(&text)
+        .map(Some)
+        .with_context(|| format!("invalid settings in {}", file.display()))
 }
 
 fn usage_limit_in(text: &str) -> Result<Option<f64>> {
@@ -65,7 +78,35 @@ fn usage_limit_in(text: &str) -> Result<Option<f64>> {
 /// The owner's exact host names that step containers may reach besides the built-in ones; empty:
 /// no file or no entry. An invalid entry or file is an error.
 pub fn allowed_hosts() -> Result<Vec<String>> {
-    todo!()
+    Ok(read(allowed_hosts_in)?.unwrap_or_default())
+}
+
+fn allowed_hosts_in(text: &str) -> Result<Vec<String>> {
+    let hosts = toml::from_str::<Settings>(text)?.allowed_hosts;
+    for host in &hosts {
+        anyhow::ensure!(
+            is_host_name(host),
+            "allowed_hosts takes exact host names only (no wildcard, scheme, port, path or IP \
+             address), got {host:?}"
+        );
+    }
+    Ok(hosts)
+}
+
+/// Labels of 1 to 63 letters, digits and inner hyphens, 253 characters in all. A last label that
+/// is a number makes an IPv4 address in one of its spellings (`127.1`, `0x7f000001`).
+fn is_host_name(host: &str) -> bool {
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let number = |l: &str| match l.strip_prefix("0x").or_else(|| l.strip_prefix("0X")) {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => l.bytes().all(|b| b.is_ascii_digit()),
+    };
+    host.len() <= 253 && host.split('.').all(label) && !host.rsplit('.').next().is_some_and(number)
 }
 
 #[cfg(test)]
