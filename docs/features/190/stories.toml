@@ -114,11 +114,7 @@ paths = [
     "crates/b42-wire/src/routing.rs",
     "crates/b42-wire/tests/gate.rs",
     "crates/b42d/src/main.rs",
-    "crates/b42-agent/src/fake.rs",
-    "docs/arc42/05-building-blocks.md",
-    "docs/arc42/06-runtime-view.md",
     "docs/arc42/09-decisions/ADR-0053-a-limit-per-agent-cli.md",
-    "docs/arc42/09-decisions/ADR-0054-a-limit-and-run-mode-per-agent-cli.md",
 ]
 spec = """
 A gate port of `b42-feature` says, for a step, why a run of it would wait now,
@@ -126,28 +122,22 @@ or nothing. `b42-wire` implements it: the step's CLI and model from the
 registry, then the same judgment the runner makes, recording no run. The daemon
 gives the scheduler this gate; without one the scheduler judges by Claude's
 window as before.
-The gate must not wait for ever on an unread plan window: the scheduler may be
-the only one that would start a run, so nothing else reads the usage for it.
-Before it judges a Claude step, the gate reads the plan usage when a reading is
-due (`plan_usage::refresh`, as the runner does; compare #208). For a Codex step
-it reads none. A failed read holds with its reason, and a later pass reads
-again when one is due.
-The story also brings the docs up to date: arc42 05 and 06 say that the gate
-reads a due usage first; the status line of ADR-0053 reads superseded by
-ADR-0054 (number kept); ADR-0054 names its amendment of ADR-0009 for the run
-mode per CLI. Leave what already says so.
+The gate reads no plan usage itself; it judges by the recorded reading, which
+the daemon's usage loop (`usage_loop` in `b42d`) keeps current whether or not a
+run starts. An unread window holds a Claude step with its reason, and a later
+pass judges again.
 Before a Test, Build or Resolve run the scheduler asks the gate. With a reason
 it takes no slot and logs the reason once per pass and reason. A `building`
 story with no run going on whose Build the gate holds counts for nothing in the
-story cap. No more than the cap of story runs go on at once, both CLIs
-together. The deploy hold stays.
+story cap (ADR-0054, ADR-0055). No more than the cap of story runs go on at
+once, both CLIs together. The deploy hold stays.
+The status line of ADR-0053 reads superseded by ADR-0054 (number kept).
 If F188's hold for a bug put first is on main when this is built, it holds only
 while the gate would let that bug's own step start.
 Done when: three stories waiting to Build on a full Claude window do not stop a
-fourth story's Test routed to Codex; runs never exceed the cap. And with only
-an expired reading and no run going on, the gate reads the usage (a test
-adapter whose usage query answers below the limit), records a new reading and
-lets a Claude step start.
+fourth story's Test routed to Codex; runs never exceed the cap. And a Claude
+step held for an expired reading starts on a pass after a current reading below
+the limit is recorded.
 """
 
 [[story]]
