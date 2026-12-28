@@ -150,7 +150,8 @@ first.rs. Without a choice the screen is as before, and so are the `--demo`
 data. Text from the database loses control characters and is cut to the pane.
 Done when: tests load the board from a TestSchema and render it: the line with
 the plan window, with CI and with nothing to wait for, and no line once the
-choice is deleted. Demo "the board names it until it starts".
+choice is deleted. The demo "the board names it until it starts" needs a real
+start and is proven by `start-key`.
 """
 
 [[story]]
@@ -247,6 +248,7 @@ paths = [
     "crates/b42/src/main.rs",
     "crates/b42-board/tests/start_key.rs",
     "crates/b42-board/tests/look/**",
+    "crates/b42-acceptance/tests/f188.rs",
 ]
 spec = """
 `s` on a selected bug, in either pane through the shared key handler, calls the
@@ -256,4 +258,8 @@ selected feature `s` does nothing. The hint line names the key.
 Done when: tests with a fake writer show the call for a selected bug, none for
 a feature, and a shown refusal; after `s` on #2 the choice and the mark are as
 after `b42 bug start 2`. Every scenario of feature.md's acceptance demo passes.
+crates/b42-acceptance/tests/f188.rs proves "the board names it until it
+starts" with a real start: #2 is chosen while no run may start, the board names
+it; then the real `run_step` with a fake container runtime records the run of
+#2, and the board, loaded again, has no such line.
 """

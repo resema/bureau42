@@ -2,17 +2,22 @@
 
 ## State
 
-- Rerun on the owner's note. `docs/features/188/stories.toml` has 9 stories.
-  F188.1 to F188.8 keep their ids and numbers; `f149-gate` is new, F188.9.
-  Every SYS-110 to SYS-117 is built by at least one. SYS-86 is reused.
-- Finding 1, the order behind F149: `chat-command` and `plan-bugs` now come
-  after `f149-gate`, and `start-key` after `plan-bugs`. The gate's only path is
-  a test file, so it can ship no code. It passes as `satisfied` once F149 is
-  there, and else ends in an exception. Moving the three stories to a later
-  plan would have left SYS-116 and SYS-117 unbuilt, which Cut's check rejects.
-- Finding 2, arc42 08 "Holds on new runs": NOT yet corrected, as Cut may only
-  change the plan. `hold` now has that file in its paths, and its spec says
-  what the text must say.
+- `docs/features/188/stories.toml` has 9 stories, F188.1 to F188.9, with the
+  same ids and numbers as in the last plan. Every SYS-110 to SYS-117 is built
+  by at least one. SYS-86 is reused.
+- This rerun, the Check finding on `board-line`: the demo "the board names it
+  until it starts" moved to `start-key`, which comes after `hold`. It is proven
+  there with a real start, in `crates/b42-acceptance/tests/f188.rs`, now in the
+  paths of `start-key`. `board-line` keeps its own tests of the line.
+- Adding `hold` to the `after` of `board-line` was not taken: `b42-board` has
+  no dependency on the runner, so the story could still not test a real start.
+- From the earlier rerun: `chat-command` and `plan-bugs` come after
+  `f149-gate`, and `start-key` after `plan-bugs`. The gate's only path is a
+  test file, so it can ship no code. It passes as `satisfied` once F149 is
+  there, and else ends in an exception.
+- arc42 08 "Holds on new runs" is NOT yet corrected, as Cut may only change the
+  plan. `hold` has that file in its paths, and its spec says what the text must
+  say.
 - Order: `first-rule` first. Then `hold`, `bug-lane`, `command` and
   `board-line` can run side by side. `f149-gate` follows `command` and
   `board-line`. Then `chat-command` and `plan-bugs`. `start-key` is last.
@@ -34,7 +39,10 @@
   named to change for it.
 - ASSUMPTION: F149's stories leave no test that fails when `PlanView` gets a
   list of bugs.
-- ASSUMPTION: the names of the new test files are suggestions.
+- ASSUMPTION: `b42-acceptance` can drive the real `run_step` with a fake
+  container runtime and load the board; it lists both crates as dependencies.
+- ASSUMPTION: the names of the new test files are suggestions, except
+  `f188.rs`, which follows the repository's rule.
 - ASSUMPTION: the design's own assumptions, listed in `feature.md`, hold.
 
 ## Owner answers
@@ -50,6 +58,8 @@
 - If F149's `pane-actions` is not merged when `command` and `board-line` are,
   `f149-gate` raises an exception after one rerun. Answer `retry` once it is
   merged. This is intended. The other stories are not held by it.
+- Because `start-key` waits for F149, the demo of the board line with a real
+  start is proven only then, though `board-line` and `hold` can merge earlier.
 - Until `hold` is merged, arc42 08 still says that the merge queue is held by
   nothing, which is wrong for a deploy hold.
 - Until `hold` and `bug-lane` are both merged, `b42 bug start` records the
