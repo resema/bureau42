@@ -3,6 +3,9 @@
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 
+This file so far holds only the concepts of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -242,3 +245,47 @@ without a push is not scanned. The owner is asked to accept this
   `B42_DOCKER_TESTS` is set, which CI sets (`ASSUMPTION`).
 - The scan is tested on local git repositories, shallow ones and merges too,
   with made-up values built at run time, so that no test file trips the scan.
+
+## Questions to the owner
+
+All of this is `ASSUMPTION` (F201).
+
+### The marker
+
+A list item (`-`, `*` or `1.`) in `## Next` whose text starts with
+`QUESTION:`, in capitals. It runs to the next list item, blank line or
+heading; its wrapped lines are joined with one space. Text in a fenced block
+is not read. A handoff of Shape is never searched.
+
+### The item
+
+- Kind `question`, one option `answer`, which is refused without a note. The
+  rule is in the Inbox store, so the CLI and both panes share it. The daemon
+  inserts the item itself; `b42 inbox add` keeps its two-option minimum.
+- Subject in the form of the lane (`bug #n`, `feature #n`,
+  `feature #n story <id>`, `feature #n acceptance`), so reports find it. It
+  is no exception in any count.
+- The body is self-contained (SYS-30): the question word for word, the step
+  and the work that asked, its title, the handoff's `## State` and `## Next`,
+  and what answering does.
+- Only the owner answers it. Anything that answers for an absent owner (#179)
+  leaves the kind `question` alone (SYS-146).
+
+### The answer in the file
+
+Under `## Owner answers`, replacing a lone `none`, one block per question: a
+line naming the item, then question and note in a fenced `text` block. The
+fence is longer than any run of backticks inside. So the words are unchanged,
+a note cannot add a section, and long lines pass the Markdown check, which
+skips code blocks.
+
+Question and note are untrusted text in a prompt and a file like any note of
+the owner: they are never run or used in a path or a command.
+
+### Tests of the questions
+
+- The parser and the writer are pure and tested on text.
+- Lane tests use the fakes: a handoff with a question, several passes, no next
+  run and no queue entry; then an answer, one commit and the next run with the
+  answer in its pack.
+- A test answers while CI is pending and sees no commit until CI is judged.

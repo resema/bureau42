@@ -66,3 +66,13 @@ owner's Claude login. (Owner, issue #184.)
 
 The owner learns in the Inbox what was refused or stopped, and widens the list
 of allowed places themselves. (Owner, issue #184.)
+
+### StR-71 Be asked what a step needs from me
+
+The owner gets every question a step has for them in the Inbox, word for word,
+without reading handoffs to find it. (Issue #201.)
+
+### StR-72 My answer reaches the work
+
+The work that asked does not go on until the owner has answered, and what runs
+next reads the answer, with no edit of the database by hand. (Issue #201.)
