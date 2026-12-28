@@ -4,9 +4,9 @@
 
 - **The merge conflict with `main` is not resolved.** The queue ended
   `Failed: conflict with main`. This clone is shallow and has no `main`, and
-  `git fetch origin main` failed for lack of GitHub credentials (tried in two
-  runs of this step). The conflicting files are unknown. Only this handoff
-  changed in this run.
+  `git fetch origin main` failed for lack of GitHub credentials (tried in three
+  runs of this step, the latest on 2026-12-28). The conflicting files are
+  unknown. Only this handoff changed in this run.
 - Issues: `open_issues` (`crates/b42-wire/src/github.rs`) drops an issue
   whose author is not the owner part of `owner/name`. This covers the bug
   lane, the feature intake, Accept and the monitor.
@@ -24,8 +24,9 @@
 - Tests for body edits and the single Inbox item are unit tests at the end of
   `github.rs`. No test file changed.
 - The GraphQL query has only run against a fake `gh`, never real GitHub.
-- On `dd955a8`: `cargo nextest run --workspace --profile ci` ran 1130 tests,
-  all passed, 1 skipped. The three `outsiders` tests are among them.
+- On `cfb0cde`: `b42-postgres`, then
+  `cargo nextest run --workspace --profile ci` ran 1130 tests, all passed,
+  1 skipped. The three `outsiders` tests are among them.
 - `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets -- -D warnings` pass.
 - These results are for the branch alone, not merged with `main`.
