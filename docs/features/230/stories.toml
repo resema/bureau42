@@ -1,0 +1,308 @@
+# Plan of feature #230 (ADR-0068, ADR-0069).
+# ASSUMPTION: #229 and F190 are built first. Where they built an item named
+# below, use it and do not build it twice.
+
+[[story]]
+id = "seam"
+n = 1
+builds = ["SYS-168", "SYS-169"]
+title = "An adapter declares all its CLI's facts, under one contract"
+after = []
+paths = [
+    "crates/b42-agent/**",
+    "crates/b42-agent-claude/src/lib.rs",
+    "crates/b42-agent-claude/tests/contract.rs",
+    "crates/b42-agent-codex/src/**",
+    "crates/b42-agent-codex/tests/**",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/session.rs",
+    "crates/b42-runner/src/egress.rs",
+]
+changes_tests = [
+    "crates/b42-agent/tests/contract.rs::fake_agent_passes_headless_and_interactive",
+    "crates/b42-agent-codex/tests/codex.rs::capabilities_are_honest",
+    "crates/b42-agent-codex/tests/codex.rs::decoder_counts_usage_once_per_turn",
+]
+spec = """
+`AgentCli` gains the required methods `defaults`, `api_hosts` and
+`login_forms` (arc42 5, "What an adapter declares"). `transcript` works with
+or without a known session id. `AgentEvent` gains `Session(id)`; Codex emits
+it from `thread.started`; the runner accepts and may ignore it.
+`Capabilities::plan_readings` becomes `usage_readings`, true when the adapter
+has a `usage_query`. Claude and Codex declare their facts; Claude's default
+model and effort are the runner's of today. If #184 is built, the run's
+allowed hosts and push scan take both from the adapter.
+The contract also checks each fallback of a lacking capability. No comment in
+`b42-agent` names an adapter crate.
+Done when Claude, Codex and the fake agent of the tests pass the contract,
+and a wrong adapter is reported for each fallback.
+"""
+
+[[story]]
+id = "agent-user"
+n = 2
+builds = ["SYS-162"]
+title = "Every CLI runs as the user `agent` with home /home/agent"
+after = ["seam"]
+paths = [
+    "crates/b42-agent/src/lib.rs",
+    "crates/b42-agent-claude/src/launch.rs",
+    "crates/b42-agent-claude/src/permission.rs",
+    "crates/b42-agent-claude/src/rate_limits.rs",
+    "crates/b42-agent-claude/tests/golden.rs",
+    "crates/b42-agent-claude/tests/fixtures/golden/**",
+    "crates/b42-runner/tests/rate_limits.rs",
+    "crates/b42-runner/tests/interactive.rs",
+    "images/agent/**",
+    "images/agent-rust/**",
+]
+changes_tests = [
+    "crates/b42-agent-claude/tests/golden.rs::the_interactive_argv_is_what_main_produced",
+    "crates/b42-agent-claude/tests/golden.rs::the_interactive_home_is_what_main_produced",
+    "crates/b42-runner/tests/rate_limits.rs::real_usage_the_settings_json_has_the_status_line_next_to_the_hook",
+    "crates/b42-runner/tests/interactive.rs::perm_the_interactive_command_adds_context_cd_and_the_permission_hook",
+]
+spec = """
+`AGENT_HOME` is `/home/agent`. Claude's hook and status line commands and
+scripts use it. Both agent images create the user `agent` (uid 1000) with that
+home, keeping one install step per CLI with its exact pin.
+The golden fixtures were captured with the old home: the changed tests may
+map `/home/claude` to `/home/agent` in the expected text, so that no fixture
+file has to be edited.
+Done when the launch files and commands of a run name only `/home/agent`.
+"""
+
+[[story]]
+id = "registry"
+n = 3
+builds = ["SYS-161", "SYS-162"]
+title = "One list of adapters, found by name, with their own defaults"
+after = ["seam"]
+paths = [
+    "crates/b42-agents/src/**",
+    "crates/b42-agents/tests/registry.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-runner/src/cli.rs",
+]
+spec = """
+The registry is one list with one line per adapter; names come from
+`AgentCli::id`. `adapter(name)` finds any of them, routed or not. The routing
+table takes its names from the list, and so does the error for an unknown
+name. Model and effort that the settings do not name come from the adapter's
+`defaults`, on every path that starts a step.
+Done when a test looks up an adapter that no step is routed to, and a Claude
+step still gets the model and effort of today. Tests must not pin the exact
+list of names: later stories add to it.
+"""
+
+[[story]]
+id = "run-mode"
+n = 4
+builds = ["SYS-164", "SYS-165", "SYS-167"]
+title = "The runner stores each run's mode; lacking CLIs fall back"
+after = ["seam"]
+paths = [
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/runtime.rs",
+    "crates/b42-runner/src/session.rs",
+    "crates/b42-runner/src/spec.rs",
+    "crates/b42-runner/src/fake.rs",
+    "crates/b42-runner/tests/fallbacks.rs",
+    "crates/b42-store/migrations/**",
+    "crates/b42-herdr/src/panes.rs",
+    "crates/b42-herdr/src/feature_ws.rs",
+    "crates/b42-herdr/tests/feature_ws.rs",
+]
+changes_tests = [
+    "crates/b42-herdr/tests/feature_ws.rs::sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minutes_also_accepted",
+]
+spec = """
+ADR-0069 and arc42 6, "A step runs on the routed CLI". The mode is
+interactive only if it is asked for and the adapter can, else headless with no
+error. It is stored in `step_runs.interactive` (old rows: true if they had a
+session id); runtime, runner and panes read it, never the presence of a
+session id. A session id is chosen only for an adapter that takes one; else
+the reported id fills the row, or it stays null. Permissions are watched only
+for an adapter with prompts. If #229 did not add `step_runs.agent`, add it
+here and write the adapter's id.
+Done when tests with a fake adapter show: an interactive wish runs headless
+and its pane follows; a reported session id is recorded; an interactive run
+without a chosen id is read; no permission item is raised without prompts.
+"""
+
+[[story]]
+id = "follow"
+n = 5
+builds = ["SYS-161"]
+title = "`b42 step follow` reads a run with the adapter of its row"
+after = ["registry", "run-mode"]
+paths = [
+    "crates/b42/src/main.rs",
+    "crates/b42/Cargo.toml",
+    "crates/b42/tests/follow_agent.rs",
+    "crates/b42-runner/src/follow.rs",
+    "Cargo.lock",
+]
+spec = """
+`b42 step follow <run>` reads the agent from the run's row and renders with
+the registry's adapter of that name, also when the settings now route the step
+elsewhere. No agent reads as Claude. An unknown name prints the lines as they
+are. `crates/b42` no longer depends on or names an adapter crate.
+Done when a recorded Codex run is shown by Codex's renderer under Claude-only
+settings, and a run of an unknown agent shows its raw lines.
+"""
+
+[[story]]
+id = "limits"
+n = 6
+builds = ["SYS-162", "SYS-166"]
+title = "The plan window, holds and plan usage are those of the run's agent"
+after = ["registry", "run-mode"]
+paths = [
+    "crates/b42-store/src/usage.rs",
+    "crates/b42-store/migrations/**",
+    "crates/b42-store/tests/usage_per_agent.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/plan_usage.rs",
+    "crates/b42-runner/src/error.rs",
+    "crates/b42-runner/tests/usage_per_agent.rs",
+    "crates/b42d/src/main.rs",
+    "crates/b42-agents/src/**",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-board/src/db.rs",
+]
+spec = """
+Build what F190 did not (ADR-0069, arc42 6 and 8). Readings, window, expected
+usage and usage limit hold are per agent; reasons name the agent. An adapter
+without usage readings has no window, counts in no other one and records
+`plan_usage` as null, not 0. A limit it reports still makes its runs wait,
+until the named reset time, else 30 minutes. `b42d` reads the usage of every
+routed adapter that can; a failed read holds only that agent. `plan_agent()`
+goes. A wait for a bug put first (F188), if built, uses the routed agent's
+window. Keep the signatures that existing tests call; add variants beside
+them.
+Done when a full Claude window does not hold a run of an adapter without
+readings, that run's row has null plan usage, and its reported limit holds
+its own runs only.
+"""
+
+[[story]]
+id = "cost-pane"
+n = 7
+builds = ["SYS-162", "SYS-166"]
+title = "The cost pane says which agents have no pu and dollars"
+after = ["limits"]
+paths = [
+    "crates/b42-board/src/cost.rs",
+    "crates/b42-board/src/cost_render.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/tests/cost_agents.rs",
+]
+spec = """
+pu, dollars and budget share sum over runs of agents with usage readings only.
+The pane names each agent that has runs without readings and says that their
+pu, dollars and budget share are missing; their tokens and wall time show as
+usual. Which agent has readings comes from the registry's adapter, not from a
+null or a zero, so old Codex rows with 0 pu are named too. A null or unknown
+agent follows arc42 6 and 8.
+Done when a pane over runs of Claude and Codex shows that note for Codex and
+the figures of Claude only.
+"""
+
+[[story]]
+id = "name-check"
+n = 8
+builds = ["SYS-163", "SYS-168"]
+title = "CI fails when shipped code outside the registry names an adapter"
+after = ["follow"]
+paths = ["crates/b42-agents/tests/names.rs"]
+spec = """
+A test (CI job `rust`, no workflow change) reads `crates/*/Cargo.toml` (every
+dependency table but dev-dependencies) and `crates/*/src/`, comments too.
+Adapter crates are `crates/b42-agent-<name>`; only they and `b42-agents` may
+name one. `b42-agent` is not an adapter. It fails with the file and the crate
+name. A second test fails when a `crates/b42-agent-*` has no contract test.
+Done when both pass on the workspace, and the check, run on a made-up tree
+with a line in `crates/b42` naming `b42_agent_claude`, names file and crate.
+"""
+
+[[story]]
+id = "guide"
+n = 9
+builds = ["SYS-160", "SYS-168"]
+title = "A guide and a template adapter for adding an agent CLI"
+after = ["agent-user", "follow"]
+paths = [
+    "docs/how-to/add-an-agent-cli.md",
+    "crates/b42-agent-template/**",
+    "Cargo.lock",
+]
+spec = """
+`crates/b42-agent-template` is a complete adapter for a CLI with no optional
+capability: headless, no readings, tokens reported, with a small recorded
+stream and a contract test. It is in no registry.
+`docs/how-to/add-an-agent-cli.md` names every place to touch: the copied
+crate, the registry line with its `Cargo.toml` dependency (and `Cargo.lock`),
+one install step per agent image, the host's settings entry and the Keychain
+item. It also says how a test-only CLI goes behind a Cargo feature of
+`b42-agents` with its own test image.
+Done when the template passes the contract and someone can add a CLI from the
+guide alone.
+"""
+
+[[story]]
+id = "fake-cli"
+n = 10
+builds = ["SYS-160", "SYS-168"]
+title = "Add the fake CLI by following only the guide"
+after = ["guide", "name-check", "cost-pane"]
+paths = [
+    "crates/b42-agent-fake/**",
+    "crates/b42-agents/Cargo.toml",
+    "crates/b42-agents/src/lib.rs",
+    "images/agent-fake/**",
+    "Cargo.lock",
+]
+spec = """
+Demo "added by the guide alone": the commit touches only places the guide
+names, and nothing of Claude or Codex. `crates/b42-agent-fake` is a copy of
+the template; its registry line and dependency are behind the feature `fake`.
+Its CLI is a shell script among the crate's test fixtures: it writes a file
+and the handoff its prompt names, does what else the step demands (a failing
+test for Reproduce), commits and prints JSONL with token usage.
+`images/agent-fake` is the agent image plus that script.
+Done when the adapter passes the contract, a crate test runs the script in a
+temporary repository and finds the commit and the usage, and a build with the
+feature accepts `agent = "fake"`.
+"""
+
+[[story]]
+id = "fake-end-to-end"
+n = 11
+builds = ["SYS-160", "SYS-161", "SYS-164", "SYS-166"]
+title = "A step routed to the fake CLI runs end to end"
+after = ["fake-cli"]
+paths = [
+    "crates/b42-wire/src/routing.rs",
+    "crates/b42-wire/src/lib.rs",
+    "crates/b42-wire/Cargo.toml",
+    "crates/b42-wire/tests/fake_cli.rs",
+    "crates/b42-runner/src/fake.rs",
+    "crates/b42-acceptance/Cargo.toml",
+    "Cargo.lock",
+]
+spec = """
+Makes the demo of `feature.md` pass. `RoutedRunner` is generic over container
+runtime and token source; Docker and the Keychain stay the default. A test
+runtime runs the fake's script as a local process in the run's work directory
+and home; a test token source gives the dummy credential. `b42-acceptance`
+gets the dev-dependencies (feature `fake`) that `f230.rs` needs, so that the
+built `b42` there knows `fake`.
+Done when, with `[agent.steps.reproduce] agent = "fake"`, the reproduce step
+of a seeded bug commits the fake's file on the bug's branch, the run's row
+names `fake`, `b42 step follow` shows its output, and with
+`B42_RUN_MODE=interactive` it runs headless with no plan window holding it.
+"""
