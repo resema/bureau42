@@ -3,6 +3,12 @@
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 
+This file so far holds only the concepts of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -242,3 +248,73 @@ without a push is not scanned. The owner is asked to accept this
   `B42_DOCKER_TESTS` is set, which CI sets (`ASSUMPTION`).
 - The scan is tested on local git repositories, shallow ones and merges too,
   with made-up values built at run time, so that no test file trips the scan.
+
+## Questions to the owner
+
+All of this is `ASSUMPTION` (F201).
+
+### The marker
+
+A list item (`-`, `*` or `1.`) in `## Next` whose text starts with
+`QUESTION:`, in capitals. It runs to the next list item, blank line or
+heading; its wrapped lines are joined with one space. Text in a fenced block
+is not read. A handoff of Shape is never searched.
+
+### The item
+
+- Kind `question`, one option `answer`, which is refused without a note. The
+  rule is in the Inbox store, so the CLI and both panes share it. The daemon
+  inserts the item itself; `b42 inbox add` keeps its two-option minimum.
+- Subject in the form of the lane (`bug #n`, `feature #n`,
+  `feature #n story <id>`, `feature #n acceptance`), so reports find it. It
+  is no exception in any count.
+- The body is self-contained (SYS-30): the question word for word, the step
+  and the work that asked, its title, the handoff's `## State` and `## Next`,
+  and what answering does.
+- Only the owner answers it. Anything that answers for an absent owner (#179)
+  leaves the kind `question` alone (SYS-146).
+
+### The answer in the file
+
+Under `## Owner answers`, replacing a lone `none`, one block per question: a
+line naming the item, then question and note in a fenced `text` block. The
+fence is longer than any run of backticks inside. So the words are unchanged,
+a note cannot add a section, and long lines pass the Markdown check, which
+skips code blocks.
+
+Question and note are untrusted text in a prompt and a file like any note of
+the owner: they are never run or used in a path or a command.
+
+### Tests of the questions
+
+- The parser and the writer are pure and tested on text.
+- Lane tests use the fakes: a handoff with a question, several passes, no next
+  run and no queue entry; then an answer, one commit and the next run with the
+  answer in its pack.
+- A test answers while CI is pending and sees no commit until CI is judged.
+
+## Holds on new runs
+
+A new run can be held by a deploy (SYS-64), the plan window or a hit usage
+limit (SYS-38), and a bug put first (ADR-0043). All are judged where the run is
+recorded, under one lock, and all reach a lane as the same wait. A lane
+therefore never treats a hold as a failure and needs no rule of its own for a
+new one. Runs in flight, the merge queue and steps without an agent run are not
+held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
+
+## A bug put first
+
+- The command and the key are the owner's writes, made directly like the other
+  planning writes, and count as no touch in the reports (`ASSUMPTION`).
+- The plan chat gets `b42 bug start` in its start command and the rule to run
+  it only after the owner's yes (SYS-86). Nothing enforces the yes.
+- Bug titles in the board and the Plan tab are untrusted text, treated as in
+  "Text in the Plan tab".
+
+## Tests of a bug put first
+
+- A fake `StepRunner` passes by the reservation. A test of the hold or of the
+  choice ending on start runs the real `run_step` with a fake container runtime
+  on a `TestSchema`.
+- The look test's Plan tab reference gains the list `bugs`, which the approved
+  drawing does not have (`ASSUMPTION`: openly in `docs/design/look-test.md`).
