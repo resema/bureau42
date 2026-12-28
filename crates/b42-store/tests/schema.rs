@@ -28,6 +28,7 @@ async fn sys12_migrations_create_all_tables() {
         names,
         [
             "accepts",
+            "bug_first",
             "bugs",
             "daemon_heartbeat",
             "decision_items",
