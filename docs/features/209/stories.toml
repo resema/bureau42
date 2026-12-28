@@ -1,5 +1,5 @@
 # Order against feature 179 (ASSUMPTION: its plan was not readable when this
-# was cut): 179 goes first in every file both features touch. s1, s5, s3 and s4
+# was cut; only the Check finding's quote of `undo-bug` was): 179 goes first in every file both features touch. s1, s5, s3 and s4
 # start only from a default branch that has all of 179 merged. s2 need not wait.
 
 [[story]]
@@ -98,16 +98,16 @@ reads title and body back; the prompt is built from what it read. If the run
 then fails with an error and the bug has no row in `step_runs`, the lane clears
 the mark. A failed reproduce that goes back to `recorded` keeps it. Saving a bug
 after a tick writes neither title, body nor mark.
-Starts after feature 179 is merged and keeps its undo of a tick. The undo writes
-no title, body or mark either. However a reproduce tick ends, undone ones
-included and with or without an error: no row in `step_runs` for the bug leaves
-the mark empty, a row keeps it.
+Starts after feature 179 is merged. Its story `undo-bug` lets the bug lane carry
+out an open undo of its bug in place of its tick: that reverts an earlier
+decision and starts no step. Such a tick stays as 179 built it and writes no
+title, body or mark.
 Done when tests on a `TestSchema` with a fake runner show: a stored text
 replaced before the tick is in the prompt; the mark is set when the runner is
 called; a text written to the row during the run survives the save; a run
 refused without a `step_runs` row (held plan window, failed clone) clears the
-mark; a run that fails with such a row, or a failed step, keeps it; each way 179
-undoes a reproduce tick follows the same rule on the mark.
+mark; a run that fails with such a row, or a failed step, keeps it; a tick that
+carries out an undo leaves title, body and mark as they were.
 """
 
 [[story]]

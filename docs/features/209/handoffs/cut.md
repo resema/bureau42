@@ -2,17 +2,14 @@
 
 ## State
 
-- Revised `docs/features/209/stories.toml` after the owner's note of
-  2026-12-28. Same five stories, numbers, links, paths and requirements.
-- **The check against feature 179's plan is not done.** The checkout has no
-  `docs/features/179/`, and `git fetch origin main` failed for lack of GitHub
-  credentials. The order and the 179 rules below rest on the note alone.
-- The note names a finding Check left open, but its text was not given to this
-  step. It may still be open.
-- Fixed a gap found on rereading: the database refuses an Inbox answer that is
-  not among the item's options, and no story said `adopted` must be one. `s1`
-  now does, also for an item #207 raised without it.
-- `s1`, `s3`, `s4` and `s5` now say what must hold after 179.
+- Revised `s5` in `docs/features/209/stories.toml` after Check's finding on
+  179's undo. Same five stories, numbers, links, paths and requirements.
+- `s5` no longer asks for rules or tests on undone reproduce ticks. A tick that
+  carries out an undo writes no title, body or text mark.
+- **The full check against feature 179's plan is not done.** The checkout has no
+  `docs/features/179/` and no `main`, and `git fetch origin main` failed for
+  lack of GitHub credentials. Of that plan only the finding's quote of its story
+  `undo-bug` was read. The rest rests on the owner's earlier note.
 - ADR-0063, ADR-0064, arc42, requirements and code are unchanged. Nothing was
   run.
 
@@ -20,9 +17,11 @@
 
 - ASSUMPTION: 179 goes first in every shared file, because its plan is already
   on `main` and 209 is still being cut.
-- ASSUMPTION: "undo tick" means the bug lane takes a tick back when it does not
-  get through. `s5` states its mark rule by `step_runs` rows, so that it holds
-  however the undo is built.
+- ASSUMPTION: 179's `undo-bug` is as the Check finding quotes it: the bug lane
+  "carries out an open undo of its bug in place of its tick", which reverts an
+  earlier decision and starts no step.
+- ASSUMPTION: that undo leaves a bug's title, body and text mark alone, so a
+  bug it moves back to an earlier state keeps the text a step took.
 - ASSUMPTION: "inbox answer author" means an answered item records who answered.
   The close by `b42 adopt` is the owner's, the close by intake bureau42's own.
 - ASSUMPTION: neither change of 179 alters a decision of ADR-0064, so both ADRs
@@ -48,6 +47,8 @@
   179's plan; say which feature goes first in each shared file; make sure the
   specs hold after 179's undo tick and inbox answer author; keep ADR-0063 and
   ADR-0064 unless the order changes them.
+- Check, finding on this rerun: 179 has no "undo of a tick"; rewrite that part
+  of `s5` and drop the rule and tests for undone reproduce ticks. Done.
 
 ## Next
 
@@ -70,8 +71,8 @@ Order per shared file (ASSUMPTION, see above):
   `s1` (and so `s5`, `s3`, `s4`) until 179 is merged. `s2` need not wait.
 - Before approving, compare the plan with
   `docs/features/179/stories.toml`: shared files missing from the table, paths,
-  `changes_tests`, new implementors of `IssueForge`, and what the undo tick and
-  the answer author really are.
+  `changes_tests`, new implementors of `IssueForge`, and what the undo and the
+  answer author really are.
 - Before building `s3`, check that #207 is on the default branch. If it came
   in, it may have changed the test named in `s3`, added tests with fake issues
   that have no author history, filtered the listing behind `open_bugs`, or
