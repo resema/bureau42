@@ -207,7 +207,8 @@ fn sys33_up_on_a_workspace_without_a_board_builds_it_around_the_old_pane_then_cl
             "steps",
             "chat",
             "prs",
-            "plan",
+            "roadmap",
+            "plan-selected",
             "plan-chat",
             "cost",
             "db"

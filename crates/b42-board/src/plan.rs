@@ -532,6 +532,21 @@ impl PlanApp {
     }
 }
 
+/// What the two panes of the Plan tab share: the one row of `plan_view`.
+pub trait Shared {
+    /// The id of the selected feature, if one is stored.
+    fn selected(&mut self) -> anyhow::Result<Option<i64>>;
+    /// Store the selected feature.
+    fn select(&mut self, feature: i64) -> anyhow::Result<()>;
+}
+
+impl PlanApp {
+    /// A pane that shares its selection through `shared`.
+    pub fn with_shared(self, _shared: Box<dyn Shared>) -> PlanApp {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

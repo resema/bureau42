@@ -127,6 +127,16 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     Ok(PlanView { milestones: nodes })
 }
 
+/// The selected feature of `plan_view`, if one is stored.
+pub async fn load_selected(_pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    todo!()
+}
+
+/// Store the selected feature in the one row of `plan_view`.
+pub async fn save_selected(_pool: &PgPool, _feature: i64) -> anyhow::Result<()> {
+    todo!()
+}
+
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
 /// several repositories hold one); its id.
 pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> anyhow::Result<i64> {
