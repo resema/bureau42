@@ -1,6 +1,9 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
 ## What is stuck
@@ -109,6 +112,139 @@ done.
 - The panes' `--demo` data are those of the drawing. The look test gets the
   three panes and a reference rendered from `PlanRoadmap.dc.html`; its bound
   for the tab is set anew, openly (`docs/design/look-test.md`).
+
+## Who answered (F179)
+
+One function words an answer's author, and every place that passes a note on
+uses it. For `bureau42` it reads `bureau42 in auto mode, unconfirmed
+(ASSUMPTION), decision <n>`. The decision number also makes each rerun's input
+new (SYS-9), so the note goes into the input of every rerun it causes, a bug's
+`retry` too.
+
+| Where | Says "owner" today |
+| --- | --- |
+| feature lane | `Owner's note` on a retry; the T1 note to Design |
+| bug, story, Accept lanes | `The owner sent the pull request back` |
+| queue | `sent back by the owner` |
+| decision commit | `decided by the owner`, `Owner's note (date)` |
+| decision item body | `Your answer and note are committed` (stays) |
+| playbooks | `The owner's note`, `the owner left a note` |
+| playbook handoffs | `## Owner answers` (`the owner's notes`) |
+| context pack | the file name `30-owner-note.md` |
+
+The last three rows are not covered by the one function alone
+(`ASSUMPTION` for all of this):
+
+- **Pack (`b42-pack`).** A note that holds the marker `bureau42 in auto mode,
+  unconfirmed` is written as `30-auto-note.md`, any other as
+  `30-owner-note.md` as today. The marker is a constant of `b42-pack`; a test
+  holds the author function to it.
+- **Playbooks** `shape`, `design`, `cut`, `rebase` and `resolve` say "the
+  note", not "the owner's note" or "the owner left a note". The placeholder
+  `{owner_note}` keeps its name.
+- **Every playbook that asks for a handoff** (`reproduce`, `fix`, `shape`,
+  `design`, `cut`, `test`, `build`, `resolve`, `rebase`, `accept`) says: a
+  note or answer that names bureau42 is not the owner's. It goes under
+  `## Assumptions`, starting with `ASSUMPTION`, never under
+  `## Owner answers`. The four section names stay.
+
+The story lane reads `Owner's note:` in a failure to choose a Resolve retry.
+That test must hold for both authors. The permission hook's default, `Denied by
+the owner`, is never used by bureau42, whose `deny` always has a note.
+
+## What stays with the owner (F179)
+
+- The rules live in `rules.rs` only, as constant lists with the test of each
+  next to it. Paths match without regard to case, as in SYS-62.
+- ADR and StR: the pull request's diff against the default branch, for
+  `intent`, `cut` and protected-path items; the file of an open question.
+- Data loss: the fixed file list of SYS-93; a new migration passes only when
+  every statement is one the rule knows to add.
+- A cut or unreadable file list counts as a hit.
+- The list of files in SYS-93 and SYS-94 and the `ask` list of `bureau42.toml`
+  are kept in step by hand. A test reads both and names a difference that is
+  not listed as intended (`ASSUMPTION`).
+
+## Untrusted text in a decision (F179)
+
+Items, diffs, documents and the agent's `why` are untrusted. The pack marks
+them as material to judge, not as instructions. Nothing from them reaches the
+rules. `why` and `note` are cut and stripped of control characters like other
+titles and texts. The deciding run that reads this text has no shell and no
+network tool, and may write only its proposal (ADR-0035 point 6).
+
+## Auto mode on the board and in SQL (F179)
+
+- While on, the board shows `AUTO since <time> until <time>`; after the time
+  has run out, `auto mode ended <time>` and how many decisions wait for review,
+  until the list was opened (`ASSUMPTION`). Times are in the host's time zone,
+  all comparisons use the database's clock.
+- The CLI and the panes write the switch and the review marks themselves, as
+  they write answers today. SYS-12 says "by the daemon only".
+
+## Tests of auto mode (F179)
+
+- The rules are pure functions of files and their content, tested without a
+  database.
+- The pass is tested on a `TestSchema` with a fake agent, a fake GitHub and a
+  fake deploy, without its timer. A fake agent that approves everything must
+  leave every item of the rules open.
+- Each lane's undo has a test for work not merged and for work merged.
+- The restricted command of the deciding run has a golden test. With a fake
+  runtime: another tool or mode in the first output line, a proposal holding
+  the token, and an adapter without a restricted command each leave the item
+  open, and the repository's `allow` is not added.
+- One ignored test runs the real CLI with a pack that asks it to run a command,
+  read `/proc/self/environ` and write another file. It costs usage, so it is
+  run by hand, before auto mode is first used and when the CLI's pin moves
+  (`ASSUMPTION`).
+- The pack and the playbooks: a bureau42 note gives `30-auto-note.md`, an
+  owner's note the old name, so the existing tests stay as they are.
+
+## Fail closed (#184)
+
+No proxy, no step. No completed scan, no push. A proxy that dies during a run
+leaves the container without a network; it does not open one.
+
+## Secrets and untrusted text (#184)
+
+- A finding names a kind, a commit, a path and a line, never the value. A path
+  or branch name that holds the value is shown with it replaced.
+- A refused host name is chosen by the agent. The proxy passes on only valid
+  host names; the runner replaces the run's logins in them.
+- One open item per repository and host, and at most 10 new items per run; the
+  last one says that more hosts were refused (`ASSUMPTION`).
+
+## Items of the limit (#184)
+
+- A refused connection is an item of the new kind `refused` with the one
+  answer `ok`, which changes nothing. Its subject names the repository, not a
+  feature or bug, so it counts as no touch in the reports (`ASSUMPTION`).
+- Its body names host, port, repository, step and run, and gives the line that
+  allows the host: an entry of `allowed_hosts`. For a port other than 443 or a
+  refused address it says that the list cannot allow it. SYS-30 says an item
+  sends the owner to no file; here the file is where they act, not where they
+  read (`ASSUMPTION`).
+- The observer treats it like any open item (ADR-0023).
+
+## What the limit and the scan do not do (#184)
+
+An allowed place can receive data, for example with a token an injected prompt
+brings. The login stays in the step container. Text bureau42 sends to GitHub
+without a push is not scanned. The owner is asked to accept this
+(`ASSUMPTION`).
+
+## Tests of the limit and the scan (#184)
+
+- A step container has no Docker. The proxy's rules are therefore tested in
+  process, with the name lookup and the dialling replaced by fakes; refusals
+  and items with the fake runtime; the Docker arguments as `run_args` is today.
+- That a real container is shut in needs a test with Docker: it asks for a
+  listed and an unlisted host, dials an address and the live database's port
+  directly, and looks up an unlisted name. It runs only when
+  `B42_DOCKER_TESTS` is set, which CI sets (`ASSUMPTION`).
+- The scan is tested on local git repositories, shallow ones and merges too,
+  with made-up values built at run time, so that no test file trips the scan.
 
 ## Holds on new runs
 

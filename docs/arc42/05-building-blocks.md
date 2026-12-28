@@ -1,6 +1,11 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), F179 (ADR-0034 to ADR-0036; ADR-0033 is superseded) and
+feature #184 (ADR-0038, ADR-0039). Earlier blocks are described in the ADRs.
+All names of new items below are `ASSUMPTION`.
+
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043). Earlier blocks are described in the ADRs. All
 names of new items below are `ASSUMPTION`.
 
@@ -119,6 +124,128 @@ feature is its branch's before the merge. The default branch's entry wins.
 Rows of a feature go with the feature, and when it is dropped.
 
 The day in `done` is `accepts.accepted_at`, which exists already.
+
+## Auto mode (F179)
+
+```text
+b42-auto (new crate)
+  switch.rs     on, off, the end; the one rule for "is it on"
+  classify.rs   which record holds an item: its case and thing
+  rules.rs      ADR and StR, data loss, protected files, limits
+  decide.rs     one pass: pack, run, gate, answer and record
+  review.rs     list, keep, undo requests
+b42-wire        auto.rs: the live ports of the pass
+b42d            runs the pass in a task of its own
+b42-inbox       the author of an answer; re-open a decided question
+b42-bug, b42-feature, b42-queue
+                the note's author; carry out an undo (ADR-0034)
+b42-board       banner, the switch key
+b42             `b42 auto on|off|review|keep|undo`
+b42-agent       a restricted launch; refused unless an adapter has one
+b42-agent-claude  its command line and the check of the first line
+b42-runner      runs `decide` restricted; no token in the proposal
+b42-pack        names bureau42's note `30-auto-note.md`
+playbooks       decide.md (new); the note's wording in the others
+b42-store       one migration (next free number)
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Switch | on, off, ends by time | `auto_mode` |
+| Classify | allow list of cases, else "waits" | nothing |
+| Rules | what stays with the owner, from code's facts | nothing |
+| Decide pass | picks open items, runs, gates, answers | answer, record |
+| Review | the two lists, `keep`, `undo` | review mark, requests |
+| Lanes and queue | carry out `keep` and `undo` requests | own rows |
+
+`b42-auto` is a new crate and no module of `b42-store`, so that a change to the
+rules is told apart from a change to the database code. No new process or
+third-party dependency.
+
+### Interfaces
+
+The deciding run returns one file, `.b42/decide.json`. A missing or unknown
+value counts as the unsafe one.
+
+| Field | Values |
+| --- | --- |
+| `answer` | an offered option, or `cannot` |
+| `why` | text |
+| `note` | text for `send back` and `deny` |
+| `unsure`, `not_undoable` | yes or no |
+| `data_loss` | `none`, `high`, `unknown` |
+| `changes_adr_or_str` | `no`, `yes`, `unknown` |
+| `undo` | what it would take, in words |
+
+Code adds to `undo` what bureau42 itself will do, and for a deploy the build
+that ran before.
+
+An answer read by a lane or the queue carries option, note and author. The bug
+lane's Inbox port returns only the option today and gets the other two.
+
+### Data of auto mode
+
+| Table or column | Holds |
+| --- | --- |
+| `auto_mode` | one row: period, on since, ends at, switched off at |
+| `auto_decisions` | the record, one row per decision `<n>` (below) |
+| `auto_left` | item, period, why it was left to the owner |
+| `auto_undos` | decision, state, revert pull request, failure |
+| `inbox_items.answered_by` | `owner` (default) or `bureau42` |
+| `step_runs` | step `decide`, which has no bug and no feature |
+
+A record holds period, item, case, thing, a copy of what was asked, answer,
+why, undo, critical, the judged head and diff fingerprint, the run, the time
+and whether it was kept or undone.
+
+The record copies the text, because an item can be deleted (a superseded
+`deploy` offer). Limits are counted from `auto_decisions` per period and thing.
+Switching on while on keeps the period and moves its end.
+
+## Limit and scan (#184)
+
+```text
+b42-egress (new)    the proxy: library and binary, no database
+b42-scan (new)      what is new in a commit range, and what is secret in it
+b42-agent           adds `Logins`, `AgentCli::api_hosts`, `Launch.env`
+b42-agent-claude    `api.anthropic.com`; turns off non-essential traffic
+b42-agent-codex     `api.openai.com`
+b42-runner
+  runtime.rs        network and proxy around each step container
+  egress.rs (new)   builds the list, raises items for refusals
+  trusted.rs        also fetches the remote's branches
+b42-store
+  settings.rs       `allowed_hosts`
+  migrations/       next free number: inbox kind `refused`
+b42-bug, b42-feature  `push_branch` takes the logins; stopped push
+b42-wire/github.rs    scan, then push
+images/egress (new)   image of the proxy
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Proxy | allows or refuses `CONNECT` | a line per refusal |
+| `DockerCli` | creates, joins and removes network and proxy | nothing |
+| List (`egress.rs`) | built-in, adapter and owner entries | nothing |
+| Reporter (`egress.rs`) | one item per repository and host | own items |
+| Scanner | returns findings without their values | nothing |
+| `push_branch` | fetch, scan, push the scanned commit | the remote |
+| Lanes | turn a stopped push into an exception | as before |
+
+### Interfaces of the limit and scan
+
+- `ContainerSpec` gains the run's allowed hosts. `RunningContainer` gains
+  `refusals()`, empty by default, so the fake runtime can produce them.
+- `Logins` holds the secret values a run got and never prints them.
+  `StepOutcome` and the lanes' `StepResult` carry it to the push.
+- A stopped push is the error `PushStopped`, beside `PlanWindowHeld` in
+  `b42_bug::ports`. It holds findings (kind, commit, path, line) or why the
+  scan did not complete. Every caller of `push_branch` handles it.
+- A refusal line is `{"host": "...", "port": 443, "why": "..."}`, with `why`
+  one of `not listed`, `port`, `address`, `not connect`. A name that is no
+  valid host name is not repeated; the line says `invalid name`.
+- `AgentCli::api_hosts` and `Launch.env` keep vendor facts in the adapters
+  (ADR-0016). The runner never asks which CLI it has.
 
 ## A chosen bug first (F188)
 
