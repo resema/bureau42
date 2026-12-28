@@ -6,10 +6,14 @@
   changed.
 - It creates `auto_mode`, `auto_decisions`, `auto_left` and `auto_undos`, adds
   `inbox_items.answered_by`, and lets step `decide` run without an owner.
-- `cargo nextest run -p b42-store --profile ci`: 62 passed, 1 skipped.
-- As the owner's note asked, only `b42-store` was built and tested. The rest of
-  the workspace and `cargo clippy` were not run.
-- Committed, not pushed: the step's instructions say not to push.
+- The build was complete from the earlier attempt (90fee0b), which was stopped
+  at 1200 s. Nothing was rebuilt, and this update changes only this handoff.
+- Checked now: `cargo build --workspace` passed.
+- Checked now: `cargo nextest run -p b42-store --profile ci`: 62 passed,
+  1 skipped.
+- Not run: the tests of the other crates and `cargo clippy`.
+- This update is committed, not pushed: the step's instructions say not to
+  push.
 
 ## Assumptions
 
@@ -31,7 +35,11 @@
 
 - The build ran past 1200 s: build and test only the crates this story touches,
   then commit and push, then write the handoff. The handoff is in the same
-  commit as the code, as the step requires, and nothing was pushed.
+  commit as the code, as the step requires, and nothing was pushed. This was
+  the answer for the earlier attempt.
+- The story is already built (90fee0b): do not rebuild it, check that
+  `cargo build --workspace` and `cargo nextest run -p b42-store` pass, and
+  commit only an update of this handoff, so the lane goes on to CI.
 
 ## Next
 
