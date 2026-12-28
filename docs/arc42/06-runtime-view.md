@@ -1,7 +1,7 @@
 # 6. Runtime view
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F190 (ADR-0053).
+ADR-0030) and F190 (ADR-0054).
 
 ## `b42 stuck`
 
@@ -136,7 +136,7 @@ The lane or scheduler routes the step by `[agent]`, as before. The runner then:
    - Codex: asks the budget. Claude's window, its readability and a hit usage
      limit are not looked at.
 3. Takes the run mode: interactive only if `B42_RUN_MODE` says so and the CLI
-   can do it, else headless.
+   can do it, else headless (ADR-0054, amending ADR-0009).
 4. In one transaction, under the one admission lock: judges the limit again,
    reads the deploy hold and inserts the run with its `agent`. A Codex run is
    inserted with the expected spend as `cost_usd`, marked estimated.

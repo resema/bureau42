@@ -2,16 +2,20 @@
 
 ## State
 
-- Added the F190 parts to `docs/arc42/05-building-blocks.md`,
+- The F190 parts are in `docs/arc42/05-building-blocks.md`,
   `06-runtime-view.md` and `08-crosscutting-concepts.md`.
-- New ADR: `ADR-0053-a-limit-per-agent-cli.md` (proposed).
-- The design: a capability of the adapter picks the limit; `step_runs` gets
-  `agent`, `cost_usd` and `cost_estimated`; a new `b42-store` budget module
-  judges Codex runs; the scheduler asks a per-step gate; the runner runs a CLI
-  without interactive sessions headless.
+- New ADR: `ADR-0054-a-limit-and-run-mode-per-agent-cli.md` (proposed). It
+  replaces ADR-0053 and amends ADR-0009: a CLI without interactive sessions
+  runs headless. The arc42 sections now cite ADR-0054.
+- ADR-0053 and ADR-0009 are unchanged, since Design only adds ADRs. Their own
+  text does not point to ADR-0054.
+- The design itself is unchanged: a capability of the adapter picks the limit;
+  `step_runs` gets `agent`, `cost_usd` and `cost_estimated`; a new `b42-store`
+  budget module judges Codex runs; the scheduler asks a per-step gate; the
+  runner runs a CLI without interactive sessions headless.
 - Sections 3, 4 and 7 have no file in this repository and were not created.
-- No code, requirement or feature document changed. Nothing was built, run or
-  tested.
+- No code, requirement, feature document or story plan changed. Nothing was
+  built, run or tested.
 
 ## Assumptions
 
@@ -33,6 +37,7 @@
 - ASSUMPTION: the migration takes the next free number (0044 in this branch).
 - ASSUMPTION: #189 is merged first.
 - ASSUMPTION: the other assumptions of `feature.md` hold as written there.
+  Where it says that ADR-0009 is not amended here, ADR-0054 now does so.
 
 ## Owner answers
 
@@ -47,9 +52,16 @@
 
 For Cut:
 
+- Open finding on the plan: `sys45_the_cost_line_has_today_the_window_and_the_
+  runs_in_flight` (`crates/b42-board/tests/cost.rs`) asserts that the loaded
+  line ends with `running now 0.07 pu   4 data ›`. A Codex part between those
+  two breaks it, since a $10 monthly budget always exists. Either story
+  `cost-limits` names the test in `changes_tests`, or the Codex part goes
+  before `running now`. Design did not change the story plan.
 - Order that fits: the `agent` column and Claude-only counting; the settings
   keys and the budget module; the runner's choice of limit and mode; the gate
   and the scheduler; the panes and the cost line.
+- Cite ADR-0054, not ADR-0053.
 - `b42-wire/src/agent.rs` maps refusals to `PlanWindowHeld`; the new refusals
   must join it. Its log lines say "plan window" and some drop the reason
   (`sched.rs`); the scenarios need the reason in the log.
@@ -62,6 +74,8 @@ For Cut:
 
 For the owner:
 
+- Accepting ADR-0054 amends ADR-0009: Codex runs have no interactive pane, also
+  with `B42_RUN_MODE=interactive`.
 - The open points of the Shape handoff stand, SYS-45's cost line on the `runs`
   tab among them.
 - Going back to a release from before F190 needs the new keys taken out of the
