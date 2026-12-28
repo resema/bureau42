@@ -56,12 +56,13 @@ pub const GUARD_SHARE: f64 = 0.85;
 /// Environment variable with the window size in pu.
 pub const WINDOW_PU_ENV: &str = "B42_PLAN_WINDOW_PU";
 
-/// `ASSUMPTION`: the window holds 2.5 pu. Not measured; the cost drawing of
-/// 2026-12-24 shows 0.95 pu as 38 %.
-pub const DEFAULT_WINDOW_PU: f64 = 2.5;
+/// `ASSUMPTION`: the window holds 35 pu. From one interval (#204, 2026-12-27): runs started
+/// 11:45 to 12:55 UTC used 12.22 pu while the reading rose from 4 % to 38 %, other sessions on
+/// the plan included, so the window holds about 35 pu or more. [`WINDOW_PU_ENV`] replaces it.
+pub const DEFAULT_WINDOW_PU: f64 = 35.0;
 
-/// `ASSUMPTION`: the usage expected of a run of a step that has no recorded usage yet (10 % of
-/// the default window). Not measured.
+/// `ASSUMPTION`: the usage expected of a run of a step that has no recorded usage yet. Not
+/// measured.
 pub const FALLBACK_RUN_PU: f64 = 0.25;
 
 /// `ASSUMPTION`: how many of a step's latest runs with usage its expected usage comes from.
