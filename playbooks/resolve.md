@@ -20,11 +20,13 @@ Do exactly this:
 
 1. Run `git merge origin/{default_branch}`. Use a merge, not a rebase: do not rewrite, squash or drop any commit.
 2. For every file in conflict, resolve it so that both stories' specs hold: the story's own spec above and the specs of the stories already merged. Keep what the default branch added; add what this story adds; change as little as possible.
-3. If the merge is clean but CI was red, change the story's own code so that the test command passes with the default branch merged in. Run the test command.
+3. If the merge is clean but CI was red, change the story's own code so that the tests pass with the default branch merged in. Run them as said below.
 4. Touch only files inside the story paths. Do not change a test, unless the conflict is in one: then keep both sides' tests and make this story's tests pass. Do not touch configuration, workflows or any file outside the story paths, and do not fix or improve anything else.
 5. Leave no conflict marker in any file: no line that starts with `<<<<<<<` or `>>>>>>>`, and no line that is only `=======`.
 6. Write `{handoff}` and add it to the merge commit (`git add` it before you commit), so that the result is still one commit. It has exactly four sections: `## State` (what you merged and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes you used, or `none`), `## Next` (what the reviewer needs to know). The step fails when the file is missing or lacks a section.
 7. Commit the merge with `git commit` (the default message is fine). The result is exactly one new commit, the merge commit, whose second parent is `origin/{default_branch}`.
+
+Run the tests of what you changed, not the whole repository: CI runs the full test command on your commit. Run the failing tests named above, if any, and the tests of every part that this story or the merge changed by hand and of every part that depends on one. In a Cargo workspace, keep the test command and replace `--workspace` with `-p <crate>` for each crate you changed, each crate that depends on one (`cargo tree --workspace --invert <crate> --prefix none` lists them) and the crate of each failing test.
 
 Read the files in /context first. You cannot ask questions: whatever you cannot know, write down as an assumption in the handoff. Do not push.
 <!-- section: retry -->
