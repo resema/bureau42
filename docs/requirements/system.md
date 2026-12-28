@@ -734,7 +734,13 @@ SYSTEM SHALL report that step as stuck since it started. (StR-1.)
 WHEN `b42 stuck` finds a pull request that has been in the merge queue for 30
 minutes without a change, THE SYSTEM SHALL report it as stuck since its last
 change. (StR-1. `ASSUMPTION`: the states `queued`, `updating` and `checking`,
-and the entry's `updated_at`.)
+and the entry's `updated_at`.) THE SYSTEM SHALL NOT report a `queued` entry
+while an entry of the same repository that was added before it is `updating` or
+`checking`, nor, while a queue run holds the repository, while any of its
+entries is. WHILE a queue run holds the repository, THE SYSTEM SHALL report an
+entry in `checking` only after 60 minutes without a change. (Bug #202.
+`ASSUMPTION`: the 60 minutes, and that the run's lock shows it is waiting for
+CI.)
 
 ### SYS-75 An unreadable database is not "nothing is stuck"
 
