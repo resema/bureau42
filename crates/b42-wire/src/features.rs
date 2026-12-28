@@ -100,7 +100,23 @@ impl FeatureLoop {
     /// The requirements pass (F149) over every registered repository. One repository's error
     /// is logged and does not stop the others.
     pub async fn requirements_pass(&self) -> Result<()> {
-        todo!()
+        let repos: Vec<(i64, String, String, String)> =
+            sqlx::query_as("select id, name, github, default_branch from repos order by id")
+                .fetch_all(&self.pool)
+                .await?;
+        for (id, name, github, default_branch) in repos {
+            let repo = RepoRef {
+                id,
+                name,
+                github,
+                default_branch,
+            };
+            let pass = b42_feature::requirements::pass(&self.pool, self.code.as_ref(), &repo);
+            if let Err(e) = pass.await {
+                eprintln!("b42d: requirements, repo {id}: {e:#}");
+            }
+        }
+        Ok(())
     }
 
     /// Per registered repository, start a feature lane run and a scheduler pass, each unless
