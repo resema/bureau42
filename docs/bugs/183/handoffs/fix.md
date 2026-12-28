@@ -2,6 +2,11 @@
 
 ## State
 
+- **The merge conflict with `main` is not resolved.** The queue ended
+  `Failed: conflict with main`. This clone is shallow and has no `main`, and
+  `git fetch origin main` failed for lack of GitHub credentials (tried in two
+  runs of this step). The conflicting files are unknown. Only this handoff
+  changed in this run.
 - Issues: `open_issues` (`crates/b42-wire/src/github.rs`) drops an issue
   whose author is not the owner part of `owner/name`. This covers the bug
   lane, the feature intake, Accept and the monitor.
@@ -12,41 +17,32 @@
   removing the label and setting it again does. A failed query fails the
   whole listing, and the next pass tries again.
 - Inbox: a skipped issue raises one `exception` item (option `ok`) per issue
-  and reason. It holds the link and the author, never the issue's text.
-- Forks: decision sync and the merge queue compare `head.repo.full_name` with
-  `base.repo.full_name`. A null `head.repo` (deleted fork) counts as a fork.
-  The queue entry of a fork ends `failed`. An answer to a decision item raised
-  earlier for a fork is logged and not committed.
-- New tests for body edits and the single Inbox item are unit tests at the
-  end of `github.rs`. No test file changed.
+  and reason. It holds the link and the reason, never the issue's text.
+- Forks: decision sync and the merge queue skip a pull request whose head is
+  in another repository. An answer to a decision item raised earlier for a
+  fork is logged and not committed.
+- Tests for body edits and the single Inbox item are unit tests at the end of
+  `github.rs`. No test file changed.
 - The GraphQL query has only run against a fake `gh`, never real GitHub.
-- The merge queue ended `Failed: conflict with main`. This step did **not**
-  resolve or check that conflict: the clone holds one grafted commit
-  (`ced9715`) and no `main`, and `git fetch origin main` failed for lack of
-  GitHub credentials. Only this handoff changed now.
-- No conflict markers are in the tracked files.
-- On `ced9715`: `cargo nextest run --workspace --profile ci` ran 1130 tests,
-  1129 passed, 1 failed, 1 skipped. The three `outsiders` tests passed.
-- The failure was `f141 the_observer_shows_that_it_is_alive`. Its lines came
-  60 s apart, but their printed times were 18:25, 18:27 and 18:30. Run alone
-  right after, it passed.
+- On `dd955a8`: `cargo nextest run --workspace --profile ci` ran 1130 tests,
+  all passed, 1 skipped. The three `outsiders` tests are among them.
 - `cargo fmt --all -- --check` and
   `cargo clippy --workspace --all-targets -- -D warnings` pass.
+- These results are for the branch alone, not merged with `main`.
 
 ## Assumptions
 
-- ASSUMPTION: the observer test failed because the machine's wall clock jumped
-  during the run. This was inferred from the printed times, not measured.
 - ASSUMPTION: bureau42 runs as the account that owns `owner/name`. In a
   repository owned by an organisation every issue would be skipped.
 - ASSUMPTION: GitHub's GraphQL schema has the fields named above, records
   body edits in `userContentEdits`, and records a `LabeledEvent` for a label
   set when the issue is created. Without such an event every edit by another
   account counts.
-- ASSUMPTION: GitHub always sends `user`, `node_id` and `head.repo`. Where a
-  field is missing altogether the check is skipped, because older test
-  fixtures leave them out and test files may not change. A strict version
-  needs those fixtures updated.
+- ASSUMPTION: GitHub always sends `user` and `node_id` with an issue and
+  `head.repo` with a pull request. Where `user` or `node_id` is missing
+  altogether the check is skipped, because older test fixtures leave them out
+  and test files may not change. A strict version needs those fixtures
+  updated.
 - ASSUMPTION: only the body is checked for edits. A title renamed by a
   collaborator is still read.
 
@@ -56,9 +52,11 @@ none
 
 ## Next
 
-- Before queueing again, merge the latest `main` into `bug/183` from a clone
-  that has it, or give this step a clone with `main` and its history. If the
-  conflict is still there, queueing as is will fail the same way.
+- Someone with access to `main` must merge it into `bug/183` and resolve the
+  conflict, or give this step a clone with `main` and its history. Running
+  this step again with the same clone cannot fix it, and queueing the branch
+  as is will likely fail the same way.
+- Run the test command again after that merge.
 - Before the repository goes public, try the query on one real issue: edit
   its body from a second account after setting the label, and see that it is
   skipped.
