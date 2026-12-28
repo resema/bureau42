@@ -33,8 +33,9 @@ What is adopted:
 
 How the command behaves:
 
-- ASSUMPTION: `b42 adopt <issue>` takes the repository like `b42 feature <n>`
-  does: the only registered one, or the one named with `--repo owner/name`.
+- ASSUMPTION: `b42 adopt <issue>` picks the repository like
+  `b42 feature "<text>"` does: the one named with `--repo owner/name`, or else
+  the only registered one.
 - ASSUMPTION: it prints the title and the raw body it recorded, hidden HTML
   comments included and control characters made visible. It does not ask for a
   confirmation first.
@@ -60,6 +61,14 @@ Work already started:
 - ASSUMPTION: when an adoption ends after bureau42 recorded the issue, it does
   what #207 does for an owner's issue that someone else edits. In every case
   no step gets the changed text.
+
+## What no longer holds
+
+ADR-0001 says: "Anyone who can open an issue on the repository can start the
+lane; the label is the trigger." That no longer holds since the author check of
+PR #207: the label starts nothing on an issue someone else wrote, until the
+owner adopts it. SYS-157 states this as an exception to SYS-1 and SYS-16. The
+design must record the change to ADR-0001 in an ADR.
 
 ## Acceptance demo
 

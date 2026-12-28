@@ -963,3 +963,11 @@ owner's host, never from a comment, a label, issue text or a step container.
 WHEN THE SYSTEM tells the owner that it leaves an issue alone, THE SYSTEM SHALL
 name `b42 adopt <issue>` in that Inbox item, and SHALL close the item when the
 issue is adopted. (StR-81. `ASSUMPTION`.)
+
+### SYS-157 An issue not accepted is not recorded
+
+IF an issue labelled `bug` or `feature` was written by someone other than the
+owner and is not adopted, or someone other than the owner changed its title or
+body and the owner has not adopted it since, THEN THE SYSTEM SHALL not record it
+as a bug or a feature. This is an exception to SYS-1 and SYS-16. (StR-82.
+`ASSUMPTION`: the title counts too.)

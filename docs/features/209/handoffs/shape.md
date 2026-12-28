@@ -4,7 +4,10 @@
 
 - Wrote `docs/features/209/feature.md` (vision, assumptions, five demo
   scenarios).
-- Added StR-81, StR-82 and SYS-150 to SYS-156.
+- Added StR-81, StR-82 and SYS-150 to SYS-157.
+- Fixed the three Check findings in a second commit: how `b42 adopt` picks the
+  repository, SYS-157 as the exception to SYS-1 and SYS-16, and the part of
+  ADR-0001 that no longer holds.
 - Reused SYS-1, SYS-16, SYS-30 and SYS-82.
 - No code, test or ADR changed. No tests were run.
 - The code and the issue disagree. The issue says that since #207 bureau42
@@ -48,7 +51,10 @@ For Design and Cut:
   has nothing to lift and SYS-156 has no item to extend.
 - Read what #207 does for work already recorded when its issue is edited, and
   whether later steps read the issue again or a stored copy (SYS-153).
-- ADR-0001 says anyone who can open an issue can start the bug lane. #207
-  changes that according to the issue; check that an ADR says so.
+- Design must record in an ADR that ADR-0001's "Anyone who can open an issue on
+  the repository can start the lane" no longer holds since #207. No ADR in this
+  checkout says so.
+- SYS-157 also covers what #207 is said to do. If #207 brought its own
+  requirement for that, keep one of the two and deprecate the other.
 - A body may carry the marker `<!-- b42:acceptance ... -->`, which the bug lane
   counts as red proof (SYS-54). Adopting such an issue accepts the marker.
