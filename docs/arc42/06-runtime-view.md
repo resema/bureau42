@@ -1,7 +1,7 @@
 # 6. Runtime view
 
-This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059).
 
 ## `b42 stuck`
 
@@ -118,6 +118,73 @@ pass.
 
 `n` and `i` ask for their text in the pane where the key was pressed. While
 it asks, that pane takes every key.
+
+## A deploy with its rehearsal
+
+The journal goes `building`, `rehearsing`, `waiting`, then as in ADR-0022.
+Before `building` ends nothing is new. A rehearsal left by an earlier run is
+removed before anything else (SYS-136).
+
+| Step | What happens |
+| --- | --- |
+| `database` | folder; new container, random password; wait for TCP |
+| `dump` | `pg_dump` of live in the live container, into `live.dump` |
+| `restore` | into a database with the live database's name |
+| `empty` | truncate every table but `_sqlx_migrations` |
+| `start old` | `current` at the old build; `b42 up`; its heartbeat |
+| `stop old` | the old build's `b42 down`; the daemon lock is free |
+| `start new` | switch; `b42 up` migrates; the new build's heartbeat |
+| `stop new` | the old build's `b42 down`, as a rollback does |
+| `start old again` | switch; restore and empty if migrated; heartbeat |
+| `remove` | stop herdr; remove container, folder and dump |
+
+```text
+deploy        live instance        rehearsal instance      container
+  | build           | runs              |                      |
+  |-- run container ------------------------------------------>|
+  |-- pg_dump ----->|                   |                      |
+  |-- restore, empty ----------------------------------------->|
+  |-- up, down, up, down, up ---------->|--- heartbeats ------>|
+  |-- remove --------------------------->x                     x
+  | hold, wait, back up, try, switch (SYS-64)
+```
+
+Each step writes one line to the deploy log. Each heartbeat has the deploy's 2
+minutes. All steps together have 10 minutes, of which the last is kept for
+`remove` (`ASSUMPTION`).
+
+## A rehearsal fails
+
+1. The step ends with an error, or its command is killed at the deadline.
+2. The last lines of the rehearsal's `daemon.log` and herdr `server.log` go
+   into the deploy log.
+3. `remove` runs. It has its own time even when the deadline has passed.
+4. The deploy gives up: `failed`, no hold was set, the live daemon never
+   stopped.
+5. The Inbox exception names the step and the reason, then the command
+   `<B42_HOME>/releases/<running sha>/b42 install <new sha>` and that it skips
+   the rehearsal, then the last log lines. `B42_HOME=…` precedes the command
+   when the home is not the default.
+
+A failed `remove` also fails the rehearsal (`ASSUMPTION`). The folder stays, so
+the next deploy or install tries again, and the item names what is left.
+
+## A deploy dies during the rehearsal
+
+The journal says `rehearsing`. The next run stops the rehearsal's herdr,
+removes its container and folder, gives the old deploy up and starts afresh.
+Until then the second instance keeps running; it can do nothing.
+
+## `b42 install <sha>`
+
+1. Lock, check that the release is there, remove a rehearsal left over.
+2. End an unfinished deploy (ADR-0059).
+3. Set the hold. Write the journal. Stop the daemon and its herdr.
+4. Dump, restore into `<db>_try`, drop it. On failure start the old release,
+   lift the hold, end as `failed`.
+5. Record the dump in the journal, then switch `current`.
+6. `b42 up`, await the heartbeat for 2 minutes. With it: lift the hold, `done`.
+7. Without it: roll back as a deploy does, raise the exception, exit 1.
 
 ## `b42 up` with an older Plan tab
 
