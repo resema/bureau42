@@ -1,10 +1,11 @@
-# Order against feature 179 (ASSUMPTION: its plan was not readable when this
-# was cut; only the Check finding's quote of `undo-bug` was): 179 goes first in every file both features touch. s1, s5, s3 and s4
-# start only from a default branch that has all of 179 merged. s2 need not wait.
+# Order against features 179, 188 and 201 (ASSUMPTION: their plans are not in
+# this checkout): all three go first in every file they share with this feature.
+# s1, s5, s3 and s4 start only from a default branch that has all three merged.
+# s2 need not wait.
 #
 # PR #207 (author check, issue #183) is not on the default branch, so this
 # feature adds the author check and the "left alone" Inbox item as its own rules
-# (ASSUMPTION). Where ADR-0064 or arc42 rely on #207, the specs here hold.
+# (ADR-0065, ASSUMPTION).
 
 [[story]]
 id = "s1"
@@ -26,9 +27,11 @@ changes_tests = [
     "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
 ]
 spec = """
-Starts after feature 179 is merged: the table list in `schema.rs` keeps what 179
-left and adds `adoptions`, and the migration number follows 179's.
-Build ADR-0064 decisions 2 to 4 as data and a rule, with no GitHub access.
+Starts after features 179, 188 and 201 are merged. What they added to the files
+of this story stays: their tables, states, trait methods, commands and tests.
+The table list in `schema.rs` keeps theirs and adds this story's tables, and the
+migration number follows theirs.
+Build ADR-0065 decisions 2 to 4 as data and a rule, with no GitHub access.
 Rule (`b42-bug/adoption.rs`, pure): from the issue's title, body, author,
 creation time and changes, the owner's login and an optional adoption, answer
 accepted or not. Without an adoption: the owner wrote it and nobody else changed
@@ -37,8 +40,9 @@ and either the owner did or title and body equal the stored ones. A change with
 no named author, or an incomplete history, counts as someone else's.
 Store (`b42-store`, one migration, next free number): `adoptions` as in arc42
 5, replaced when adopted again, and `bugs.text_taken_at`, set by the migration
-for every bug that has a row in `step_runs` or is not `recorded`. Read and write
-functions that can run in a caller's transaction.
+for every bug that has a row in `step_runs` or is not `recorded`. The same
+migration holds the mark of an issue the owner was told about (ADR-0065
+decision 9). Read and write functions that can run in a caller's transaction.
 The "left alone" Inbox item is this design's own rule, since PR #207 is not on
 the default branch (ASSUMPTION). Store what intake and `b42 adopt` need for it:
 at most one item per repository and issue; raise it once, also after the owner
@@ -98,13 +102,15 @@ paths = [
     "crates/b42-bug/tests/common/mod.rs",
 ]
 spec = """
-ADR-0064 decision 7 for bugs (arc42 6, "The bug lane takes a text"). Before the
+ADR-0065 decision 7 for bugs (arc42 6, "The bug lane takes a text"). Before the
 reproduce prompt is built, one statement sets `bugs.text_taken_at` if empty and
 reads title and body back; the prompt is built from what it read. If the run
 then fails with an error and the bug has no row in `step_runs`, the lane clears
 the mark. A failed reproduce that goes back to `recorded` keeps it. Saving a bug
 after a tick writes neither title, body nor mark.
-Starts after feature 179 is merged. Its story `undo-bug` lets the bug lane carry
+Starts after features 179, 188 and 201 are merged. What they added to the files
+of this story stays: their tables, states, trait methods, commands and tests.
+The story `undo-bug` of 179 lets the bug lane carry
 out an open undo of its bug in place of its tick: that reverts an earlier
 decision and starts no step. Such a tick stays as 179 built it and writes no
 title, body or mark.
@@ -144,12 +150,14 @@ changes_tests = [
     "crates/b42-wire/tests/forge.rs::sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests",
 ]
 spec = """
-Starts after feature 179 is merged; its changes to the shared files stay. Every
-implementor of `IssueForge` on that branch gets `intake_bugs`. Where 179 gave
+Starts after features 179, 188 and 201 are merged. What they added to the files
+of this story stays: their tables, states, trait methods, commands and tests.
+Every implementor of `IssueForge` on that branch gets `intake_bugs`. Where 179
+gave
 Inbox answers an author, intake's close is stored as bureau42's own answer, not
 the owner's.
 Both lanes' intake applies the rule of s1 to the very answer of s2 whose text it
-records (arc42 5 and 6, "Intake of an issue"; ADR-0064 decisions 5 and 6).
+records (arc42 5 and 6, "Intake of an issue"; ADR-0065 decisions 5, 6, 8, 9).
 `IssueForge::intake_bugs` is new, without a default body, and returns the
 accepted bugs; the bug lane's intake uses it. `open_features` returns the
 accepted features. `open_bugs` keeps listing every open `bug` issue for the
@@ -164,14 +172,18 @@ item of the issue is closed. Not accepted: nothing is recorded, and one Inbox
 item tells the owner, self-contained (SYS-30), naming the issue and
 `b42 adopt <issue>`, with `--repo owner/name` if more than one repository is
 registered. A failed or partial read records nothing; a failed read raises no
-item and the next pass tries again. A recorded copy is never overwritten. A
-GitHub adapter without a database knows no adoption and so accepts less, never
+item and the next pass tries again. A recorded copy is never overwritten by
+intake. A recorded feature or bug whose issue someone else then edits goes on
+with its stored text, started or not; the one item for it also says that the
+work keeps its recorded text. A GitHub adapter without a database knows no adoption and so accepts less, never
 more.
 Done when tests with a fake GitHub and a `TestSchema` show, for `bug` and
 `feature`: the owner's untouched issue recorded; a stranger's left alone with
 one item over two passes; an adoption row lets it in and closes the item; a
 later change by the author before intake records nothing and raises the item;
-adopting never adds a label or releases a feature. And (arc42 8): the owner's
+adopting never adds a label or releases a feature; a recorded issue that someone
+else then edits keeps its stored copy and raises one item over two passes, and
+the item says so. And (arc42 8): the owner's
 open `bug` issue that someone else edited is in `open_bugs` and not in
 `intake_bugs`; the monitor keeps its row open and opens no second issue; Accept
 does not report it as dropped.
@@ -206,8 +218,9 @@ breaks kept, control and invisible format characters as escapes. It says so if
 the issue has neither `bug` nor `feature`, or if work whose text was taken keeps
 its older text. It records no bug or feature, adds no label, and nothing but
 this command adopts; the plan chat's start command stays silent about it.
-Starts after feature 179 is merged; its commands stay. Where 179 gave Inbox
-answers an author, the `adopted` close is stored as the owner's answer.
+Starts after features 179, 188 and 201 are merged. What they added to the files
+of this story stays: their tables, states, trait methods, commands and tests.
+Where 179 gave Inbox answers an author, the `adopted` close is stored as the owner's answer.
 Done when tests run the built `b42` on a `TestSchema` with a fake `gh` and cover
 the command's side of the five scenarios of `feature.md`, so that with the
 intake of s3 the whole acceptance demo passes: the bug is recorded and its item
