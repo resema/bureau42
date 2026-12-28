@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F179 (ADR-0034 to ADR-0036).
+ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 
 ## What is stuck
 
@@ -197,3 +197,48 @@ network tool, and may write only its proposal (ADR-0035 point 6).
   (`ASSUMPTION`).
 - The pack and the playbooks: a bureau42 note gives `30-auto-note.md`, an
   owner's note the old name, so the existing tests stay as they are.
+
+## Fail closed (#184)
+
+No proxy, no step. No completed scan, no push. A proxy that dies during a run
+leaves the container without a network; it does not open one.
+
+## Secrets and untrusted text (#184)
+
+- A finding names a kind, a commit, a path and a line, never the value. A path
+  or branch name that holds the value is shown with it replaced.
+- A refused host name is chosen by the agent. The proxy passes on only valid
+  host names; the runner replaces the run's logins in them.
+- One open item per repository and host, and at most 10 new items per run; the
+  last one says that more hosts were refused (`ASSUMPTION`).
+
+## Items of the limit (#184)
+
+- A refused connection is an item of the new kind `refused` with the one
+  answer `ok`, which changes nothing. Its subject names the repository, not a
+  feature or bug, so it counts as no touch in the reports (`ASSUMPTION`).
+- Its body names host, port, repository, step and run, and gives the line that
+  allows the host: an entry of `allowed_hosts`. For a port other than 443 or a
+  refused address it says that the list cannot allow it. SYS-30 says an item
+  sends the owner to no file; here the file is where they act, not where they
+  read (`ASSUMPTION`).
+- The observer treats it like any open item (ADR-0023).
+
+## What the limit and the scan do not do (#184)
+
+An allowed place can receive data, for example with a token an injected prompt
+brings. The login stays in the step container. Text bureau42 sends to GitHub
+without a push is not scanned. The owner is asked to accept this
+(`ASSUMPTION`).
+
+## Tests of the limit and the scan (#184)
+
+- A step container has no Docker. The proxy's rules are therefore tested in
+  process, with the name lookup and the dialling replaced by fakes; refusals
+  and items with the fake runtime; the Docker arguments as `run_args` is today.
+- That a real container is shut in needs a test with Docker: it asks for a
+  listed and an unlisted host, dials an address and the live database's port
+  directly, and looks up an unlisted name. It runs only when
+  `B42_DOCKER_TESTS` is set, which CI sets (`ASSUMPTION`).
+- The scan is tested on local git repositories, shallow ones and merges too,
+  with made-up values built at run time, so that no test file trips the scan.

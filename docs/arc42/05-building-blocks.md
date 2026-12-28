@@ -1,9 +1,9 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F179 (ADR-0034 to ADR-0036; ADR-0033 is superseded). Earlier
-blocks are described in the ADRs. All names of new items below are
-`ASSUMPTION`.
+ADR-0030), F179 (ADR-0034 to ADR-0036; ADR-0033 is superseded) and
+feature #184 (ADR-0038, ADR-0039). Earlier blocks are described in the ADRs.
+All names of new items below are `ASSUMPTION`.
 
 ## Stuck look and observer
 
@@ -179,7 +179,7 @@ that ran before.
 An answer read by a lane or the queue carries option, note and author. The bug
 lane's Inbox port returns only the option today and gets the other two.
 
-### Data
+### Data of auto mode
 
 | Table or column | Holds |
 | --- | --- |
@@ -197,3 +197,48 @@ and whether it was kept or undone.
 The record copies the text, because an item can be deleted (a superseded
 `deploy` offer). Limits are counted from `auto_decisions` per period and thing.
 Switching on while on keeps the period and moves its end.
+
+## Limit and scan (#184)
+
+```text
+b42-egress (new)    the proxy: library and binary, no database
+b42-scan (new)      what is new in a commit range, and what is secret in it
+b42-agent           adds `Logins`, `AgentCli::api_hosts`, `Launch.env`
+b42-agent-claude    `api.anthropic.com`; turns off non-essential traffic
+b42-agent-codex     `api.openai.com`
+b42-runner
+  runtime.rs        network and proxy around each step container
+  egress.rs (new)   builds the list, raises items for refusals
+  trusted.rs        also fetches the remote's branches
+b42-store
+  settings.rs       `allowed_hosts`
+  migrations/       next free number: inbox kind `refused`
+b42-bug, b42-feature  `push_branch` takes the logins; stopped push
+b42-wire/github.rs    scan, then push
+images/egress (new)   image of the proxy
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Proxy | allows or refuses `CONNECT` | a line per refusal |
+| `DockerCli` | creates, joins and removes network and proxy | nothing |
+| List (`egress.rs`) | built-in, adapter and owner entries | nothing |
+| Reporter (`egress.rs`) | one item per repository and host | own items |
+| Scanner | returns findings without their values | nothing |
+| `push_branch` | fetch, scan, push the scanned commit | the remote |
+| Lanes | turn a stopped push into an exception | as before |
+
+### Interfaces of the limit and scan
+
+- `ContainerSpec` gains the run's allowed hosts. `RunningContainer` gains
+  `refusals()`, empty by default, so the fake runtime can produce them.
+- `Logins` holds the secret values a run got and never prints them.
+  `StepOutcome` and the lanes' `StepResult` carry it to the push.
+- A stopped push is the error `PushStopped`, beside `PlanWindowHeld` in
+  `b42_bug::ports`. It holds findings (kind, commit, path, line) or why the
+  scan did not complete. Every caller of `push_branch` handles it.
+- A refusal line is `{"host": "...", "port": 443, "why": "..."}`, with `why`
+  one of `not listed`, `port`, `address`, `not connect`. A name that is no
+  valid host name is not repeated; the line says `invalid name`.
+- `AgentCli::api_hosts` and `Launch.env` keep vendor facts in the adapters
+  (ADR-0016). The runner never asks which CLI it has.

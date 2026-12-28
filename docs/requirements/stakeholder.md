@@ -51,3 +51,18 @@ While the owner is away, bureau42 waits for them on a decision that changes an
 ADR or a stakeholder requirement, or has a high risk of losing data. (Owner,
 2026-12-27, issue #179.) `ASSUMPTION`: also on one that throws work away or
 starts new work.
+
+### StR-31 A step cannot send data where it likes
+
+A prompt that an agent reads cannot make a step send the owner's Claude login
+or other data to a place the step does not need. (Owner, issue #184.)
+
+### StR-32 No push carries a token
+
+Nothing bureau42 pushes for a step holds a token or a key, above all not the
+owner's Claude login. (Owner, issue #184.)
+
+### StR-33 Widen the limit on purpose
+
+The owner learns in the Inbox what was refused or stopped, and widens the list
+of allowed places themselves. (Owner, issue #184.)

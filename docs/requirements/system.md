@@ -965,3 +965,61 @@ removed.)
 WHEN the time set for auto mode has passed, THE SYSTEM SHALL switch it off,
 answer no further item and show on the board that auto mode ended and when.
 (StR-21. Owner, 2026-12-27.)
+
+## Feature 184: limit what a step reaches and pushes
+
+From [the feature](../features/184/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges.
+
+### SYS-100 A step container reaches only listed places
+
+WHILE a step container runs, THE SYSTEM SHALL let it connect outside itself
+only over HTTPS to a host on the allowed list, and SHALL refuse every other
+connection, those to the host machine and the live database included. (StR-31.
+`ASSUMPTION`: a Docker network with no route out and a proxy.)
+
+### SYS-101 The allowed list is the owner's
+
+THE SYSTEM SHALL take the allowed list of a step from its built-in entries
+(Anthropic's API, GitHub and the package registries of the build; for a step
+run by Codex, and for no other step, also the API of Codex's vendor) and the
+entries the owner adds in the host's settings file, which no step container can
+write, applying a change from the next run on. (StR-31, StR-33. `ASSUMPTION`:
+the Codex entry, `api.openai.com`; the file is
+`~/.config/bureau42/config.toml`, with one list of the owner's entries for all
+repositories.)
+
+### SYS-102 No limit, no step
+
+IF the limit of SYS-100 cannot be set up for a step container, THEN THE SYSTEM
+SHALL NOT start the step and SHALL say why. (StR-31. `ASSUMPTION`.)
+
+### SYS-103 Every push of a step is scanned
+
+WHEN THE SYSTEM is about to push the commits of a step, THE SYSTEM SHALL first
+scan all that the remote does not have yet (each commit's changes, file names,
+messages, authors and the branch name) for the run's agent login and for known
+forms of tokens and keys. (StR-32. `ASSUMPTION`: also the login in base64, hex
+and URL encoding.)
+
+### SYS-104 A push with a secret is stopped
+
+IF the scan of SYS-103 finds a token or key, or cannot be completed, THEN THE
+SYSTEM SHALL push nothing of that step and SHALL put the value in no log, Inbox
+item, pull request or command line. (StR-32. `ASSUMPTION`: there is no
+override.)
+
+### SYS-105 A refused connection is reported
+
+WHEN the proxy refuses a connection of a step container, THE SYSTEM SHALL raise
+an Inbox item that names the host and port, the repository, the step and run,
+and how to allow the host, and none while an item for the same repository and
+host is open. (StR-33. `ASSUMPTION`: a connection that bypasses the proxy is
+refused without an item, and the run is not stopped.)
+
+### SYS-106 A stopped push is reported
+
+WHEN THE SYSTEM stops a push, THE SYSTEM SHALL raise an Inbox exception that
+says what was found (its kind, commit, file and line, or why the scan did not
+complete) and offers to run the step again or to drop the work. (StR-32,
+StR-33. `ASSUMPTION`: the two options.)
