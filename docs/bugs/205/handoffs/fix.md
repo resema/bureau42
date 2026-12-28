@@ -18,8 +18,25 @@
 - New migration `0045_bug_resume_queued.sql` lets a bug resume in `queued`.
 - `QUEUE_CONFLICT` and `is_marker` moved from `b42-feature` to `b42-bug`.
 
+
+Second Fix run (2026-12-28), after the merge queue ended `Failed` with
+"checks failed: markdown, ci / rust":
+
+- No code, test or playbook changed; this commit changes only this handoff.
+- At `c8dfda1` (the branch with `main` merged in) these pass locally:
+  `cargo nextest run --workspace --profile ci --no-fail-fast` (1153 passed,
+  1 skipped, the bug205 test among them), `cargo test --workspace --doc`,
+  `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`.
+- The `markdown` check was not run: the linter is not installed here and could
+  not be fetched offline. A search for long lines in `docs/bugs`, `README.md`,
+  `AGENTS.md` and `docs/design` showed only tables and diagrams.
+- The cause of the failed checks is not known. Their logs were not available.
+
 ## Assumptions
 
+- ASSUMPTION: the failed checks came from something outside this commit's
+  content, for example CI jobs that did not start, or a `main` newer than the
+  one merged here. Neither was checked.
 - ASSUMPTION: the queue's detail text "conflict with main" is the whole
   contract; there is no separate failure code.
 - ASSUMPTION: the merge and the other queue failures share one automatic
@@ -35,6 +52,8 @@ none
 
 ## Next
 
+- If `markdown` or `ci / rust` fails again, read the job logs on GitHub first.
+  Nothing done here shows that a new run will be green.
 - The pull request touches protected (`ask`) paths, among them `lane.rs`,
   `policy.rs`, `playbooks/fix.md` and the new migration, so it needs the
   owner's word to merge.
