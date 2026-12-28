@@ -13,6 +13,8 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043). Earlier blocks are described in the ADRs. All
 names of new items below are `ASSUMPTION`.
 
+It also holds the blocks of feature #230 (ADR-0068, ADR-0069), at the end.
+
 ## Stuck look and observer
 
 ```text
@@ -397,3 +399,97 @@ its `plan_chat_command`; the command and the board need neither
 `b42 board` shows one line under its tabs while there is a choice:
 `first: demo#2, waits for the plan window (frees 12:40)`. Without a choice the
 screen is as before, and so are its `--demo` data (`ASSUMPTION`).
+
+## A further agent CLI (#230)
+
+It builds on #229 (the run's agent in `step_runs`) and F190 (limits per CLI).
+Neither was in the clone this design was made from; where they built one of the
+items below, it is used and not built twice (ADR-0068, ADR-0069; all
+`ASSUMPTION`).
+
+```text
+b42-agent             the trait, the contract, the neutral AGENT_HOME
+b42-agent-claude      all Claude facts, its default model and effort too
+b42-agent-codex       all Codex facts
+b42-agent-template    (new) a copy to start from; in no registry
+b42-agent-fake        (new) the fake CLI's adapter, for tests
+b42-agents            the one list; lookup by name; feature `fake`
+                      tests/: the check on who names an adapter
+b42-runner            run mode, session id, window of the run's agent
+b42-store             window, hold and expected usage per agent; migration
+b42-wire              runners per adapter, generic over runtime and token
+b42d                  reads the usage of every routed adapter that can
+b42                   `step follow` picks the adapter of the run
+b42-herdr             pane kind from the stored run mode
+b42-board             cost pane: plan figures only where there are readings
+images/agent*         user `agent`; one install step per CLI
+images/agent-fake     (new) test image: the agent image and the script
+docs/how-to/add-an-agent-cli.md   (new)
+```
+
+| Block | Does | Knows adapters |
+| --- | --- | --- |
+| Registry | name to adapter, step to route | names them |
+| Binaries | hand an adapter to runner, follow, board | through the registry |
+| Runner, store, panes | work on `&dyn AgentCli` or stored facts | no |
+| Adapter | every fact about its CLI | is one |
+
+### What an adapter declares
+
+| Method of `AgentCli` | Gives | Default |
+| --- | --- | --- |
+| `id` | the name in settings and in the run's row | none |
+| `capabilities` | the four of ADR-0069 | none |
+| `launch`, `credential` | argv, home files, variable, Keychain item | none |
+| `decoder`, `render_line` | events and readable lines | none |
+| `defaults` | model and effort when the settings name none | none |
+| `api_hosts` | hosts for the run's allowed list (SYS-101) | none |
+| `login_forms` | further forms of the login for the scan | none |
+| `transcript` | the session file, with or without a known id | no file |
+| `usage_query`, `plan_reading_file` | plan usage | nothing |
+| `permission_prompt`, `allow_tools` | the owner is asked | nothing |
+
+"None" means the adapter must write the method, so that a copy of the template
+cannot forget it. `api_hosts` may return no host. The scan of a push already
+looks for the raw value and its usual encodings; `login_forms` adds what only
+the CLI knows, such as a part of a structured login (SYS-169). `api_hosts` is
+the method of #184; if #184 is not built yet, this feature declares both
+methods and #184 reads them.
+
+`AgentEvent` gains `Session(id)`, for a CLI that reports its own session id.
+`Capabilities::plan_readings` becomes `usage_readings`.
+
+### The registry
+
+One list holds one constructor per adapter. `adapter(name)` looks up any of
+them, routed or not (SYS-161). The routing table stays as it is and only takes
+names from the list, as do the names in its error message. `plan_agent()` goes.
+
+### Data
+
+| Table or column | Holds |
+| --- | --- |
+| `step_runs.agent` | from #229; null reads as `claude` |
+| `step_runs.interactive` | the mode the run really has; old rows: had an id |
+| `step_runs.session_id` | chosen, reported by the CLI, or null |
+| `step_runs.plan_usage` | null for a CLI without usage readings |
+| plan usage readings | per agent, as F190 builds it |
+
+One migration, next free number.
+
+### The template and the fake
+
+The template is a complete adapter for a CLI that can do nothing optional: it
+runs headless, has no readings and reports tokens. Its contract test has a
+small recorded stream. The guide says: copy the crate to
+`crates/b42-agent-<name>`, fill the methods, record a stream, add the line to
+the registry, the install step to the images, the entry to the settings and
+the Keychain item.
+
+The fake is such a copy. Its registry line and dependency are optional, behind
+the feature `fake` of `b42-agents`, so a test build is
+`cargo build -p b42 -p b42d --features b42-agents/fake`. Its CLI is a shell
+script among the crate's test fixtures, copied into `images/agent-fake`. The
+script writes a file, the handoff its prompt names, commits and prints JSONL
+with token usage. What else a step demands, such as a failing test for
+Reproduce, it takes from the prompt too.

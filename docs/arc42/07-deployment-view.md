@@ -1,7 +1,7 @@
 # 7. Deployment view
 
-This file so far holds only what feature #184 changes (ADR-0038). All names
-and values are `ASSUMPTION`.
+This file so far holds only what feature #184 changes (ADR-0038) and what
+feature #230 changes (ADR-0068). All names and values are `ASSUMPTION`.
 
 ## One run on the host
 
@@ -43,4 +43,29 @@ after the deploy, and again when `b42-egress` changes.
 ```toml
 # ~/.config/bureau42/config.toml (or $B42_CONFIG)
 allowed_hosts = ["example.com"]   # added to the built-in list
+```
+
+## Agent images and a further CLI (#230)
+
+All of this is `ASSUMPTION` (ADR-0068).
+
+`images/agent` and `images/agent-rust` hold every shipped CLI, one install
+step each, with an exact pin. Both run as the user `agent` (uid 1000) with home
+`/home/agent`, which the runner sets and mounts. The owner rebuilds both when
+this feature is deployed.
+
+`images/agent-fake` is for tests and the demo only:
+
+```text
+docker build -t b42-agent-fake:dev -f images/agent-fake/Dockerfile .
+```
+
+It is the agent image plus the fake CLI's script. The demo names it in
+`B42_AGENT_IMAGE` and runs a test build of `b42` and `b42d`.
+
+On the host a further CLI needs its settings entry and its Keychain item:
+
+```toml
+[agent.steps.reproduce]
+agent = "fake"
 ```
