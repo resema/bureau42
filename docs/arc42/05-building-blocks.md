@@ -9,6 +9,10 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F201 (ADR-0048). Earlier blocks are described in the ADRs. All
 names of new items below are `ASSUMPTION`.
 
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043). Earlier blocks are described in the ADRs. All
+names of new items below are `ASSUMPTION`.
+
 ## Stuck look and observer
 
 ```text
@@ -302,3 +306,94 @@ the runner do not change.
 | `question` | the text, as asked |
 | `branch`, `path` | the handoff file; `branch` null if never committed |
 | `settled_at` | when the answer was written; null until then |
+
+## A chosen bug first (F188)
+
+```text
+b42-store    first.rs: choose, read, whether it holds, what it waits for,
+             delete; one migration (next free number)
+b42-runner   runner.rs refuses other runs while the choice holds
+b42-wire     agent.rs: that refusal is a wait; daemon.rs: the chosen bug is
+             ticked first, a choice that cannot start is deleted
+b42-feature  sched.rs: no story takes a slot while the choice holds
+b42          `b42 bug start <issue> [--repo]`, the writer of the Plan tab
+b42-board    the board's line; the list `bugs` and the key `s`
+b42-herdr    the plan chat's start command names `b42 bug start`
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| First (`first`) | who may be chosen, when it holds | `bug_first` |
+| Runner | asks it beside the deploy hold | deletes on start |
+| Bug lane | chosen bug before intake and before the other bugs | deletes |
+| `b42 bug start`, key `s` | call the same function | through `first` |
+| Board, Plan tab | read it | nothing |
+
+No new crate, dependency or process.
+
+### Data of a chosen bug first
+
+`bug_first` holds at most one row: `bug_id` (references `bugs`, deleted with
+it, so `b42 demo reset` clears it) and `chosen_at`.
+
+### Who may be chosen
+
+`<issue>` is the issue number. `--repo` is needed when two repositories have
+that number. Choosing is one transaction under the plan window's lock.
+
+| Bug | Answer |
+| --- | --- |
+| `recorded` | first; its next step is reproduce |
+| `reproducing`, `red` | first; its next step is fix |
+| `fixing`, `green`, `queued`, `done` | refused, naming the state |
+| `exception`, also dropped | refused; an exception is answered first |
+| a run of it is `running` | refused |
+| not recorded | refused; intake takes up to 30 s (SYS-1) |
+
+Another bug replaces the choice. The same one again changes nothing. There is
+no command that only takes it back (all `ASSUMPTION`).
+
+A `reproducing` bug whose CI is green goes back to `recorded` and stays first,
+now for reproduce.
+
+### What it waits for
+
+One function, used by the command's answer and the board, the first that
+applies (`ASSUMPTION`):
+
+1. a deploy's hold;
+2. a hit usage limit, with the time it ends;
+3. no current reading of the plan usage, for which `usage::guard` refuses every
+   run: with a recorded read error, `the plan usage cannot be read: <why>`;
+   without one, `the plan usage is not known yet` (the daemon reads it before it
+   starts a run). Neither names a time;
+4. the plan window, as `usage::guard` judges the step: with the reset time when
+   the window alone is at the limit; with no time when only the runs in flight
+   leave no room;
+5. CI, while the bug is `reproducing`;
+6. the running step of another bug of its repository;
+7. nothing: it starts on the daemon's next pass.
+
+If the window cannot be judged at all, as with an invalid settings file, that
+error is the wait. The function never falls through to 7 on an error. It reads
+nothing from Claude Code: the command answers at once, and the daemon's
+`run_step` reads the usage as for every run (SYS-38). So right after an idle
+time the answer can be "not known yet" although the next pass then starts the
+step.
+
+### Plan tab
+
+The list `bugs` is below the milestone rows of the pane `roadmap` of F149:
+number, title and state of each bug that is not done or dropped, the chosen
+one marked. `j`/`k` reach it. A selected bug is a nullable `plan_view.bug_id`,
+set instead of `feature_id`, and `plan-selected` shows its number, title and
+state. `s` chooses it; on a feature `s` does nothing. A refusal shows in the
+pane. This part needs the panes of F149, and the plan chat's command text needs
+its `plan_chat_command`; the command and the board need neither
+(`ASSUMPTION`).
+
+### Board
+
+`b42 board` shows one line under its tabs while there is a choice:
+`first: demo#2, waits for the plan window (frees 12:40)`. Without a choice the
+screen is as before, and so are its `--demo` data (`ASSUMPTION`).

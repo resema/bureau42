@@ -6,6 +6,9 @@ ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 This file so far holds only the concepts of F141 (ADR-0023), F149
 (ADR-0029, ADR-0030) and F201 (ADR-0048).
 
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -289,3 +292,29 @@ the owner: they are never run or used in a path or a command.
   run and no queue entry; then an answer, one commit and the next run with the
   answer in its pack.
 - A test answers while CI is pending and sees no commit until CI is judged.
+
+## Holds on new runs
+
+A new run can be held by a deploy (SYS-64), the plan window or a hit usage
+limit (SYS-38), and a bug put first (ADR-0043). All are judged where the run is
+recorded, under one lock, and all reach a lane as the same wait. A lane
+therefore never treats a hold as a failure and needs no rule of its own for a
+new one. Runs in flight, the merge queue and steps without an agent run are not
+held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
+
+## A bug put first
+
+- The command and the key are the owner's writes, made directly like the other
+  planning writes, and count as no touch in the reports (`ASSUMPTION`).
+- The plan chat gets `b42 bug start` in its start command and the rule to run
+  it only after the owner's yes (SYS-86). Nothing enforces the yes.
+- Bug titles in the board and the Plan tab are untrusted text, treated as in
+  "Text in the Plan tab".
+
+## Tests of a bug put first
+
+- A fake `StepRunner` passes by the reservation. A test of the hold or of the
+  choice ending on start runs the real `run_step` with a fake container runtime
+  on a `TestSchema`.
+- The look test's Plan tab reference gains the list `bugs`, which the approved
+  drawing does not have (`ASSUMPTION`: openly in `docs/design/look-test.md`).

@@ -76,3 +76,8 @@ without reading handoffs to find it. (Issue #201.)
 
 The work that asked does not go on until the owner has answered, and what runs
 next reads the answer, with no edit of the database by hand. (Issue #201.)
+
+### StR-41 Say which bug is next
+
+The owner says which bug bureau42 works on next, from the command line or the
+Plan tab, and sees that choice until work on it has started. (Issue #188.)

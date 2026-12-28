@@ -1082,3 +1082,59 @@ those three requirements and widens that decision. (StR-71. `ASSUMPTION`.)
 
 WHILE an auto mode answers Inbox items for an absent owner (#179), THE SYSTEM
 SHALL leave every question item open for the owner. (StR-72. `ASSUMPTION`.)
+
+## Feature 188: start a chosen bug first
+
+From [the feature](../features/188/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. SYS-116 adds a list of bugs to the
+drawing that SYS-89 names (`ASSUMPTION`).
+
+### SYS-110 Put a bug first
+
+WHEN the owner runs `b42 bug start <issue>` for a recorded bug that has an agent
+step ahead and none running, THE SYSTEM SHALL keep that bug, and no other, as
+the bug to start first. (StR-41. `ASSUMPTION`: one over all repositories; the
+states `recorded`, `reproducing` and `red`.)
+
+### SYS-111 A bug that cannot be started
+
+IF `b42 bug start` names no recorded bug, more than one, or a bug that has no
+agent step ahead or has one running, THEN THE SYSTEM SHALL say why, change
+nothing and end with a non-zero exit code. (StR-41.)
+
+### SYS-112 The first bug's step starts before any other
+
+WHILE the next agent step of the bug put first is ready to start, THE SYSTEM
+SHALL start no other agent run, of any bug or feature, before that step has
+started, and SHALL let runs in flight finish. (StR-41. `ASSUMPTION`: the hold
+over all lanes and repositories; none while the bug waits for CI. The step
+itself starts only when SYS-38 allows.)
+
+### SYS-113 Say that the first bug waits
+
+WHEN the owner puts a bug first while no run may start, THE SYSTEM SHALL say
+that the bug is first, what it waits for and, where known, from when runs may
+start. (StR-41. `ASSUMPTION`.)
+
+### SYS-114 The choice ends
+
+WHEN the step of the bug put first has started, or cannot start for another
+reason than a wait, THE SYSTEM SHALL no longer keep that bug as first. (StR-41.
+`ASSUMPTION`: the second case, with a line in the daemon log.)
+
+### SYS-115 The board names the first bug
+
+WHILE a bug is kept as first, THE SYSTEM SHALL show on the board which bug it
+is and what it waits for. (StR-41.)
+
+### SYS-116 Bugs in the Plan tab
+
+THE SYSTEM SHALL list in the Plan tab, below the milestone rows, every bug that
+is not done or dropped with its number, title and state, and SHALL mark the bug
+kept as first. (StR-41. `ASSUMPTION`: the place, the fields and the mark.)
+
+### SYS-117 Start the selected bug
+
+WHEN the owner presses `s` on a selected bug in the Plan tab, THE SYSTEM SHALL
+do what `b42 bug start` does for it, with the same refusals shown in the pane.
+(StR-41. `ASSUMPTION`: the key.)
