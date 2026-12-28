@@ -6,11 +6,14 @@
   changed.
 - It creates `auto_mode`, `auto_decisions`, `auto_left` and `auto_undos`, adds
   `inbox_items.answered_by`, and lets step `decide` run without an owner.
-- The build was complete from an earlier attempt. Nothing was rebuilt, and
+- The build was complete from an earlier attempt. The last attempt was
+  rejected with "The Build step produced no commit". Nothing was rebuilt, and
   this update changes only this handoff.
 - Checked now: `b42-postgres`, then
   `cargo nextest run --workspace --profile ci`: 1154 passed, 1 skipped.
-- Not run: `cargo fmt --check` and `cargo clippy`.
+- Also passed: `cargo fmt --all --check` and
+  `cargo clippy -p b42-store --all-targets -- -D warnings`. Clippy was not run
+  on the other crates.
 - This update is committed, not pushed: the step's instructions say not to
   push.
 
@@ -31,6 +34,8 @@
 - ASSUMPTION: `item_case` has no check, as the cases belong to the rules.
 
 ## Owner answers
+
+Both are carried over from the handoffs of earlier attempts.
 
 - The build ran past 1200 s: build and test only the crates this story touches,
   then commit and push, then write the handoff. The handoff is in the same
