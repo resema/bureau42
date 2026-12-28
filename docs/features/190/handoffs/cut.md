@@ -3,25 +3,32 @@
 ## State
 
 - `docs/features/190/stories.toml` cuts the feature into seven stories that
-  build SYS-120 to SYS-128. Ids, numbers, order and the one changed test are
-  as before.
+  build SYS-120 to SYS-128. Ids, numbers, order, paths and the one changed test
+  are as before.
 - Order: 1 `run-cli`, then 2 `codex-budget`. After 2, stories 3
   `runner-limit` then 4 `story-gate` run beside 5 `cost-limits` then 6
   `board-limits`. Story 7 `lanes-demo` comes after 4 and 6.
-- Only story 4 changed in this rerun, to follow the rerun Design:
-  - the gate reads no plan usage itself, and its test for that is gone;
-  - its paths no longer hold `fake.rs`, arc42 05 and 06, or ADR-0054;
-  - it cites ADR-0055 beside ADR-0054 for the story cap;
-  - it still marks ADR-0053 superseded.
-- Read in the code: `usage_loop` in `crates/b42d/src/main.rs` calls
-  `plan_usage::refresh` every 30 seconds.
+- Changed in this rerun, to follow the owner's note:
+  - story 4: the cap leaves out only a `building` story with `green_sha` empty,
+    no run going on and a held Build; a test for stories waiting for CI on
+    their Build head while Claude's window is full;
+  - story 3: a run is interactive only if its spec asks and the CLI can; a
+    headless spec stays headless on Claude too.
+- Kept: story 4 marks ADR-0053 "superseded by ADR-0054", and its gate reads no
+  plan usage itself.
+- The note is in the plan only. Cut may not change ADRs or requirements, and
+  on this branch they do not carry it yet (see Next).
+- Read in the code: no `decide` step exists on this branch, and no ADR-0036.
 - Nothing was built, run or tested.
 
 ## Assumptions
 
+- ASSUMPTION: `decide` and ADR-0036 come from other work, as the owner names
+  them. Story 3 keeps such a step headless by never raising a spec's mode, and
+  asks for no test of `decide` itself.
 - ASSUMPTION: the owner's concern that the gate could wait for ever on an
-  unread window is met by the daemon's usage loop, so the gate needs no read
-  of its own. This replaces the fix the earlier Cut planned.
+  unread window is met by the daemon's usage loop, so the gate needs no read of
+  its own.
 - ASSUMPTION: story 4 may edit the status line of ADR-0053, as the owner asked.
 - ASSUMPTION: the `--demo` data of the board, cost pane and cost line carry no
   Codex figures or limits. So the exact demo line in `crates/b42/tests/cli.rs`
@@ -44,14 +51,25 @@
 
 ## Owner answers
 
-- Owner, 2026-12-28 (as recorded in the earlier Cut handoff): the scheduler
-  gate must not wait for ever on an unread plan window; mark ADR-0053
-  superseded by ADR-0054, which names the amendment of ADR-0009.
+- Owner, 2026-12-28, last round: ADR-0053 reads "superseded by ADR-0054"; only
+  ADR-0054 and ADR-0055 are up for acceptance.
+- Same note: the cap leaves out only a `building` story with `green_sha` empty,
+  no run going on and a held Build; a story waiting for CI still counts.
+- Same note: a CLI without interactive sessions runs headless, and steps
+  another decision makes headless (`decide`, ADR-0036) stay headless on Claude.
+- Same note: keep the plan-usage gate point of the round before.
+- Owner, 2026-12-28, earlier round: the gate must not wait for ever on an
+  unread plan window.
 
 ## Next
 
-- Owner: accept ADR-0054 and ADR-0055, not ADR-0053. Until story 4 is merged,
-  ADR-0053 still reads `proposed`.
+- Owner: before you accept ADR-0054 and ADR-0055, note that their text and the
+  requirements still lack your note. The plan has it; these do not:
+  - ADR-0055 decision 2 does not say `green_sha` is empty;
+  - ADR-0054 decision 7 and SYS-128 do not say that a step another decision
+    makes headless stays headless. SYS-128 reads "each Claude run as an
+    interactive session", which contradicts it for `decide`;
+  - ADR-0053 still reads `proposed` until story 4 is merged.
 - The migration of story 1 takes the next free number. It is a protected path,
   as is `crates/b42-wire/src/agent.rs` of story 3, so their pull requests need
   the owner's word.

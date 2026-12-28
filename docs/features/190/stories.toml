@@ -83,8 +83,10 @@ same-input rule hold both. Judged early and again in the insert's transaction.
 The run is inserted with the expected spend in `cost_usd`, marked estimated.
 At the end of a run that reported tokens it gets tokens times the price read at
 the start and the mark is cleared; else the expected spend stays.
-The mode is interactive only if `B42_RUN_MODE` says so and the CLI can;
-otherwise headless, with no session id (ADR-0054).
+A run is interactive only if its step's spec asks for it (`B42_RUN_MODE`) and
+the CLI can; otherwise it is headless, with no session id (ADR-0054). The runner
+never turns a headless spec interactive: a step that another decision makes
+headless (`decide`, ADR-0036, if on main) stays headless on Claude too.
 A budget refusal is a new `RunnerError` whose text is the budget's reason; the
 wiring maps it to `PlanWindowHeld`, so work keeps its state and nothing is
 recorded.
@@ -92,7 +94,8 @@ Done when (fake container runtime, no Codex key, no call to OpenAI): with
 Claude's window full or unread a Codex run starts and a Claude run does not; a
 running Codex run does not hold a Claude run just under the limit; budget 0 and
 a missing price refuse a Codex run and hold no Claude run; a killed run keeps
-its estimate; with mode interactive a Codex run runs headless.
+its estimate; with mode interactive a Codex run runs headless; a headless spec
+on Claude runs headless.
 """
 
 [[story]]
@@ -127,15 +130,18 @@ the daemon's usage loop (`usage_loop` in `b42d`) keeps current whether or not a
 run starts. An unread window holds a Claude step with its reason, and a later
 pass judges again.
 Before a Test, Build or Resolve run the scheduler asks the gate. With a reason
-it takes no slot and logs the reason once per pass and reason. A `building`
-story with no run going on whose Build the gate holds counts for nothing in the
-story cap (ADR-0054, ADR-0055). No more than the cap of story runs go on at
-once, both CLIs together. The deploy hold stays.
+it takes no slot and logs the reason once per pass and reason. The story cap
+leaves out only a `building` story with `green_sha` empty, no run going on and a
+Build the gate holds (ADR-0054, ADR-0055). Every other story counts as before,
+also one waiting for CI on its Build head (`green_sha` set). No more than the
+cap of story runs go on at once, both CLIs together. The deploy hold stays.
 The status line of ADR-0053 reads superseded by ADR-0054 (number kept).
 If F188's hold for a bug put first is on main when this is built, it holds only
 while the gate would let that bug's own step start.
 Done when: three stories waiting to Build on a full Claude window do not stop a
-fourth story's Test routed to Codex; runs never exceed the cap. And a Claude
+fourth story's Test routed to Codex; runs never exceed the cap. With Claude's
+window full, three stories waiting for CI on their Build head still fill the
+cap, so the Codex Test does not start. And a Claude
 step held for an expired reading starts on a pass after a current reading below
 the limit is recorded.
 """
