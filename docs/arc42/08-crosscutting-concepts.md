@@ -158,8 +158,12 @@ without a push is not scanned. The owner is asked to accept this
 ## Text from strangers (#209)
 
 - Text of an issue reaches a step only through the stored copy of a feature or
-  bug, and the copy is written only from accepted text (ADR-0063). No step
+  bug, and the copy is written only from accepted text (ADR-0064). No step
   reads comments.
+- The monitor and Accept read issues that are not accepted, to find open ones
+  and their markers. They pass none of that text on.
+- A step and its reruns work on one text: a bug's copy is fixed when the lane
+  first takes it, a feature's when it is claimed.
 - What is checked is what is recorded: text, author and changes come from one
   answer of GitHub.
 - Unsure means not accepted: a failed or partial read, or a change without a
@@ -179,3 +183,9 @@ without a push is not scanned. The owner is asked to accept this
 - The command and intake are tested on a `TestSchema` with a fake GitHub that
   holds authors and changes. That the real answer has this shape is tested on
   recorded `gh` output.
+- The bug lane is tested with a fake runner: a text replaced before reproduce
+  is in the prompt; one replaced while the step runs, or before its rerun, is
+  refused; a run refused without a `step_runs` row clears the mark.
+- The two listings are tested: the owner's open `bug` issue that someone else
+  edited is in `open_bugs` and not in `intake_bugs`; the monitor keeps its row
+  open and opens no second issue; Accept does not report it as dropped.

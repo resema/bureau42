@@ -1,7 +1,7 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0063).
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0064).
 Earlier blocks are described in the ADRs. All names of new items below are
 `ASSUMPTION`.
 
@@ -173,9 +173,11 @@ This builds on the author check of PR #207, whose code was not read.
 ```text
 b42-gh        reads one issue: title, body, author, state, its changes
 b42-bug       adoption.rs: the rule, pure, no database and no GitHub
-b42-store     adoptions; one migration (next free number)
+b42-store     adoptions, `bugs.text_taken_at`; one migration (next free)
 b42           `b42 adopt <issue> [--repo owner/name]`
-b42-wire      github.rs: the filter of #207 applies the rule
+b42-bug       ports.rs: `intake_bugs` beside `open_bugs`; fakes.rs
+              lane.rs: intake uses it; reproduce takes the text
+b42-wire      github.rs: intake applies the rule, the listing does not
 ```
 
 | Block | Does | Writes |
@@ -184,6 +186,19 @@ b42-wire      github.rs: the filter of #207 applies the rule
 | Rule | accepted or not, from issue, owner and adoption | nothing |
 | `b42 adopt` | refuses or records, prints what it took | see below |
 | Intake filter | applies the rule, raises and closes the item | own items |
+| Bug lane | marks the text as taken before reproduce | the mark |
+
+The listing of open issues and intake are two calls (ADR-0064):
+
+| Call | Returns | Used by |
+| --- | --- | --- |
+| `IssueForge::open_bugs` | every open `bug` issue | monitor, Accept |
+| `IssueForge::intake_bugs` (new) | the accepted ones | bug lane intake |
+| `FeatureForge::open_features` | the accepted ones | feature intake |
+
+`intake_bugs` has no default body, so no adapter accepts all by omission. Only
+the two intake calls raise or close the "left alone" item. If #207 filters the
+listing that `open_bugs` uses, the filter moves out of it.
 
 The reader is in `b42-gh` because the command (`b42`) and the daemon
 (`b42-wire`) both need it, and `b42` does not depend on `b42-wire`. No new
@@ -201,9 +216,15 @@ crate, dependency or process.
 `b42 adopt` writes in one transaction:
 
 - the row of `adoptions`;
-- the title and body of a recorded feature or bug on which no step has
-  started (a feature still `idea` and not started, a bug still `recorded`);
+- the title and body of a recorded feature that is still `idea` with no
+  `started_at`, or of a recorded bug that is still `recorded` with no
+  `text_taken_at`. Each is one `update` with that condition;
 - the closing of the open item that says this issue is left alone, with the
   answer `adopted`;
 - the removal of whatever #207 keeps to tell the owner only once, so that a
   later change is told again.
+
+`bugs.text_taken_at` is null until the bug lane first takes the text for a
+step. The migration sets it for every bug that has a row in `step_runs` or is
+not `recorded`. Saving a bug after a tick writes neither title, body nor mark,
+as it writes no title or body today.

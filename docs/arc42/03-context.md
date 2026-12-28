@@ -1,7 +1,7 @@
 # 3. Context and scope
 
 This file so far holds only what features #184 (ADR-0038, ADR-0039) and #209
-(ADR-0063) change. All of it is `ASSUMPTION` until the owner approves the
+(ADR-0064) change. All of it is `ASSUMPTION` until the owner approves the
 design.
 
 ## Who can give bureau42 work (#209)

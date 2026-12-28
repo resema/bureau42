@@ -176,14 +176,16 @@ runner                 Docker                proxy              Inbox
 3. Write in one transaction (arc42 5).
 4. Print the title and body as stored, control characters made visible. Say if
    the issue has neither `bug` nor `feature`, and if recorded work keeps its
-   older text because a step has started on it.
+   older text because it was taken for a step.
 
 The command records no bug or feature itself. The daemon's next pass does, so
 an adopted feature is an `idea` in `later` like any other (SYS-82).
 
 ## Intake of an issue (#209)
 
-For each open issue with the label, in both lanes:
+For each open issue with the label, in the intake of both lanes. The monitor
+and Accept list open `bug` issues without these steps: an issue that is not
+accepted is still open for them.
 
 1. Read the issue and its adoption, if any.
 2. With no adoption: accepted if the owner wrote it and nobody else changed it
@@ -198,6 +200,18 @@ For each open issue with the label, in both lanes:
    more than one repository is registered.
 
 Step 4 also closes an item that a pass raised while the command ran.
+
+## The bug lane takes a text (#209)
+
+1. A tick of a `recorded` bug gets to the reproduce step.
+2. In one statement it sets `text_taken_at`, if empty, and reads title and body
+   back. The prompt is built from what it read.
+3. An adoption committed before that statement is in the prompt. One that comes
+   after finds the mark and leaves the copy alone.
+4. The run fails with an error and the bug has no row in `step_runs` (a held
+   plan window, a failed clone): the lane clears the mark.
+5. A failed reproduce that goes back to `recorded` keeps the mark, so the rerun
+   works on the same text.
 
 ## A change after the adoption (#209)
 
