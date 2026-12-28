@@ -473,10 +473,125 @@ pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]
     FixVerdict::Accept
 }
 
+/// A line a conflict leaves in a file. ASSUMPTION: a line that is exactly
+/// seven `=` counts too, so a Markdown heading underline of exactly seven
+/// `=` is rejected; that is the price of catching a half-cleaned conflict.
+pub fn is_marker(line: &str) -> bool {
+    line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>") || line == "======="
+}
+
+/// What the Fix step committed to bring the default branch into a bug branch that the merge
+/// queue found in conflict (bug #205): exactly one merge commit on top of `base_sha` whose
+/// second parent is `merge_head`, without conflict markers. The files of a merge commit are
+/// against its second parent, so they are the pull request's whole change: no `never` path,
+/// no test file but the reproduce commit's, and each of those still there. The handoffs are
+/// not in `commits` (strip them first).
+pub fn check_merge(
+    policy: &Policy,
+    base_sha: &str,
+    merge_head: Option<&str>,
+    commits: &[CommitInfo],
+    repro_files: &[String],
+) -> FixVerdict {
+    let reject = |why: &str| FixVerdict::Reject(why.to_owned());
+    let Some(merge_head) = merge_head else {
+        return reject("The runner did not make the default branch available.");
+    };
+    let [c] = commits else {
+        return reject(
+            "Leave exactly one new commit: the merge commit, with origin/<default branch> as its \
+             second parent.",
+        );
+    };
+    if c.parents != [base_sha, merge_head] {
+        return reject(
+            "The commit is not a merge of the default branch's head into the bug branch. Use \
+             `git merge origin/<default branch>` on the bug branch.",
+        );
+    }
+    let marked: Vec<&str> = c
+        .added
+        .iter()
+        .filter(|(_, lines)| lines.iter().any(|l| is_marker(l)))
+        .map(|(f, _)| f.as_str())
+        .collect();
+    if !marked.is_empty() {
+        return FixVerdict::Reject(format!(
+            "Conflict markers are left in: {}. Resolve them.",
+            marked.join(", ")
+        ));
+    }
+    let never: Vec<&str> = c
+        .files
+        .iter()
+        .map(String::as_str)
+        .filter(|f| policy.is_never_path(f))
+        .collect();
+    if !never.is_empty() {
+        return FixVerdict::Never(format!(
+            "The merged branch changes paths that are never to change: {}.",
+            never.join(", ")
+        ));
+    }
+    let tests: Vec<&str> = c
+        .files
+        .iter()
+        .filter(|f| policy.is_test_path(f) && !repro_files.contains(f))
+        .map(String::as_str)
+        .collect();
+    if !tests.is_empty() {
+        return FixVerdict::Reject(format!(
+            "The merged branch differs from the default branch in test files the bug did not \
+             add: {}.",
+            tests.join(", ")
+        ));
+    }
+    let lost: Vec<&str> = repro_files
+        .iter()
+        .filter(|f| !c.files.contains(f))
+        .map(String::as_str)
+        .collect();
+    if !lost.is_empty() {
+        return FixVerdict::Reject(format!(
+            "The merge lost the bug's test in: {}. Keep both sides' tests.",
+            lost.join(", ")
+        ));
+    }
+    FixVerdict::Accept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn bug205_a_merge_of_main_keeps_the_tests_and_leaves_no_marker() {
+        let p = Policy::from_toml(Some("never = [\"bureau42.toml\"]")).unwrap();
+        let repro = vec!["tests/t.py".to_string()];
+        let merge = |files: &[(&str, &[&str])]| {
+            let mut c = commit(files);
+            c.parents = vec!["bug1".into(), "main1".into()];
+            vec![c]
+        };
+        let check = |c: &[CommitInfo]| check_merge(&p, "bug1", Some("main1"), c, &repro);
+        let test = ("tests/t.py", &["x"][..]);
+        let src = ("src/a.py", &["y"][..]);
+        assert_eq!(check(&merge(&[test, src])), FixVerdict::Accept);
+        for bad in [
+            merge(&[test, ("src/a.py", &["<<<<<<< HEAD"])]),
+            merge(&[test, ("tests/other.py", &["x"])]),
+            merge(&[src]),
+            vec![commit(&[test, src])],
+            vec![],
+        ] {
+            assert!(matches!(check(&bad), FixVerdict::Reject(_)), "{bad:?}");
+        }
+        assert!(matches!(
+            check(&merge(&[test, ("bureau42.toml", &["x"])])),
+            FixVerdict::Never(_)
+        ));
+    }
 
     /// A release is built on a file system that ignores case and Unicode normal form.
     #[test]

@@ -677,6 +677,142 @@ impl Lane {
         }
     }
 
+    /// The top of the pull request's description: the issue and both proofs.
+    fn pr_top(bug: &Bug) -> String {
+        format!(
+            "Fixes the bug reported in #{}.\n\nRed proof: {} (CI fails only on the added tests: {}) {}\nGreen proof: {} (CI passes) {}\n",
+            bug.issue_number,
+            bug.red_sha.as_deref().unwrap_or("?"),
+            bug.repro_tests.join(", "),
+            bug.red_ci_url.as_deref().unwrap_or(""),
+            bug.green_sha.as_deref().unwrap_or("?"),
+            bug.green_ci_url.as_deref().unwrap_or(""),
+        )
+    }
+
+    /// Bringing `main` into the bug branch did not work. `rerun`: one more try by itself may
+    /// help. Else the owner gets an item that names the files in conflict; its `retry` merges
+    /// again.
+    async fn not_merged(
+        &self,
+        bug: &mut Bug,
+        repo: &RepoRef,
+        rerun: bool,
+        text: String,
+    ) -> Result<Outcome> {
+        if rerun && bug.retries < 1 {
+            bug.retries += 1;
+            bug.input = Some(text);
+            return Ok(Outcome::Advanced);
+        }
+        let branch = bug.branch.clone().context("queued without branch")?;
+        let files = self
+            .ports
+            .code
+            .conflict_files(repo, &branch)
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("b42: conflicting files of {branch}: {e:#}");
+                Vec::new()
+            });
+        let files = if files.is_empty() {
+            "not known".to_string()
+        } else {
+            files.join(", ")
+        };
+        let text = format!(
+            "Files in conflict with {}: {files}.\n\n{text}",
+            repo.default_branch
+        );
+        self.raise(bug, State::Queued, "conflict with main not resolved", text)
+            .await
+    }
+
+    // queued without a queue entry: the queue found a conflict. Run Fix as a merge of the
+    // default branch into the bug branch and push it; CI proves it green before the pull
+    // request is queued again (bug #205).
+    async fn merge_main(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let branch = bug.branch.clone().context("queued without branch")?;
+        let pr = bug.pr_number.context("queued without PR")?;
+        let n = bug.issue_number;
+        let [reproduce, fix, hpath] = [Step::Reproduce, Step::Fix, Step::Resolve]
+            .map(|s| handoff::path(Work::Bug, n, s).expect("every step but Check has a handoff"));
+        let (prompt, pack) = prompts::merge(
+            &Self::issue(bug),
+            &policy,
+            &repo.default_branch,
+            bug.input.as_deref().unwrap_or(""),
+            &hpath,
+        );
+        b42_store::unsaved::mark(&self.pool).await?;
+        // The step is Fix, not Resolve: the runner takes a Resolve run for a feature's.
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Fix,
+                bug_id: bug.id,
+                story_id: None,
+                prompt,
+                context_pack: pack,
+                base_branch: branch.clone(),
+                merge_branch: Some(repo.default_branch.clone()),
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            let rerun = reason == FailReason::AgentError;
+            return self.not_merged(bug, repo, rerun, detail).await;
+        }
+        // The merge commit's files are its diff against the default branch: they hold the
+        // earlier handoffs too.
+        let commits = [&reproduce, &fix, &hpath]
+            .into_iter()
+            .fold(res.commits.clone(), |c, p| handoff::strip(&c, p));
+        match policy::check_merge(
+            &policy,
+            &res.base_sha,
+            res.merge_head.as_deref(),
+            &commits,
+            &bug.repro_files,
+        ) {
+            FixVerdict::Never(m) => return self.not_merged(bug, repo, false, m).await,
+            FixVerdict::Reject(m) => return self.not_merged(bug, repo, true, m).await,
+            FixVerdict::Accept => {}
+        }
+        let brief = match handoff::read(&res.repo_dir, &res.commits, &hpath) {
+            Ok(t) => t,
+            Err(m) => return self.not_merged(bug, repo, true, m).await,
+        };
+        store::set_handoff(&self.pool, bug.id, "resolve", &brief).await?;
+        // A merge on top of the branch: only add, never force.
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &branch, false)
+            .await?;
+        bug.green_sha = Some(sha);
+        bug.green_ci_url = None;
+        bug.detail = fix_summary(&commits);
+        bug.input = None;
+        bug.retries = 0;
+        bug.set_state(State::Fixing);
+        let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
+        handoff::refresh(
+            &*self.ports.code,
+            repo,
+            pr,
+            &branch,
+            &handoff::dir(Work::Bug, n),
+            &Self::pr_top(bug),
+            &handoff::run_line(Step::Fix, run),
+        )
+        .await;
+        Ok(Outcome::Advanced)
+    }
+
     // green: open the pull request and enqueue it (SYS-5).
     async fn open_pr(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let branch = bug.branch.clone().context("green without branch")?;
@@ -684,14 +820,7 @@ impl Lane {
             Some(pr) => pr,
             None => {
                 let n = bug.issue_number;
-                let top = format!(
-                    "Fixes the bug reported in #{n}.\n\nRed proof: {} (CI fails only on the added tests: {}) {}\nGreen proof: {} (CI passes) {}\n",
-                    bug.red_sha.as_deref().unwrap_or("?"),
-                    bug.repro_tests.join(", "),
-                    bug.red_ci_url.as_deref().unwrap_or(""),
-                    bug.green_sha.as_deref().unwrap_or("?"),
-                    bug.green_ci_url.as_deref().unwrap_or(""),
-                );
+                let top = Self::pr_top(bug);
                 // SYS-32: the brief: the run line, the commits, each handoff in full.
                 let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
                 let line = handoff::run_line(Step::Fix, run);
@@ -775,7 +904,9 @@ impl Lane {
         }
         // No timeout for the queue-entry states below: waiting in line is
         // legitimate, and the merge queue times out its own checks.
-        let id = bug.queue_entry_id.context("queued without queue entry")?;
+        let Some(id) = bug.queue_entry_id else {
+            return self.merge_main(bug, repo).await;
+        };
         let e = self.ports.queue.entry(id).await?;
         match e.state {
             QueueState::Queued | QueueState::Updating | QueueState::Checking => {
@@ -789,6 +920,19 @@ impl Lane {
                         Ok(Outcome::Advanced)
                     }
                     None => Ok(Outcome::Waiting),
+                }
+            }
+            // The same head can only fail the same way: bring `main` in first (bug #205).
+            QueueState::Failed if e.detail == QUEUE_CONFLICT => {
+                let text = format!("The merge queue ended {:?}: {}", e.state, e.detail);
+                bug.queue_entry_id = None;
+                bug.retries = 0;
+                if bug.queue_retries < 1 {
+                    bug.queue_retries += 1;
+                    bug.input = Some(text);
+                    Ok(Outcome::Advanced)
+                } else {
+                    self.not_merged(bug, repo, false, text).await
                 }
             }
             QueueState::Failed | QueueState::Cancelled => {
