@@ -18,6 +18,17 @@
 - New migration `0045_bug_resume_queued.sql` lets a bug resume in `queued`.
 - `QUEUE_CONFLICT` and `is_marker` moved from `b42-feature` to `b42-bug`.
 
+Third Fix run (2026-12-28):
+
+- No code, test or playbook changed; this commit changes only this handoff.
+- The `markdown` check fails on `14a96cc`: MD012, two blank lines in a row in
+  this file. This commit removes one. `npx markdownlint-cli2` found no other
+  error in 149 files (run on Node 20, though it asks for Node 22).
+- At `14a96cc` these pass locally: `b42-postgres`, then `cargo nextest run
+  --workspace --profile ci --no-fail-fast` (1153 passed, 1 skipped, the bug205
+  test among them; 662 s), `cargo test --workspace --doc`, `cargo clippy
+  --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- The cause of the `ci / rust` failure is still not known.
 
 Second Fix run (2026-12-28), after the merge queue ended `Failed` with
 "checks failed: markdown, ci / rust":
@@ -52,8 +63,8 @@ none
 
 ## Next
 
-- If `markdown` or `ci / rust` fails again, read the job logs on GitHub first.
-  Nothing done here shows that a new run will be green.
+- If `ci / rust` fails again, read the job log on GitHub first. The local
+  passes do not show that a new run will be green.
 - The pull request touches protected (`ask`) paths, among them `lane.rs`,
   `policy.rs`, `playbooks/fix.md` and the new migration, so it needs the
   owner's word to merge.
