@@ -1,5 +1,8 @@
 # 6. Runtime view
 
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
+
 This file so far holds only the scenarios of F141 (ADR-0023), F149
 (ADR-0029, ADR-0030) and F201 (ADR-0048).
 
@@ -125,6 +128,104 @@ A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
 and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
+
+## One pass of auto mode (F179)
+
+Every 10 seconds, in `b42d`, beside the lanes so that a long step delays no
+answer. It does nothing while auto mode is off or a deploy holds (a rollback
+would lose what it wrote). The numbers here are `ASSUMPTION`.
+
+1. Take open items without an `auto_left` row for this period, oldest first, up
+   to 3 runs at a time.
+2. Classify. A case that waits gets its `auto_left` row and no run.
+3. Apply the rules that need no agent: ADR and StR files, data loss, protected
+   files, the repository, the once-only limits. A hit is `auto_left`, no run.
+4. Run `decide` (90 seconds), restricted as in ADR-0035 point 6. It is
+   headless and has a follow pane on the Runs tab (ADR-0036). Its pack holds
+   the item, the diff (for a deploy, from the running build to the one offered)
+   and the changed migrations. A diff over 400 000 characters cannot be rated
+   and is not run.
+5. Gate the proposal. A run that had another tool or mode, or whose proposal
+   holds the token, gives none. In one transaction, only if auto mode is still
+   on and the item still open: write the answer as `bureau42` and the record.
+   Else write nothing.
+
+A run refused by the usage guard or stopped by the usage limit leaves no
+`auto_left` row, so a later pass tries again. Any other failure does.
+
+```text
+lane        Inbox row          decide pass        run        GitHub
+ |-- raise ----->|                  |              |            |
+ |               |<-- open? --------|              |            |
+ |               |                  |-- files, diff ----------->|
+ |               |                  |-- pack ----->|            |
+ |               |                  |<- proposal --|            |
+ |               |<- answer+record -|  (on, open)  |            |
+ |<-- answer ----|                  |              |            |
+```
+
+## Switching and the end
+
+`b42 auto on --for 8h` and the board key write `auto_mode`. It is on while the
+database's clock is before the end and nobody switched it off; no timer has to
+fire. `off`, and the board after switching off, show the critical list.
+
+## Keep and undo
+
+`keep` marks the record. For an open question it also asks the decision lane to
+remove the unconfirmed mark, on the branch or by a `keep/<n>` pull request.
+
+`undo` of a merged protected path of a bug:
+
+```text
+owner       auto_undos     bug lane          queue             owner
+ | undo 4 ----->|              |                |                |
+ |              |<-- tick -----|                |                |
+ |              |              |-- revert PR -->|-- SYS-62 item->|
+ |              |              |                |<-- approve ----|
+ |              |              |<-- merged -----|                |
+ |              |              |-- fix again on a fresh branch ->|
+ |              |              |                |-- SYS-62 item->|
+```
+
+## A step run behind its proxy
+
+```text
+runner                 Docker                proxy              Inbox
+ | list: built-in + adapter + owner            |                  |
+ | network create --internal -->|              |                  |
+ | run proxy, join both ------->|------------->| ready            |
+ | run step on the network ---->|              |                  |
+ |                              |-- CONNECT -->| listed: tunnel   |
+ |                              |-- CONNECT -->| refused: line    |
+ | read the proxy's lines ---------------------|                  |
+ |-- item, unless one is open for repo + host ------------------->|
+ | step ends; read the rest; remove step, proxy, network          |
+```
+
+1. The list is built before the container starts. An invalid `allowed_hosts`
+   entry or settings file fails the start.
+2. The runner waits for the proxy's ready line. If network, proxy or join
+   fails, it removes what it made, starts no step and says why in the error.
+   The run is not recorded, so the same input can start again (SYS-102).
+3. The run loop reads refusals while the step runs, and once more after it
+   ends. A refusal changes nothing in the run.
+4. An interactive run keeps its proxy as long as its container.
+5. When the daemon starts, lost runs lose their step container, proxy and
+   network. Refusals not yet read are not reported (`ASSUMPTION`).
+
+## A push of a step
+
+1. A lane has a successful run and calls `push_branch` with its logins.
+2. The daemon makes its repository, fetches all branches of the remote, then
+   the clone's `HEAD` (SYS-61).
+3. It scans the commits of `HEAD` that no fetched branch holds.
+4. Nothing found: it pushes that commit, as before.
+5. Found, or not completed: nothing is pushed, no pull request is opened or
+   changed, and `push_branch` returns `PushStopped`.
+6. The lane raises the exception of its work item at once, without the
+   automatic rerun. `retry` reruns the step with the finding (never the value)
+   as new input (SYS-9); `drop` drops the work, as other exceptions do.
 
 ## A step asks, the owner answers (F201)
 
