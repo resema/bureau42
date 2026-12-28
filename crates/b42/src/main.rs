@@ -179,6 +179,9 @@ struct FeatureArgs {
     /// repository, if several have a feature <n>)
     #[arg(long)]
     repo: Option<String>,
+    /// With `<text>`: record the feature at once and put it into this milestone (`1` or `M1`)
+    #[arg(long, value_parser = names::parse_milestone)]
+    milestone: Option<i64>,
     /// With `<n>`: show the spec of the stories being built, not the rail
     #[arg(long)]
     spec: bool,
@@ -908,12 +911,20 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
         (Some(FeatureCommand::Release(f)), _) => plan_feature(Plan::Release, f).await,
         // `b42 feature 4`: the rail of feature 4 (G3 B4). A text of only digits is no idea.
         (None, Some(text)) if names::parse_feature(&text).is_ok() => {
+            if args.milestone.is_some() {
+                return b42::refuse("--milestone goes with the text of a new idea");
+            }
             let n = names::parse_feature(&text).map_err(anyhow::Error::msg)?;
             feature_pane(n, args.repo.as_deref(), args.spec, args.demo).await
         }
         (None, Some(text)) => {
             let repo = resolve_repo(args.repo).await?;
-            let issue = b42::feature::open(&GhCli, &repo, &text)?;
+            let pool = match args.milestone {
+                Some(m) => Some((b42_store::connect_from_env().await?, m)),
+                None => None,
+            };
+            let milestone = pool.as_ref().map(|(pool, m)| (pool, *m));
+            let issue = b42::feature::new_idea(&GhCli, &repo, &text, milestone).await?;
             println!("feature: F{} {}", issue.number, issue.url);
             Ok(0)
         }

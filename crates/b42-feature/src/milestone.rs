@@ -325,7 +325,7 @@ async fn main_green(pool: &PgPool, code: &dyn CodeHost, milestone: i64) -> Resul
         };
         match code.main_ci_status(&repo, &repo.default_branch).await? {
             CiStatus::Success { .. } => {}
-            CiStatus::Pending => pending = true,
+            CiStatus::Pending | CiStatus::NotStarted { .. } => pending = true,
             _ => return Ok(Some(false)),
         }
     }

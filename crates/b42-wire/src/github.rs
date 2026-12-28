@@ -8,7 +8,7 @@ use b42_bug::policy::Policy;
 use b42_bug::ports::*;
 use b42_bug::prompts::tail;
 use b42_gh::limit::git_output_async;
-use b42_queue::gh::{parse_check_runs, parse_pr};
+use b42_queue::gh::{not_started, parse_check_runs, parse_pr, restart_ci};
 use b42_queue::{CheckStatus, PrState};
 use b42_runner::trusted::Trusted;
 use base64::Engine;
@@ -133,7 +133,13 @@ impl GitHub {
                     String::from,
                 ),
             }),
-            CheckStatus::Failure(names) => self.failure(repo, sha, &names).await,
+            CheckStatus::Failure(names) => match not_started(&self.gh, g, &v).await? {
+                Some(n) => Ok(CiStatus::NotStarted {
+                    url: n.url,
+                    reason: n.reason,
+                }),
+                None => self.failure(repo, sha, &names).await,
+            },
         }
     }
 
@@ -507,8 +513,17 @@ impl CodeHost for GitHub {
                 &[],
             )
             .await?;
-        if parse_check_runs(&v, &[]) == CheckStatus::Pending {
-            return Ok(Report::Pending);
+        match parse_check_runs(&v, &[]) {
+            CheckStatus::Pending => return Ok(Report::Pending),
+            CheckStatus::Failure(_) => {
+                if let Some(n) = not_started(&self.gh, &repo.github, &v).await? {
+                    return Ok(Report::NotStarted {
+                        url: n.url,
+                        reason: n.reason,
+                    });
+                }
+            }
+            CheckStatus::Success => {}
         }
         Ok(
             match self.report(repo, sha, &["success", "failure"]).await? {
@@ -616,6 +631,10 @@ impl CodeHost for GitHub {
 
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         self.ci(repo, sha, false).await
+    }
+
+    async fn restart_ci(&self, repo: &RepoRef, sha: &str) -> Result<()> {
+        restart_ci(&self.gh, &repo.github, sha).await
     }
 }
 
