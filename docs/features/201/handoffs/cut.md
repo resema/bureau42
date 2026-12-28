@@ -9,6 +9,8 @@
   `question-items`. `question-demo` comes last.
 - SYS-140 to SYS-146 are each built by at least one story.
 - One existing test changes: the table list test in `b42-store`.
+- After Check's finding, `bug-questions` and `feature-questions` also hold
+  their crate's `store.rs`, so their saves can join the questions' transaction.
 - Nothing was run or tested. No code, requirement or design file changed.
 
 ## Assumptions
@@ -25,6 +27,8 @@
   timed in `b42d/src/main.rs`, which arc42 05 does not list.
 - ASSUMPTION: `question-items` may need a manifest change in `b42-bug`, so
   `Cargo.toml` and `Cargo.lock` are in its paths.
+- ASSUMPTION: the save functions of both `store.rs` files can take a pool or a
+  transaction, so callers in other stories need no edit.
 
 ## Owner answers
 

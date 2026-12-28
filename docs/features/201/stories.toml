@@ -118,12 +118,15 @@ after = ["answer-gate"]
 paths = [
     "crates/b42-bug/src/lane.rs",
     "crates/b42-bug/src/prompts.rs",
+    "crates/b42-bug/src/store.rs",
     "crates/b42-bug/tests/question_lane.rs",
 ]
 spec = """
 arc42 06 "A step asks, the owner answers". For an accepted Reproduce or Fix
 handoff: push, then save the bug, its stored handoff and the questions in one
-transaction, then toast. A rejected or failed run records nothing. Gate
+transaction, then toast. For this, save and set_handoff in store.rs must accept
+the caller's transaction; callers that pass the pool keep compiling unchanged.
+A rejected or failed run records nothing. Gate
 Reproduce, Fix, opening and queueing the pull request; do not gate CI waits or
 queue polls; close_if_green still runs before Fix. Later steps get answers()
 in their pack. Rebuild an open pull request's description after the gate
@@ -148,11 +151,16 @@ paths = [
     "crates/b42-feature/src/check.rs",
     "crates/b42-feature/src/rebase.rs",
     "crates/b42-feature/src/brief.rs",
+    "crates/b42-feature/src/store.rs",
     "crates/b42-feature/tests/question_feature.rs",
 ]
 spec = """
 Record the questions of accepted Design, Cut and Rebase handoffs, in the
-transaction that saves the result, then toast. Never search a Shape handoff.
+transaction that saves the result and the stored handoff, then toast. For this,
+save in store.rs must accept the caller's transaction, as must the handoff
+write in brief.rs. Callers of save that pass the pool keep compiling unchanged:
+sched.rs and accept.rs belong to other stories.
+Never search a Shape handoff.
 Before Shape, Design, Cut, Check, raising T1, raising or passing T2 and
 queueing, ask the gate (arc42 06 "Where the gate is"). Later steps get
 answers() in their pack; rebuild the description after the gate wrote.
