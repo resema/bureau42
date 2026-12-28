@@ -1,5 +1,6 @@
-//! Reads the two views from Postgres (SYS-28). Read-only: nothing here
-//! writes. The state-to-step mapping lives in [`crate::steps`].
+//! Reads the two views from Postgres (SYS-28). The only write here is the
+//! selection of the Plan tab ([`save_selected`]). The state-to-step mapping
+//! lives in [`crate::steps`].
 
 use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
@@ -9,6 +10,8 @@ use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
+use b42_feature::roadmap::{Column, column};
+use b42_feature::state::State;
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
 
@@ -59,7 +62,11 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         .await?;
     let features = sqlx::query(
         "select f.id, f.milestone_id, r.name || ' F' || f.issue_number as reference, \
-                f.issue_number, f.title, f.state \
+                f.issue_number, f.title, f.state, f.body, f.next_rank, \
+                f.started_at is not null as started, \
+                (select left(to_char(max(a.accepted_at), 'Dy'), 2) \
+                        || to_char(max(a.accepted_at), ' FMDD Mon') \
+                 from accepts a where a.feature_id = f.id) as accepted_on \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> 'dropped' order by f.issue_number, f.id",
     )
@@ -88,8 +95,27 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         state: "open".into(),
         features: Vec::new(),
     };
+    // The place in `next` is one order over all rows and repositories.
+    let mut ranked: Vec<(i64, i64)> = Vec::new();
+    for f in &features {
+        let state: String = f.try_get("state")?;
+        let rank: Option<i64> = f.try_get("next_rank")?;
+        let column = column(State::parse(&state)?, f.try_get("started")?, rank.is_some());
+        if let (Some(Column::Next), Some(rank)) = (column, rank) {
+            ranked.push((rank, f.try_get("id")?));
+        }
+    }
+    ranked.sort_unstable();
     for f in &features {
         let id: i64 = f.try_get("id")?;
+        let state: String = f.try_get("state")?;
+        let ranked_at = ranked.iter().position(|r| r.1 == id);
+        let rank: Option<i64> = f.try_get("next_rank")?;
+        let Some(column) = column(State::parse(&state)?, f.try_get("started")?, rank.is_some())
+        else {
+            continue;
+        };
+        let body: String = f.try_get("body")?;
         let mut stories = Vec::new();
         for s in story_rows
             .iter()
@@ -109,7 +135,16 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
             issue: f.try_get("issue_number")?,
             reference: f.try_get("reference")?,
             title: f.try_get("title")?,
-            state: f.try_get("state")?,
+            state,
+            column,
+            place: ranked_at.map(|i| i as i64 + 1),
+            accepted_on: f.try_get("accepted_on")?,
+            about: body
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or_default()
+                .to_owned(),
             stories,
         };
         let milestone: Option<i64> = f.try_get("milestone_id")?;
@@ -128,13 +163,23 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
 }
 
 /// The selected feature of `plan_view`, if one is stored.
-pub async fn load_selected(_pool: &PgPool) -> anyhow::Result<Option<i64>> {
-    todo!()
+pub async fn load_selected(pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    let row: Option<Option<i64>> = sqlx::query_scalar("select feature_id from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.flatten())
 }
 
 /// Store the selected feature in the one row of `plan_view`.
-pub async fn save_selected(_pool: &PgPool, _feature: i64) -> anyhow::Result<()> {
-    todo!()
+pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into plan_view (id, feature_id) values (1, $1) \
+         on conflict (id) do update set feature_id = excluded.feature_id",
+    )
+    .bind(feature)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
