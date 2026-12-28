@@ -97,6 +97,28 @@ impl FeatureLoop {
         b42_feature::milestone::pass(&self.pool, self.code.as_ref()).await
     }
 
+    /// The requirements pass (F149) over every registered repository. One repository's error
+    /// is logged and does not stop the others.
+    pub async fn requirements_pass(&self) -> Result<()> {
+        let repos: Vec<(i64, String, String, String)> =
+            sqlx::query_as("select id, name, github, default_branch from repos order by id")
+                .fetch_all(&self.pool)
+                .await?;
+        for (id, name, github, default_branch) in repos {
+            let repo = RepoRef {
+                id,
+                name,
+                github,
+                default_branch,
+            };
+            let pass = b42_feature::requirements::pass(&self.pool, self.code.as_ref(), &repo);
+            if let Err(e) = pass.await {
+                eprintln!("b42d: requirements, repo {id}: {e:#}");
+            }
+        }
+        Ok(())
+    }
+
     /// Per registered repository, start a feature lane run and a scheduler pass, each unless
     /// one is still running; does not wait for them. Returns the started tasks. The two are
     /// apart, so a long lane step (Shape, Design, Cut) does not hold up the stories, and the
