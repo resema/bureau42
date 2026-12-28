@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
-This file so far holds only the concepts of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the concepts of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
 
 ## What is stuck
 
@@ -109,3 +109,47 @@ done.
 - The panes' `--demo` data are those of the drawing. The look test gets the
   three panes and a reference rendered from `PlanRoadmap.dc.html`; its bound
   for the tab is set anew, openly (`docs/design/look-test.md`).
+
+## Questions to the owner
+
+All of this is `ASSUMPTION` (F201).
+
+### The marker
+
+A list item (`-`, `*` or `1.`) in `## Next` whose text starts with
+`QUESTION:`, in capitals. It runs to the next list item, blank line or
+heading; its wrapped lines are joined with one space. Text in a fenced block
+is not read. A handoff of Shape is never searched.
+
+### The item
+
+- Kind `question`, one option `answer`, which is refused without a note. The
+  rule is in the Inbox store, so the CLI and both panes share it. The daemon
+  inserts the item itself; `b42 inbox add` keeps its two-option minimum.
+- Subject in the form of the lane (`bug #n`, `feature #n`,
+  `feature #n story <id>`, `feature #n acceptance`), so reports find it. It
+  is no exception in any count.
+- The body is self-contained (SYS-30): the question word for word, the step
+  and the work that asked, its title, the handoff's `## State` and `## Next`,
+  and what answering does.
+- Only the owner answers it. Anything that answers for an absent owner (#179)
+  leaves the kind `question` alone (SYS-146).
+
+### The answer in the file
+
+Under `## Owner answers`, replacing a lone `none`, one block per question: a
+line naming the item, then question and note in a fenced `text` block. The
+fence is longer than any run of backticks inside. So the words are unchanged,
+a note cannot add a section, and long lines pass the Markdown check, which
+skips code blocks.
+
+Question and note are untrusted text in a prompt and a file like any note of
+the owner: they are never run or used in a path or a command.
+
+### Tests of the questions
+
+- The parser and the writer are pure and tested on text.
+- Lane tests use the fakes: a handoff with a question, several passes, no next
+  run and no queue entry; then an answer, one commit and the next run with the
+  answer in its pack.
+- A test answers while CI is pending and sees no commit until CI is judged.

@@ -1,8 +1,8 @@
 # 5. Building block view
 
-This file so far holds only the blocks of F141 (ADR-0023) and F149 (ADR-0029,
-ADR-0030). Earlier blocks are described in the ADRs. All names of new items
-below are `ASSUMPTION`.
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F201 (ADR-0048). Earlier blocks are described in the ADRs. All
+names of new items below are `ASSUMPTION`.
 
 ## Stuck look and observer
 
@@ -119,3 +119,59 @@ feature is its branch's before the merge. The default branch's entry wins.
 Rows of a feature go with the feature, and when it is dropped.
 
 The day in `done` is `accepts.accepted_at`, which exists already.
+
+## Questions of a step (F201)
+
+```text
+b42-bug
+  question.rs      marker parser, rows, the gate, the answer writer
+  lane.rs          gates and records; `CodeHost` gets a guarded file commit
+b42-feature
+  shape.rs, design.rs, cut.rs, rebase.rs, story.rs, accept.rs
+                   gate before a step, T1, T2 and queueing; record
+  sched.rs         held stories: no slot, not done
+b42-inbox          `answer` on a `question` item needs a note
+b42-wire           toast, the file commit on GitHub, the withdrawal pass
+b42-store          one migration (next free number), `refs.rs`
+b42-board          "waits for you" also counts open questions
+b42                `demo reset` deletes questions and their items
+playbooks/         the marker, in every step with a handoff but Shape
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Parser | marked items of `## Next` | nothing |
+| Record | rows and items with the lane's save | `questions`, items |
+| Gate | held or free; settles answered handoffs | branch, stored copy |
+| Pack | answers for a later step's context | nothing |
+| Withdrawal | closes items of dropped or closed work | items |
+
+No new crate, dependency or process. The kind `question` is already allowed
+by `b42-inbox` and by the database; no lane raises it yet. The merge queue and
+the runner do not change.
+
+### Interface of `question.rs`
+
+- `parse(handoff) -> Vec<String>`: pure.
+- `record(transaction, work, step, handoff)`: inserts one item and one row per
+  question. The caller saves its own row in the same transaction.
+- `gate(work) -> Held | Free`: `Held` while a question of the work is open or
+  its answer is not yet written.
+- `answers(work) -> Option<String>`: the settled questions and answers. For a
+  story or Accept step it includes those of the feature itself.
+
+`work` is a bug, a feature, a story or the acceptance of a feature.
+
+### Data of the questions
+
+`questions`, one row per marked question:
+
+| Column | Meaning |
+| --- | --- |
+| `inbox_item_id` | primary key; answer and note stay on the item |
+| `bug_id`, `feature_id`, `story_id` | the work that asked |
+| `step` | the step that wrote the handoff |
+| `seq` | place of the question in that handoff |
+| `question` | the text, as asked |
+| `branch`, `path` | the handoff file; `branch` null if never committed |
+| `settled_at` | when the answer was written; null until then |
