@@ -339,6 +339,12 @@ the actual usage from Claude Code on the host, at most once a minute after a
 failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
 SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
 
+THE SYSTEM SHALL NOT start a run on a reading older than a few minutes; it
+SHALL read the usage again first. WHEN the usage read has a week line and no
+current-session line, THE SYSTEM SHALL take the 5-hour window as 0 % used.
+(Issue #208.) ASSUMPTION: "a few minutes" is 5, and the usage is read anew
+from 4 minutes on; the cost pane still shows a reading for 30 minutes.
+
 IF a run hits Claude's usage limit, THEN THE SYSTEM SHALL end it with the reason
 `usage-limit`, treat it as a wait and not as a failure, and start no run before
 the reset time Claude named. (Issue #159.) ASSUMPTION: the message is a
@@ -1023,6 +1029,59 @@ WHEN THE SYSTEM stops a push, THE SYSTEM SHALL raise an Inbox exception that
 says what was found (its kind, commit, file and line, or why the scan did not
 complete) and offers to run the step again or to drop the work. (StR-32,
 StR-33. `ASSUMPTION`: the two options.)
+
+## Feature 201: a step's question reaches the owner
+
+From [the feature](../features/201/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges.
+
+### SYS-140 How a step asks the owner
+
+WHEN an agent step other than Shape that writes a handoff starts, THE SYSTEM
+SHALL tell it to mark each question the owner must decide as a list item in
+`## Next` of the handoff that starts with `QUESTION:`. (StR-71. `ASSUMPTION`:
+the marker; Shape is left out, as ADR-0005 has it ask nothing.)
+
+### SYS-141 A question item
+
+WHEN THE SYSTEM accepts a handoff, other than Shape's, with marked questions,
+THE SYSTEM SHALL raise for each one, once, an Inbox item of kind `question` with
+the question word for word, what asked it and its context, and the one option
+`answer`, which it refuses without a note. (StR-71. `ASSUMPTION`: kind, option
+and note.)
+
+### SYS-142 Work waits for its answer
+
+WHILE a question item of a bug, feature or story is unanswered, THE SYSTEM SHALL
+start no further agent step of it, raise no T1 or T2 item for it, pass no T2 and
+merge no pull request of it, and SHALL go on with other work. (StR-72.
+`ASSUMPTION`: T1, T2 and the merge; a story holds only itself.)
+
+### SYS-143 The answer in the handoff
+
+WHEN every question of a handoff is answered, THE SYSTEM SHALL write each
+question and its answer word for word into `## Owner answers` of the stored
+copy of that handoff and, where the handoff was committed to a branch, of the
+file on that branch (a `satisfied` Test step commits none, SYS-35), and give
+them to the next step before it starts. (StR-72. `ASSUMPTION`: the daemon's
+commit and the prompt.)
+
+### SYS-144 A question that no longer matters
+
+WHEN a bug or feature is dropped or its issue is closed, THE SYSTEM SHALL close
+its unanswered question items. (StR-71. `ASSUMPTION`.)
+
+### SYS-145 A question is one more owner touch
+
+THE SYSTEM SHALL raise a question item also where it is a further Inbox item
+than the two of SYS-26, or an owner touch without an exception under SYS-43 or
+SYS-56, and for a bug also beyond the exceptions of ADR-0002, which narrows
+those three requirements and widens that decision. (StR-71. `ASSUMPTION`.)
+
+### SYS-146 Only the owner answers a question
+
+WHILE an auto mode answers Inbox items for an absent owner (#179), THE SYSTEM
+SHALL leave every question item open for the owner. (StR-72. `ASSUMPTION`.)
 
 ## Feature 188: start a chosen bug first
 

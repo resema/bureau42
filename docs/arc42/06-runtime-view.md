@@ -3,6 +3,9 @@
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 
+This file so far holds only the scenarios of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
+
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
@@ -226,6 +229,72 @@ runner                 Docker                proxy              Inbox
 6. The lane raises the exception of its work item at once, without the
    automatic rerun. `retry` reruns the step with the finding (never the value)
    as new input (SYS-9); `drop` drops the work, as other exceptions do.
+
+## A step asks, the owner answers (F201)
+
+The bug of the issue, with a question in the Reproduce handoff
+(`ASSUMPTION` throughout).
+
+```text
+lane                     Postgres             GitHub               owner
+ | accept Reproduce       |                     |                     |
+ |-- push -------------------------------------->|                     |
+ |-- save + question + item -->|                |                     |
+ |-- toast --------------------------------------------------------->|
+ | wait for red CI (not gated) |                |                     |
+ |<------------------------------ red ----------|                     |
+ | gate: held             |<-- answer + note ---------------------------|
+ | gate: all answered     |                     |                     |
+ |-- commit `## Owner answers` ---------------->|                     |
+ |-- stored copy, settled -->|                  |                     |
+ | start Fix, answers in its pack               |                     |
+```
+
+1. The lane accepts the step as today. A rejected or failed run records no
+   question.
+2. The push comes first. The lane's new state, its stored handoff and the
+   questions are then saved in one transaction. A crash before it leaves no
+   question, and the step runs again as it does today; a crash after it asks
+   nothing twice. The toast follows the transaction (SYS-11).
+3. CI waits and queue polls go on.
+4. At the next gated point the lane returns `Waiting` while an item is open.
+5. When the items of one handoff are all answered, the gate reads the file on
+   the branch, adds the questions and answers, and commits it, only if the
+   file is still as read. It then updates the stored copy, rebuilds the
+   description of an open pull request and sets `settled_at`.
+6. The gate is free; the next step starts.
+
+A failed commit leaves the rows unsettled and the next pass tries again. A
+crash after the commit is harmless: the file already names the item, so
+nothing is added twice. With no branch (`satisfied`), or with the branch or
+file gone, only the stored copy is written.
+
+### Where the gate is
+
+| Work | Gated | Not gated |
+| --- | --- | --- |
+| Bug | Reproduce, Fix, open and queue the PR | CI waits, queue |
+| Feature | Shape, Design, Cut, Check, T1, T2, queueing | queue |
+| Story | Test, Build, Resolve, queueing | CI waits, queue |
+| Acceptance | Accept, queueing | CI waits, bugs, queue |
+
+Fix asks `close_if_green` first, so a bug that needs no fix still closes.
+Rebase follows a failed queue entry, so no question can be open then.
+
+### A held story
+
+The scheduler starts no run for it and does not count it against the story
+cap, whatever its state. A `satisfied` story with an unsettled question is not
+done: stories after it wait and the feature is not `built`. The scheduler
+settles it, since no lane ticks a `satisfied` story.
+
+### Work that is dropped
+
+A pass of `b42d` closes the open question items of a bug, feature, story or
+acceptance that is dropped or done, or whose issue is closed. The item gets
+the answer `cleared`, appended to its options as the observer does. Only the
+answer `answer` settles a question, so work whose issue was closed by hand
+stays held.
 
 ## A bug is put first while the plan window is full
 
