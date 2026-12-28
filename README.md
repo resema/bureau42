@@ -77,6 +77,15 @@ in `B42_CONFIG`). A change counts from the next pass on, without a restart:
 usage_limit_percent = 85
 ```
 
+The same file says which agent runs which step. Without the table, every step
+runs on Claude. The daemon reads it when it starts, so restart it after a change
+(`b42 down`, `b42 up`):
+
+```toml
+[agent.steps.test]
+agent = "codex"
+```
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `B42_DATABASE_URL` | none | Postgres of the daemon, the CLI and the panes |
