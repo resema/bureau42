@@ -70,6 +70,7 @@ paths = [
     "crates/b42-agent-codex/src/lib.rs",
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/error.rs",
+    "crates/b42-runner/src/spec.rs",
     "crates/b42-runner/tests/budget.rs",
     "crates/b42-wire/src/agent.rs",
     "crates/b42-wire/tests/agent.rs",
@@ -83,7 +84,7 @@ The run is inserted with the expected spend in `cost_usd`, marked estimated.
 At the end of a run that reported tokens it gets tokens times the price read at
 the start and the mark is cleared; else the expected spend stays.
 The mode is interactive only if `B42_RUN_MODE` says so and the CLI can;
-otherwise headless, with no session id.
+otherwise headless, with no session id (ADR-0054).
 A budget refusal is a new `RunnerError` whose text is the budget's reason; the
 wiring maps it to `PlanWindowHeld`, so work keeps its state and nothing is
 recorded.
@@ -145,12 +146,17 @@ paths = [
     "crates/b42-board/tests/cost.rs",
     "crates/b42-board/tests/db.rs",
 ]
+changes_tests = [
+    "crates/b42-board/tests/cost.rs::sys45_the_cost_line_has_today_the_window_and_the_runs_in_flight",
+]
 spec = """
 The loaders of the cost pane and of `b42 cost --line` read the Codex spend of
 this month and of today and the budgets from the settings file. Both show them
 beside Claude's window, each against its budget where it has one, and mark the
 limit that makes work wait. In the line the Codex part comes after
-`running now ... pu` and before `4 data ›`. The pane names the CLI of each run
+`running now ... pu` and before `4 data ›`, so the named test no longer ends
+with `running now 0.07 pu   4 data ›`: the month's $10 budget always exists,
+so a line loaded from the database always has a Codex part. The pane names the CLI of each run
 and shows a Codex run's dollars, marked when estimated. Codex dollars are not
 added to pu, $4 per pu or the $200 budget.
 The `--demo` data carry no Codex figures, and without them nothing of Codex is
