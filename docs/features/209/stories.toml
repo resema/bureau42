@@ -1,7 +1,7 @@
 [[story]]
 id = "s1"
 n = 1
-title = "The adoption rule and the stored adoptions"
+title = "The adoption rule, the stored adoptions and the text mark"
 builds = ["SYS-152", "SYS-153"]
 after = []
 paths = [
@@ -18,22 +18,25 @@ changes_tests = [
     "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
 ]
 spec = """
-Build ADR-0063 decisions 2 to 5 as data and a rule, with no GitHub access.
+Build ADR-0064 decisions 2 to 4 as data and a rule, with no GitHub access.
 Rule (`b42-bug/adoption.rs`, pure): from the issue's title, body, author,
 creation time and changes, the owner's login and an optional adoption, answer
 accepted or not. Without an adoption: the owner wrote it and nobody else changed
 title or body. With one: nobody but the owner changed it after `changed_at`,
 and either the owner did or title and body equal the stored ones. A change with
 no named author, or an incomplete history, counts as someone else's.
-Store (`b42-store`, next free migration): `adoptions` as in arc42 5, replaced
-when adopted again; read and write functions that can run in a caller's
-transaction. Also what both intake and `b42 adopt` need for the "left alone"
-Inbox item of one repository and issue: raise it once, close it with an answer,
-and forget that it was told. If the author check of PR #207 already keeps such a
-mark or item, use it instead of adding a second one.
+Store (`b42-store`, one migration, next free number): `adoptions` as in arc42
+5, replaced when adopted again, and `bugs.text_taken_at`, set by the migration
+for every bug that has a row in `step_runs` or is not `recorded`. Read and write
+functions that can run in a caller's transaction. Also what intake and
+`b42 adopt` need for the "left alone" Inbox item of one repository and issue:
+raise it once, close it with an answer, and forget that it was told. If the
+author check of PR #207 already keeps such a mark or item, use it instead of
+adding a second one.
 Done when tests show: each author; each order of changes; a change in the same
 second as the adoption; a change undone; a row replaced on a second adoption;
-the item raised once, closed, and raised again after the mark is forgotten.
+the migration's mark on bugs that existed before it; the item raised once,
+closed, and raised again after it is forgotten.
 """
 
 [[story]]
@@ -63,11 +66,38 @@ dependency.
 """
 
 [[story]]
+id = "s5"
+n = 5
+title = "The bug lane fixes a bug's text when it first takes it"
+builds = ["SYS-153"]
+after = ["s1"]
+paths = [
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/store.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/tests/text_taken.rs",
+    "crates/b42-bug/tests/common/mod.rs",
+]
+spec = """
+ADR-0064 decision 7 for bugs (arc42 6, "The bug lane takes a text"). Before the
+reproduce prompt is built, one statement sets `bugs.text_taken_at` if empty and
+reads title and body back; the prompt is built from what it read. If the run
+then fails with an error and the bug has no row in `step_runs`, the lane clears
+the mark. A failed reproduce that goes back to `recorded` keeps it. Saving a bug
+after a tick writes neither title, body nor mark.
+Done when tests on a `TestSchema` with a fake runner show: a stored text
+replaced before the tick is in the prompt; the mark is set when the runner is
+called; a text written to the row during the run survives the save; a run
+refused without a `step_runs` row (held plan window, failed clone) clears the
+mark; a run that fails with such a row, or a failed step, keeps it.
+"""
+
+[[story]]
 id = "s3"
 n = 3
 title = "Intake records only accepted text and says how to adopt"
 builds = ["SYS-152", "SYS-153", "SYS-156", "SYS-157"]
-after = ["s1", "s2"]
+after = ["s1", "s2", "s5"]
 paths = [
     "crates/b42-wire/src/github.rs",
     "crates/b42-wire/src/adoption.rs",
@@ -77,16 +107,28 @@ paths = [
     "crates/b42-wire/tests/adoption.rs",
     "crates/b42-wire/tests/forge.rs",
     "crates/b42-wire/tests/common/mod.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/tests/intake_bugs.rs",
+    "crates/b42-feature/tests/adoption.rs",
+    "crates/b42-feature/tests/monitor.rs",
+    "crates/b42-feature/tests/accept.rs",
+    "crates/b42-feature/tests/common/mod.rs",
 ]
 changes_tests = [
-    "crates/b42-wire/tests/forge.rs::sys1_open_bugs_lists_issues_not_pull_requests",
     "crates/b42-wire/tests/forge.rs::sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests",
 ]
 spec = """
 Both lanes' intake applies the rule of s1 to the very answer of s2 whose text it
-records (arc42 6, "Intake of an issue"). Build on the author check of PR #207
-where it is on the default branch; where it is not, this story adds the check.
-The owner is the account #207 names, else the owner part of `owner/name`.
+records (arc42 5 and 6, "Intake of an issue"; ADR-0064 decisions 5 and 6).
+`IssueForge::intake_bugs` is new, without a default body, and returns the
+accepted bugs; the bug lane's intake uses it. `open_features` returns the
+accepted features. `open_bugs` keeps listing every open `bug` issue for the
+monitor and Accept, and neither raises nor closes an item. Build on the author
+check of PR #207 where it is on the default branch, and move its filter out of
+`open_bugs`; where it is not, this story adds the check. The owner is the
+account #207 names, else the owner part of `owner/name`.
 Accepted: the checked title and body are handed on, and an open "left alone"
 item of the issue is closed. Not accepted: nothing is recorded, and one Inbox
 item tells the owner, self-contained (SYS-30), naming the issue and
@@ -99,7 +141,10 @@ Done when tests with a fake GitHub and a `TestSchema` show, for `bug` and
 `feature`: the owner's untouched issue recorded; a stranger's left alone with
 one item over two passes; an adoption row lets it in and closes the item; a
 later change by the author before intake records nothing and raises the item;
-adopting an issue never adds a label or releases a feature.
+adopting never adds a label or releases a feature. And (arc42 8): the owner's
+open `bug` issue that someone else edited is in `open_bugs` and not in
+`intake_bugs`; the monitor keeps its row open and opens no second issue; Accept
+does not report it as dropped.
 """
 
 [[story]]
@@ -113,6 +158,8 @@ paths = [
     "crates/b42/src/lib.rs",
     "crates/b42/src/main.rs",
     "crates/b42/tests/adopt.rs",
+    "crates/b42-store/src/adoptions.rs",
+    "crates/b42-store/tests/adoptions.rs",
 ]
 spec = """
 `b42 adopt <issue> [--repo owner/name]` (arc42 6, "`b42 adopt`"). The repository
@@ -120,17 +167,19 @@ is `--repo`, else the only registered one; an unregistered one is refused. It
 refuses a closed issue, a pull request, one that cannot be read and one with an
 incomplete history: says why, exits non-zero, writes nothing. Otherwise one
 transaction writes the adoption (`changed_at` is the newest change in the
-answer, else the creation), replaces title and body of a recorded feature or bug
-on which no step has started, closes the "left alone" item with the answer
-`adopted` and forgets that it was told. It prints title and raw body as stored,
-HTML comments included, line breaks kept, control and invisible format
-characters as escapes. It says so if the issue has neither `bug` nor `feature`,
-or if started work keeps its older text. It records no bug or feature, adds no
-label, and nothing but this command adopts; the plan chat's start command stays
-silent about it.
+answer, else the creation); replaces title and body of a recorded feature that
+is still `idea` with no `started_at`, or of a recorded bug that is still
+`recorded` with no `text_taken_at`, each in one `update` with that condition;
+closes the "left alone" item with the answer `adopted` and forgets that it was
+told. It prints title and raw body as stored, HTML comments included, line
+breaks kept, control and invisible format characters as escapes. It says so if
+the issue has neither `bug` nor `feature`, or if work whose text was taken keeps
+its older text. It records no bug or feature, adds no label, and nothing but
+this command adopts; the plan chat's start command stays silent about it.
 Done when tests run the built `b42` on a `TestSchema` with a fake `gh` and cover
 the command's side of the five scenarios of `feature.md`, so that with the
 intake of s3 the whole acceptance demo passes: the bug is recorded and its item
 closed; adopting again takes the new text; an adopted feature is an `idea` in
-`later` with no step; a closed issue is refused.
+`later` with no step; a closed issue is refused. Also: a bug back in `recorded`
+after a failed reproduce (mark set) keeps its text, and the command says so.
 """
