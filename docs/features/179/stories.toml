@@ -1,0 +1,582 @@
+[[story]]
+id = "schema"
+n = 1
+builds = ["SYS-90", "SYS-95"]
+title = "Store the switch, the record of decisions and who answered"
+after = []
+paths = [
+    "crates/b42-store/migrations/*auto*.sql",
+    "crates/b42-store/tests/schema.rs",
+]
+changes_tests = [
+    "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
+]
+spec = """
+One migration with the next free number, holding all the data of arc42 05
+"Auto mode (F179)" and ADR-0034, so that no later story needs another:
+auto_mode (one row: period, on since, ends at, switched off at, when the list
+was last opened), auto_decisions (number, period, item, case, thing, copy of
+what was asked, answer, note, why, undo, critical, judged head and diff
+fingerprint, run, time, kept or undone, removal of the unconfirmed mark asked
+for), auto_left (item, period, why), auto_undos (decision, state, revert pull
+request, failure), inbox_items.answered_by (`owner` default, or `bureau42`),
+and step_runs accepting step `decide` with neither bug_id nor feature_id (every
+other step still needs exactly one). A record outlives its item: no cascade
+from inbox_items or step_runs removes it.
+Done when: the table list test has the four tables, and new tests show the
+default author, a `decide` run without owner, a `fix` run without owner
+refused, and a record that stays after its item is deleted.
+"""
+
+[[story]]
+id = "switch"
+n = 2
+builds = ["SYS-90", "SYS-99"]
+title = "New crate b42-auto: switch auto mode on and off, ending by itself"
+after = ["schema"]
+paths = [
+    "crates/b42-auto/Cargo.toml",
+    "crates/b42-auto/src/**",
+    "crates/b42-auto/tests/switch.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "bureau42.toml",
+    "crates/b42/Cargo.toml",
+    "crates/b42-acceptance/Cargo.toml",
+    "crates/b42-board/Cargo.toml",
+    "crates/b42-bug/Cargo.toml",
+    "crates/b42-feature/Cargo.toml",
+    "crates/b42-queue/Cargo.toml",
+    "crates/b42-wire/Cargo.toml",
+    "crates/b42d/Cargo.toml",
+]
+spec = """
+The crate of ADR-0035 with switch.rs: on for a duration (refused without one),
+off, state (on since, ends at, period) and the one rule for "is it on": by the
+database's clock, before the end and not switched off. Switching on while on
+keeps the period and moves the end. One switch for all repositories.
+So that later stories run side by side and touch no manifest: lib.rs declares
+the modules switch, classify, rules, decide, review and undo (empty ones
+allowed), and this story adds every dependency they need. b42-auto depends on
+b42-store, b42-inbox and third-party crates of the workspace only, never on
+b42-bug, b42-feature, b42-queue or b42-wire (no cycle). The crates that use it
+(b42, b42-board, b42-bug, b42-feature, b42-queue, b42-wire, b42d, acceptance)
+get the dependency here; b42-bug and b42-feature also get b42-inbox.
+`crates/b42-auto/**` joins `ask` in bureau42.toml.
+Done when: tests on a TestSchema show on, off, the end by time and the moved
+end, and sys62_the_repositorys_own_policy_parses_and_every_glob_matches is
+green.
+"""
+
+[[story]]
+id = "rules"
+n = 3
+builds = ["SYS-93", "SYS-94"]
+title = "The fixed rules for what stays with the owner"
+after = ["switch"]
+paths = [
+    "crates/b42-auto/src/rules.rs",
+    "crates/b42-auto/tests/rules.rs",
+]
+spec = """
+rules.rs: pure functions of the case, the repository, the changed files (and
+whether the list is complete) and their content; never of an item's title or
+body. ADR and StR (diff against the default branch for intent, cut and
+protected paths; the file of an open question); data loss (the file list of
+feature.md "How the risk of losing data is rated"; a new migration passes only
+when every statement only creates tables or indexes or adds nullable or
+defaulted columns); protected files of SYS-94, only in bureau42's own
+repository. Paths match without regard to case. A cut or unreadable list is a
+hit.
+Done when: tests without a database show each rule, both sides, and one reads
+these lists and bureau42.toml's `ask` and names any difference that is not
+listed as intended (arc42 08).
+"""
+
+[[story]]
+id = "classify"
+n = 4
+builds = ["SYS-92", "SYS-93"]
+title = "Say what an open item is, and leave everything else to the owner"
+after = ["switch"]
+paths = [
+    "crates/b42-auto/src/classify.rs",
+    "crates/b42-auto/tests/classify.rs",
+]
+spec = """
+classify.rs: from the record that holds an item (never its text), its case and
+thing: intent, cut, open question, protected path, deploy, retry exception of
+a feature or bug, run permission; with the offered options. Anything else
+waits (ADR-0035 point 3): drop, go on without, stuck, release, merge of a
+decision pull request, unknown kinds, and every item of a pull request on an
+`undo/` or `keep/` branch.
+A protected-path item is a case only when an undo covers its pull request: the
+record of a bug, of a story or of a feature (its design pull request) holds
+the item's queue entry. An Accept pull request, and an entry no such record
+holds, as one queued by hand with `b42 queue add`, is left to the owner
+(owner, 2026-12-27).
+Done when: tests on a TestSchema show each case and each thing that waits,
+among them the protected-path item of an Accept pull request and of a pull
+request queued by hand.
+"""
+
+[[story]]
+id = "author"
+n = 5
+builds = ["SYS-94", "SYS-95"]
+title = "bureau42's answers are named as bureau42's, in the queue and decisions"
+after = ["switch"]
+paths = [
+    "crates/b42-inbox/src/**",
+    "crates/b42-inbox/tests/author.rs",
+    "crates/b42-queue/src/engine.rs",
+    "crates/b42-queue/src/protect.rs",
+    "crates/b42-queue/tests/author.rs",
+    "crates/b42-wire/src/decisions.rs",
+    "crates/b42-wire/src/queue.rs",
+    "crates/b42-wire/tests/decisions.rs",
+    "crates/b42-wire/tests/author_queue.rs",
+]
+spec = """
+b42-inbox: an answer carries its author; a way to answer as bureau42 (first
+answer still wins, SYS-10; existing callers of `answer` keep compiling); one
+public function that words the author, for bureau42 `bureau42 in auto mode,
+unconfirmed (ASSUMPTION), decision <n>`, for a kept decision the owner's
+wording. Item views say who answered. The queue's refusal, the decision commit
+(`decided by bureau42 in auto mode (ASSUMPTION)`) and the line under a
+decision table (starts `ASSUMPTION`, not `Owner's note`) use it.
+The queue honours bureau42's approve of a protected path only while the pull
+request's whole diff has the fingerprint in the record (ADR-0035 point 7); the
+owner's approval is judged as before.
+Done when: tests show each text for both authors, and a changed unprotected
+file makes a bureau42 approval ask again.
+"""
+
+[[story]]
+id = "author-lanes"
+n = 6
+builds = ["SYS-92", "SYS-93", "SYS-95"]
+title = "Lanes pass bureau42's notes on as unconfirmed, and rerun on them"
+after = ["author"]
+paths = [
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/src/prompts.rs",
+    "crates/b42-bug/tests/**",
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-feature/src/ports.rs",
+    "crates/b42-feature/src/fakes.rs",
+    "crates/b42-feature/tests/**",
+    "crates/b42-wire/src/inbox.rs",
+    "crates/b42-wire/tests/adapters.rs",
+    "crates/b42-pack/src/lib.rs",
+    "playbooks/accept.md",
+    "playbooks/build.md",
+    "playbooks/cut.md",
+    "playbooks/design.md",
+    "playbooks/fix.md",
+    "playbooks/rebase.md",
+    "playbooks/reproduce.md",
+    "playbooks/resolve.md",
+    "playbooks/shape.md",
+    "playbooks/test.md",
+]
+spec = """
+The answer a lane reads carries option, note and author (the bug lane's port
+gets note and author too). Every place of arc42 08 "Who answered" in the bug,
+feature, story and Accept lanes and their packs words the author with the one
+function; the story lane's choice of a Resolve retry works for both authors.
+The note with its decision number is in the input of every rerun it causes, a
+bug's `retry` too, so SYS-9 allows the rerun. ADR-0035 point 8: after a T1
+that bureau42 approved, a change of docs/requirements/stakeholder.md in the
+pull request raises the `cut` item instead of letting T2 pass on its own.
+Pack and playbooks as arc42 08 "Who answered": a note that holds the marker
+`bureau42 in auto mode, unconfirmed` (a constant of b42-pack, which the author
+function is tested against) becomes `30-auto-note.md`, any other stays
+`30-owner-note.md`; shape, design, cut, rebase and resolve say "the note"; every
+playbook with a handoff says that bureau42's note or answer goes under
+`## Assumptions` as `ASSUMPTION`, never under `## Owner answers`.
+Done when: tests with the fakes show the wording and the note's file name for
+both authors, the playbook texts, a rerun on bureau42's `retry` with nothing
+else changed, and the raised `cut` item.
+"""
+
+[[story]]
+id = "permission-author"
+n = 19
+builds = ["SYS-92", "SYS-95"]
+title = "A run permission deny of bureau42 is named as bureau42's"
+after = ["author", "restricted-run"]
+paths = [
+    "crates/b42-runner/src/permission.rs",
+    "crates/b42-runner/tests/permission_author.rs",
+]
+spec = """
+arc42 08 "Who answered" for a run `permission` item (owner, 2026-12-27): the
+runner reads who answered with the answer. For bureau42 the deny message it
+hands to the hook is worded with the one author function of `author`, with the
+decision number from the record of the item, followed by the note, so the run
+never reads it as the owner's. The owner's answer is written as before.
+Done when: tests on a TestSchema show the answer file for both authors: for
+bureau42 it says `deny`, names bureau42 as unconfirmed with the decision
+number and holds the note; for the owner it holds the verdict and note only.
+"""
+
+[[story]]
+id = "pass"
+n = 7
+builds = ["SYS-92", "SYS-93", "SYS-94", "SYS-95", "SYS-96", "SYS-99"]
+title = "One pass: judge an open item, gate the proposal, answer and record"
+after = ["rules", "classify", "author"]
+paths = [
+    "crates/b42-auto/src/decide.rs",
+    "crates/b42-auto/tests/decide.rs",
+]
+spec = """
+arc42 06 "One pass of auto mode", as a function over ports (deciding agent,
+GitHub files and diff, running build) that tests call without a timer: nothing
+while off or a deploy holds; up to 3 open items, oldest first; classify, rules
+and once-only limits (one retry per thing, one send back per step per period)
+give auto_left without a run; a diff over 400 000 characters is not run; the
+proposal fields of arc42 05 "Interfaces", a missing or unknown one counting as
+unsafe; answer and record in one transaction only if still on and open. intent
+and cut read the head again first. A usage guard or usage limit refusal leaves
+no auto_left row; any other failure does. A deploy is `approve` or left open;
+a permission `deny` has a note. Critical per SYS-96; code adds what bureau42
+will do to `undo`, and for a deploy the build before. why and note are cut and
+stripped of control characters.
+Done when: tests with fakes show each answer, that an agent approving
+everything leaves every item of the rules open, the limits, the first answer
+winning, and no answer after the end.
+"""
+
+[[story]]
+id = "review"
+n = 8
+builds = ["SYS-96", "SYS-97"]
+title = "The critical list, the list of all decisions, keep and undo requests"
+after = ["author"]
+paths = [
+    "crates/b42-auto/src/review.rs",
+    "crates/b42-auto/tests/review.rs",
+]
+spec = """
+review.rs: the critical list (critical, neither kept nor undone, also from
+earlier periods) and the list of all decisions, each with question, answer,
+why, undo and number; keep (marks it the owner's; for an open question asks
+for the unconfirmed mark to be removed); undo (records a request in
+auto_undos; refused for a deploy and a `deny`, which offer only keep);
+remembering that the list was opened.
+Done when: tests on a TestSchema with inserted records show both lists, the
+order, keep, the undo request and each refusal.
+"""
+
+[[story]]
+id = "restricted-run"
+n = 18
+builds = ["SYS-92", "SYS-93"]
+title = "A restricted command for the deciding run, checked by the runner"
+after = ["schema"]
+paths = [
+    "crates/b42-agent/src/**",
+    "crates/b42-agent/tests/**",
+    "crates/b42-agent-claude/src/**",
+    "crates/b42-agent-claude/tests/**",
+    "crates/b42-agents/src/lib.rs",
+    "crates/b42-runner/src/**",
+    "crates/b42-runner/tests/decide.rs",
+]
+spec = """
+ADR-0035 point 6 as written there, table and checks. Step `decide` with no bug
+and no feature. b42-agent gets a restricted launch that an adapter refuses
+unless it has one (existing adapters and test adapters keep compiling); only
+Claude has it, and `[agent]` cannot route `decide` elsewhere. No
+`--dangerously-skip-permissions`, mode `default`, the listed tools, reads and
+the one writable file, no repository `allow`, no GitHub token or database
+password. The runner gives no proposal when the first output line lists another
+tool or mode, or the proposal holds the Claude token. It raises no item and is
+counted by the usage guard. StepSpec struct literals in existing tests keep
+compiling.
+ADR-0036: `decide` is headless whatever `B42_RUN_MODE` says; it gets no session
+id, takes no typed input and keeps its transcript in `runs/<id>`.
+Done when: the tests of arc42 08 "Tests of auto mode" for this run pass: a
+golden command line, and with a fake runtime another tool, another mode, the
+token in the proposal, an adapter without the command and no `allow`; a `decide`
+spec that asks for interactive mode still runs headless with no session id; plus
+one ignored test with the real CLI that asks it to run a command, read
+`/proc/self/environ` and write another file.
+"""
+
+[[story]]
+id = "decide-run"
+n = 9
+builds = ["SYS-92", "SYS-93"]
+title = "b42d runs the pass with a real deciding run"
+after = ["pass", "restricted-run"]
+paths = [
+    "playbooks/decide.md",
+    "playbooks/README.md",
+    "crates/b42-wire/src/auto.rs",
+    "crates/b42-wire/src/lib.rs",
+    "crates/b42-wire/src/github.rs",
+    "crates/b42-wire/tests/auto_run.rs",
+    "crates/b42d/src/main.rs",
+    "crates/b42-store/src/refs.rs",
+    "crates/b42-store/src/usage.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42/src/stuck.rs",
+    "crates/b42/src/report.rs",
+    "crates/b42/src/milestone_report.rs",
+    "crates/b42/tests/decide_rows.rs",
+    "crates/b42d/src/feed.rs",
+    "crates/b42-herdr/src/tokens.rs",
+    "crates/b42-herdr/src/panes.rs",
+    "crates/b42-herdr/tests/decide.rs",
+]
+spec = """
+The live ports and a b42d task of its own, every 10 s. The port starts the
+restricted run of `restricted-run` in a clone of the default branch, never of
+the pull request, with item, diff and migrations as context files marked as
+material to judge; result in `.b42/decide.json`; 90 s. The changed file list is
+complete or reported as cut. Every reader of step_runs (cost, board, reports,
+stuck look, usage guard, pane feed, herdr) copes with a run that has no bug and
+no feature. A running `decide` run gets a follow pane on the Runs tab, as any
+headless run (ADR-0036, SYS-29).
+Done when: tests with a fake runtime and a fake GitHub show the pack, the
+read proposal, a timeout leaving the item, and the board, reports, stuck look,
+feed and herdr reading a TestSchema that holds a `decide` run; herdr lists it
+among the running runs, not the interactive ones.
+"""
+
+[[story]]
+id = "cli"
+n = 10
+builds = ["SYS-90", "SYS-96", "SYS-97"]
+title = "b42 auto on, off, review, keep, undo"
+after = ["review"]
+paths = [
+    "crates/b42/src/main.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/src/auto.rs",
+    "crates/b42/tests/auto_cli.rs",
+]
+spec = """
+`b42 auto on --for <time>` (such as `8h`, `1m`; refused without), `off`,
+`review [--all]`, `keep <n>`, `undo <n>`. `off` prints the critical list;
+`review` works also after the time ran out. Refusals say why.
+Done when: tests run the built b42 on a TestSchema for each command, for
+`on` without `--for`, and for keep of a decision that was not critical: never
+in `review`, listed by `review --all` (demo "not critical").
+"""
+
+[[story]]
+id = "board"
+n = 11
+builds = ["SYS-90", "SYS-91", "SYS-97", "SYS-99"]
+title = "The board shows auto mode, switches it with one key and lists on off"
+after = ["cli", "decide-run"]
+paths = [
+    "crates/b42-board/src/auto.rs",
+    "crates/b42-board/src/lib.rs",
+    "crates/b42-board/src/model.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/render.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42-board/tests/auto.rs",
+]
+spec = """
+While on: `AUTO since <time> until <time>`; after the time ran out:
+`auto mode ended <time>` and how many decisions wait, until the list was
+opened. Host time zone, comparisons by the database's clock. One key
+(`ASSUMPTION`: `a` if free) switches off, or asks for the time and switches
+on. After switching off the board shows the critical list, where the owner
+keeps or undoes a decision (keys `k`, `u`, `ASSUMPTION`) through the same
+functions as the commands, and can leave it. With auto mode never used the
+board looks as before, so the look test holds.
+Done when: tests from a TestSchema with a fake writer show the two banners,
+the key with its prompt and the list (demo "a time is required").
+"""
+
+[[story]]
+id = "undo-core"
+n = 12
+builds = ["SYS-98"]
+title = "Carry an undo: stop the work, revert by pull request, or say it cannot"
+after = ["review", "decide-run"]
+paths = [
+    "crates/b42-auto/src/undo.rs",
+    "crates/b42-auto/src/decide.rs",
+    "crates/b42-auto/tests/undo.rs",
+    "crates/b42-wire/src/revert.rs",
+    "crates/b42-wire/src/lib.rs",
+    "crates/b42-wire/src/github.rs",
+    "crates/b42-wire/tests/revert.rs",
+    "crates/b42-queue/src/engine.rs",
+    "crates/b42-queue/src/protect.rs",
+    "crates/b42-queue/tests/undo.rs",
+    ".github/workflows/ci.yml",
+    ".github/workflows/lanes.yml",
+]
+spec = """
+undo.rs holds what every lane needs (ADR-0034): the open undo of a thing; stop
+(cancel its queue entry, close its items, remove its running container);
+revert the given merged pull requests in one pull request from `undo/<n>`
+through the queue, over a port with a live part in revert.rs that the lanes
+can build themselves from what they already hold; end in an Inbox exception on
+a conflict, red CI, `send back` or `drop` on the revert, or a migration that
+has run. A thing with an open undo starts no merge, and the pass answers
+nothing about it. `undo/` and `keep/` branches run CI as lane branches do, and
+the queue requires their checks (SYS-63); their protected paths ask the owner
+(SYS-62).
+An approval of bureau42 whose decision has an undo request, in any state, no
+longer counts in the queue's lookup of an earlier approval (protect.rs), so
+the same files ask the owner again. Other approvals count as before.
+Done when: tests with fakes and a local git repository show the stop, the
+revert, each failure, and a queue entry on `undo/` waiting for checks; and one
+shows that after an undo of bureau42's `approve`, a new entry of the same pull
+request with unchanged files asks the owner again.
+"""
+
+[[story]]
+id = "undo-bug"
+n = 13
+builds = ["SYS-98"]
+title = "Undo in the bug lane"
+after = ["undo-core", "author-lanes"]
+paths = [
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/src/store.rs",
+    "crates/b42-bug/tests/undo.rs",
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/tests/undo_bug.rs",
+]
+spec = """
+The bug lane carries out an open undo of its bug in place of its tick
+(ADR-0034): protected path, `retry` and `send back`, both not merged (work
+stops, the branch goes back to the judged head) and merged (revert, then the
+change applied again on a fresh branch), so that the question is raised again
+by the same code. It starts no step while the undo is open.
+Done when: tests with fakes show each decision not merged and merged, and the
+item raised again (demo "review and undo").
+"""
+
+[[story]]
+id = "undo-feature"
+n = 14
+builds = ["SYS-98"]
+title = "Undo of intent, cut and design decisions in the feature lane"
+after = ["undo-core", "author-lanes"]
+paths = [
+    "crates/b42-feature/src/lib.rs",
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/state.rs",
+    "crates/b42-feature/src/store.rs",
+    "crates/b42-feature/src/ports.rs",
+    "crates/b42-feature/src/fakes.rs",
+    "crates/b42-feature/tests/undo.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/tests/undo_feature.rs",
+]
+spec = """
+The feature lane carries out an open undo of `intent`, `cut`, a protected path
+of the design pull request, and `retry` or `send back` of its steps: stop,
+revert what was merged because of it (for `intent` and `cut` every merged pull
+request of the feature), and go back to the state that asks, so that the item
+is raised again. Where nothing was merged the branch goes back to the judged
+head.
+Done when: tests with fakes show each not merged and merged, and the item
+raised again.
+"""
+
+[[story]]
+id = "undo-story"
+n = 15
+builds = ["SYS-98"]
+title = "Undo in the story and Accept lanes"
+after = ["undo-feature"]
+paths = [
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-feature/src/state.rs",
+    "crates/b42-feature/src/store.rs",
+    "crates/b42-feature/src/ports.rs",
+    "crates/b42-feature/src/fakes.rs",
+    "crates/b42-feature/tests/undo_story.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/tests/undo_story.rs",
+]
+spec = """
+The story and Accept lanes rewind (ADR-0034): a protected path of a story
+reverts that story and the shipped ones after it; `retry` and `send back`
+revert what the reruns they started merged. The story goes back to the state
+that asks; no story after an open undo starts or merges.
+Done when: tests with fakes show each not merged and merged, and the item
+raised again.
+"""
+
+[[story]]
+id = "undo-question"
+n = 16
+builds = ["SYS-97", "SYS-98"]
+title = "Keep or undo an answered open question in its document"
+after = ["undo-core"]
+paths = [
+    "crates/b42-inbox/src/decision.rs",
+    "crates/b42-inbox/src/store.rs",
+    "crates/b42-inbox/tests/reopen.rs",
+    "crates/b42-wire/src/decisions.rs",
+    "crates/b42-wire/tests/undo_question.rs",
+]
+spec = """
+The decision lane: keep removes the unconfirmed mark from the document, on the
+pull request's branch, or once merged by a `keep/<n>` pull request. Undo opens
+the question again in the document (no `Decided:` mark, no bold row, no note
+line) and asks the owner; a merged decision pull request is reverted through
+undo.rs. Both pull requests go through the queue; bureau42 answers none of
+their items.
+Done when: tests with a fake gh show keep and undo, each before and after the
+merge, and that a document opened again reads as before the answer.
+"""
+
+[[story]]
+id = "demo"
+n = 17
+builds = ["SYS-92", "SYS-98"]
+title = "The acceptance demo of auto mode passes end to end"
+after = [
+    "board",
+    "permission-author",
+    "undo-bug",
+    "undo-story",
+    "undo-question",
+]
+paths = [
+    "crates/b42-wire/src/auto.rs",
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/src/decisions.rs",
+    "crates/b42-wire/src/lib.rs",
+    "crates/b42d/src/main.rs",
+    "crates/b42-wire/tests/auto_demo.rs",
+]
+spec = """
+Every scenario of feature.md "Acceptance demo" with a fake agent, fake GitHub
+and fake deploy, over the real lanes, queue and pass; wire whatever is still
+loose between them. The Accept step writes f179.rs itself.
+Done when: auto_demo.rs has one test per scenario and all pass, among them a
+protected merge undone by a revert that merges only after the owner approves
+its protected-path item.
+"""

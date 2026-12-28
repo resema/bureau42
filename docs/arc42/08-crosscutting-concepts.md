@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and feature #184 (ADR-0038, ADR-0039).
+ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 
 ## What is stuck
 
@@ -109,6 +109,94 @@ done.
 - The panes' `--demo` data are those of the drawing. The look test gets the
   three panes and a reference rendered from `PlanRoadmap.dc.html`; its bound
   for the tab is set anew, openly (`docs/design/look-test.md`).
+
+## Who answered (F179)
+
+One function words an answer's author, and every place that passes a note on
+uses it. For `bureau42` it reads `bureau42 in auto mode, unconfirmed
+(ASSUMPTION), decision <n>`. The decision number also makes each rerun's input
+new (SYS-9), so the note goes into the input of every rerun it causes, a bug's
+`retry` too.
+
+| Where | Says "owner" today |
+| --- | --- |
+| feature lane | `Owner's note` on a retry; the T1 note to Design |
+| bug, story, Accept lanes | `The owner sent the pull request back` |
+| queue | `sent back by the owner` |
+| decision commit | `decided by the owner`, `Owner's note (date)` |
+| decision item body | `Your answer and note are committed` (stays) |
+| playbooks | `The owner's note`, `the owner left a note` |
+| playbook handoffs | `## Owner answers` (`the owner's notes`) |
+| context pack | the file name `30-owner-note.md` |
+
+The last three rows are not covered by the one function alone
+(`ASSUMPTION` for all of this):
+
+- **Pack (`b42-pack`).** A note that holds the marker `bureau42 in auto mode,
+  unconfirmed` is written as `30-auto-note.md`, any other as
+  `30-owner-note.md` as today. The marker is a constant of `b42-pack`; a test
+  holds the author function to it.
+- **Playbooks** `shape`, `design`, `cut`, `rebase` and `resolve` say "the
+  note", not "the owner's note" or "the owner left a note". The placeholder
+  `{owner_note}` keeps its name.
+- **Every playbook that asks for a handoff** (`reproduce`, `fix`, `shape`,
+  `design`, `cut`, `test`, `build`, `resolve`, `rebase`, `accept`) says: a
+  note or answer that names bureau42 is not the owner's. It goes under
+  `## Assumptions`, starting with `ASSUMPTION`, never under
+  `## Owner answers`. The four section names stay.
+
+The story lane reads `Owner's note:` in a failure to choose a Resolve retry.
+That test must hold for both authors. The permission hook's default, `Denied by
+the owner`, is never used by bureau42, whose `deny` always has a note.
+
+## What stays with the owner (F179)
+
+- The rules live in `rules.rs` only, as constant lists with the test of each
+  next to it. Paths match without regard to case, as in SYS-62.
+- ADR and StR: the pull request's diff against the default branch, for
+  `intent`, `cut` and protected-path items; the file of an open question.
+- Data loss: the fixed file list of SYS-93; a new migration passes only when
+  every statement is one the rule knows to add.
+- A cut or unreadable file list counts as a hit.
+- The list of files in SYS-93 and SYS-94 and the `ask` list of `bureau42.toml`
+  are kept in step by hand. A test reads both and names a difference that is
+  not listed as intended (`ASSUMPTION`).
+
+## Untrusted text in a decision (F179)
+
+Items, diffs, documents and the agent's `why` are untrusted. The pack marks
+them as material to judge, not as instructions. Nothing from them reaches the
+rules. `why` and `note` are cut and stripped of control characters like other
+titles and texts. The deciding run that reads this text has no shell and no
+network tool, and may write only its proposal (ADR-0035 point 6).
+
+## Auto mode on the board and in SQL (F179)
+
+- While on, the board shows `AUTO since <time> until <time>`; after the time
+  has run out, `auto mode ended <time>` and how many decisions wait for review,
+  until the list was opened (`ASSUMPTION`). Times are in the host's time zone,
+  all comparisons use the database's clock.
+- The CLI and the panes write the switch and the review marks themselves, as
+  they write answers today. SYS-12 says "by the daemon only".
+
+## Tests of auto mode (F179)
+
+- The rules are pure functions of files and their content, tested without a
+  database.
+- The pass is tested on a `TestSchema` with a fake agent, a fake GitHub and a
+  fake deploy, without its timer. A fake agent that approves everything must
+  leave every item of the rules open.
+- Each lane's undo has a test for work not merged and for work merged.
+- The restricted command of the deciding run has a golden test. With a fake
+  runtime: another tool or mode in the first output line, a proposal holding
+  the token, and an adapter without a restricted command each leave the item
+  open, and the repository's `allow` is not added.
+- One ignored test runs the real CLI with a pack that asks it to run a command,
+  read `/proc/self/environ` and write another file. It costs usage, so it is
+  run by hand, before auto mode is first used and when the CLI's pin moves
+  (`ASSUMPTION`).
+- The pack and the playbooks: a bureau42 note gives `30-auto-note.md`, an
+  owner's note the old name, so the existing tests stay as they are.
 
 ## Fail closed (#184)
 
