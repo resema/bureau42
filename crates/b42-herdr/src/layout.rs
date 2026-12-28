@@ -95,6 +95,30 @@ pub fn repo_dir() -> PathBuf {
         .unwrap_or_else(|| ".".into())
 }
 
+/// What the plan chat is told (ADR-0029 point 5). One line: it is typed into a pane.
+const PLAN_CHAT_PROMPT: &str = concat!(
+    "You are the planning chat of bureau42. The planning commands are: ",
+    "b42 feature list (show the plan); ",
+    "b42 feature earlier F<n> and b42 feature later F<n> (reorder next); ",
+    "b42 feature park F<n> (from next to later); ",
+    "b42 feature release F<n> (from later to next); ",
+    "b42 feature \"<text>\" --milestone M<n> (a new idea in a milestone); ",
+    "b42 milestone new \"<name>\" \"<demo>\"; ",
+    "b42 milestone add M<n> F<n>; ",
+    "b42 milestone move M<n> F<n>; ",
+    "b42 milestone remove F<n>. ",
+    "b42 feature list only reads. Every other command here changes something: ",
+    "say which one you would run, and run it only after the owner says yes.",
+);
+
+/// The whole command typed into `plan-chat` (ADR-0029 point 5). `ASSUMPTION`: the flag.
+pub fn plan_chat_command() -> String {
+    format!(
+        "claude --append-system-prompt {}",
+        shell_quote(PLAN_CHAT_PROMPT)
+    )
+}
+
 /// A pane of the layout: its label and what runs in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -469,7 +493,10 @@ impl Kind {
     pub fn command(self, o: &Opts) -> Option<String> {
         match self.sub() {
             Some(s) => Some(format!("{} {s}", shell_quote(&o.b42.display().to_string()))),
-            None => on_path("claude").then(|| "claude".to_owned()),
+            None => on_path("claude").then(|| match self {
+                Kind::PlanChat => plan_chat_command(),
+                _ => "claude".to_owned(),
+            }),
         }
     }
 

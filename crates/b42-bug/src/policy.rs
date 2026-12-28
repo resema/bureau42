@@ -26,6 +26,11 @@ pub const DEFAULT_ACCEPTANCE: &str = "tests/acceptance/<n>/";
 /// confirmed this. `story_cap` in `bureau42.toml` overrides it.
 pub const DEFAULT_STORY_CAP: usize = 3;
 
+/// ASSUMPTION (ADR-0030): at most 2 features are in `now` per repository before
+/// the lane claims no further one; the owner has not confirmed this.
+/// `feature_cap` in `bureau42.toml` overrides it.
+pub const DEFAULT_FEATURE_CAP: usize = 2;
+
 pub const DEFAULT_CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Deserialize, Default)]
@@ -38,6 +43,7 @@ struct RawConfig {
     /// Minutes.
     ci_timeout_minutes: Option<u64>,
     story_cap: Option<usize>,
+    feature_cap: Option<usize>,
     image: Option<String>,
     allow: Option<Vec<String>>,
     acceptance: Option<String>,
@@ -55,6 +61,8 @@ pub struct Policy {
     pub ci_timeout: Duration,
     /// SYS-37: most stories in `testing` or `building` at once per repository.
     pub story_cap: usize,
+    /// The lane claims from `next` while fewer features are in `now`.
+    pub feature_cap: usize,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
     /// The agent image of the repository's runs; `None`: the runner's own.
@@ -100,6 +108,11 @@ impl Policy {
         anyhow::ensure!(
             story_cap >= 1,
             "story_cap in bureau42.toml must be at least 1"
+        );
+        let feature_cap = raw.feature_cap.unwrap_or(DEFAULT_FEATURE_CAP);
+        anyhow::ensure!(
+            feature_cap >= 1,
+            "feature_cap in bureau42.toml must be at least 1"
         );
         let never = raw.never.unwrap_or_default();
         let ask = raw.ask.unwrap_or_default();
@@ -148,6 +161,7 @@ impl Policy {
                 .ci_timeout_minutes
                 .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
             story_cap,
+            feature_cap,
             tests: globs(&test_paths, false)?,
             never_set: globs(&never, true)?,
             ask_set: globs(&ask, true)?,
