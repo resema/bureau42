@@ -1,7 +1,7 @@
 # 8. Crosscutting concepts
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and feature #184 (ADR-0038, ADR-0039).
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0063).
 
 ## What is stuck
 
@@ -154,3 +154,28 @@ without a push is not scanned. The owner is asked to accept this
   `B42_DOCKER_TESTS` is set, which CI sets (`ASSUMPTION`).
 - The scan is tested on local git repositories, shallow ones and merges too,
   with made-up values built at run time, so that no test file trips the scan.
+
+## Text from strangers (#209)
+
+- Text of an issue reaches a step only through the stored copy of a feature or
+  bug, and the copy is written only from accepted text (ADR-0063). No step
+  reads comments.
+- What is checked is what is recorded: text, author and changes come from one
+  answer of GitHub.
+- Unsure means not accepted: a failed or partial read, or a change without a
+  named author. A failed read raises no item and the next pass tries again.
+- A change is a change of title or body, by anyone but the owner. Labels,
+  comments and state are not.
+- `b42 adopt` prints untrusted text. Control and invisible format characters
+  are shown as escapes, line breaks stay; hidden HTML comments are printed as
+  they are.
+- The plan chat's start command does not name `b42 adopt`. Nothing else stops
+  an agent on the owner's host from running it.
+
+## Tests of adoption (#209)
+
+- The rule is tested as a pure function: each author, each order of changes, a
+  change in the same second as the adoption, a change undone.
+- The command and intake are tested on a `TestSchema` with a fake GitHub that
+  holds authors and changes. That the real answer has this shape is tested on
+  recorded `gh` output.

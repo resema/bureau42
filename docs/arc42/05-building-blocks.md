@@ -1,8 +1,9 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and feature #184 (ADR-0038, ADR-0039). Earlier blocks are described
-in the ADRs. All names of new items below are `ASSUMPTION`.
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0063).
+Earlier blocks are described in the ADRs. All names of new items below are
+`ASSUMPTION`.
 
 ## Stuck look and observer
 
@@ -164,3 +165,45 @@ images/egress (new)   image of the proxy
   valid host name is not repeated; the line says `invalid name`.
 - `AgentCli::api_hosts` and `Launch.env` keep vendor facts in the adapters
   (ADR-0016). The runner never asks which CLI it has.
+
+## Adopting an issue (#209)
+
+This builds on the author check of PR #207, whose code was not read.
+
+```text
+b42-gh        reads one issue: title, body, author, state, its changes
+b42-bug       adoption.rs: the rule, pure, no database and no GitHub
+b42-store     adoptions; one migration (next free number)
+b42           `b42 adopt <issue> [--repo owner/name]`
+b42-wire      github.rs: the filter of #207 applies the rule
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Issue reader | one answer with the text and who changed it when | nothing |
+| Rule | accepted or not, from issue, owner and adoption | nothing |
+| `b42 adopt` | refuses or records, prints what it took | see below |
+| Intake filter | applies the rule, raises and closes the item | own items |
+
+The reader is in `b42-gh` because the command (`b42`) and the daemon
+(`b42-wire`) both need it, and `b42` does not depend on `b42-wire`. No new
+crate, dependency or process.
+
+`adoptions`, one row per adopted issue, replaced when adopted again:
+
+| Column | Meaning |
+| --- | --- |
+| `repo_id`, `issue_number` | primary key |
+| `title`, `body` | the text taken, raw |
+| `changed_at` | newest change in that answer, else the issue's creation |
+| `adopted_at` | the database's time of the command |
+
+`b42 adopt` writes in one transaction:
+
+- the row of `adoptions`;
+- the title and body of a recorded feature or bug on which no step has
+  started (a feature still `idea` and not started, a bug still `recorded`);
+- the closing of the open item that says this issue is left alone, with the
+  answer `adopted`;
+- the removal of whatever #207 keeps to tell the owner only once, so that a
+  later change is told again.

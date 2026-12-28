@@ -1,7 +1,8 @@
 # 6. Runtime view
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149
-(ADR-0029, ADR-0030) and feature #184 (ADR-0038, ADR-0039).
+(ADR-0029, ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209
+(ADR-0063).
 
 ## `b42 stuck`
 
@@ -164,3 +165,49 @@ runner                 Docker                proxy              Inbox
 6. The lane raises the exception of its work item at once, without the
    automatic rerun. `retry` reruns the step with the finding (never the value)
    as new input (SYS-9); `drop` drops the work, as other exceptions do.
+
+## `b42 adopt` (#209)
+
+1. Pick the repository: `--repo`, else the only registered one. Refuse one that
+   is not registered.
+2. Read the issue in one answer. Refuse a closed issue, a pull request, one
+   that cannot be read, and one whose changes cannot be read completely.
+   Nothing is written; the exit code is not zero.
+3. Write in one transaction (arc42 5).
+4. Print the title and body as stored, control characters made visible. Say if
+   the issue has neither `bug` nor `feature`, and if recorded work keeps its
+   older text because a step has started on it.
+
+The command records no bug or feature itself. The daemon's next pass does, so
+an adopted feature is an `idea` in `later` like any other (SYS-82).
+
+## Intake of an issue (#209)
+
+For each open issue with the label, in both lanes:
+
+1. Read the issue and its adoption, if any.
+2. With no adoption: accepted if the owner wrote it and nobody else changed it
+   (#207).
+3. With an adoption: accepted if nobody but the owner changed it after
+   `changed_at`, and either the owner did or title and body equal the stored
+   ones.
+4. Accepted: record the text just checked, unless the issue is recorded
+   already. Close an item still open that says it is left alone.
+5. Not accepted: record nothing, and tell the owner once, as #207 does. The
+   item names the issue and `b42 adopt <issue>` (SYS-156), with `--repo` if
+   more than one repository is registered.
+
+Step 4 also closes an item that a pass raised while the command ran.
+
+## A change after the adoption (#209)
+
+```text
+owner        b42 adopt      Postgres         b42d            author
+ |--------------->|-- row ------>|                             |
+ |                |              |            GitHub <-- edits body
+ |                |              |<-- row ------|              |
+ |                |              |   changed after the row: no |
+ |<------------------- item: "b42 adopt <issue>" --|           |
+ |--------------->|-- new row -->|<-- row ------|              |
+ |                |              |<-- record ---|              |
+```
