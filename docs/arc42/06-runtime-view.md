@@ -1,7 +1,7 @@
 # 6. Runtime view
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F190 (ADR-0054, ADR-0055).
+ADR-0030) and F190 (ADR-0054 to ADR-0056).
 
 ## `b42 stuck`
 
@@ -135,8 +135,10 @@ The lane or scheduler routes the step by `[agent]`, as before. The runner then:
    - Claude: reads the plan usage if due, then asks the plan window;
    - Codex: asks the budget. Claude's window, its readability and a hit usage
      limit are not looked at.
-3. Takes the run mode: interactive only if `B42_RUN_MODE` says so and the CLI
-   can do it, else headless (ADR-0054, amending ADR-0009).
+3. Takes the run mode: interactive only if `B42_RUN_MODE` says so, the CLI can
+   do it and no other decision makes the step headless, else headless
+   (ADR-0054, amending ADR-0009; ADR-0056). So `decide` (ADR-0036, on the
+   default branch) stays headless on Claude too.
 4. In one transaction, under the one admission lock: judges the limit again,
    reads the deploy hold and inserts the run with its `agent`. A Codex run is
    inserted with the expected spend as `cost_usd`, marked estimated.
@@ -168,14 +170,15 @@ a green commit: Build; `queued` with input: Resolve):
 
 1. Ask the gate for that step. If it gives a reason, take no slot and log the
    reason once per pass and reason.
-2. Else count the slots. A `building` story with no run going on whose Build
-   the gate holds counts for nothing; other `testing` and `building` stories
-   count as before.
+2. Else count the slots. A `building` story counts for nothing only if it has
+   no green commit (`green_sha` empty), no run going on and a Build the gate
+   holds. Other `testing` and `building` stories count as before, also one with
+   a green commit that waits for CI.
 3. With a slot under `story_cap`, start the run.
 
 So more than `story_cap` stories can be begun. No more than `story_cap` story
 runs go on at once, both CLIs together, because every run takes a slot
-(ADR-0055, amending ADR-0013).
+(ADR-0055, amending ADR-0013; ADR-0056).
 
 The gate reads no plan usage itself; it judges by the recorded reading. The
 daemon's usage loop keeps that current: every 30 seconds it reads when a

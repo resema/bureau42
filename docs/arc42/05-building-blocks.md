@@ -1,7 +1,7 @@
 # 5. Building block view
 
 This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
-ADR-0030) and F190 (ADR-0054, ADR-0055). Earlier blocks are described in the
+ADR-0030) and F190 (ADR-0054 to ADR-0056). Earlier blocks are described in the
 ADRs. All names of new items below are `ASSUMPTION`.
 
 ## Stuck look and observer
@@ -131,7 +131,8 @@ b42-store
   budget.rs         new: the Codex budgets, prices, spend and cost
   settings.rs       adds the budget keys and `codex_price`
   migrations/       next free number: `agent`, `cost_usd`, `cost_estimated`
-b42-runner          picks the limit and the run mode from the capabilities
+b42-runner          picks the limit from the capabilities, the run mode from
+                    them and the step's own mode
 b42-feature         sched.rs asks a gate per story step
 b42-wire            implements the gate with the agent registry
 b42-board           both limits on the board, cost pane and cost line
@@ -143,7 +144,7 @@ b42-board           both limits on the board, cost pane and cost line
 | Budget (`budget`) | judges a Codex run, prices its tokens | nothing |
 | Runner | asks one of the two, records the run | `step_runs` |
 | Gate | says why a run of a step would wait now | nothing |
-| Scheduler | caps runs; skips waiting stories in the cap | as before |
+| Scheduler | caps runs; leaves stories waiting to Build out | as before |
 | Panes and cost line | show window, spend and budgets | nothing |
 
 No new crate, dependency or process.
