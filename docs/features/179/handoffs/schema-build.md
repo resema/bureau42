@@ -6,12 +6,11 @@
   changed.
 - It creates `auto_mode`, `auto_decisions`, `auto_left` and `auto_undos`, adds
   `inbox_items.answered_by`, and lets step `decide` run without an owner.
-- The build was complete from the earlier attempt (90fee0b), which was stopped
-  at 1200 s. Nothing was rebuilt, and this update changes only this handoff.
-- Checked now: `cargo build --workspace` passed.
-- Checked now: `cargo nextest run -p b42-store --profile ci`: 62 passed,
-  1 skipped.
-- Not run: the tests of the other crates and `cargo clippy`.
+- The build was complete from an earlier attempt. Nothing was rebuilt, and
+  this update changes only this handoff.
+- Checked now: `b42-postgres`, then
+  `cargo nextest run --workspace --profile ci`: 1154 passed, 1 skipped.
+- Not run: `cargo fmt --check` and `cargo clippy`.
 - This update is committed, not pushed: the step's instructions say not to
   push.
 
@@ -43,6 +42,9 @@
 
 ## Next
 
+- arc42 05 "Data of auto mode" does not name the time the list was last opened,
+  the note or the removal of the unconfirmed mark. The story's spec does, and
+  the migration follows the spec. The document may need those added.
 - `auto_decisions` has no repository column, as neither the spec nor arc42 05
   names one. `thing` has to tell repositories apart, or limits and undos could
   mix up `feature #1` of two repositories once the item is deleted.
