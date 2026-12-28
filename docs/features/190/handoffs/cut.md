@@ -3,22 +3,28 @@
 ## State
 
 - `docs/features/190/stories.toml` cuts the feature into seven stories that
-  build SYS-120 to SYS-128.
+  build SYS-120 to SYS-128. Stories, numbers, order and the one changed test
+  are as before.
 - Order: 1 `run-cli`, then 2 `codex-budget`. After 2, stories 3
   `runner-limit` then 4 `story-gate` run beside 5 `cost-limits` then 6
   `board-limits`. Story 7 `lanes-demo` comes after 4 and 6.
-- This rerun keeps the seven stories, their numbers and their order. Changes:
-  - `cost-limits` names one changed test,
-    `sys45_the_cost_line_has_today_the_window_and_the_runs_in_flight`. This
-    closes the open finding of the Design handoff.
-  - `runner-limit` cites ADR-0054 and may also touch
-    `crates/b42-runner/src/spec.rs`, where the run mode is read.
-- Read in the code: `roadmap::claim` exists, and nothing outside its tests
-  calls it. F188's hold was not found by the first Cut run.
+- The owner's note of 2026-12-28 is planned in story 4, not yet done:
+  - the gate reads a due plan usage before it judges a Claude step, with a
+    test for an expired reading;
+  - arc42 05 and 06 say so, and ADR-0053 is marked superseded by ADR-0054.
+- ADR-0054 already names its amendment of ADR-0009 (its header and decision
+  7). ADR-0053 still reads `proposed` on this branch.
+- Cut changed no design file: this step may not, and an earlier attempt was
+  rejected for it.
 - Nothing was built, run or tested.
 
 ## Assumptions
 
+- ASSUMPTION: of the two fixes the owner offered for finding 1, the gate reads
+  the usage itself. It does not leave an unread window to the runner.
+- ASSUMPTION: story 4 may make the doc edits the owner asked for. Its paths
+  hold the four files.
+- ASSUMPTION: #208 is only a comparison; it was not read.
 - ASSUMPTION: the `--demo` data of the board, cost pane and cost line carry no
   Codex figures or limits. So the exact demo line in `crates/b42/tests/cli.rs`
   and the look test stay true. The real panes always show them.
@@ -41,10 +47,15 @@
 
 ## Owner answers
 
-none
+- Owner, 2026-12-28: fix the two findings the Check step left open: (1) the
+  scheduler gate must not wait for ever on an unread plan window; (2) mark
+  ADR-0053 superseded by ADR-0054, which names the amendment of ADR-0009.
 
 ## Next
 
+- Owner: until story 4 is merged, the design pull request still shows ADR-0053
+  as `proposed`. Accept only ADR-0054. To have the design right before that,
+  a Design rerun has to make the edits; story 4 then leaves them as they are.
 - The migration of story 1 takes the next free number. It is a protected path,
   as is `crates/b42-wire/src/agent.rs` of story 3, so their pull requests need
   the owner's word.
