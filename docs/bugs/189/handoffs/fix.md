@@ -2,9 +2,18 @@
 
 ## State
 
-Fixed. `cargo nextest run --workspace --profile ci` ran 1081 tests: all
-passed, 1 skipped, both bug189 tests included. Clippy with `-D warnings` and
-`cargo fmt --check` pass. Not tried on a live daemon, and no real Codex run.
+Fixed. After the merge of `main`, `cargo nextest run --workspace --profile ci`
+ran 1153 tests: all passed, 1 skipped, both bug189 tests included. Doctests,
+Clippy with `-D warnings` and `cargo fmt --check` pass. Not tried on a live
+daemon, and no real Codex run.
+
+The merge queue had ended with `markdown` and `ci / rust` failed:
+
+- `markdown`: a nested backtick in `reproduce.md` (MD038). The line is
+  reworded, and `markdownlint-cli2` 0.25.0 now reports no issues.
+- `ci / rust`: not reproduced. All its test and lint steps pass here on Rust
+  1.100.1, with no code change. The CI log was not available, so the cause is
+  unknown.
 
 - The settings accept an `[agent]` table and do not look inside it.
 - The `[agent]` table comes from `$B42_CONFIG`, else from
@@ -34,6 +43,8 @@ none
 
 ## Next
 
+- If `ci / rust` fails again, read its log for the failing test or step. A
+  flaky or CI-only failure is possible (`ASSUMPTION`, not shown).
 - After the deploy, add `[agent.steps.test]` with `agent = "codex"` to the
   config file and restart the daemon (`b42 down`, `b42 up`).
 - A typo inside `[agent]` now stops `b42d` at start and `b42 step run`.

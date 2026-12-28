@@ -7,7 +7,7 @@ changed.
 
 - `crates/b42-store/tests/agent_table.rs`: a settings file with
   `usage_limit_percent = 85` and `[agent.steps.test]` makes `usage::guard`
-  fail with `unknown field `agent``, at line 3 of the file.
+  fail with "unknown field" for `agent`, at line 3 of the file.
 - `crates/b42-agents/tests/config_file.rs`: with `B42_CONFIG` unset and that
   file at `~/.config/bureau42/config.toml`, `Registry::from_env` routes the
   Test step to `claude`, not `codex`.
