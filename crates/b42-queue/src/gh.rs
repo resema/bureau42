@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use b42_gh::{Gh, GhError, enc};
 use b42_inbox::Notifier;
 use base64::Engine;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -115,6 +115,85 @@ pub fn parse_check_runs(v: &Value, required: &[String]) -> CheckStatus {
     }
 }
 
+/// Whether every failed check of the check-runs answer `v` is an Actions job that failed
+/// without running a single step (#182): a job that runs has steps, also when the code does not
+/// compile. The reason is GitHub's failure annotation. A check that is no Actions job (404)
+/// counts as started.
+pub async fn not_started(gh: &Gh, repo: &str, v: &Value) -> Result<Option<NotStarted>> {
+    let mut url = None;
+    let mut reasons: Vec<String> = Vec::new();
+    for r in v["check_runs"].as_array().into_iter().flatten() {
+        let conclusion = r["conclusion"].as_str();
+        if r["status"] != "completed"
+            || matches!(conclusion, Some("success" | "neutral" | "skipped"))
+        {
+            continue;
+        }
+        let Some(id) = r["id"].as_i64() else {
+            return Ok(None);
+        };
+        if conclusion != Some("failure") {
+            return Ok(None);
+        }
+        let Some(job) = gh
+            .api_opt(&format!("repos/{repo}/actions/jobs/{id}"))
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !job["steps"].as_array().is_some_and(Vec::is_empty) {
+            return Ok(None);
+        }
+        let notes = gh
+            .api_opt(&format!(
+                "repos/{repo}/check-runs/{id}/annotations?per_page=100"
+            ))
+            .await?
+            .unwrap_or_default();
+        for note in notes.as_array().into_iter().flatten() {
+            let message = note["message"].as_str().unwrap_or_default().trim();
+            if note["annotation_level"] == "failure"
+                && !message.is_empty()
+                && !reasons.iter().any(|x| x == message)
+            {
+                reasons.push(message.to_owned());
+            }
+        }
+        url.get_or_insert_with(|| r["html_url"].as_str().unwrap_or_default().to_owned());
+    }
+    Ok(url.map(|url| NotStarted {
+        url,
+        reason: if reasons.is_empty() {
+            "GitHub gives no reason.".to_owned()
+        } else {
+            reasons.join(" ")
+        },
+    }))
+}
+
+/// Run the failed jobs of the finished workflow runs of `sha` again. A run GitHub refuses is
+/// only logged: the next try or the owner gets it.
+pub async fn restart_ci(gh: &Gh, repo: &str, sha: &str) -> Result<()> {
+    let v = gh
+        .api(
+            "GET",
+            &format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=20"),
+            &[],
+        )
+        .await?;
+    for run in v["workflow_runs"].as_array().into_iter().flatten() {
+        if run["conclusion"] != "failure" {
+            continue;
+        }
+        let id = run["id"].as_i64().context("workflow run without id")?;
+        let path = format!("repos/{repo}/actions/runs/{id}/rerun-failed-jobs");
+        if let Err(e) = gh.api("POST", &path, &[]).await {
+            eprintln!("b42: cannot run CI of {sha} again: {e}");
+        }
+    }
+    Ok(())
+}
+
 /// The files of a compare answer, which lists at most [`COMPARE_FILES`].
 pub fn parse_diff(v: &Value) -> Result<Diff> {
     let files = v["files"]
@@ -139,6 +218,57 @@ pub fn parse_diff(v: &Value) -> Result<Diff> {
 }
 
 const COMPARE_FILES: usize = 300;
+
+/// The files of a recursive tree answer.
+pub fn parse_tree(v: &Value) -> Result<Tree> {
+    let files = v["tree"]
+        .as_array()
+        .context("tree answer without tree")?
+        .iter()
+        // Not folders, and not submodules, which have no content to read.
+        .filter(|e| e["type"] == "blob")
+        .map(|e| {
+            let path = e["path"].as_str().context("no path")?.to_string();
+            let sha = e["sha"].as_str().context("no sha")?.to_string();
+            Ok((path, sha))
+        })
+        .collect::<Result<_>>()?;
+    Ok(Tree {
+        files,
+        complete: v["truncated"].as_bool() != Some(true),
+    })
+}
+
+/// One commit, refused unless the branch is at `expectedHeadOid`.
+const COMMIT: &str = "mutation($input: CreateCommitOnBranchInput!) \
+    { createCommitOnBranch(input: $input) { commit { oid } } }";
+
+/// A file with a request body that only this user can read, removed when dropped.
+struct BodyFile(std::path::PathBuf);
+
+impl BodyFile {
+    fn new(body: &Value) -> Result<BodyFile> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let nanos = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("b42-commit-{}-{nanos}.json", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        let body_file = BodyFile(path);
+        file.write_all(body.to_string().as_bytes())?;
+        Ok(body_file)
+    }
+}
+
+impl Drop for BodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 
 impl QueueForge for GhCli {
     async fn pr(&self, repo: &str, pr: i32) -> Result<PrInfo> {
@@ -198,6 +328,21 @@ impl QueueForge for GhCli {
         Ok(parse_check_runs(&v, required))
     }
 
+    async fn not_started(&self, repo: &str, sha: &str) -> Result<Option<NotStarted>> {
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{repo}/commits/{sha}/check-runs"),
+                &[("per_page", "100")],
+            )
+            .await?;
+        not_started(&self.gh, repo, &v).await
+    }
+
+    async fn restart_ci(&self, repo: &str, sha: &str) -> Result<()> {
+        restart_ci(&self.gh, repo, sha).await
+    }
+
     async fn read_file(&self, repo: &str, git_ref: &str, path: &str) -> Result<Option<String>> {
         let p = format!("repos/{repo}/contents/{}?ref={}", enc(path), enc(git_ref));
         let Some(v) = self.gh.api_opt(&p).await? else {
@@ -235,6 +380,88 @@ impl QueueForge for GhCli {
         Ok(())
     }
 
+    async fn tree(&self, repo: &str, git_ref: &str) -> Result<Tree> {
+        let path = format!("repos/{repo}/git/trees/{}?recursive=1", enc(git_ref));
+        parse_tree(&self.api("GET", &path, &[]).await?)
+    }
+
+    async fn blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>> {
+        let v = self
+            .api("GET", &format!("repos/{repo}/git/blobs/{sha}"), &[])
+            .await?;
+        let b64: String = v["content"]
+            .as_str()
+            .context("blob answer without content")?
+            .split_whitespace()
+            .collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .context("blob is not base64")
+    }
+
+    async fn commit(
+        &self,
+        repo: &str,
+        pr: i32,
+        info: &PrInfo,
+        message: &str,
+        changes: &[FileChange],
+    ) -> Result<CommitResult> {
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let (mut additions, mut deletions) = (Vec::new(), Vec::new());
+        for change in changes {
+            match change {
+                FileChange::Rename { from, to, blob } => {
+                    let content = self.blob(repo, blob).await?;
+                    additions.push(json!({"path": to, "contents": encode(&content)}));
+                    // A new name may be the old name of another rename.
+                    let reused = changes
+                        .iter()
+                        .any(|c| matches!(c, FileChange::Rename { to, .. } if to == from));
+                    if !reused {
+                        deletions.push(json!({ "path": from }));
+                    }
+                }
+                FileChange::Write { path, content } => {
+                    additions.push(json!({"path": path, "contents": encode(content)}));
+                }
+            }
+        }
+        let body = BodyFile::new(&json!({"query": COMMIT, "variables": {"input": {
+            "branch": {"repositoryNameWithOwner": repo, "branchName": info.head_ref},
+            "expectedHeadOid": info.head_sha,
+            "message": {"headline": "Renumber migrations", "body": message},
+            "fileChanges": {"additions": additions, "deletions": deletions},
+        }}}))?;
+        let args = [
+            "api".to_string(),
+            "graphql".to_string(),
+            "--input".to_string(),
+            body.0.display().to_string(),
+        ];
+        let out = match self.gh.output(&args).await {
+            Ok(out) => out,
+            Err(e) if e.detail().contains("Expected branch to point to") => {
+                return Ok(CommitResult::HeadChanged);
+            }
+            Err(e) => bail!("gh api graphql createCommitOnBranch: {}", e.detail().trim()),
+        };
+        let v: Value = serde_json::from_str(&out).context("commit answer is not JSON")?;
+        let sha = v["data"]["createCommitOnBranch"]["commit"]["oid"]
+            .as_str()
+            .context("commit answer has no oid")?
+            .to_string();
+        // The pull request learns of the commit a moment later.
+        let start = std::time::Instant::now();
+        while self.pr(repo, pr).await?.head_sha != sha {
+            if start.elapsed() >= self.update_wait {
+                bail!("GitHub did not move the head of #{pr} to the new commit");
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        Ok(CommitResult::Committed(sha))
+    }
+
     fn asked(&self, subject: &str, title: &str) {
         if let Some(n) = self.notify.clone() {
             let (head, title) = (format!("{subject} needs you"), title.to_owned());
@@ -266,7 +493,19 @@ impl QueueForge for GhCli {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn bug173_a_tree_lists_files_and_says_when_it_is_cut() {
+        let v = json!({"truncated": true, "tree": [
+            {"path": "a", "type": "tree", "sha": "1"},
+            {"path": "a/b", "type": "blob", "sha": "2"}]});
+        let t = parse_tree(&v).unwrap();
+        assert!(!t.complete);
+        assert_eq!(
+            t.files.into_iter().collect::<Vec<_>>(),
+            [("a/b".into(), "2".into())]
+        );
+    }
 
     #[test]
     fn check_runs_failure_beats_pending_and_empty_is_pending() {
