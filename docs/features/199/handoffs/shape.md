@@ -2,8 +2,12 @@
 
 ## State
 
-- `docs/features/199/feature.md` has the vision, assumptions and eight
+- `docs/features/199/feature.md` has the vision, assumptions and nine
   acceptance scenarios.
+- Rerun on the Check step's finding (hand install against ADR-0022): it now
+  holds new steps and merges, stops the daemon and only then backs up, and
+  lifts the hold once a release beats. SYS-137, the hand-install assumptions
+  and the scenarios are changed.
 - Rerun on the owner's note of 2026-12-27:
   - (A) The copy of live goes into a Postgres container of its own for each
     rehearsal, with a random password, not into `test-db`. The assumption that
@@ -27,8 +31,11 @@
 - ASSUMPTION: a container of its own answers (A); a random password on a
   database inside `test-db` would not, since its superuser's password is known.
 - ASSUMPTION: the hand install is a `b42` command, not a shell recipe.
-- ASSUMPTION: beyond the four steps of the note, it backs up first, goes back
-  when no heartbeat comes, and ends an unfinished deploy.
+- ASSUMPTION: beyond the four steps of the owner's note, it holds new work,
+  backs up once the daemon has stopped, goes back when no heartbeat comes, and
+  ends an unfinished deploy.
+- ASSUMPTION: a longer stop while the backup is made is better than losing
+  what was written after a backup of a running daemon.
 - ASSUMPTION: the rest is listed in `feature.md`.
 
 ## Owner answers
@@ -49,6 +56,7 @@ For the owner at T1:
 - The issue names the test database container; the draft uses a container of
   its own instead, for the reason above.
 - A hand install does not wait for running work: a step that runs is cut off.
+  bureau42 is also down while its backup is made and checked.
 - The deploy that brings this feature live is not itself rehearsed.
 
 For Design:
@@ -72,6 +80,9 @@ For Design:
   back after a hand install.
 - `crates/b42/src/deploy.rs` already has the stop, switch, start, heartbeat and
   rollback steps for SYS-137. An unfinished journal must be ended, or the next
-  `b42 deploy` resumes it.
+  `b42 deploy` resumes it. Its order differs: a deploy backs up while the
+  daemon runs, after waiting; a hand install backs up after the stop.
+- A hand install that dies half way leaves the hold set. Design has to say how
+  a second run finishes or undoes it.
 - The README (Deploy) and ADR-0022 need the hand install. Its first-install
   `ln -s` does not move an existing `current`.

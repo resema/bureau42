@@ -919,8 +919,10 @@ kept in the deploy log.)
 ### SYS-137 Install a release by hand
 
 WHEN a person runs `b42 install <sha>` for a built release while no deploy runs,
-THE SYSTEM SHALL back up the database and check that the backup restores, end
-any unfinished deploy and lift its hold, stop the daemon and its herdr, point
-`current` at the release, start it and wait up to 2 minutes for its heartbeat,
-and without one SHALL go back as SYS-64 does and report the failure. (StR-63.
-`ASSUMPTION`: the backup, the way back and the ending of an unfinished deploy.)
+THE SYSTEM SHALL end any unfinished deploy, hold new steps and merges without
+waiting for running work, stop the daemon and its herdr, then back up the
+database and check that the backup restores, point `current` at the release,
+start it and wait up to 2 minutes for its heartbeat, without one go back as
+SYS-64 does and report the failure, and lift the hold once the new or the old
+release beats. (StR-63. `ASSUMPTION`: the hold, the backup after the stop, the
+way back and the ending of an unfinished deploy.)

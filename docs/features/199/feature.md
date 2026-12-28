@@ -95,20 +95,27 @@ Installing by hand:
 
 - ASSUMPTION: it is a command, `b42 install <sha>`, so that it can be tested.
   It takes a release that is already built (`$B42_HOME/releases/<sha>/`; a
-  blocked rehearsal leaves one). It stops the daemon and its herdr, moves
-  `current`, starts, and waits 2 minutes for a heartbeat of that commit. The
-  README documents it.
+  blocked rehearsal leaves one). It holds new work, stops the daemon and its
+  herdr, backs up, moves `current`, starts, and waits 2 minutes for a
+  heartbeat of that commit. The README documents it.
 - ASSUMPTION: only a person runs it, never the daemon or an agent (SYS-66). It
   runs in a session of its own, so that stopping herdr does not stop it.
-- ASSUMPTION: before it stops anything it backs up the database and checks that
-  the backup restores, since the new build may migrate. It neither rehearses
-  nor waits for running work; a step that runs then is cut off.
+- ASSUMPTION: it neither rehearses nor waits for running work; a step that runs
+  then is cut off. It does set the hold of a deploy before it stops anything,
+  so that no new step or merge starts, under the old daemon or the new one,
+  until a release beats.
+- ASSUMPTION: it backs up the database after the daemon has stopped, and checks
+  that the backup restores, since the new build may migrate. So going back
+  loses nothing the old daemon wrote, and of what came after the backup no
+  more than the rollback of a deploy does (ADR-0022). The price is that
+  bureau42 is down while the backup is made. If the backup fails, it starts
+  the old release again and lifts the hold.
 - ASSUMPTION: without a heartbeat it goes back as a deploy does: the old
   release, and the backup only if a migration ran (SYS-64). If the old one does
-  not come up either, it says so and keeps the backup.
-- ASSUMPTION: it ends a deploy that died half way and lifts its hold, so that a
-  later `b42 deploy` does not undo the hand install. It refuses while a deploy
-  runs.
+  not come up either, it says so and keeps the backup and the hold.
+- ASSUMPTION: it ends a deploy that died half way, so that a later `b42 deploy`
+  does not undo the hand install. The hand install's hold replaces that
+  deploy's. It refuses while a deploy runs.
 - ASSUMPTION: the Inbox item of a blocked rehearsal gives the full command with
   both commits, `$B42_HOME/releases/<running sha>/b42 install <new sha>`, and
   says that it skips the rehearsal. When the build itself failed, there is no
@@ -165,11 +172,19 @@ the live ones.
 
 - Given build A that cannot restart and a deploy of B blocked at `start old`
 - When the owner runs the command that the Inbox item gives
-- Then A stops, `current` points at B, B beats within 2 minutes, and a backup
-  of the database is in `backups/`
+- Then A stops, `current` points at B, B beats within 2 minutes, no hold is
+  left, and a backup taken after A stopped is in `backups/`
 
 ### A hand install of a bad build goes back
 
 - Given a running build A and a built release B that starts no daemon
 - When the owner runs `b42 install B`
 - Then `current` points at A again, A beats, and the command fails and says why
+
+### Going back after a migration loses no work
+
+- Given build A with a step about to end, and a release B that migrates the
+  database but never beats
+- When the owner runs `b42 install B` and the step ends before A stops
+- Then A beats again with the step's result still there, no step or merge
+  started while B ran, and no hold is left
