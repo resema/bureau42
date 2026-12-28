@@ -97,6 +97,12 @@ impl FeatureLoop {
         b42_feature::milestone::pass(&self.pool, self.code.as_ref()).await
     }
 
+    /// The requirements pass (F149) over every registered repository. One repository's error
+    /// is logged and does not stop the others.
+    pub async fn requirements_pass(&self) -> Result<()> {
+        todo!()
+    }
+
     /// Per registered repository, start a feature lane run and a scheduler pass, each unless
     /// one is still running; does not wait for them. Returns the started tasks. The two are
     /// apart, so a long lane step (Shape, Design, Cut) does not hold up the stories, and the
