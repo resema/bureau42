@@ -2,8 +2,8 @@
 
 ## State
 
-- **#198 is not fixed.** No code changed. This commit holds only this handoff,
-  although its subject starts with "Fix".
+- **#198 is not fixed.** No code changed, in this attempt or the one before.
+  Only this handoff changed, although the commit subject starts with "Fix".
 - The step said not to change any test file. The leaking cleanup is all in
   `crates/*/tests/`, which `bureau42.toml` names as the test paths:
   - `supervise.rs`: `Pane::drop` kills only `b42 supervise`.
@@ -11,22 +11,20 @@
     `b42 supervise` only.
   - `deploy.rs`: `World` has no `Drop`, and its fake `b42 up` starts the
     daemon with `nohup`.
-- Run here on the unchanged code, `-p b42`, filter `test(bug198)`:
+- Run again in this attempt, `-p b42`, filter `test(bug198)`:
   - The `supervise` and `observer_supervise` tests failed, each with a fake
     `b42d` still running.
-  - The deploy test passed once in that run of three. Run alone 20 times with
-    `--stress-count 20`, it failed 20 times.
-  - So one green run of the deploy test does not prove a fix. Why it passed
-    once is not known.
+  - The deploy test passed in that run. With `--stress-count 20` it failed 20
+    times out of 20. One green run of it proves nothing.
 - The full test command was not run.
-- Not done, on purpose:
-  - A `Drop` in product code that kills processes under a home, to satisfy the
-    deploy test. `deploy::Settings` is the only product value that the test
-    drops with its world. It is used in production and can be cloned.
-  - Making `b42d` die with its supervisor (Linux `PR_SET_PDEATHSIG`). It might
-    turn the two `supervise` tests green on Linux (not tried). It does nothing
-    on macOS, where the leftover was seen, and it changes how production
-    behaves on a protected path (`crates/b42/src/supervise*`).
+- Why product code is no way out:
+  - Deploy test: the only product value dropped with the world that could take
+    a `Drop` for this is `deploy::Settings`. `b42 deploy` uses it too, so a
+    `Drop` that kills processes under the home could stop the live daemon.
+  - `supervise` tests: `b42d` would have to die when `b42 supervise` is killed
+    with SIGKILL. Linux can do that (`PR_SET_PDEATHSIG`, not tried), macOS,
+    where the leftover was seen, cannot in that way. It changes production
+    behaviour on a protected path (`crates/b42/src/supervise*`).
 
 ## Assumptions
 
@@ -35,6 +33,8 @@
   files.
 - ASSUMPTION: the owner does not want production behaviour changed only to
   make a test cleanup pass.
+- ASSUMPTION: the deploy test's occasional pass is a race: the temporary folder
+  is removed before the daemon's shell has opened its script. Not checked.
 
 ## Owner answers
 
@@ -42,6 +42,7 @@ none
 
 ## Next
 
+- **Running this step again with the same rule will end the same way.**
 - Owner: allow this fix to change the cleanup code in `supervise.rs`,
   `observer_supervise.rs` and `deploy.rs`. The three `bug198_*` tests and
   `common::assert_none_left` can stay as they are.
