@@ -3,30 +3,27 @@
 ## State
 
 Built. No lane calls `record` yet, so no question item is raised in use.
+The code was already on the branch when this attempt started (an earlier
+attempt ran longer than 1200 s); this attempt checked it and changed only
+this handoff.
 
 - Migration `0045_questions.sql`: table `questions`.
 - `b42-bug/src/question.rs`: `parse` and `record`. `b42-inbox` is now a normal
-  dependency of `b42-bug`; `Cargo.lock` did not change.
-- The Inbox store refuses `answer` on a `question` item without a note. The
-  refusal texts of the CLI and the panes did not say `send back` and are
-  unchanged.
+  dependency of `b42-bug`.
+- The Inbox store refuses `answer` on a `question` item without a note.
 - `refs::of_item` names a question item by the work that asked.
 - `toast` is on `Inbox` and `FeatureInbox`, does nothing by default, and is
   implemented in `DbInbox`.
 
-Checks:
+Checks in this attempt:
 
-- **CI will fail at clippy.** `cargo clippy --all-targets -- -D warnings`
-  reports `type_complexity` at `crates/b42-bug/tests/question.rs:352`. The Test
-  step wrote that file, so I did not change it. The fix is a `type` alias for
-  the row, as the test at line 227 has, or an `allow`. With only that lint
-  allowed, clippy passes on the workspace.
+- `cargo clippy --all-targets -- -D warnings` passes. The lint the earlier
+  handoff reported in the test file was fixed by hand, as the last commit says.
 - `cargo fmt --all --check` passes.
-- Full test run: 1173 passed, 2 failed, 1 skipped. Both failures pass when
-  rerun by name:
-  `b42::observer_supervise scenario_a_waiting_question_raises_no_second_item`
-  and `b42-acceptance::f141 the_observer_shows_that_it_is_alive`. Both depend
-  on timing; I take load or clock jumps to be the cause, which I did not prove.
+- Tests of `b42-bug`, `b42-inbox`, `b42-store`, `b42-feature` and `b42-wire`:
+  567 passed, 1 skipped.
+- Full workspace run: not finished when this was written; no failure printed
+  up to then. CI has to give the full result.
 
 ## Assumptions
 
@@ -47,7 +44,6 @@ none
 
 ## Next
 
-- Fix the clippy error above before this story can pass CI.
 - The body says the answers are written into the handoff and the work waits.
   That is true only once the gate and the lanes of the later stories exist.
 - A lane calls `record` in the transaction that saves its result, then `toast`
@@ -55,3 +51,5 @@ none
 - No test covers the `DbInbox` toast or the `FeatureInbox` default.
 - The board's note hint still says `needed for send back`
   (`crates/b42-board/src/inbox_render.rs`), outside this story's paths.
+- The `b42-acceptance` `f141` tests run for minutes. ASSUMPTION: they are why
+  a step that runs the whole workspace can pass 1200 s.
