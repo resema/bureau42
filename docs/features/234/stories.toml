@@ -26,6 +26,9 @@ most one open row) and `b42_store::pause` with `current`, `pause` (under
 `hold::lock`) and `resume`. Commands `b42 pause [--note "<why>"]` and
 `b42 resume`, via `cli`, with the host's login name (`unknown` if none).
 `carry_over` belongs to the deploy story.
+`pause.rs` also gives, for every reader, the shown time (`YYYY-MM-DD HH:MM`,
+host's time zone), the reason (`no note` without one) and the text `bureau42 is
+paused since <time>: <note>` (arc42 08 "How it is shown").
 Done when tests show: who, when and why are kept; a second pause keeps who and
 since, and replaces the note only if one is given; the note is trimmed, loses
 control characters, empty is null; resume keeps the ended row with who, when
@@ -257,12 +260,14 @@ paths = [
 ]
 spec = """
 Run the scenarios of the acceptance demo of feature.md through the daemon's
-loops with fake GitHub and runtime: a running step finishes while a ready story
-and a queued pull request with green CI do not start; after resume the story's
-step starts and the pull request is merged. Check the status line, board and
-Inbox reads along the way, the board's `p`, and that the pause and the held
-story survive what a deploy does to the hold (set, then lift). Fix in the
-listed files what keeps a scenario from passing. Do not write
+loops with fake GitHub and runtime, pausing and resuming with
+`b42_store::pause` as the command and the board do: a running step finishes
+while a ready story and a queued pull request with green CI do not start; after
+resume the story's step starts and the pull request is merged. The pause and the
+held story survive what a deploy does to the hold (set, then lift). Fix in the
+listed files what keeps a scenario from passing. `b42-wire` depends on neither
+`b42` nor `b42-board`: the status line, the board's line and `p`, and a real
+deploy are proven by the tests of their own stories. Do not write
 crates/b42-acceptance/tests/f234.rs: the Accept step does.
-Done when all four scenarios pass.
+Done when these tests pass.
 """
