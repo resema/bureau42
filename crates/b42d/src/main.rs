@@ -162,10 +162,15 @@ async fn orphaned() {
     eprintln!("b42d: the supervisor is gone, stopping");
 }
 
-/// SYS-66: offer a green `main` of bureau42's own repository (`B42_SELF_REPO`) for deploy.
+/// SYS-66: offer a green `main` of bureau42's own repository (`B42_SELF_REPO`, else `self_repo`
+/// under `[deploy]`) for deploy. Both are read once, at the start of the daemon.
 async fn offer_loop(pool: sqlx::PgPool) {
-    let repo = std::env::var("B42_SELF_REPO").unwrap_or_default();
-    let (false, Some(running)) = (repo.is_empty(), b42_store::heartbeat::running_sha()) else {
+    let file = b42_store::settings::deploy().unwrap_or_else(|e| {
+        eprintln!("b42d: {e:#}");
+        Default::default()
+    });
+    let repo = file.with_env(|k| std::env::var(k).ok()).self_repo;
+    let (Some(repo), Some(running)) = (repo, b42_store::heartbeat::running_sha()) else {
         return std::future::pending().await;
     };
     let hub = b42_wire::github::GitHub::default();

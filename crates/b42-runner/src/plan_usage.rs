@@ -95,7 +95,15 @@ async fn limit(conn: &mut PgConnection, w: &UsageWindow) -> Result<RawLimit> {
 async fn ask(query: &UsageQuery, limit: Duration) -> Result<PlanUsage> {
     let (program, args) = query.command.split_first().context("no usage command")?;
     let dir = tempfile::tempdir().context("cannot create a directory to read the usage in")?;
-    let child = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    // In a herdr pane the CLI's hook would report this read's session as the pane's, and
+    // herdr would resume it there after a restart (bug #242).
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("HERDR_") {
+            command.env_remove(key);
+        }
+    }
+    let child = command
         .args(args)
         .current_dir(dir.path())
         .stdin(Stdio::null())
