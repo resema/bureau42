@@ -87,3 +87,103 @@ async fn sys51_b42_milestone_new_add_move_rename_list_round_trip() {
 
     pool.close().await;
 }
+
+/// A migrated schema with the repositories `demo` and `other`, the milestone M1
+/// and in it the feature F3 of both.
+async fn two_f3_in_m1(name: &str) -> (TestSchema, sqlx::PgPool) {
+    let schema = TestSchema::create(name).await;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&schema.url)
+        .await
+        .unwrap();
+    b42_store::migrate(&pool).await.unwrap();
+    for sql in [
+        "insert into repos (name, github) values ('demo', 'o/demo'), ('other', 'o/other')",
+        "insert into milestones (name, demo) values ('Invoices', 'Fees.')",
+        "insert into features (repo_id, issue_number, title, milestone_id) \
+         select r.id, 3, 't', m.id from repos r, milestones m order by r.id",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    (schema, pool)
+}
+
+/// The repositories whose feature is in a milestone.
+async fn in_a_milestone(pool: &sqlx::PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "select r.name from features f join repos r on r.id = f.repo_id \
+         where f.milestone_id is not null order by r.id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// The command fails, says why and leaves every milestone link.
+async fn refused(url: &str, pool: &sqlx::PgPool, args: &[&str], why: &str) {
+    let before = in_a_milestone(pool).await;
+    let o = b42(url, args);
+    assert!(!o.status.success(), "{args:?}: {o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains(why),
+        "{args:?}: {o:?}"
+    );
+    assert_eq!(in_a_milestone(pool).await, before, "{args:?}");
+}
+
+#[tokio::test]
+async fn f149_b42_milestone_remove_takes_a_feature_out_of_its_milestone() {
+    let (schema, pool) = two_f3_in_m1("milestone_remove").await;
+    let url = schema.url.clone();
+
+    refused(&url, &pool, &["milestone", "remove", "F3"], "pass --repo").await;
+
+    let o = b42(&url, &["milestone", "remove", "F3", "--repo", "o/other"]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(in_a_milestone(&pool).await, ["demo"]);
+
+    let o = b42(&url, &["milestone", "remove", "3", "--repo", "demo"]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(in_a_milestone(&pool).await.is_empty());
+
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn f149_b42_milestone_remove_refuses_and_changes_nothing() {
+    let (schema, pool) = two_f3_in_m1("milestone_refuse").await;
+    let url = schema.url.clone();
+    for sql in [
+        "update features set state = 'accepted' \
+         where repo_id = (select id from repos where name = 'demo')",
+        "update features set milestone_id = null \
+         where repo_id = (select id from repos where name = 'other')",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    refused(
+        &url,
+        &pool,
+        &["milestone", "remove", "F3", "--repo", "demo"],
+        "demo F3 is accepted; its milestone cannot change",
+    )
+    .await;
+    refused(
+        &url,
+        &pool,
+        &["milestone", "remove", "F3", "--repo", "other"],
+        "other F3 has no milestone",
+    )
+    .await;
+    refused(
+        &url,
+        &pool,
+        &["milestone", "remove", "F99"],
+        "no feature with issue number 99",
+    )
+    .await;
+
+    pool.close().await;
+}

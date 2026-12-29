@@ -26,6 +26,11 @@ pub const DEFAULT_ACCEPTANCE: &str = "tests/acceptance/<n>/";
 /// confirmed this. `story_cap` in `bureau42.toml` overrides it.
 pub const DEFAULT_STORY_CAP: usize = 3;
 
+/// ASSUMPTION (ADR-0030): at most 2 features are in `now` per repository before
+/// the lane claims no further one; the owner has not confirmed this.
+/// `feature_cap` in `bureau42.toml` overrides it.
+pub const DEFAULT_FEATURE_CAP: usize = 2;
+
 pub const DEFAULT_CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Deserialize, Default)]
@@ -38,6 +43,7 @@ struct RawConfig {
     /// Minutes.
     ci_timeout_minutes: Option<u64>,
     story_cap: Option<usize>,
+    feature_cap: Option<usize>,
     image: Option<String>,
     allow: Option<Vec<String>>,
     acceptance: Option<String>,
@@ -55,6 +61,8 @@ pub struct Policy {
     pub ci_timeout: Duration,
     /// SYS-37: most stories in `testing` or `building` at once per repository.
     pub story_cap: usize,
+    /// The lane claims from `next` while fewer features are in `now`.
+    pub feature_cap: usize,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
     /// The agent image of the repository's runs; `None`: the runner's own.
@@ -100,6 +108,11 @@ impl Policy {
         anyhow::ensure!(
             story_cap >= 1,
             "story_cap in bureau42.toml must be at least 1"
+        );
+        let feature_cap = raw.feature_cap.unwrap_or(DEFAULT_FEATURE_CAP);
+        anyhow::ensure!(
+            feature_cap >= 1,
+            "feature_cap in bureau42.toml must be at least 1"
         );
         let never = raw.never.unwrap_or_default();
         let ask = raw.ask.unwrap_or_default();
@@ -148,6 +161,7 @@ impl Policy {
                 .ci_timeout_minutes
                 .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
             story_cap,
+            feature_cap,
             tests: globs(&test_paths, false)?,
             never_set: globs(&never, true)?,
             ask_set: globs(&ask, true)?,
@@ -316,6 +330,13 @@ pub fn check_story_test_commit(
     Ok(RedCommit { files, stubs })
 }
 
+/// Does a send-back note ask for a test? ASSUMPTION: it does when it has the word `test` or
+/// `tests`; the owner has not confirmed this.
+pub fn asks_for_test(note: &str) -> bool {
+    note.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("test") || w.eq_ignore_ascii_case("tests"))
+}
+
 /// The red acceptance test an issue body's hidden marker names
 /// (`<!-- b42:acceptance feature=<n> test=<path>::<name> -->`, written by
 /// `b42_feature::accept::bug_marker`).
@@ -441,10 +462,27 @@ pub enum FixVerdict {
 /// `never` path, any file the reproduce commit touched, or any file under the
 /// test paths (the prompt says "without changing any test file").
 pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]) -> FixVerdict {
+    check_fix_allowing(policy, commits, repro_files, &[])
+}
+
+/// [`check_fix`] after a send-back that asks for a test: the test files in `allowed` may be
+/// changed too, never one of `repro_files`.
+pub fn check_fix_allowing(
+    policy: &Policy,
+    commits: &[CommitInfo],
+    repro_files: &[String],
+    allowed: &[String],
+) -> FixVerdict {
     if commits.is_empty() {
         return FixVerdict::Reject("The fix step produced no commit.".into());
     }
-    let files: Vec<&String> = commits.iter().flat_map(|c| &c.files).collect();
+    // A renamed path is only in `removed`, not in `files`.
+    let mut files: Vec<&String> = commits
+        .iter()
+        .flat_map(|c| c.files.iter().chain(c.removed.keys()))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
     let never: Vec<_> = files.iter().filter(|f| policy.is_never_path(f)).collect();
     if !never.is_empty() {
         return FixVerdict::Never(format!(
@@ -458,7 +496,7 @@ pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]
     }
     let tests: Vec<_> = files
         .iter()
-        .filter(|f| repro_files.contains(f) || policy.is_test_path(f))
+        .filter(|f| repro_files.contains(f) || (policy.is_test_path(f) && !allowed.contains(f)))
         .collect();
     if !tests.is_empty() {
         return FixVerdict::Reject(format!(

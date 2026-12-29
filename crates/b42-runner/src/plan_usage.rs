@@ -61,16 +61,19 @@ pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
 /// Record what was read as a reading, like one of a run.
 async fn record(conn: &mut PgConnection, u: &PlanUsage) -> Result<()> {
     let now = usage::db_now(conn).await?;
+    let seven_day = match &u.seven_day {
+        Some(w) => Some(limit(conn, w).await?),
+        None => None,
+    };
+    if !u.five_hour.resets.is_named() {
+        return usage::record_unused_reading(conn, now, seven_day).await;
+    }
     let five_hour = limit(conn, &u.five_hour).await?;
     // A time already past would leave no current reading, and every pass would ask again.
     anyhow::ensure!(
         five_hour.resets_at > now,
         "the reset time read for the 5 h window is already past"
     );
-    let seven_day = match &u.seven_day {
-        Some(w) => Some(limit(conn, w).await?),
-        None => None,
-    };
     let reading = Reading {
         at: now,
         five_hour: Some(five_hour),

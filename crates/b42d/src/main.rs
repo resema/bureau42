@@ -14,6 +14,8 @@ const BUG_EVERY: Duration = Duration::from_secs(30);
 const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
 const MILESTONE_EVERY: Duration = Duration::from_secs(30);
+/// `ASSUMPTION` (F149): 30 seconds.
+const REQUIREMENTS_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
 const MONITOR_EVERY: Duration = Duration::from_secs(60);
 const OFFER_EVERY: Duration = Duration::from_secs(60);
@@ -273,6 +275,15 @@ async fn run() -> anyhow::Result<()> {
                     Err(e) => eprintln!("b42d: milestone pass: {e:#}"),
                 }
                 tokio::time::sleep(MILESTONE_EVERY).await;
+            }
+        } => {}
+        // F149: the requirements of every repository into Postgres.
+        _ = async {
+            loop {
+                if let Err(e) = features.requirements_pass().await {
+                    eprintln!("b42d: requirements pass: {e:#}");
+                }
+                tokio::time::sleep(REQUIREMENTS_EVERY).await;
             }
         } => {}
         // SYS-53, SYS-54: the monitor watches the default branches.

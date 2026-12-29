@@ -4,11 +4,13 @@
 
 use crate::daemon::with_lane_lock;
 use anyhow::Result;
+use b42_bug::policy::Policy;
+use b42_bug::ports::RepoRef;
 use b42_feature::accept::AcceptLane;
 use b42_feature::monitor::Monitor;
 use b42_feature::sched::{Scheduler, StoryStepper};
 use b42_feature::story::StoryLane;
-use b42_feature::{FeatureLane, Outcome};
+use b42_feature::{FeatureLane, Outcome, roadmap};
 use sqlx::PgPool;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -95,6 +97,28 @@ impl FeatureLoop {
         b42_feature::milestone::pass(&self.pool, self.code.as_ref()).await
     }
 
+    /// The requirements pass (F149) over every registered repository. One repository's error
+    /// is logged and does not stop the others.
+    pub async fn requirements_pass(&self) -> Result<()> {
+        let repos: Vec<(i64, String, String, String)> =
+            sqlx::query_as("select id, name, github, default_branch from repos order by id")
+                .fetch_all(&self.pool)
+                .await?;
+        for (id, name, github, default_branch) in repos {
+            let repo = RepoRef {
+                id,
+                name,
+                github,
+                default_branch,
+            };
+            let pass = b42_feature::requirements::pass(&self.pool, self.code.as_ref(), &repo);
+            if let Err(e) = pass.await {
+                eprintln!("b42d: requirements, repo {id}: {e:#}");
+            }
+        }
+        Ok(())
+    }
+
     /// Per registered repository, start a feature lane run and a scheduler pass, each unless
     /// one is still running; does not wait for them. Returns the started tasks. The two are
     /// apart, so a long lane step (Shape, Design, Cut) does not hold up the stories, and the
@@ -147,7 +171,8 @@ pub async fn monitor_pass(pool: &PgPool, monitor: &Monitor) -> Result<Vec<String
     Ok(lines)
 }
 
-/// Tick every feature of `repo` that has work or waits for an answer.
+/// Tick every feature of `repo` that has work or waits for an answer, then claim
+/// from `next` while fewer than `feature_cap` features are in `now` (ADR-0030).
 /// Without work when another process holds the repository's feature lane.
 pub async fn run_lane(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()> {
     with_lane_lock(pool, "feature", repo, lane_locked(pool, lane, repo)).await
@@ -155,30 +180,99 @@ pub async fn run_lane(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()
 
 async fn lane_locked(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()> {
     // Every state that has work or waits for an answer; `planned` and `building` belong to
-    // the scheduler, `built` and `dropped` are final.
+    // the scheduler, `built` and `dropped` are final. An `idea` that has not started waits
+    // for its claim.
     let ids: Vec<i64> = sqlx::query_scalar(
         "select id from features where repo_id = $1 \
-         and state in ('idea', 'shaped', 'intent-ok', 'designed', 'cut', 'cut-ok', 'exception') order by id",
+         and state in ('idea', 'shaped', 'intent-ok', 'designed', 'cut', 'cut-ok', 'exception') \
+         and (state <> 'idea' or started_at is not null) order by id",
     )
     .bind(repo)
     .fetch_all(pool)
     .await?;
     for id in ids {
-        for _ in 0..MAX_TICKS_PER_FEATURE {
-            match lane.tick(id).await {
-                Ok(Outcome::Advanced) => {}
-                Ok(_) => break,
-                Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
-                    // SYS-38: the state is unchanged; the next pass asks again.
-                    eprintln!("b42d: feature {id}: run waits for the plan window: {e:#}");
-                    break;
-                }
-                Err(e) => {
-                    eprintln!("b42d: feature {id}: {e:#}");
-                    break;
-                }
+        tick_feature(lane, id).await;
+    }
+    claim_next(pool, lane, repo).await
+}
+
+/// Tick one feature as far as it goes. `false` when a tick failed; the error is logged.
+async fn tick_feature(lane: &FeatureLane, id: i64) -> bool {
+    for _ in 0..MAX_TICKS_PER_FEATURE {
+        match lane.tick(id).await {
+            Ok(Outcome::Advanced) => {}
+            Ok(_) => break,
+            Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
+                // SYS-38: the state is unchanged; the next pass asks again.
+                eprintln!("b42d: feature {id}: run waits for the plan window: {e:#}");
+                return false;
+            }
+            Err(e) => {
+                eprintln!("b42d: feature {id}: {e:#}");
+                return false;
             }
         }
     }
-    Ok(())
+    true
+}
+
+/// Start the first features of `next` while the repository has room in `now`.
+async fn claim_next(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()> {
+    let cap = match feature_cap(pool, lane, repo).await {
+        Ok(cap) => cap,
+        Err(e) => {
+            eprintln!("b42d: repo {repo}: no feature is claimed: {e:#}");
+            return Ok(());
+        }
+    };
+    loop {
+        // The `now` column of `roadmap::column`.
+        let now: i64 = sqlx::query_scalar(
+            "select count(*) from features where repo_id = $1 \
+             and state not in ('accepted', 'dropped') \
+             and (state <> 'idea' or started_at is not null)",
+        )
+        .bind(repo)
+        .fetch_one(pool)
+        .await?;
+        if now as usize >= cap {
+            return Ok(());
+        }
+        let Some(id) = roadmap::claim(pool, repo).await? else {
+            return Ok(());
+        };
+        if !tick_feature(lane, id).await {
+            let shaped: bool = sqlx::query_scalar(
+                "select exists (select 1 from step_runs where feature_id = $1 and step = 'shape')",
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+            if !shaped {
+                // Claiming on would try the same feature again at once.
+                return roadmap::unclaim(pool, id).await;
+            }
+        }
+    }
+}
+
+/// `feature_cap` of the repository's `bureau42.toml`, from its default branch.
+async fn feature_cap(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<usize> {
+    let (id, name, github, default_branch): (i64, String, String, String) =
+        sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
+            .bind(repo)
+            .fetch_one(pool)
+            .await?;
+    let repo = RepoRef {
+        id,
+        name,
+        github,
+        default_branch,
+    };
+    let toml = lane
+        .ports()
+        .code
+        .read_file(&repo, &repo.default_branch, "bureau42.toml")
+        .await?;
+    Ok(Policy::from_toml(toml.as_deref())?.feature_cap)
 }
