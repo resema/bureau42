@@ -1145,3 +1145,147 @@ kept as first. (StR-41. `ASSUMPTION`: the place, the fields and the mark.)
 WHEN the owner presses `s` on a selected bug in the Plan tab, THE SYSTEM SHALL
 do what `b42 bug start` does for it, with the same refusals shown in the pane.
 (StR-41. `ASSUMPTION`: the key.)
+
+## Feature 190: Claude and Codex runs in parallel
+
+From [the feature](../features/190/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. Once it does, SYS-120 and SYS-121
+narrow to the runs of Claude only these rules of SYS-38: the plan window, usage
+that cannot be read and a hit usage limit. Its rule on a settings file that is
+not valid stays for every run: while it is not valid, no Claude run and no Codex
+run starts. SYS-122 narrows the story cap of SYS-37 and leaves the feature cap
+of SYS-83 as it is (`ASSUMPTION`). SYS-122 also says when the hold of a bug put
+first (F188, ADR-0043, neither in this branch) counts (`ASSUMPTION`).
+
+### SYS-120 A Codex run passes Claude's limits
+
+WHEN a step routed to Codex is due, THE SYSTEM SHALL start it whatever Claude's
+plan window, its readability or a hit Claude usage limit say. (StR-51.)
+
+### SYS-121 Claude's window counts Claude only
+
+WHEN THE SYSTEM judges whether a Claude run may start, THE SYSTEM SHALL count
+Claude runs only, in the usage in flight and in the usage expected of a step.
+(StR-51.)
+
+### SYS-122 Waiting work holds nothing back
+
+WHILE work waits for the limit of one CLI, THE SYSTEM SHALL go on starting work
+routed to the other, counting no story that only waits against the story cap,
+never running more story runs at once than that cap, starting no feature of
+`next` beyond the feature cap of SYS-83, which counts a waiting feature too, and
+letting a bug put first (F188, ADR-0043) hold runs of either CLI only while that
+bug's own step could start, so no Codex run while it waits for a full Claude
+window.
+(StR-51. `ASSUMPTION`: the rules about both caps and the bug put first.)
+
+### SYS-123 The CLI of each run
+
+THE SYSTEM SHALL record with every step run which CLI it runs on, from its
+start, and count a run recorded before this as Claude's. (StR-51, StR-52.)
+
+### SYS-124 The Codex budget
+
+WHILE the Codex spend of this month reaches `codex_monthly_budget_usd` ($10
+without the key) or that of today reaches `codex_daily_budget_usd` of the host's
+settings file, counting, with at least one Codex run in flight, also the spend
+expected of the runs in flight and of the new run, THE SYSTEM SHALL start no
+Codex run, let the runs in flight finish and hold no Claude run for it. (StR-52.
+Both keys, each optional, and the $10: owner, 2026-12-27. `ASSUMPTION`: no daily
+limit without the daily key, calendar days and months in the host's time zone,
+and the expected spend as in the feature.)
+
+### SYS-125 What a Codex run costs
+
+WHEN a Codex run ends, THE SYSTEM SHALL record its cost in dollars from its
+tokens and the owner's prices for its model, and SHALL record the spend expected
+of its step when it reported no tokens. (StR-52. `ASSUMPTION`: both rules.)
+
+### SYS-126 No price, no Codex run
+
+IF the model of a Codex step has no price in the settings file, THEN THE SYSTEM
+SHALL NOT start the run and SHALL say which price is missing. (StR-52.
+`ASSUMPTION`.)
+
+### SYS-127 Both limits on screen
+
+THE SYSTEM SHALL show on the board, in the cost pane and in the cost line that
+`b42 cost --line` prints both Claude's plan window and the Codex spend of this
+month and of today, each against its budget where it has one, and which limit
+makes work wait. (StR-53. The `runs` tab has no cost line, removed on
+2026-12-24; SYS-45 still places one there.)
+
+### SYS-128 The run mode per CLI
+
+WHILE `B42_RUN_MODE` is `interactive`, THE SYSTEM SHALL run each Claude run as
+an interactive session and each Codex run headless. (StR-51. Codex headless:
+owner, 2026-12-24, Q6 A of the Codex design. `ASSUMPTION`: that the variable
+then acts on Claude runs only.)
+
+## Feature 199: rehearse each deploy
+
+From [the feature](../features/199/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. It adds a step to the deploy of
+SYS-64, which otherwise holds.
+
+### SYS-130 Rehearse before anything stops
+
+WHEN `b42 deploy` has built a commit, THE SYSTEM SHALL rehearse it on a second
+instance and SHALL hold no new work and stop nothing of the live instance until
+the rehearsal has passed. (StR-61. `ASSUMPTION`: the rehearsal comes before the
+hold.)
+
+### SYS-131 A rehearsal instance of its own
+
+WHEN a rehearsal starts, THE SYSTEM SHALL give it its own `B42_HOME`, its own
+herdr with its own `XDG_CONFIG_HOME` and no inherited `HERDR_*`, and its own
+database container with a new random password, published on 127.0.0.1 only and
+restored from a fresh dump of the live database. (StR-61, StR-62.)
+
+### SYS-132 The rehearsal does what the deploy does
+
+WHEN a rehearsal runs, THE SYSTEM SHALL start the old build in its herdr with
+`b42 up` on the unmigrated database, stop it and its herdr, start the new build,
+which migrates the database, stop it and start the old build again, restoring
+the dump first if a migration ran, and SHALL require after each start a
+heartbeat of that build. (StR-61. `ASSUMPTION`: the old build is started
+first.)
+
+### SYS-133 A rehearsal cannot act
+
+WHILE a rehearsal runs, THE SYSTEM SHALL keep its database free of registered
+repositories and of work before any daemon starts on it, and SHALL give its
+processes no GitHub login, no Docker, no `claude` and no access to the live
+database, the live herdr or the owner's herdr. (StR-62. `ASSUMPTION`: this way
+and no flag.)
+
+### SYS-134 A failed rehearsal stops the deploy
+
+IF a rehearsal step fails or cannot run, THEN THE SYSTEM SHALL end the deploy
+as failed with the live daemon running, and SHALL raise an Inbox exception that
+names the step, the reason, the last log lines and the command that installs the
+release by hand. (StR-61, StR-63. `ASSUMPTION`: `b42 deploy` has no option to
+skip the rehearsal.)
+
+### SYS-135 A rehearsal ends in time
+
+IF a rehearsal has not passed within 10 minutes, THEN THE SYSTEM SHALL fail it
+at the step it is in. (StR-61. `ASSUMPTION`: 10 minutes.)
+
+### SYS-136 A rehearsal leaves nothing
+
+WHEN a rehearsal ends, passed or failed, and WHEN `b42 deploy` finds one left
+by a deploy that died, THE SYSTEM SHALL stop its daemon and herdr and remove
+its folder, database container and dump. (StR-62. `ASSUMPTION`: the logs are
+kept in the deploy log.)
+
+### SYS-137 Install a release by hand
+
+WHEN a person runs `b42 install <sha>` for a built release while no deploy runs,
+THE SYSTEM SHALL end any unfinished deploy, hold new steps and merges without
+waiting for running work, stop the daemon and its herdr, then back up the
+database and check that the backup restores, point `current` at the release,
+start it and wait up to 2 minutes for its heartbeat, without one go back as
+SYS-64 does and report the failure, and lift the hold once the new or the old
+release beats. (StR-63. `ASSUMPTION`: the hold, the backup after the stop, the
+way back and the ending of an unfinished deploy.)
