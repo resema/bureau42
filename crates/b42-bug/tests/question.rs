@@ -10,6 +10,15 @@ use b42_bug::question::{Work, parse, record};
 use b42_inbox::{Item, Notifier, assert_self_contained, cli, store};
 use common::TestDb;
 
+/// A row of `questions`: bug_id, feature_id, story_id, step, branch.
+type QuestionRow = (
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    String,
+    Option<String>,
+);
+
 /// A handoff with its four sections and `next` as the body of `## Next`.
 fn handoff(next: &str) -> String {
     format!(
@@ -349,13 +358,7 @@ async fn a_feature_a_story_and_an_acceptance_are_named_as_their_lane_names_them(
         assert!(item.body.contains(title), "{}", item.body);
     }
 
-    let rows: Vec<(
-        Option<i64>,
-        Option<i64>,
-        Option<String>,
-        String,
-        Option<String>,
-    )> = sqlx::query_as(
+    let rows: Vec<QuestionRow> = sqlx::query_as(
         "select bug_id, feature_id, story_id, step, branch from questions \
              order by inbox_item_id",
     )
