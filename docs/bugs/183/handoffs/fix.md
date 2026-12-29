@@ -4,8 +4,8 @@
 
 - **The merge conflict with `main` is not resolved.** The queue ended
   `Failed: conflict with main`. This clone is shallow and has no `main`, and
-  `git fetch origin main` failed for lack of GitHub credentials (tried in three
-  runs of this step, the latest on 2026-12-28). The conflicting files are
+  `git fetch origin main` failed for lack of GitHub credentials (tried in four
+  runs of this step, the latest on 2026-12-29). The conflicting files are
   unknown. Only this handoff changed in this run.
 - Issues: `open_issues` (`crates/b42-wire/src/github.rs`) drops an issue
   whose author is not the owner part of `owner/name`. This covers the bug
@@ -24,7 +24,7 @@
 - Tests for body edits and the single Inbox item are unit tests at the end of
   `github.rs`. No test file changed.
 - The GraphQL query has only run against a fake `gh`, never real GitHub.
-- On `cfb0cde`: `b42-postgres`, then
+- On `76bedf3`: `b42-postgres`, then
   `cargo nextest run --workspace --profile ci` ran 1130 tests, all passed,
   1 skipped. The three `outsiders` tests are among them.
 - `cargo fmt --all -- --check` and
@@ -53,8 +53,8 @@ none
 
 ## Next
 
-- Someone with access to `main` must merge it into `bug/183` and resolve the
-  conflict, or give this step a clone with `main` and its history. Running
+- QUESTION: Will you merge `main` into `bug/183` and resolve the conflict
+  yourself, or give this step a clone with `main` and its history? Running
   this step again with the same clone cannot fix it, and queueing the branch
   as is will likely fail the same way.
 - Run the test command again after that merge.
