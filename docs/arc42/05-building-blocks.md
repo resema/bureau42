@@ -17,6 +17,10 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F190 (ADR-0054 to ADR-0056). Earlier blocks are described in the
 ADRs. All names of new items below are `ASSUMPTION`.
 
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059). Earlier blocks are described in the
+ADRs. All names of new items below are `ASSUMPTION`.
+
 ## Stuck look and observer
 
 ```text
@@ -463,3 +467,57 @@ Settings file of the host, read at each use:
 
 `ASSUMPTION`: a price entry needs all three. The settings file takes these keys
 and `[agent]` together, which needs #189.
+
+## Rehearsal and hand install (F199)
+
+```text
+b42 (crate)
+  target.rs     one instance: stop, start, heartbeat, dump, restore
+  deploy.rs     the journal and the order of a deploy
+  rehearsal.rs  makes the second instance, runs its steps, removes it
+  install.rs    the order of `b42 install`
+  main.rs       the command `install`
+b42-store       one migration: `deploys.state` also takes `rehearsing`
+```
+
+| Block | Does | Changes |
+| --- | --- | --- |
+| Target | what `deploy.rs` does to the live instance today | its target |
+| Deploy | build, rehearse, then as before | both instances |
+| Rehearsal | the steps of SYS-132 within one deadline | the rehearsal |
+| Install | hold, stop, back up, switch, check | the live instance |
+
+No new crate or dependency. `b42d` does not change.
+
+### A target
+
+What differs between the live instance and the rehearsal is data, not code:
+
+| Field | Live | Rehearsal |
+| --- | --- | --- |
+| home | `B42_HOME` | `<B42_HOME>/rehearsal` |
+| environment | the deploy's | empty plus a fixed list |
+| database | the live one | the rehearsal container's |
+| container for `pg_*` | `B42_DB_CONTAINER` | the rehearsal container |
+| deadline of a command | none, as today | the rehearsal's |
+
+The dump of live is taken with the live target and restored with the
+rehearsal's.
+
+### The rehearsal folder
+
+```text
+<B42_HOME>/rehearsal/        mode 0700; the second B42_HOME
+  releases/<sha>/  current   copies of both builds
+  herdr/herdr/config.toml    a copy of the live instance's config
+  user/                      HOME
+  bin/                       stand-ins and the link to herdr
+  runs/                      B42_RUNS_DIR
+  live.dump                  mode 0600
+```
+
+The fixed list is `HOME`, `PATH`, `SHELL=/bin/sh`, `USER`, `LOGNAME`, `TERM`,
+`LANG`, `TZ`, `TMPDIR`, `B42_HOME`, `B42_RUNS_DIR`, `B42_CONFIG` (a file that
+is not there), `B42_REPO_DIR` (the folder), `B42_DATABASE_URL`,
+`GH_CONFIG_DIR` (empty), `DOCKER_HOST` (leads nowhere) and `B42_USAGE_CLAUDE`
+(the stand-in). `herdr` also gets `XDG_CONFIG_HOME` as always.

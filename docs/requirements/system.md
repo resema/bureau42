@@ -1221,3 +1221,71 @@ WHILE `B42_RUN_MODE` is `interactive`, THE SYSTEM SHALL run each Claude run as
 an interactive session and each Codex run headless. (StR-51. Codex headless:
 owner, 2026-12-24, Q6 A of the Codex design. `ASSUMPTION`: that the variable
 then acts on Claude runs only.)
+
+## Feature 199: rehearse each deploy
+
+From [the feature](../features/199/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. It adds a step to the deploy of
+SYS-64, which otherwise holds.
+
+### SYS-130 Rehearse before anything stops
+
+WHEN `b42 deploy` has built a commit, THE SYSTEM SHALL rehearse it on a second
+instance and SHALL hold no new work and stop nothing of the live instance until
+the rehearsal has passed. (StR-61. `ASSUMPTION`: the rehearsal comes before the
+hold.)
+
+### SYS-131 A rehearsal instance of its own
+
+WHEN a rehearsal starts, THE SYSTEM SHALL give it its own `B42_HOME`, its own
+herdr with its own `XDG_CONFIG_HOME` and no inherited `HERDR_*`, and its own
+database container with a new random password, published on 127.0.0.1 only and
+restored from a fresh dump of the live database. (StR-61, StR-62.)
+
+### SYS-132 The rehearsal does what the deploy does
+
+WHEN a rehearsal runs, THE SYSTEM SHALL start the old build in its herdr with
+`b42 up` on the unmigrated database, stop it and its herdr, start the new build,
+which migrates the database, stop it and start the old build again, restoring
+the dump first if a migration ran, and SHALL require after each start a
+heartbeat of that build. (StR-61. `ASSUMPTION`: the old build is started
+first.)
+
+### SYS-133 A rehearsal cannot act
+
+WHILE a rehearsal runs, THE SYSTEM SHALL keep its database free of registered
+repositories and of work before any daemon starts on it, and SHALL give its
+processes no GitHub login, no Docker, no `claude` and no access to the live
+database, the live herdr or the owner's herdr. (StR-62. `ASSUMPTION`: this way
+and no flag.)
+
+### SYS-134 A failed rehearsal stops the deploy
+
+IF a rehearsal step fails or cannot run, THEN THE SYSTEM SHALL end the deploy
+as failed with the live daemon running, and SHALL raise an Inbox exception that
+names the step, the reason, the last log lines and the command that installs the
+release by hand. (StR-61, StR-63. `ASSUMPTION`: `b42 deploy` has no option to
+skip the rehearsal.)
+
+### SYS-135 A rehearsal ends in time
+
+IF a rehearsal has not passed within 10 minutes, THEN THE SYSTEM SHALL fail it
+at the step it is in. (StR-61. `ASSUMPTION`: 10 minutes.)
+
+### SYS-136 A rehearsal leaves nothing
+
+WHEN a rehearsal ends, passed or failed, and WHEN `b42 deploy` finds one left
+by a deploy that died, THE SYSTEM SHALL stop its daemon and herdr and remove
+its folder, database container and dump. (StR-62. `ASSUMPTION`: the logs are
+kept in the deploy log.)
+
+### SYS-137 Install a release by hand
+
+WHEN a person runs `b42 install <sha>` for a built release while no deploy runs,
+THE SYSTEM SHALL end any unfinished deploy, hold new steps and merges without
+waiting for running work, stop the daemon and its herdr, then back up the
+database and check that the backup restores, point `current` at the release,
+start it and wait up to 2 minutes for its heartbeat, without one go back as
+SYS-64 does and report the failure, and lift the hold once the new or the old
+release beats. (StR-63. `ASSUMPTION`: the hold, the backup after the stop, the
+way back and the ending of an unfinished deploy.)
