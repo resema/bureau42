@@ -398,6 +398,58 @@ impl b42_board::plan::Shared for PlanSelection {
     }
 }
 
+/// The planning keys of the Plan tab: the same functions the commands call.
+struct PlanWriter(sqlx::PgPool);
+
+impl b42_board::plan::Writer for PlanWriter {
+    fn earlier(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::earlier(&self.0, feature))
+    }
+
+    fn later(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::later(&self.0, feature))
+    }
+
+    fn park(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::park(&self.0, feature))
+    }
+
+    fn release(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::release(&self.0, feature))
+    }
+
+    fn add(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::milestone::add(&self.0, milestone, feature))
+    }
+
+    fn move_to(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::milestone::move_to(&self.0, milestone, feature))
+    }
+
+    fn remove(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::milestone::remove(&self.0, feature))
+    }
+
+    fn new_milestone(&mut self, name: &str, demo: &str) -> anyhow::Result<()> {
+        block(b42_feature::milestone::create(&self.0, name, demo))?;
+        Ok(())
+    }
+
+    fn new_idea(
+        &mut self,
+        feature: Option<i64>,
+        milestone: Option<i64>,
+        text: &str,
+    ) -> anyhow::Result<()> {
+        block(async {
+            let repo = b42_board::plan::idea_repo(&self.0, feature).await?;
+            let milestone = milestone.map(|m| (&self.0, m));
+            b42::feature::new_idea(&GhCli, &repo, text, milestone).await?;
+            Ok(())
+        })
+    }
+}
+
 /// `b42 plan` and `b42 plan-selected`: the same data and keys, drawn by `wrap`'s pane.
 async fn plan_pane<P>(demo: bool, wrap: fn(b42_board::plan::PlanApp) -> P) -> anyhow::Result<i32>
 where
@@ -409,7 +461,8 @@ where
     } else {
         let pool = b42_store::connect_from_env().await?;
         let app = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
-            .with_shared(Box::new(PlanSelection(pool.clone())));
+            .with_shared(Box::new(PlanSelection(pool.clone())))
+            .with_writer(Box::new(PlanWriter(pool.clone())));
         b42_board::tui::run(wrap(app), || block(b42_board::db::load_plan(&pool)))?;
     }
     Ok(0)
