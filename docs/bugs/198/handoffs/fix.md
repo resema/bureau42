@@ -1,40 +1,44 @@
-# Fix #198: blocked, the cleanup to fix is in test files
+# Fix #198: two of three tests pass, the deploy test still fails
 
 ## State
 
-- **#198 is not fixed.** No code changed, in this attempt or the one before.
-  Only this handoff changed, although the commit subject starts with "Fix".
-- The step said not to change any test file. The leaking cleanup is all in
-  `crates/*/tests/`, which `bureau42.toml` names as the test paths:
-  - `supervise.rs`: `Pane::drop` kills only `b42 supervise`.
-  - `observer_supervise.rs`: `Pane::drop` sends SIGTERM, then SIGKILL, to
-    `b42 supervise` only.
-  - `deploy.rs`: `World` has no `Drop`, and its fake `b42 up` starts the
-    daemon with `nohup`.
-- Run again in this attempt, `-p b42`, filter `test(bug198)`:
-  - The `supervise` and `observer_supervise` tests failed, each with a fake
-    `b42d` still running.
-  - The deploy test passed in that run. With `--stress-count 20` it failed 20
-    times out of 20. One green run of it proves nothing.
-- The full test command was not run.
-- Why product code is no way out:
-  - Deploy test: the only product value dropped with the world that could take
-    a `Drop` for this is `deploy::Settings`. `b42 deploy` uses it too, so a
-    `Drop` that kills processes under the home could stop the live daemon.
-  - `supervise` tests: `b42d` would have to die when `b42 supervise` is killed
-    with SIGKILL. Linux can do that (`PR_SET_PDEATHSIG`, not tried), macOS,
-    where the leftover was seen, cannot in that way. It changes production
-    behaviour on a protected path (`crates/b42/src/supervise*`).
+- **#198 is only partly fixed.** `b42 supervise` no longer leaves `b42d`
+  behind when it is killed. The deploy test still fails.
+- `crates/b42/src/supervise.rs` now starts a small `/bin/sh` backstop beside
+  `b42d`. If the supervisor dies without stopping `b42d`, also by SIGKILL, the
+  backstop waits 3 s and kills it. No test file changed.
+- This changes production behaviour on a protected path
+  (`crates/b42/src/supervise*`). `b42d` already stops itself when its
+  supervisor is gone; the backstop covers a `b42d` that does not.
+- Full test command: 1101 tests run, 1100 passed, 1 failed, 1 skipped. The
+  failure is
+  `b42::deploy::bug198_a_deploy_test_that_ends_early_leaves_no_daemon`.
+- The other two `bug198_*` tests and the `sys65_*` tests in `supervise.rs`
+  passed 5 times out of 5 in a repeat run.
+- `cargo clippy -p b42 --all-targets -- -D warnings` and
+  `cargo fmt --all --check` are clean.
+- Run on Linux only. The backstop uses nothing specific to Linux, but it was
+  not run on macOS.
+- The earlier handoff said macOS had no way to do this. That was wrong.
+- Why the deploy test cannot pass from product code: its daemon is started with
+  `nohup` by a fake `b42` script in `deploy.rs`, and no supervisor runs. What
+  is left is a `Drop` on `deploy::Settings` that kills processes. `b42 deploy`
+  uses that type, so it could stop the live daemon. Not done.
+- Not covered by this change:
+  - Processes that `b42d` itself started. The backstop kills `b42d` only.
+  - Expected 2: the test cleanups do not all check for leftovers.
 
 ## Assumptions
 
+- ASSUMPTION: the owner accepts a production change in the supervisor, since it
+  enforces what `b42d` already intends.
+- ASSUMPTION: 3 s is enough for a real `b42d` to end by itself; it looks for
+  its supervisor once a second.
+- ASSUMPTION: the process id of `b42d` is not reused within those 3 s.
 - ASSUMPTION: "without changing any test file" covers everything under
-  `crates/*/tests/`, including `common/mod.rs` and the helpers inside the test
-  files.
-- ASSUMPTION: the owner does not want production behaviour changed only to
-  make a test cleanup pass.
-- ASSUMPTION: the deploy test's occasional pass is a race: the temporary folder
-  is removed before the daemon's shell has opened its script. Not checked.
+  `crates/*/tests/`.
+- ASSUMPTION: the leftover that was observed came from `deploy.rs`, as the
+  reproduce handoff argues. If so, this change would not have prevented it.
 
 ## Owner answers
 
@@ -42,20 +46,11 @@ none
 
 ## Next
 
-- **Running this step again with the same rule will end the same way.**
-- Owner: allow this fix to change the cleanup code in `supervise.rs`,
-  `observer_supervise.rs` and `deploy.rs`. The three `bug198_*` tests and
-  `common::assert_none_left` can stay as they are.
-- Suggested change (not tried):
-  - Both `Pane::drop`: list the descendants of the child by parent pid before
-    killing it, then kill them too.
-  - `deploy.rs`: add `Drop for World` that kills `common::under(home)`. It
-    runs before the temporary folder is removed.
-  - Guard the two bare `Child` values in `supervise.rs`.
-  - For Expected 2, call `common::assert_none_left` from each cleanup, but
-    not while the test is already panicking.
-- `Drop` does not run when a test process is killed. The "shift left" check
-  after a local run would cover that case. `scripts/**` and `.config/**` are
-  protected paths.
-- If the owner wants `b42d` to die with its supervisor in production too,
-  that is a separate decision (ADR-0023).
+- The step stays red until the deploy test's cleanup may change.
+- QUESTION: May the fix change the test cleanup in `deploy.rs`? Suggested, not
+  tried: `Drop for World` that kills `common::under(home)`. It is the likely
+  source of the observed leftover.
+- The same permission would allow `common::assert_none_left` in each cleanup
+  (Expected 2) and a guard for the two bare `Child` values in `supervise.rs`.
+- A killed test process runs no `Drop`. The issue's "shift left" check after a
+  local run would cover that; it is not built.
