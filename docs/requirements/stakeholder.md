@@ -82,6 +82,22 @@ next reads the answer, with no edit of the database by hand. (Issue #201.)
 The owner says which bug bureau42 works on next, from the command line or the
 Plan tab, and sees that choice until work on it has started. (Issue #188.)
 
+### StR-51 Use Claude and Codex in parallel
+
+The owner has bureau42 work with Claude and Codex at the same time, and
+one provider's limit does not hold the other's work. (Owner, 2026-12-27,
+issue #190.)
+
+### StR-52 A limit of its own for Codex
+
+The owner bounds what Codex runs may use, apart from Claude's plan window, in
+money per month and per day. (Owner, 2026-12-27, issue #190.)
+
+### StR-53 See both limits
+
+The owner sees on the board and in the cost pane how full Claude's window is and
+what Codex has spent against its limit. (Issue #190.)
+
 ### StR-61 A deploy that cannot come up is found before bureau42 stops
 
 The owner has each deploy tried on a second bureau42 first, herdr restart and

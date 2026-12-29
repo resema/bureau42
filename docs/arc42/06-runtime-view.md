@@ -10,6 +10,9 @@ This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0054 to ADR-0056).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F199 (ADR-0058, ADR-0059).
 
 ## `b42 stuck`
@@ -407,3 +410,69 @@ The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
 `done` (its test is green already) or `exception`, or the tick failed for
 another reason than a wait, as with an unreadable `bureau42.toml`. The bug
 lane deletes the choice and the daemon log says which bug and why.
+
+## A step run starts on its CLI (F190)
+
+The lane or scheduler routes the step by `[agent]`, as before. The runner then:
+
+1. Stops if a deploy holds new steps (SYS-64).
+2. Judges the limit of the step's CLI, before anything is cloned:
+   - Claude: reads the plan usage if due, then asks the plan window;
+   - Codex: asks the budget. Claude's window, its readability and a hit usage
+     limit are not looked at.
+3. Takes the run mode: interactive only if `B42_RUN_MODE` says so, the CLI can
+   do it and no other decision makes the step headless, else headless
+   (ADR-0054, amending ADR-0009; ADR-0056). So `decide` (ADR-0036, on the
+   default branch) stays headless on Claude too.
+4. In one transaction, under the one admission lock: judges the limit again,
+   reads the deploy hold and inserts the run with its `agent`. A Codex run is
+   inserted with the expected spend as `cost_usd`, marked estimated.
+5. Runs the container. At the end of a Codex run that reported tokens, it
+   replaces `cost_usd` with the tokens times the price read in step 4 and
+   clears the mark. Otherwise the expected spend stays.
+
+A refusal records nothing and changes no state of the work. The lane treats it
+as a wait, logs the reason, and a later pass asks again. A missing price is
+such a wait.
+
+## Claude's window is full, Codex has room
+
+```text
+pass         lane or scheduler        runner                  Postgres
+ | bug fix ------>|-- fix (claude) ------>|-- window full ------->|
+ |                |<-- waits -------------|                       |
+ | next bug ----->|-- reproduce (codex) ->|-- budget has room --->|
+ |                |                       |-- insert, run ------->|
+```
+
+The bug sweep goes on to the next bug after a wait. A lane still runs one agent
+step at a time, so a running step there delays the next one of either CLI.
+
+## The scheduler starts stories
+
+For each story whose next tick starts a run (`ready`: Test; `building` without
+a green commit: Build; `queued` with input: Resolve):
+
+1. Ask the gate for that step. If it gives a reason, take no slot and log the
+   reason once per pass and reason.
+2. Else count the slots. A `building` story counts for nothing only if it has
+   no green commit (`green_sha` empty), no run going on and a Build the gate
+   holds. Other `testing` and `building` stories count as before, also one with
+   a green commit that waits for CI.
+3. With a slot under `story_cap`, start the run.
+
+So more than `story_cap` stories can be begun. No more than `story_cap` story
+runs go on at once, both CLIs together, because every run takes a slot
+(ADR-0055, amending ADR-0013; ADR-0056).
+
+The gate reads no plan usage itself; it judges by the recorded reading. The
+daemon's usage loop keeps that current: every 30 seconds it reads when a
+reading is due, whether or not any run starts (ADR-0013, amendment of
+2026-12-26). So a Claude story held for an expired reading is judged anew on a
+pass after the next successful read.
+
+## The feature lane under a full limit
+
+A Shape run held by either limit undoes the claim and claims nothing more in
+this lane run, as under "The lane takes the next feature". A feature already in
+`now` that waits for a later step counts against the feature cap.
