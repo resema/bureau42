@@ -17,6 +17,14 @@
   mode. I found no code for either on this branch (only the auto mode tables).
   The design states how a pause meets them.
 - Nothing was run or tested. No code, requirement or feature document changed.
+- Rerun after Check, all three findings taken:
+  - arc42 05 "What it waits for" now lists the pause first, before the deploy's
+    hold, and says who builds it.
+  - arc42 08 "A pause" now states the change the deciding run of #179 needs, so
+    a pause leaves no `auto_left` row.
+  - arc42 08 "Who may" no longer says step containers cannot reach the live
+    database. Only the password keeps them out; SYS-100 is not built.
+- `stories.toml` is unchanged: it has no story for either change above.
 
 ## Assumptions
 
@@ -35,7 +43,11 @@
 - ASSUMPTION: the login name comes from the host's user, `unknown` if none.
 - ASSUMPTION: a process on the host that runs as the owner, the plan chat
   included, could pause or resume; nothing prevents it.
-- ASSUMPTION: the assumptions of `feature.md` hold.
+- ASSUMPTION: the assumptions of `feature.md` hold, except where its "No agent
+  step can reach either (SYS-67, SYS-100)" relies on SYS-100, which is not
+  built. The database password alone keeps a step out.
+- ASSUMPTION: the changes to stories of #188 and #179 stated in arc42 05 and 08
+  may be made; neither plan was edited.
 
 ## Owner answers
 
@@ -43,6 +55,15 @@ none
 
 ## Next
 
+- For the owner and Cut: two planned stories of other features must change.
+  #188 `first-rule` names the pause as the first wait (arc42 05). #179 `pass`
+  and `decide-run` leave no `auto_left` row on a pause refusal (arc42 08). Their
+  `stories.toml` files do not say so yet.
+- For Cut: check again whether `first.rs` or the deciding pass is on the default
+  branch. If so, this plan needs a story for that part: after `record` for
+  `first.rs`, after `runs` for the pass.
+- For the owner: `feature.md` cites SYS-100 as keeping steps from the pause. It
+  is not built; today the database password does that.
 - For the owner: if bureau42 is still stopped by the hand-written `deploy_hold`
   row, the deploy of this feature overwrites and then deletes it, and the lane
   starts again before `b42 pause` can be used. Run `b42 pause` right after that

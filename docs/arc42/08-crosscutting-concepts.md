@@ -333,7 +333,13 @@ All of this is `ASSUMPTION`.
   queue's claim. Whatever later starts an agent run goes through `run_step` and
   is held with no rule of its own.
 - A deciding run of auto mode refused by a pause is treated as one refused by
-  the usage guard: no `auto_left` row, so a later pass asks again.
+  the usage guard: no `auto_left` row, so a later pass asks again. The pass and
+  its live port are not on this branch, so this is a change to the stories
+  `pass` and `decide-run` of #179, whose `pass` story names only the usage guard
+  and the usage limit: the port hands the refusal (`RunnerError::Paused`) to the
+  pass as the same wait, and a test shows that it leaves no `auto_left` row. If
+  they are merged before #234 is built, #234 needs one more story, after `runs`,
+  that does this.
 - A bug put first keeps its choice. "What it waits for" (arc42 05) names the
   pause before the deploy's hold.
 - The wait reaches a lane as `PlanWindowHeld` with the text `bureau42 is paused
@@ -343,10 +349,12 @@ All of this is `ASSUMPTION`.
 ### Who may
 
 The pause changes only through `b42 pause`, `b42 resume` and the board's key.
-No step, lane or pass of the daemon calls these functions. Step containers reach
-neither the host nor the live database (SYS-67, SYS-100). Nothing stops a
-process on the host that runs as the owner, the plan chat included; it is not
-told these commands. A pause and a resume are no touch in the reports.
+No step, lane or pass of the daemon calls these functions. A step container can
+reach the live database's port but gets no password for it (SYS-67). The network
+limit of SYS-100 (ADR-0038) is not built yet, so against a step "only the owner"
+rests on that password. Nothing stops a process on the host that runs as the
+owner, the plan chat included; it is not told these commands. A pause and a
+resume are no touch in the reports.
 
 ### How it is shown
 

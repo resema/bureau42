@@ -363,25 +363,33 @@ now for reproduce.
 One function, used by the command's answer and the board, the first that
 applies (`ASSUMPTION`):
 
-1. a deploy's hold;
-2. a hit usage limit, with the time it ends;
-3. no current reading of the plan usage, for which `usage::guard` refuses every
+1. a pause (#234), in the words `bureau42 is paused since <time>: <note>`;
+2. a deploy's hold;
+3. a hit usage limit, with the time it ends;
+4. no current reading of the plan usage, for which `usage::guard` refuses every
    run: with a recorded read error, `the plan usage cannot be read: <why>`;
    without one, `the plan usage is not known yet` (the daemon reads it before it
    starts a run). Neither names a time;
-4. the plan window, as `usage::guard` judges the step: with the reset time when
+5. the plan window, as `usage::guard` judges the step: with the reset time when
    the window alone is at the limit; with no time when only the runs in flight
    leave no room;
-5. CI, while the bug is `reproducing`;
-6. the running step of another bug of its repository;
-7. nothing: it starts on the daemon's next pass.
+6. CI, while the bug is `reproducing`;
+7. the running step of another bug of its repository;
+8. nothing: it starts on the daemon's next pass.
 
 If the window cannot be judged at all, as with an invalid settings file, that
-error is the wait. The function never falls through to 7 on an error. It reads
+error is the wait. The function never falls through to 8 on an error. It reads
 nothing from Claude Code: the command answers at once, and the daemon's
 `run_step` reads the usage as for every run (SYS-38). So right after an idle
 time the answer can be "not known yet" although the next pass then starts the
 step.
+
+The pause in this list (`ASSUMPTION`) is built by whichever of the two features
+comes second. `first.rs` is not on this branch, so this is a change to the first
+story of #188 (`first-rule`), whose own list of waits does not name the pause:
+it asks `pause::current` first, and a test shows that wait. The board's line and
+`b42 bug start` take it from there. If `first.rs` is merged before #234 is
+built, #234 needs one more story, after `record`, that adds the same.
 
 ### Plan tab
 
