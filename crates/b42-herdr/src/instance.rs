@@ -61,6 +61,11 @@ delivery = "herdr"
 default_shell = "/bin/sh"
 shell_mode = "non_login"
 
+# b42 starts every pane's program itself. herdr's resume of agent sessions defers
+# those panes until a client attaches, so headless they answer pane_not_found (bug #242).
+[session]
+resume_agents_on_restore = false
+
 # bureau42's herdr uses ctrl+space as its prefix, not herdr's default.
 # ASSUMPTION: "ctrl+space" is how herdr 0.9.5 spells it; confirmed
 # only by the configuration docs' example `prefix = ["ctrl+space", "ctrl+s"]`,
@@ -175,6 +180,41 @@ pub fn migrate_prefix(h: &Herdr) -> Result<bool> {
     Ok(true)
 }
 
+/// Turn herdr's resume of agent sessions off in an existing config that does not say
+/// (bug #242). A value the owner set stays. True when the file changed; left alone when the
+/// result would not parse as TOML with the key off. Idempotent.
+pub fn add_no_resume_if_missing(h: &Herdr) -> Result<bool> {
+    const KEY: &str = "resume_agents_on_restore";
+    let f = h.config_file();
+    let Ok(old) = std::fs::read_to_string(&f) else {
+        return Ok(false);
+    };
+    let Ok(table) = old.parse::<toml::Table>() else {
+        return Ok(false);
+    };
+    if table.get("session").and_then(|s| s.get(KEY)).is_some() {
+        return Ok(false);
+    }
+    let mut lines: Vec<String> = old.lines().map(str::to_owned).collect();
+    let line = format!("{KEY} = false");
+    match lines.iter().position(|l| l.trim() == "[session]") {
+        Some(at) => lines.insert(at + 1, line),
+        None => lines.extend([String::new(), "[session]".to_owned(), line]),
+    }
+    let mut new = lines.join("\n");
+    new.push('\n');
+    let ok = new
+        .parse::<toml::Table>()
+        .ok()
+        .and_then(|t| t.get("session")?.get(KEY)?.as_bool())
+        == Some(false);
+    if !ok {
+        return Ok(false);
+    }
+    std::fs::write(&f, new).with_context(|| format!("cannot write {}", f.display()))?;
+    Ok(true)
+}
+
 /// Write the plugin (this repo's `herdr/plugin`, built into the binary) to
 /// `<dir>/plugin`; returns that directory. Rewritten on every `up`.
 pub fn write_plugin(h: &Herdr) -> Result<PathBuf> {
@@ -281,7 +321,8 @@ pub fn up(h: &Herdr, o: &UpOpts) -> Result<UpReport> {
     let mut r = UpReport::default();
     std::fs::create_dir_all(h.dir().join("herdr"))?;
     let (written, ui) = (write_config_if_missing(h)?, add_ui_if_missing(h)?);
-    r.config_written = written || ui || migrate_prefix(h)?;
+    let (prefix, no_resume) = (migrate_prefix(h)?, add_no_resume_if_missing(h)?);
+    r.config_written = written || ui || prefix || no_resume;
     let plugin = write_plugin(h)?;
     let s = server_handle(h, o);
     if !s.running() {
@@ -358,7 +399,7 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
         && let Some(old) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(LEGACY_DAEMON_LABEL))
-        && panes::holds(s, &old.id).with_context(|| not_started(daemon))? == Holds::Daemon
+        && held_by(s, &old.id, daemon)? == Holds::Daemon
     {
         eprintln!("b42: the daemon still runs in the old pane `{LEGACY_DAEMON_LABEL}`; not moved");
         return Ok(());
@@ -371,7 +412,7 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
     let held = if made {
         Holds::PlainShell
     } else {
-        panes::holds(s, &pane).with_context(|| not_started(daemon))?
+        held_by(s, &pane, daemon)?
     };
     match held {
         Holds::Daemon => {}
@@ -400,6 +441,18 @@ fn layout_fresh(s: &Herdr, root: &str, o: &UpOpts) -> Result<(Vec<&'static str>,
         .map(|k| k.label())
         .collect();
     Ok((labels, daemon))
+}
+
+/// What `pane` holds; an error says that the daemon was not started.
+fn held_by(s: &Herdr, pane: &str, daemon: &str) -> Result<Holds> {
+    panes::holds(s, pane).map_err(|e| {
+        let context = if e.is::<panes::Unrestored>() {
+            "the daemon was not started and nothing was typed".to_owned()
+        } else {
+            not_started(daemon)
+        };
+        e.context(context)
+    })
 }
 
 /// Why the daemon is not there, and how to get it, when herdr cannot reach its pane.
