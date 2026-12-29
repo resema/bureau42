@@ -13,6 +13,9 @@ This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F190 (ADR-0054 to ADR-0056).
 
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
 
 ## What is stuck
@@ -388,6 +391,48 @@ release, the owner takes them out (`ASSUMPTION`).
   Settings are passed in or named by a test file, never the host's.
 - Runner tests use a fake adapter of each kind and need no Codex key and no
   call to OpenAI.
+
+## A rehearsal cannot act
+
+All of this is `ASSUMPTION`.
+
+- Every process of the rehearsal is built by one function, which clears the
+  environment first. No other place starts one.
+- Before the first daemon, that function's target is checked: its home, herdr
+  directory and database differ from the live ones. Else the rehearsal fails.
+- Emptying is one statement over all tables of all schemas of its own database,
+  `_sqlx_migrations` excepted. No daemon starts on rows: a starting daemon
+  removes the containers of `running` step runs.
+- The stand-ins print that a rehearsal refuses them and exit with an error.
+- The live database is only read, by `pg_dump`.
+
+## Secrets and copies of live data
+
+- The rehearsal's password is in the environment of its processes and of the
+  `docker run` that makes the container. It is in no file, command line, log,
+  journal or Inbox item.
+- The dump is readable by the owner's user only, lies in the rehearsal folder
+  and not in `backups/`, and goes with it.
+- The deploy log keeps log lines of the rehearsal, never rows.
+
+## Time limits
+
+- One deadline covers a rehearsal. Every command it runs is killed with its
+  process group at the deadline, and every database call is under it. A
+  blocking wait for a command without a limit is not used.
+- `remove` has a time of its own.
+
+## Tests of rehearsal and install
+
+- The added environment of `Settings` reaches the rehearsal's processes after
+  the clean base, and the tests give the `herdr` to link. So fake releases can
+  run without herdr.
+- The deploy tests of SYS-64 rehearse too. Their fake `b42` and `b42d` have to
+  work against the rehearsal's database, and they need Docker to make it.
+- No test reaches the live database, the live herdr or the owner's herdr. A
+  test instance has its own home, hence its own container label.
+- At least one test runs real builds and a real herdr through a rehearsal
+  where both are there; fakes cannot show a fault like #196.
 
 ## Text from strangers (#209)
 

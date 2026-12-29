@@ -2,38 +2,44 @@
 
 ## State
 
-- Merged `origin/main` (`1b003d6`) into `feature/209` with a merge commit. The
-  earlier merges on the branch are unchanged.
+- Merged `origin/main` (`a72b200`) into `feature/209` with a merge commit. The
+  earlier merges on the branch, that of `1b003d6` among them, are unchanged.
 - Five files were in conflict: `docs/arc42/05-building-blocks.md`,
   `06-runtime-view.md` and `08-crosscutting-concepts.md` in the same folder,
   `docs/requirements/stakeholder.md` and `docs/requirements/system.md`.
-- Each now holds the text of feature 190 from the default branch, followed by
-  the text of feature 209. In the three arc42 files the intro paragraph of
-  feature 209 is a paragraph of its own after that of feature 190.
-- In `05-building-blocks.md` the code fence and table header that the two sides
-  shared are now written once for each section.
+- In each conflict the default branch's text (feature 199) now comes first and
+  the text of feature 209 follows it. No wording was changed.
 - No ID was changed. The StR and SYS headings and the ADR file names show no
   number twice.
-- The merge brought in documents only, those of feature 190 among them. No build
+- The merge brought in code from the default branch, PR #207 among it. No build
   or test was run.
+- `markdownlint-cli2` was not run: it is not installed where this step ran. A
+  search of the conflicted files and this handoff found one line over 80 bytes,
+  in `system.md`, which is not from this merge's conflicts.
+- The design of feature 209 is now out of date about PR #207. It says the
+  author check is not on the default branch; it is, in
+  `crates/b42-wire/src/github.rs`.
 
 ## Assumptions
 
-- ASSUMPTION: the text of feature 190 goes first, as the default branch had it
-  before this merge.
-- ASSUMPTION: the several "This file so far holds only" paragraphs stay
-  separate, as the default branch already keeps one per feature.
+- ASSUMPTION: the intro paragraphs that begin "This file so far holds only"
+  stay separate, one per feature, as the default branch keeps them.
 
 ## Owner answers
 
-- The merge queue failed on the markdown check. The owner's note says the errors
-  are fixed on the branch (line wrapping; in F190 also two headings made
-  unique). Those fixes are kept as they are.
+- The owner's note on this run: keep the default branch's sections and add
+  those of feature 209 after them, change no wording, renumber no ID on the
+  default branch, and run `markdownlint-cli2` before pushing.
 
 ## Next
 
-- The design of feature 209 says the author check of PR #207 is not on the
-  default branch. That still holds: `edited_by_others` is not found under
-  `crates` on `origin/main`.
-- Features 190 and 209 each plan a migration with the next free number. The one
-  built second takes the number after the first.
+- QUESTION: PR #207 is now on the default branch. Should the design of feature
+  209 merge as it is, with Build following its fallback ("build on it"), or
+  should Design run again against the code first?
+- What differs in the code, as read in `github.rs`: the check sits in the
+  listing that `open_bugs` and `open_features` share, while ADR-0065 wants it
+  out of the listing. It looks at changes of the body, not the title, made
+  since the label was set. Setting the label again accepts a changed body. Its
+  "left alone" item has the one option `ok`.
+- Statements that are now wrong stand in ADR-0065, arc42 5 and 6,
+  `stories.toml` and the Cut handoff. This step did not reword them.
