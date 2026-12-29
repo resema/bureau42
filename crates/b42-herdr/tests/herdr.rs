@@ -563,13 +563,14 @@ mod u7 {
         .unwrap();
     }
 
-    const ALL: [(&str, &str); 9] = [
+    const ALL: [(&str, &str); 10] = [
         ("board", "w2:p1"),
         ("inbox", "w2:p5"),
         ("chat", "w2:p2"),
         ("steps", "w2:p3"),
         ("prs", "w2:p4"),
-        ("plan", "w2:p6"),
+        ("roadmap", "w2:p6"),
+        ("plan-selected", "w2:p10"),
         ("plan-chat", "w2:p7"),
         ("cost", "w2:p8"),
         ("db", "w2:p9"),
@@ -579,10 +580,97 @@ mod u7 {
     const PANES_WITH_NEW_PLAN_PANE: &str = r#"{"result":{"panes":[{"label":"b42d","pane_id":"w2:p1","tab_id":"w2:t1"},{"pane_id":"w2:p20","tab_id":"w2:t2"}]}}"#;
     const PLAN_TAB_CREATED: &str = r#"{"result":{"tabs":[{"label":"1","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t2","workspace_id":"w2"}]}}"#;
 
+    /// The words a POSIX shell makes of `cmd`, as when it is typed into a pane.
+    fn shell_words(cmd: &str) -> Vec<String> {
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("printf '%s\\0' {cmd}"))
+            .current_dir(tmp("shell-words"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "the shell refuses: {cmd}");
+        let out = String::from_utf8(out.stdout).unwrap();
+        out.strip_suffix('\0')
+            .unwrap()
+            .split('\0')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The system prompt in `plan_chat_command()`: the command is `claude
+    /// --append-system-prompt <text>`, with the text as one shell word.
+    fn prompt() -> String {
+        let cmd = layout::plan_chat_command();
+        // One line: it is typed into a pane (and the fake herdr logs lines).
+        assert!(!cmd.contains('\n'), "{cmd}");
+        let mut words = shell_words(&cmd);
+        assert_eq!(words.len(), 3, "{words:?}");
+        assert_eq!(words[..2], ["claude", "--append-system-prompt"]);
+        words.pop().unwrap()
+    }
+
+    fn assert_names_the_commands_and_the_rule(text: &str) {
+        for c in [
+            "b42 feature list",
+            "b42 feature earlier",
+            "b42 feature later",
+            "b42 feature park",
+            "b42 feature release",
+            "b42 feature \"<text>\" --milestone",
+            "b42 milestone new",
+            "b42 milestone add",
+            "b42 milestone move",
+            "b42 milestone remove",
+        ] {
+            assert!(text.contains(c), "`{c}` is not named: {text}");
+        }
+        assert!(
+            text.to_lowercase()
+                .contains("only after the owner says yes"),
+            "the rule to wait for a yes is missing: {text}"
+        );
+    }
+
+    #[test]
+    fn f149_the_chat_plans_the_plan_chat_command_names_the_planning_commands() {
+        assert_names_the_commands_and_the_rule(&prompt());
+    }
+
+    #[test]
+    fn f149_plan_chat_a_running_claude_with_the_prompt_is_still_recognised() {
+        let words = shell_words(&layout::plan_chat_command());
+        assert!(Kind::PlanChat.is_running(&words), "{words:?}");
+        let mut node = vec!["node".to_owned(), "/u/bin/claude".to_owned()];
+        node.extend_from_slice(&words[1..]);
+        assert!(Kind::PlanChat.is_running(&node), "{node:?}");
+    }
+
     // One test: it changes PATH, which the others of this module read.
     #[test]
     fn layout_fresh_idempotent_and_restart() {
+        let plan_chat = layout::plan_chat_command();
+        assert_names_the_commands_and_the_rule(&prompt());
+
+        // without `claude` on PATH both chats stay a shell
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let without = std::env::join_paths(
+            std::env::split_paths(&path).filter(|d| !d.join("claude").is_file()),
+        )
+        .unwrap();
+        // SAFETY: the tests of this module run in one thread (see `serial`).
+        unsafe { std::env::set_var("PATH", without) };
+        let none = (Kind::PlanChat.command(&opts()), Kind::Chat.command(&opts()));
+        // SAFETY: as above.
+        unsafe { std::env::set_var("PATH", path) };
+        assert_eq!(none, (None, None));
+
         with_claude();
+        assert_eq!(
+            Kind::PlanChat.command(&opts()).as_deref(),
+            Some(plan_chat.as_str())
+        );
+        assert_eq!(Kind::Chat.command(&opts()).as_deref(), Some("claude"));
+        let run_plan_chat = format!("pane run w1:p16 {plan_chat}");
 
         // fresh
         let root = tmp("u7-fresh");
@@ -636,11 +724,14 @@ mod u7 {
                 "tab list",
                 "tab create --workspace w2 --label plan --no-focus",
                 "pane list --workspace w2",
-                "pane split w2:p20 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
-                "pane rename w2:p20 plan",
+                "pane split w2:p20 --direction down --ratio 0.72 --no-focus",
+                "pane split w1:p15 --direction right --ratio 0.6 --cwd /src/bureau42 --no-focus",
+                "pane rename w2:p20 roadmap",
                 "pane run w2:p20 '/bin/b42' plan",
-                "pane rename w1:p15 plan-chat",
-                "pane run w1:p15 claude",
+                "pane rename w1:p15 plan-selected",
+                "pane run w1:p15 '/bin/b42' plan-selected",
+                "pane rename w1:p16 plan-chat",
+                run_plan_chat.as_str(),
                 // The data tab (SYS-45) comes after the plan tab.
                 "pane list --workspace w2",
                 "tab list",
@@ -649,8 +740,8 @@ mod u7 {
                 "pane split w2:p20 --direction right --ratio 0.65 --no-focus",
                 "pane rename w2:p20 cost",
                 "pane run w2:p20 '/bin/b42' cost",
-                "pane rename w1:p16 db",
-                "pane run w1:p16 '/bin/b42' db",
+                "pane rename w1:p17 db",
+                "pane run w1:p17 '/bin/b42' db",
                 // Then the tabs are put in order (the order is read from the tab list).
                 "tab list",
             ]
@@ -670,7 +761,16 @@ mod u7 {
         proc(&f, &root, "w2:p3", "/bin/b42 steps");
         proc(&f, &root, "w2:p4", "/bin/b42 prs");
         proc(&f, &root, "w2:p6", "/bin/b42 plan");
-        proc(&f, &root, "w2:p7", "claude");
+        proc(&f, &root, "w2:p10", "/bin/b42 plan-selected");
+        // the plan chat as it runs: `claude` with the prompt as one argument
+        std::fs::write(
+            root.join("proc-w2:p7.json"),
+            serde_json::json!({"result": {"process_info": {"foreground_processes": [
+                {"argv": shell_words(&plan_chat)}
+            ]}}})
+            .to_string(),
+        )
+        .unwrap();
         proc(&f, &root, "w2:p8", "/bin/b42 cost");
         proc(&f, &root, "w2:p9", "/bin/b42 db");
         let again = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
@@ -689,6 +789,7 @@ mod u7 {
         proc(&f, &root, "w2:p3", "/bin/sh");
         proc(&f, &root, "w2:p4", "/bin/sh");
         proc(&f, &root, "w2:p6", "/bin/sh");
+        proc(&f, &root, "w2:p10", "/bin/sh");
         proc(&f, &root, "w2:p7", "/bin/sh");
         proc(&f, &root, "w2:p8", "/bin/sh");
         proc(&f, &root, "w2:p9", "/bin/sh");
@@ -700,7 +801,8 @@ mod u7 {
                 "steps",
                 "chat",
                 "prs",
-                "plan",
+                "roadmap",
+                "plan-selected",
                 "plan-chat",
                 "cost",
                 "db"
@@ -710,6 +812,7 @@ mod u7 {
             .into_iter()
             .filter(|c| c.starts_with("pane run"))
             .collect();
+        let restart_plan_chat = format!("pane run w2:p7 {plan_chat}");
         assert_eq!(
             runs,
             vec![
@@ -718,7 +821,8 @@ mod u7 {
                 "pane run w2:p2 claude",
                 "pane run w2:p4 '/bin/b42' prs",
                 "pane run w2:p6 '/bin/b42' plan",
-                "pane run w2:p7 claude",
+                "pane run w2:p10 '/bin/b42' plan-selected",
+                restart_plan_chat.as_str(),
                 "pane run w2:p8 '/bin/b42' cost",
                 "pane run w2:p9 '/bin/b42' db",
             ]
@@ -743,20 +847,28 @@ mod u7 {
             proc(&f, &root, pane, c);
         }
         let done = layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
-        assert_eq!(done, vec!["plan", "plan-chat", "cost", "db"]);
+        assert_eq!(
+            done,
+            vec!["roadmap", "plan-selected", "plan-chat", "cost", "db"]
+        );
         let t = tail(&f);
         assert!(
             t.contains(&"tab create --workspace w2 --label plan --no-focus".to_owned()),
             "{t:?}"
         );
         assert!(
-            t.contains(&"pane rename w2:p20 plan".to_owned())
-                && t.contains(&"pane rename w1:p9 plan-chat".to_owned()),
-            "the two panes are labelled: {t:?}"
+            t.contains(&"pane rename w2:p20 roadmap".to_owned())
+                && t.contains(&"pane rename w1:p9 plan-selected".to_owned())
+                && t.contains(&"pane rename w1:p10 plan-chat".to_owned()),
+            "the three panes are labelled: {t:?}"
+        );
+        assert!(
+            t.contains(&format!("pane run w1:p10 {plan_chat}")),
+            "the added plan chat gets the command: {t:?}"
         );
         // a workspace from before SYS-45: `up` adds the data tab, once, after the plan tab
         let root = tmp("s45-old");
-        let before: Vec<_> = ALL[..7].to_vec();
+        let before: Vec<_> = ALL[..8].to_vec();
         let f = fake(&root, WORKSPACES, &panes_json(&before), true);
         std::fs::write(
             root.join("tabs.json"),
@@ -775,6 +887,7 @@ mod u7 {
             ("w2:p3", "/bin/b42 steps"),
             ("w2:p4", "/bin/b42 prs"),
             ("w2:p6", "/bin/b42 plan"),
+            ("w2:p10", "/bin/b42 plan-selected"),
             ("w2:p7", "claude"),
         ] {
             proc(&f, &root, pane, c);
@@ -814,6 +927,127 @@ mod u7 {
         std::fs::write(root.join("tabs.json"), PLAN_TAB_CREATED).unwrap();
         assert!(!layout::ensure_plan_tab(&f.herdr, "w2", &opts()).unwrap());
         assert!(!tail(&f).iter().any(|c| c.starts_with("tab create")));
+    }
+
+    #[test]
+    fn f149_the_plan_tab_is_the_roadmap_over_the_selected_feature_and_the_chat() {
+        let l = layout::plan_layout();
+        let leaves = l.root.leaves();
+        let labels: Vec<_> = leaves.iter().map(|l| l.label()).collect();
+        assert_eq!(labels, ["roadmap", "plan-selected", "plan-chat"]);
+        let subs: Vec<_> = leaves.iter().map(|l| l.demo_sub()).collect();
+        assert_eq!(subs, [Some("plan"), Some("plan-selected"), None]);
+        assert_eq!(Kind::Plan.label(), "roadmap");
+        assert_eq!(Kind::PlanChat.label(), "plan-chat");
+
+        let area = layout::Area {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 50,
+        };
+        let got: Vec<_> = layout::place(&l.root, area)
+            .into_iter()
+            .map(|(_, a)| (a.x, a.y, a.w, a.h))
+            .collect();
+        assert_eq!(got, [(0, 0, 100, 36), (0, 36, 60, 14), (60, 36, 40, 14)]);
+    }
+
+    /// `pane list` JSON for rows of (label, id, tab).
+    fn tabbed_panes(rows: &[(&str, &str, &str)]) -> String {
+        let p: Vec<String> = rows
+            .iter()
+            .map(|(l, id, tab)| format!(r#"{{"label":"{l}","pane_id":"{id}","tab_id":"{tab}"}}"#))
+            .collect();
+        format!(r#"{{"result":{{"panes":[{}]}}}}"#, p.join(","))
+    }
+
+    #[test]
+    fn f149_up_replaces_the_plan_pane_of_the_plan_tab_by_the_three_panes() {
+        const TABS: &str = r#"{"result":{"tabs":[{"label":"board","number":1,"tab_id":"w2:t1","workspace_id":"w2"},{"label":"plan","number":3,"tab_id":"w2:t3","workspace_id":"w2"},{"label":"data","number":4,"tab_id":"w2:t4","workspace_id":"w2"}]}}"#;
+        let others = [
+            ("board", "w2:p1", "w2:t1"),
+            ("inbox", "w2:p5", "w2:t1"),
+            ("chat", "w2:p2", "w2:t1"),
+            ("steps", "w2:p3", "w2:t1"),
+            ("prs", "w2:p4", "w2:t1"),
+            ("cost", "w2:p8", "w2:t4"),
+            ("db", "w2:p18", "w2:t4"),
+        ];
+        let up = |name: &str, plan: &[(&str, &str, &str)]| {
+            let root = tmp(name);
+            let mut rows = others.to_vec();
+            rows.extend_from_slice(plan);
+            let f = fake(&root, WORKSPACES, &tabbed_panes(&rows), true);
+            std::fs::write(root.join("tabs.json"), TABS).unwrap();
+            // Should `up` open a tab, it has a pane of its own.
+            rows.push(("", "w2:p20", "w2:t2"));
+            std::fs::write(root.join("after-create-panes.json"), tabbed_panes(&rows)).unwrap();
+            for (pane, c) in [
+                ("w2:p1", "/bin/b42 board"),
+                ("w2:p5", "/bin/b42 inbox"),
+                ("w2:p2", "claude"),
+                ("w2:p3", "/bin/b42 steps"),
+                ("w2:p4", "/bin/b42 prs"),
+                ("w2:p8", "/bin/b42 cost"),
+                ("w2:p18", "/bin/b42 db"),
+                ("w2:p6", "/bin/b42 plan"),
+                ("w2:p7", "claude"),
+            ] {
+                proc(&f, &root, pane, c);
+            }
+            layout::up_existing(&f.herdr, "w2", &opts()).unwrap();
+            tail(&f)
+        };
+
+        // The old tree in the tab `plan`, with its chat.
+        let t = up(
+            "f149-replace",
+            &[("plan", "w2:p6", "w2:t3"), ("plan-chat", "w2:p7", "w2:t3")],
+        );
+        let mut closed: Vec<&str> = t
+            .iter()
+            .filter_map(|c| c.strip_prefix("pane close "))
+            .collect();
+        closed.sort_unstable();
+        assert_eq!(closed, ["w2:p6", "w2:p7"], "{t:?}");
+        let renamed = |label: &str| {
+            let ids: Vec<&str> = t
+                .iter()
+                .filter_map(|c| c.strip_prefix("pane rename "))
+                .filter_map(|c| c.strip_suffix(&format!(" {label}")))
+                .collect();
+            assert_eq!(ids.len(), 1, "one pane {label}: {t:?}");
+            ids[0].to_owned()
+        };
+        renamed("plan-chat");
+        for (label, sub) in [("roadmap", "plan"), ("plan-selected", "plan-selected")] {
+            let run = format!("pane run {} '/bin/b42' {sub}", renamed(label));
+            assert!(t.contains(&run), "{run:?}: {t:?}");
+        }
+        assert!(
+            t.iter().any(|c| c.starts_with("pane split ")
+                && c.ends_with("--direction down --ratio 0.72 --no-focus")),
+            "{t:?}"
+        );
+        assert!(
+            t.iter().any(|c| c.starts_with("pane split ")
+                && c.ends_with("--direction right --ratio 0.6 --cwd /src/bureau42 --no-focus")),
+            "{t:?}"
+        );
+
+        // A `plan` pane elsewhere is left as it is.
+        let t = up(
+            "f149-elsewhere",
+            &[("plan", "w2:p6", "w2:t1"), ("plan-chat", "w2:p7", "w2:t1")],
+        );
+        assert!(!t.iter().any(|c| c.starts_with("pane close")), "{t:?}");
+        assert!(!t.iter().any(|c| c.starts_with("pane split")), "{t:?}");
+
+        // Panes the owner closed stay closed.
+        let t = up("f149-closed", &[]);
+        assert!(!t.iter().any(|c| c.starts_with("tab create")), "{t:?}");
+        assert!(!t.iter().any(|c| c.starts_with("pane split")), "{t:?}");
     }
 
     #[test]

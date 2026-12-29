@@ -32,7 +32,10 @@ pub const PRS_LABEL: &str = "prs";
 /// The plan tab (U9) and its two panes. The chat's label differs from the
 /// board's `chat`: panes are found by label across the whole workspace.
 pub const PLAN_TAB: &str = "plan";
-pub const PLAN_LABEL: &str = "plan";
+pub const PLAN_LABEL: &str = "roadmap";
+pub const PLAN_SELECTED_LABEL: &str = "plan-selected";
+/// The label of the plan pane before the roadmap, which `b42 up` replaces.
+const OLD_PLAN_LABEL: &str = "plan";
 pub const PLAN_CHAT_LABEL: &str = "plan-chat";
 /// The data tab (SYS-45) and its two panes: the cost pane on the left, the DB pane on the right.
 pub const DATA_TAB: &str = "data";
@@ -48,9 +51,10 @@ pub const KEEP_LEFT_COLUMN: f32 = 0.32;
 pub const KEEP_MIDDLE_COLUMN: f32 = 0.71;
 pub const KEEP_STEPS_ROW: f32 = 0.6;
 pub const KEEP_BOARD_ROW: f32 = 0.5;
-/// The plan pane keeps 60 %, the chat takes about 40 % (`ASSUMPTION`, as the
-/// ratios above).
-pub const KEEP_PLAN_COLUMN: f32 = 0.6;
+/// The roadmap keeps 72 % of the Plan tab's height; below it the selected
+/// feature keeps 60 % of the width, the chat takes the rest.
+pub const KEEP_ROADMAP_ROW: f32 = 0.72;
+pub const KEEP_SELECTED_COLUMN: f32 = 0.6;
 /// The cost pane keeps 65 %, the DB pane takes about 35 % (`ASSUMPTION`, as the ratios above).
 pub const KEEP_COST_COLUMN: f32 = 0.65;
 
@@ -95,6 +99,30 @@ pub fn repo_dir() -> PathBuf {
         .unwrap_or_else(|| ".".into())
 }
 
+/// What the plan chat is told (ADR-0029 point 5). One line: it is typed into a pane.
+const PLAN_CHAT_PROMPT: &str = concat!(
+    "You are the planning chat of bureau42. The planning commands are: ",
+    "b42 feature list (show the plan); ",
+    "b42 feature earlier F<n> and b42 feature later F<n> (reorder next); ",
+    "b42 feature park F<n> (from next to later); ",
+    "b42 feature release F<n> (from later to next); ",
+    "b42 feature \"<text>\" --milestone M<n> (a new idea in a milestone); ",
+    "b42 milestone new \"<name>\" \"<demo>\"; ",
+    "b42 milestone add M<n> F<n>; ",
+    "b42 milestone move M<n> F<n>; ",
+    "b42 milestone remove F<n>. ",
+    "b42 feature list only reads. Every other command here changes something: ",
+    "say which one you would run, and run it only after the owner says yes.",
+);
+
+/// The whole command typed into `plan-chat` (ADR-0029 point 5). `ASSUMPTION`: the flag.
+pub fn plan_chat_command() -> String {
+    format!(
+        "claude --append-system-prompt {}",
+        shell_quote(PLAN_CHAT_PROMPT)
+    )
+}
+
 /// A pane of the layout: its label and what runs in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -104,6 +132,7 @@ pub enum Kind {
     Chat,
     Prs,
     Plan,
+    PlanSelected,
     PlanChat,
     Cost,
     Db,
@@ -112,7 +141,7 @@ pub enum Kind {
 /// The panes of the `board` tab.
 pub const KINDS: [Kind; 5] = [Kind::Board, Kind::Inbox, Kind::Steps, Kind::Chat, Kind::Prs];
 /// The panes of the `plan` tab.
-pub const PLAN_KINDS: [Kind; 2] = [Kind::Plan, Kind::PlanChat];
+pub const PLAN_KINDS: [Kind; 3] = [Kind::Plan, Kind::PlanSelected, Kind::PlanChat];
 /// The panes of the `data` tab.
 pub const DATA_KINDS: [Kind; 2] = [Kind::Cost, Kind::Db];
 
@@ -294,16 +323,17 @@ pub fn runs_layout() -> TabLayout {
     }
 }
 
-/// The `plan` tab: the plan pane and its chat.
+/// The `plan` tab: the roadmap, below it the selected feature and the chat.
 pub fn plan_layout() -> TabLayout {
+    let below = cut(
+        Dir::Right,
+        KEEP_SELECTED_COLUMN,
+        pane(Kind::PlanSelected),
+        pane(Kind::PlanChat),
+    );
     TabLayout {
         tab: PLAN_TAB,
-        root: cut(
-            Dir::Right,
-            KEEP_PLAN_COLUMN,
-            pane(Kind::Plan),
-            pane(Kind::PlanChat),
-        ),
+        root: cut(Dir::Down, KEEP_ROADMAP_ROW, pane(Kind::Plan), below),
     }
 }
 
@@ -444,6 +474,7 @@ impl Kind {
             Kind::Chat => CHAT_LABEL,
             Kind::Prs => PRS_LABEL,
             Kind::Plan => PLAN_LABEL,
+            Kind::PlanSelected => PLAN_SELECTED_LABEL,
             Kind::PlanChat => PLAN_CHAT_LABEL,
             Kind::Cost => COST_LABEL,
             Kind::Db => DB_LABEL,
@@ -458,6 +489,7 @@ impl Kind {
             Kind::Steps => Some("steps"),
             Kind::Prs => Some("prs"),
             Kind::Plan => Some("plan"),
+            Kind::PlanSelected => Some("plan-selected"),
             Kind::Cost => Some("cost"),
             Kind::Db => Some("db"),
             Kind::Chat | Kind::PlanChat => None,
@@ -469,7 +501,10 @@ impl Kind {
     pub fn command(self, o: &Opts) -> Option<String> {
         match self.sub() {
             Some(s) => Some(format!("{} {s}", shell_quote(&o.b42.display().to_string()))),
-            None => on_path("claude").then(|| "claude".to_owned()),
+            None => on_path("claude").then(|| match self {
+                Kind::PlanChat => plan_chat_command(),
+                _ => "claude".to_owned(),
+            }),
         }
     }
 
@@ -612,14 +647,15 @@ pub fn build(h: &Herdr, ws: &str, seed: &str, o: &Opts) -> Result<Option<String>
 
 /// The `plan` tab: created when neither its panes nor a tab of that name
 /// exist (a tab or pane the owner closed stays closed). The tab's own first
-/// pane becomes the plan pane; the chat is split off to its right, in the
-/// checkout. Returns whether it was created.
+/// pane becomes the roadmap; the other panes are split off it
+/// ([`plan_layout`]), the chat in the checkout. Returns whether it was created.
 pub fn ensure_plan_tab(h: &Herdr, ws: &str, o: &Opts) -> Result<bool> {
     let panes = list_panes(h, ws)?;
-    if panes
-        .iter()
-        .any(|p| matches!(p.label.as_deref(), Some(PLAN_LABEL) | Some(PLAN_CHAT_LABEL)))
-    {
+    if panes.iter().any(|p| {
+        PLAN_KINDS
+            .iter()
+            .any(|k| p.label.as_deref() == Some(k.label()))
+    }) {
         return Ok(false);
     }
     let tabs = list_tabs(h)?;
@@ -901,7 +937,43 @@ pub fn up_existing(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
         }
     }
     done.extend(ensure_in(h, ws, o)?);
+    // After the restarts, so nothing is typed a second time into the new panes.
+    done.extend(replace_old_plan_pane(h, ws, o)?);
     Ok(done)
+}
+
+/// Replace the pane `plan` of the tab `plan`, with the `plan-chat` beside it, by the panes of
+/// [`plan_layout`]. A `plan` pane elsewhere is left.
+fn replace_old_plan_pane(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
+    let panes = list_panes(h, ws)?;
+    let old: Vec<&Pane> = panes
+        .iter()
+        .filter(|p| p.label.as_deref() == Some(OLD_PLAN_LABEL))
+        .collect();
+    if old.is_empty() {
+        return Ok(vec![]);
+    }
+    let tabs = list_tabs(h)?;
+    let Some((old, tab)) = old.iter().find_map(|p| {
+        let tab = tabs.iter().find(|t| {
+            p.tab_id.as_deref() == Some(t.id.as_str())
+                && t.workspace_id.as_deref() == Some(ws)
+                && t.label.as_deref() == Some(PLAN_TAB)
+        })?;
+        Some((*p, tab))
+    }) else {
+        return Ok(vec![]);
+    };
+    // The new first pane is split off before the old ones close, so the tab stays.
+    let seed = split(h, &old.id, "right", 0.5, None)?;
+    for chat in panes.iter().filter(|p| {
+        p.label.as_deref() == Some(PLAN_CHAT_LABEL) && p.tab_id.as_deref() == Some(tab.id.as_str())
+    }) {
+        h.run(&["pane", "close", &chat.id])?;
+    }
+    h.run(&["pane", "close", &old.id])?;
+    start_leaves(h, &plan_layout().root, &seed, o)?;
+    Ok(PLAN_KINDS.iter().map(|k| k.label()).collect())
 }
 
 #[cfg(test)]
