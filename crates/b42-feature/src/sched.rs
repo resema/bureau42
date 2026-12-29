@@ -588,7 +588,8 @@ impl Scheduler {
                 f.transition(State::Built)?;
                 store::save(&self.pool, f).await
             }
-            CiStatus::Pending => Ok(()),
+            // #182: CI that did not start says nothing about `main`.
+            CiStatus::Pending | CiStatus::NotStarted { .. } => Ok(()),
             // ASSUMPTION: a red `main` after the last story shipped is an exception for the
             // owner (Resolve is B3's, for story PRs only).
             other => {

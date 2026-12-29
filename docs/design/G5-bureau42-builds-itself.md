@@ -135,8 +135,8 @@ minutes each.
 - **G5 becomes a milestone in Postgres** (`b42 milestone new`), with its two
   bugs' follow-up feature in it.
 - **The daemon's own settings** (`[agent]`) are read only from `$B42_CONFIG`,
-  so that the `bureau42.toml` of this repository does not configure every
-  repository.
+  or from `~/.config/bureau42/config.toml` when it is unset (#189), so that the
+  `bureau42.toml` of this repository does not configure every repository.
 
 ## 3. The demo bar
 

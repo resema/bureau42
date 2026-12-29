@@ -5,7 +5,9 @@ use crate::forge::*;
 use crate::migrations;
 use crate::protect;
 use anyhow::Result;
+use b42_bug::ci_outage;
 use b42_bug::policy::Policy;
+use b42_inbox::store::{self, NewItem};
 use sqlx::PgPool;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -49,6 +51,8 @@ enum Outcome {
     Failed(String),
     /// The entry stays `queued` until the owner answers its Inbox item.
     Asked,
+    /// CI did not start: the entry stays `queued` for the next run.
+    NoCi,
 }
 
 struct Repo {
@@ -109,15 +113,19 @@ async fn run_locked<F: QueueForge>(
 ) -> Result<RunReport> {
     recover(pool, forge, repo).await?;
     let mut report = RunReport::default();
+    // Entries whose CI did not start: not again in this run.
+    let mut without_ci: Vec<i64> = Vec::new();
     loop {
         let next: Option<(i64, i32)> = sqlx::query_as(
             "select e.id, e.pr_number from queue_entries e
              left join inbox_items i on i.id = e.ask_item_id
              where e.repo_id = $1 and e.state = 'queued'
                and (e.ask_item_id is null or i.answer is not null)
+               and e.id <> all($2)
              order by e.id limit 1",
         )
         .bind(repo.id)
+        .bind(&without_ci)
         .fetch_optional(pool)
         .await?;
         let Some((id, pr)) = next else {
@@ -143,6 +151,7 @@ async fn run_locked<F: QueueForge>(
                 report.failed += 1;
             }
             Outcome::Asked => report.asked += 1,
+            Outcome::NoCi => without_ci.push(id),
         }
     }
 }
@@ -224,6 +233,37 @@ async fn recover<F: QueueForge>(pool: &PgPool, forge: &F, repo: &Repo) -> Result
             }
             _ => set_state(pool, id, "queued", "requeued after restart").await?,
         }
+    }
+    Ok(())
+}
+
+/// CI of `head` did not start (#182): ask for it again when due, and tell the owner once.
+async fn no_ci<F: QueueForge>(
+    pool: &PgPool,
+    forge: &F,
+    repo: &Repo,
+    head: &str,
+    n: &NotStarted,
+) -> Result<()> {
+    if ci_outage::waits(pool, repo.id, head).await?
+        && let Err(e) = forge.restart_ci(&repo.github, head).await
+    {
+        eprintln!("b42: cannot run CI of {head} again: {e:#}");
+    }
+    if ci_outage::claim_tell(pool, repo.id).await? {
+        let (subject, title, body) = ci_outage::item(&repo.github, &n.reason, &n.url);
+        let item = NewItem {
+            kind: "exception".into(),
+            subject: subject.clone(),
+            title: title.clone(),
+            body,
+            options: ci_outage::OPTIONS.iter().map(|o| o.to_string()).collect(),
+        };
+        if let Err(e) = store::add(pool, &item).await {
+            ci_outage::untell(pool, repo.id).await?;
+            return Err(e.into());
+        }
+        forge.asked(&subject, &title);
     }
     Ok(())
 }
@@ -449,8 +489,18 @@ async fn process<F: QueueForge>(
         let deadline = Instant::now() + opts.timeout;
         loop {
             match forge.checks(github, &head, required).await? {
-                CheckStatus::Success => break,
+                CheckStatus::Success => {
+                    ci_outage::ran(pool, repo.id, &head).await?;
+                    break;
+                }
                 CheckStatus::Failure(names) => {
+                    if let Some(n) = forge.not_started(github, &head).await? {
+                        no_ci(pool, forge, repo, &head, &n).await?;
+                        let detail = format!("CI does not run: {}", n.reason);
+                        set_state(pool, id, "queued", &detail).await?;
+                        return Ok(Outcome::NoCi);
+                    }
+                    ci_outage::ran(pool, repo.id, &head).await?;
                     return Ok(Outcome::Failed(format!(
                         "checks failed: {}",
                         names.join(", ")

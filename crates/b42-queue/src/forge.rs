@@ -63,6 +63,14 @@ pub enum MergeResult {
     HeadChanged,
 }
 
+/// Failed checks of a commit whose jobs GitHub never started (#182).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    pub url: String,
+    /// GitHub's words.
+    pub reason: String,
+}
+
 /// Every file at one ref.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tree {
@@ -102,6 +110,14 @@ pub trait QueueForge {
     async fn update_branch(&self, repo: &str, pr: i32, info: &PrInfo) -> Result<UpdateResult>;
     /// `required` must each have succeeded on `sha` (SYS-63).
     async fn checks(&self, repo: &str, sha: &str, required: &[String]) -> Result<CheckStatus>;
+    /// Whether the failed checks of `sha` are jobs that never started.
+    async fn not_started(&self, _repo: &str, _sha: &str) -> Result<Option<NotStarted>> {
+        Ok(None)
+    }
+    /// Ask for the failed CI runs of `sha` to run again.
+    async fn restart_ci(&self, _repo: &str, _sha: &str) -> Result<()> {
+        Ok(())
+    }
     /// A file at `git_ref`; `None` when it is not there.
     async fn read_file(&self, repo: &str, git_ref: &str, path: &str) -> Result<Option<String>>;
     /// What `head` changes since it left `base`.

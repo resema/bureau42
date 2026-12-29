@@ -1,7 +1,19 @@
 # 6. Runtime view
 
-This file so far holds only the scenarios of F141 (ADR-0023) and F149
-(ADR-0029, ADR-0030).
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0054 to ADR-0056).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059).
 
 ## `b42 stuck`
 
@@ -119,9 +131,348 @@ pass.
 `n` and `i` ask for their text in the pane where the key was pressed. While
 it asks, that pane takes every key.
 
+## A deploy with its rehearsal
+
+The journal goes `building`, `rehearsing`, `waiting`, then as in ADR-0022.
+Before `building` ends nothing is new. A rehearsal left by an earlier run is
+removed before anything else (SYS-136).
+
+| Step | What happens |
+| --- | --- |
+| `database` | folder; new container, random password; wait for TCP |
+| `dump` | `pg_dump` of live in the live container, into `live.dump` |
+| `restore` | into a database with the live database's name |
+| `empty` | truncate every table but `_sqlx_migrations` |
+| `start old` | `current` at the old build; `b42 up`; its heartbeat |
+| `stop old` | the old build's `b42 down`; the daemon lock is free |
+| `start new` | switch; `b42 up` migrates; the new build's heartbeat |
+| `stop new` | the old build's `b42 down`, as a rollback does |
+| `start old again` | switch; restore and empty if migrated; heartbeat |
+| `remove` | stop herdr; remove container, folder and dump |
+
+```text
+deploy        live instance        rehearsal instance      container
+  | build           | runs              |                      |
+  |-- run container ------------------------------------------>|
+  |-- pg_dump ----->|                   |                      |
+  |-- restore, empty ----------------------------------------->|
+  |-- up, down, up, down, up ---------->|--- heartbeats ------>|
+  |-- remove --------------------------->x                     x
+  | hold, wait, back up, try, switch (SYS-64)
+```
+
+Each step writes one line to the deploy log. Each heartbeat has the deploy's 2
+minutes. All steps together have 10 minutes, of which the last is kept for
+`remove` (`ASSUMPTION`).
+
+## A rehearsal fails
+
+1. The step ends with an error, or its command is killed at the deadline.
+2. The last lines of the rehearsal's `daemon.log` and herdr `server.log` go
+   into the deploy log.
+3. `remove` runs. It has its own time even when the deadline has passed.
+4. The deploy gives up: `failed`, no hold was set, the live daemon never
+   stopped.
+5. The Inbox exception names the step and the reason, then the command
+   `<B42_HOME>/releases/<running sha>/b42 install <new sha>` and that it skips
+   the rehearsal, then the last log lines. `B42_HOME=…` precedes the command
+   when the home is not the default.
+
+A failed `remove` also fails the rehearsal (`ASSUMPTION`). The folder stays, so
+the next deploy or install tries again, and the item names what is left.
+
+## A deploy dies during the rehearsal
+
+The journal says `rehearsing`. The next run stops the rehearsal's herdr,
+removes its container and folder, gives the old deploy up and starts afresh.
+Until then the second instance keeps running; it can do nothing.
+
+## `b42 install <sha>`
+
+1. Lock, check that the release is there, remove a rehearsal left over.
+2. End an unfinished deploy (ADR-0059).
+3. Set the hold. Write the journal. Stop the daemon and its herdr.
+4. Dump, restore into `<db>_try`, drop it. On failure start the old release,
+   lift the hold, end as `failed`.
+5. Record the dump in the journal, then switch `current`.
+6. `b42 up`, await the heartbeat for 2 minutes. With it: lift the hold, `done`.
+7. Without it: roll back as a deploy does, raise the exception, exit 1.
+
 ## `b42 up` with an older Plan tab
 
 A pane labelled `plan` in the tab `plan` is the old tree. `b42 up` replaces it
 and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
+
+## One pass of auto mode (F179)
+
+Every 10 seconds, in `b42d`, beside the lanes so that a long step delays no
+answer. It does nothing while auto mode is off or a deploy holds (a rollback
+would lose what it wrote). The numbers here are `ASSUMPTION`.
+
+1. Take open items without an `auto_left` row for this period, oldest first, up
+   to 3 runs at a time.
+2. Classify. A case that waits gets its `auto_left` row and no run.
+3. Apply the rules that need no agent: ADR and StR files, data loss, protected
+   files, the repository, the once-only limits. A hit is `auto_left`, no run.
+4. Run `decide` (90 seconds), restricted as in ADR-0035 point 6. It is
+   headless and has a follow pane on the Runs tab (ADR-0036). Its pack holds
+   the item, the diff (for a deploy, from the running build to the one offered)
+   and the changed migrations. A diff over 400 000 characters cannot be rated
+   and is not run.
+5. Gate the proposal. A run that had another tool or mode, or whose proposal
+   holds the token, gives none. In one transaction, only if auto mode is still
+   on and the item still open: write the answer as `bureau42` and the record.
+   Else write nothing.
+
+A run refused by the usage guard or stopped by the usage limit leaves no
+`auto_left` row, so a later pass tries again. Any other failure does.
+
+```text
+lane        Inbox row          decide pass        run        GitHub
+ |-- raise ----->|                  |              |            |
+ |               |<-- open? --------|              |            |
+ |               |                  |-- files, diff ----------->|
+ |               |                  |-- pack ----->|            |
+ |               |                  |<- proposal --|            |
+ |               |<- answer+record -|  (on, open)  |            |
+ |<-- answer ----|                  |              |            |
+```
+
+## Switching and the end
+
+`b42 auto on --for 8h` and the board key write `auto_mode`. It is on while the
+database's clock is before the end and nobody switched it off; no timer has to
+fire. `off`, and the board after switching off, show the critical list.
+
+## Keep and undo
+
+`keep` marks the record. For an open question it also asks the decision lane to
+remove the unconfirmed mark, on the branch or by a `keep/<n>` pull request.
+
+`undo` of a merged protected path of a bug:
+
+```text
+owner       auto_undos     bug lane          queue             owner
+ | undo 4 ----->|              |                |                |
+ |              |<-- tick -----|                |                |
+ |              |              |-- revert PR -->|-- SYS-62 item->|
+ |              |              |                |<-- approve ----|
+ |              |              |<-- merged -----|                |
+ |              |              |-- fix again on a fresh branch ->|
+ |              |              |                |-- SYS-62 item->|
+```
+
+## A step run behind its proxy
+
+```text
+runner                 Docker                proxy              Inbox
+ | list: built-in + adapter + owner            |                  |
+ | network create --internal -->|              |                  |
+ | run proxy, join both ------->|------------->| ready            |
+ | run step on the network ---->|              |                  |
+ |                              |-- CONNECT -->| listed: tunnel   |
+ |                              |-- CONNECT -->| refused: line    |
+ | read the proxy's lines ---------------------|                  |
+ |-- item, unless one is open for repo + host ------------------->|
+ | step ends; read the rest; remove step, proxy, network          |
+```
+
+1. The list is built before the container starts. An invalid `allowed_hosts`
+   entry or settings file fails the start.
+2. The runner waits for the proxy's ready line. If network, proxy or join
+   fails, it removes what it made, starts no step and says why in the error.
+   The run is not recorded, so the same input can start again (SYS-102).
+3. The run loop reads refusals while the step runs, and once more after it
+   ends. A refusal changes nothing in the run.
+4. An interactive run keeps its proxy as long as its container.
+5. When the daemon starts, lost runs lose their step container, proxy and
+   network. Refusals not yet read are not reported (`ASSUMPTION`).
+
+## A push of a step
+
+1. A lane has a successful run and calls `push_branch` with its logins.
+2. The daemon makes its repository, fetches all branches of the remote, then
+   the clone's `HEAD` (SYS-61).
+3. It scans the commits of `HEAD` that no fetched branch holds.
+4. Nothing found: it pushes that commit, as before.
+5. Found, or not completed: nothing is pushed, no pull request is opened or
+   changed, and `push_branch` returns `PushStopped`.
+6. The lane raises the exception of its work item at once, without the
+   automatic rerun. `retry` reruns the step with the finding (never the value)
+   as new input (SYS-9); `drop` drops the work, as other exceptions do.
+
+## A step asks, the owner answers (F201)
+
+The bug of the issue, with a question in the Reproduce handoff
+(`ASSUMPTION` throughout).
+
+```text
+lane                     Postgres             GitHub               owner
+ | accept Reproduce       |                     |                     |
+ |-- push -------------------------------------->|                     |
+ |-- save + question + item -->|                |                     |
+ |-- toast --------------------------------------------------------->|
+ | wait for red CI (not gated) |                |                     |
+ |<------------------------------ red ----------|                     |
+ | gate: held             |<-- answer + note ---------------------------|
+ | gate: all answered     |                     |                     |
+ |-- commit `## Owner answers` ---------------->|                     |
+ |-- stored copy, settled -->|                  |                     |
+ | start Fix, answers in its pack               |                     |
+```
+
+1. The lane accepts the step as today. A rejected or failed run records no
+   question.
+2. The push comes first. The lane's new state, its stored handoff and the
+   questions are then saved in one transaction. A crash before it leaves no
+   question, and the step runs again as it does today; a crash after it asks
+   nothing twice. The toast follows the transaction (SYS-11).
+3. CI waits and queue polls go on.
+4. At the next gated point the lane returns `Waiting` while an item is open.
+5. When the items of one handoff are all answered, the gate reads the file on
+   the branch, adds the questions and answers, and commits it, only if the
+   file is still as read. It then updates the stored copy, rebuilds the
+   description of an open pull request and sets `settled_at`.
+6. The gate is free; the next step starts.
+
+A failed commit leaves the rows unsettled and the next pass tries again. A
+crash after the commit is harmless: the file already names the item, so
+nothing is added twice. With no branch (`satisfied`), or with the branch or
+file gone, only the stored copy is written.
+
+### Where the gate is
+
+| Work | Gated | Not gated |
+| --- | --- | --- |
+| Bug | Reproduce, Fix, open and queue the PR | CI waits, queue |
+| Feature | Shape, Design, Cut, Check, T1, T2, queueing | queue |
+| Story | Test, Build, Resolve, queueing | CI waits, queue |
+| Acceptance | Accept, queueing | CI waits, bugs, queue |
+
+Fix asks `close_if_green` first, so a bug that needs no fix still closes.
+Rebase follows a failed queue entry, so no question can be open then.
+
+### A held story
+
+The scheduler starts no run for it and does not count it against the story
+cap, whatever its state. A `satisfied` story with an unsettled question is not
+done: stories after it wait and the feature is not `built`. The scheduler
+settles it, since no lane ticks a `satisfied` story.
+
+### Work that is dropped
+
+A pass of `b42d` closes the open question items of a bug, feature, story or
+acceptance that is dropped or done, or whose issue is closed. The item gets
+the answer `cleared`, appended to its options as the observer does. Only the
+answer `answer` settles a question, so work whose issue was closed by hand
+stays held.
+
+## A bug is put first while the plan window is full
+
+```text
+owner      b42            Postgres            feature lanes     bug lane
+ | bug start 2 |-- row ------>|                    |               |
+ |<-- "first, waits" ---------|                    |               |
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- wait: window --->|               |
+ |       window frees         |                    |               |
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- wait: #2 first ->|               |
+ |             |              |<-- reserve reproduce #2 -----------|
+ |             |              |-- run recorded, row deleted ------>|
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- ok, if room ---->|               |
+```
+
+1. `b42 bug start` sets the choice and prints what the bug waits for. While the
+   plan usage is not known or cannot be read, it says so and promises no start
+   on the next pass (arc42 05 "What it waits for").
+2. From then on every other reservation is refused while the choice holds. The
+   refused lane leaves its work as it is and asks again on its next pass.
+3. The bug lane of the repository ticks the chosen bug first, before intake, so
+   a failing intake cannot leave it unticked.
+4. Recording its run deletes the choice. The others start as before.
+
+A lane run of that repository that is in another bug's step finishes it first.
+The chosen bug is taken on the next lane run at the latest.
+
+## The chosen bug waits for CI
+
+The bug is `reproducing`: the choice does not hold, and others start. The poll
+moves it to `red`; from then on the choice holds, and the next lane run starts
+the fix, which ends the choice.
+
+## The chosen bug cannot start
+
+The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
+`done` (its test is green already) or `exception`, or the tick failed for
+another reason than a wait, as with an unreadable `bureau42.toml`. The bug
+lane deletes the choice and the daemon log says which bug and why.
+
+## A step run starts on its CLI (F190)
+
+The lane or scheduler routes the step by `[agent]`, as before. The runner then:
+
+1. Stops if a deploy holds new steps (SYS-64).
+2. Judges the limit of the step's CLI, before anything is cloned:
+   - Claude: reads the plan usage if due, then asks the plan window;
+   - Codex: asks the budget. Claude's window, its readability and a hit usage
+     limit are not looked at.
+3. Takes the run mode: interactive only if `B42_RUN_MODE` says so, the CLI can
+   do it and no other decision makes the step headless, else headless
+   (ADR-0054, amending ADR-0009; ADR-0056). So `decide` (ADR-0036, on the
+   default branch) stays headless on Claude too.
+4. In one transaction, under the one admission lock: judges the limit again,
+   reads the deploy hold and inserts the run with its `agent`. A Codex run is
+   inserted with the expected spend as `cost_usd`, marked estimated.
+5. Runs the container. At the end of a Codex run that reported tokens, it
+   replaces `cost_usd` with the tokens times the price read in step 4 and
+   clears the mark. Otherwise the expected spend stays.
+
+A refusal records nothing and changes no state of the work. The lane treats it
+as a wait, logs the reason, and a later pass asks again. A missing price is
+such a wait.
+
+## Claude's window is full, Codex has room
+
+```text
+pass         lane or scheduler        runner                  Postgres
+ | bug fix ------>|-- fix (claude) ------>|-- window full ------->|
+ |                |<-- waits -------------|                       |
+ | next bug ----->|-- reproduce (codex) ->|-- budget has room --->|
+ |                |                       |-- insert, run ------->|
+```
+
+The bug sweep goes on to the next bug after a wait. A lane still runs one agent
+step at a time, so a running step there delays the next one of either CLI.
+
+## The scheduler starts stories
+
+For each story whose next tick starts a run (`ready`: Test; `building` without
+a green commit: Build; `queued` with input: Resolve):
+
+1. Ask the gate for that step. If it gives a reason, take no slot and log the
+   reason once per pass and reason.
+2. Else count the slots. A `building` story counts for nothing only if it has
+   no green commit (`green_sha` empty), no run going on and a Build the gate
+   holds. Other `testing` and `building` stories count as before, also one with
+   a green commit that waits for CI.
+3. With a slot under `story_cap`, start the run.
+
+So more than `story_cap` stories can be begun. No more than `story_cap` story
+runs go on at once, both CLIs together, because every run takes a slot
+(ADR-0055, amending ADR-0013; ADR-0056).
+
+The gate reads no plan usage itself; it judges by the recorded reading. The
+daemon's usage loop keeps that current: every 30 seconds it reads when a
+reading is due, whether or not any run starts (ADR-0013, amendment of
+2026-12-26). So a Claude story held for an expired reading is judged anew on a
+pass after the next successful read.
+
+## The feature lane under a full limit
+
+A Shape run held by either limit undoes the claim and claims nothing more in
+this lane run, as under "The lane takes the next feature". A feature already in
+`now` that waits for a later step counts against the feature cap.

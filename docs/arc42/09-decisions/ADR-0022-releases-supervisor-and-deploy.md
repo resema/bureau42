@@ -49,6 +49,7 @@ Running `b42 deploy` again reads the journal. All steps can be repeated.
 | `rolling_back` | live database has the new migrations | restore |
 | `rolling_back` | no live database, only `<db>_restore` | rename it |
 | `rolling_back` | old build does not beat | stay, keep the hold, tell |
+| `rolling_back` | database back, `dump` empty | no second restore |
 | `done`, `failed`, `rolled_back` | nothing open | a new deploy |
 
 ## Consequences
