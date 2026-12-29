@@ -46,6 +46,9 @@ pub struct Herdr {
     /// Extra environment for processes this handle starts (the server, and
     /// through it the panes).
     env: Vec<(String, String)>,
+    /// How often, and with which pause, `b42 up` asks again about a pane (see [`panes::holds`]).
+    /// ASSUMPTION: a herdr that just started answers `process-info` within 5 s.
+    asks: (u32, std::time::Duration),
 }
 
 impl Herdr {
@@ -65,6 +68,7 @@ impl Herdr {
             bin: "herdr".into(),
             dir,
             env: vec![],
+            asks: (25, std::time::Duration::from_millis(200)),
         })
     }
 
@@ -75,6 +79,11 @@ impl Herdr {
 
     pub fn with_bin(mut self, bin: impl Into<OsString>) -> Herdr {
         self.bin = bin.into();
+        self
+    }
+
+    pub fn with_asks(mut self, times: u32, pause: std::time::Duration) -> Herdr {
+        self.asks = (times, pause);
         self
     }
 

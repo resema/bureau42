@@ -94,7 +94,8 @@ fn run_panes_are_found_by_label() {
         Pane {
             id: "w2:p2".into(),
             label: Some("run-7".into()),
-            tab_id: Some("w2:t1".into())
+            tab_id: Some("w2:t1".into()),
+            restore_error: None,
         }
     );
     assert_eq!(panes::missing_runs(&[7, 8, 9], &panes), vec![8, 9]);
@@ -1235,4 +1236,62 @@ fn runs_layout_parses_the_herdr_pane_layout_answer() {
     let a = panes::parse_pane_areas(&layout_json(&[("a", 3, 4), ("b", 5, 6)])).unwrap();
     assert_eq!(a, vec![("a".to_owned(), 12), ("b".to_owned(), 30)]);
     assert!(panes::parse_pane_areas(r#"{"result":{}}"#).is_err());
+}
+
+#[test]
+fn bug242_a_new_config_does_not_resume_agent_sessions() {
+    let t = parsed(instance::CONFIG);
+    assert_eq!(
+        t["session"]["resume_agents_on_restore"].as_bool(),
+        Some(false)
+    );
+}
+
+fn resume_migration(name: &str, old: &str) -> (bool, String, Herdr) {
+    let h = Herdr::at(&tmp(name)).unwrap();
+    std::fs::create_dir_all(h.config_file().parent().unwrap()).unwrap();
+    std::fs::write(h.config_file(), old).unwrap();
+    let changed = instance::add_no_resume_if_missing(&h).unwrap();
+    let text = std::fs::read_to_string(h.config_file()).unwrap();
+    (changed, text, h)
+}
+
+#[test]
+fn bug242_an_old_config_gets_the_resume_turned_off_and_keeps_its_lines() {
+    for (name, old) in [
+        ("resume-none", "# mine\n[ui.toast]\ndelivery = \"herdr\"\n"),
+        (
+            "resume-table",
+            "# mine\n[session]\nother = 1\n\n[ui.toast]\n",
+        ),
+    ] {
+        let (changed, text, h) = resume_migration(name, old);
+        assert!(changed, "{name}");
+        assert_eq!(
+            parsed(&text)["session"]["resume_agents_on_restore"].as_bool(),
+            Some(false),
+            "{name}: {text}"
+        );
+        for line in old.lines() {
+            assert!(text.lines().any(|l| l == line), "{name}: {line}: {text}");
+        }
+        assert!(!instance::add_no_resume_if_missing(&h).unwrap(), "{name}");
+        assert_eq!(std::fs::read_to_string(h.config_file()).unwrap(), text);
+    }
+}
+
+#[test]
+fn bug242_a_resume_value_the_owner_set_and_a_file_that_would_not_parse_stay() {
+    for (name, old) in [
+        (
+            "resume-true",
+            "[session]\nresume_agents_on_restore = true\n",
+        ),
+        ("resume-inline", "session = { other = 1 }\n"),
+        ("resume-broken", "[session\n"),
+    ] {
+        let (changed, text, _) = resume_migration(name, old);
+        assert!(!changed, "{name}");
+        assert_eq!(text, old, "{name}");
+    }
 }
