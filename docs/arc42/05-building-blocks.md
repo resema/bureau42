@@ -431,7 +431,7 @@ b42-board           both limits on the board, cost pane and cost line
 
 No new crate, dependency or process.
 
-### Interfaces
+### Interfaces (F190)
 
 The budget takes a database connection, the step and the model. It returns
 either the model's price and the expected spend, or why the run waits: no price
@@ -445,7 +445,7 @@ of its own judges every step by Claude's window. The gate only reads what is
 recorded; the plan usage is kept current by the daemon's usage loop in `b42d`,
 as before.
 
-### Data
+### Data (F190)
 
 | Column of `step_runs` | Meaning |
 | --- | --- |

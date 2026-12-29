@@ -84,9 +84,9 @@ Plan tab, and sees that choice until work on it has started. (Issue #188.)
 
 ### StR-51 Use Claude and Codex in parallel
 
-The owner has bureau42 work with Claude and Codex at the same time, and one
-provider's limit does not hold the other's work. (Owner, 2026-12-27, issue
-#190.)
+The owner has bureau42 work with Claude and Codex at the same time, and
+one provider's limit does not hold the other's work. (Owner, 2026-12-27,
+issue #190.)
 
 ### StR-52 A limit of its own for Codex
 
