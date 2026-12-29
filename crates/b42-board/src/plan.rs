@@ -129,6 +129,47 @@ pub trait Shared {
     fn select(&mut self, feature: i64) -> anyhow::Result<()>;
 }
 
+/// What the planning keys write through (arc42 05 "One rule for both ways in"): one method per
+/// function the commands call. An error is a refusal.
+pub trait Writer {
+    /// `K`.
+    fn earlier(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `J`.
+    fn later(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `p` in `next`.
+    fn park(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `p` in `later`.
+    fn release(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `m` on a feature without a milestone.
+    fn add(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()>;
+    /// `m` from one milestone to another.
+    fn move_to(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()>;
+    /// `m` from the last milestone to none.
+    fn remove(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `n`.
+    fn new_milestone(&mut self, name: &str, demo: &str) -> anyhow::Result<()>;
+    /// `i`: the selected feature, whose repository takes the idea, and its milestone.
+    fn new_idea(
+        &mut self,
+        feature: Option<i64>,
+        milestone: Option<i64>,
+        text: &str,
+    ) -> anyhow::Result<()>;
+}
+
+/// The repository (`owner/name`) a new idea goes to: the selected feature's, else the only
+/// registered one, else a refusal.
+pub async fn idea_repo(pool: &sqlx::PgPool, feature: Option<i64>) -> anyhow::Result<String> {
+    todo!()
+}
+
+impl PlanApp {
+    /// A pane whose planning keys write through `writer`.
+    pub fn with_writer(self, writer: Box<dyn Writer>) -> PlanApp {
+        todo!()
+    }
+}
+
 /// Where a card stands: row, column and position in its cell.
 #[derive(Clone, Copy)]
 struct At {
