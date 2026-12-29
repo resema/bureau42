@@ -70,8 +70,15 @@ enum Command {
         #[command(subcommand)]
         command: Option<DbCommand>,
     },
-    /// The plan pane: features and their stories, by milestone (reads Postgres)
+    /// The roadmap pane: a row per milestone, the columns done, now, next and later (reads
+    /// Postgres; stores only the selection)
     Plan {
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+    },
+    /// The pane of the feature selected on the roadmap
+    PlanSelected {
         /// Show fake data, no database
         #[arg(long)]
         demo: bool,
@@ -378,30 +385,34 @@ fn block_answer(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
-/// The Plan tab's writes: the same calls as `b42 milestone add`, `move` and `new`.
-struct MilestoneWriter(sqlx::PgPool);
+/// The selection both panes of the Plan tab share: the row of `plan_view`.
+struct PlanSelection(sqlx::PgPool);
 
-impl b42_board::plan::Writer for MilestoneWriter {
-    fn put_in_milestone(
-        &mut self,
-        feature: i64,
-        milestone: i64,
-        has_milestone: bool,
-    ) -> anyhow::Result<()> {
-        block(async {
-            if has_milestone {
-                b42_feature::milestone::move_to(&self.0, milestone, feature).await
-            } else {
-                b42_feature::milestone::add(&self.0, milestone, feature).await
-            }
-        })
+impl b42_board::plan::Shared for PlanSelection {
+    fn selected(&mut self) -> anyhow::Result<Option<i64>> {
+        block(b42_board::db::load_selected(&self.0))
     }
 
-    fn new_milestone(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64> {
-        block(b42_feature::milestone::create_with(
-            &self.0, name, demo, features,
-        ))
+    fn select(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_board::db::save_selected(&self.0, feature))
     }
+}
+
+/// `b42 plan` and `b42 plan-selected`: the same data and keys, drawn by `wrap`'s pane.
+async fn plan_pane<P>(demo: bool, wrap: fn(b42_board::plan::PlanApp) -> P) -> anyhow::Result<i32>
+where
+    P: b42_board::tui::Pane<Data = b42_board::PlanView>,
+{
+    if demo {
+        let app = b42_board::plan::PlanApp::new(b42_board::demo::plan());
+        b42_board::tui::run(wrap(app), || Ok(b42_board::demo::plan()))?;
+    } else {
+        let pool = b42_store::connect_from_env().await?;
+        let app = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
+            .with_shared(Box::new(PlanSelection(pool.clone())));
+        b42_board::tui::run(wrap(app), || block(b42_board::db::load_plan(&pool)))?;
+    }
+    Ok(0)
 }
 
 /// `b42 cost --line`: the cost line of the runs tab. Like `b42 status --line` it never fails:
@@ -536,18 +547,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
-        Command::Plan { demo } => {
-            if demo {
-                let pane = b42_board::plan::PlanApp::new(b42_board::demo::plan());
-                b42_board::tui::run(pane, || Ok(b42_board::demo::plan()))?;
-            } else {
-                let pool = b42_store::connect_from_env().await?;
-                let pane = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
-                    .with_writer(Box::new(MilestoneWriter(pool.clone())));
-                b42_board::tui::run(pane, || block(b42_board::db::load_plan(&pool)))?;
-            }
-            Ok(0)
-        }
+        Command::Plan { demo } => plan_pane(demo, |app| app).await,
+        Command::PlanSelected { demo } => plan_pane(demo, b42_board::tui::SelectedPane).await,
         Command::Status { line: _ } => {
             println!("{}", b42::status::line().await);
             Ok(0)
