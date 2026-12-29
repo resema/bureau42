@@ -627,6 +627,13 @@ path, THE SYSTEM SHALL NOT merge it. THE SYSTEM SHALL match `ask` and `never`
 without regard to case, and WHERE either is set SHALL count a path with
 non-ASCII characters as protected. (G5.Q2 A; ADR-0021.)
 
+WHEN the owner sends a bug's pull request back, THE SYSTEM SHALL give the note
+to every later fix run. WHERE the note asks for a test, THE SYSTEM SHALL accept
+new tests despite the rule against changing test files, still reject a change
+to a file of the reproduce commit, and, when no test is added, say so at the
+top of the pull request's description. (`ASSUMPTION`, to be confirmed by the
+owner; bug #187.)
+
 ### SYS-63 Required checks succeed
 
 WHERE `bureau42.toml` names `checks`, THE SYSTEM SHALL count a commit of a
