@@ -157,11 +157,22 @@ A session id is chosen only for an adapter that takes one; else the reported
 id fills the row, or it stays null. Permissions are watched only
 for an adapter with prompts. If #229 did not add `step_runs.agent`, add it
 here and write the adapter's id.
+"Allows every tool" is a security decision: ADR-0069 states beside it, as
+`ASSUMPTION`, what limits such a CLI and what does not, as the code is when
+this is built. In the code of 2026-12-29 the limits are: the container (4 CPUs,
+6 GB, 2048 processes), its mounts (work, home, context read only), no GitHub
+login inside, and the wall timeout, which the host enforces. Not limits: the
+network is open (ADR-0038 and the push scan of ADR-0039 are not built), the
+vendor's login is inside the container, and the step budget counts only what
+the CLI reports. It drops "are the boundary" for any limit not built. Headless
+Claude and Codex runs already allow every tool today.
 Done when tests with a fake adapter show: an interactive wish runs headless
 and its pane follows if the adapter has no live chat; a reported session id is
 recorded; an interactive run without a chosen id is stored as interactive, is
 read, and typed text marks it; its pane attaches; no permission item is raised
-without prompts.
+without prompts; and the `run_args` of its run hold the CPU, memory and process
+limits, the context mounted read only, no `--privileged` and no Docker socket
+(assert nothing about the home path or the network).
 """
 
 [[story]]
