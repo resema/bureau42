@@ -16,6 +16,13 @@
   commit": the fix was already on the branch (`36435c7`). The full test
   command (1149 passed, 1 skipped, about 11 minutes), `fmt` and clippy passed
   again. No code or test changed in this second pass.
+- NOT RESOLVED: the merge queue ended "Failed: conflict with main". This
+  checkout is a shallow clone of `bug/204` with no `main` ref, and
+  `git fetch origin main` failed (no GitHub credentials). The conflicting
+  files are unknown and the branch was not rebased or merged.
+- Checked after that report (2026-12-29) on `c9fc0f7`: the full test command
+  passed (1149 passed, 1 skipped), both #204 tests included. `fmt` and clippy
+  were not run again. Only this handoff changed.
 - Expected behaviour 2 has no rule of its own. A larger window makes each
   reservation about 14 times smaller, so a large step is held much closer to
   the limit than before. Near the limit, smaller steps of other lanes can
@@ -40,6 +47,9 @@
 
 ## Next
 
+- First: rebase `bug/204` on the current `main` where `main` can be fetched,
+  resolve the conflicts and run the full test command again. Until then the
+  merge will fail the same way.
 - Owner: decide whether expected behaviour 2 needs a rule, for example
   keeping room for the longest waiting step. It would hold back other lanes.
 - Check `B42_PLAN_WINDOW_PU` on the daemon's host.
