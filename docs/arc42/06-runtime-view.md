@@ -9,6 +9,8 @@ This file so far holds only the scenarios of F141 (ADR-0023), F149
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
+It also holds the scenarios of feature #234 (ADR-0073), at the end.
+
 ## `b42 stuck`
 
 1. Connect, read in one read only transaction, close. The whole of it has 10
@@ -337,3 +339,64 @@ The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
 `done` (its test is green already) or `exception`, or the tick failed for
 another reason than a wait, as with an unreadable `bureau42.toml`. The bug
 lane deletes the choice and the daemon log says which bug and why.
+
+## Pause, what runs finishes, resume (#234)
+
+All of this is `ASSUMPTION`.
+
+```text
+owner      b42 / board      Postgres          lanes, queue       run
+ | pause -------->|-- lock, row -->|                 |              |
+ |                |                |<-- reserve -----|              |
+ |                |                |-- wait: paused->|              |
+ |                |                |<------------- result ----------|
+ |                |                |<-- claim entry -|              |
+ |                |                |-- no ---------->|              |
+ | resume ------->|-- end row ---->|                 |              |
+ |                |                |<-- next pass ---|              |
+ |                |                |-- run, claim -->|              |
+```
+
+1. `b42 pause` writes the row under the plan window's lock. A run recorded or
+   an entry claimed before that is in flight and finishes; an entry in flight
+   finishes with its merge.
+2. The lane of a finished run goes on with what needs no agent: it saves,
+   pushes, opens the pull request and queues it. The entry stays `queued`.
+3. A refused run leaves no run row, no failure, no used retry and no Inbox
+   item. The feature lane gives a claimed feature its place back, as under any
+   wait.
+4. `b42 step run` prints the reason and exits 3, as for other refusals.
+5. After `resume` nothing is sent to anyone: each lane, the scheduler and the
+   queue start the work on their next pass, within their other rules.
+6. A daemon that restarts during a pause puts an unmerged entry in flight back
+   to `queued` (SYS-14), where it waits.
+
+## A deploy during a pause (#234)
+
+A deploy sets, waits under and lifts its own hold as before. It does not read
+the pause, and the new daemon finds it in the migrated database. A deploy offer
+is raised and approved as without a pause.
+
+A rollback that restores the backup (all `ASSUMPTION`):
+
+1. Restore the backup into `<db>_restore`, as before.
+2. Rename the live database to `<db>_failed`.
+3. Copy `pauses` from `<db>_failed` into `<db>_restore`, the sequence of `id`
+   included.
+4. Rename `<db>_restore` to the live name.
+
+A run that died between 2 and 4 finds no live database: it does 3 again, which
+replaces the rows, and then 4. A table missing on either side is skipped (the
+rollback of the first deploy of this feature). A failed copy fails the
+rollback, which keeps the hold and says so, as other rollback errors do.
+Without a restore the live database, and the pause in it, stay.
+
+## `b42 stuck` during a pause (#234)
+
+The look leaves out a queue entry that is `queued` and waits for no open item.
+After a resume, the 30 minutes of such an entry count from the later of its
+`updated_at` and the last `resumed_at` (`ASSUMPTION`). Entries in flight,
+entries waiting for an item, runs, items and the daemon are judged as before.
+The look still runs no migration: it asks whether `pauses` exists, and reads
+without a pause if not. The observer closes the item of an entry that the look
+no longer lists, as for any thing that cleared.

@@ -13,6 +13,8 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043). Earlier blocks are described in the ADRs. All
 names of new items below are `ASSUMPTION`.
 
+It also holds the blocks of feature #234 (ADR-0073), at the end.
+
 ## Stuck look and observer
 
 ```text
@@ -397,3 +399,59 @@ its `plan_chat_command`; the command and the board need neither
 `b42 board` shows one line under its tabs while there is a choice:
 `first: demo#2, waits for the plan window (frees 12:40)`. Without a choice the
 screen is as before, and so are its `--demo` data (`ASSUMPTION`).
+
+## Pause and resume (#234)
+
+```text
+b42-store    pause.rs: current, pause, resume, carry over; one migration
+             (next free number)
+b42-runner   runner.rs refuses every run while paused (`RunnerError::Paused`)
+b42-wire     agent.rs: that refusal is a wait
+b42-queue    engine.rs: `claim` puts nothing in flight while paused
+b42-feature  sched.rs: no story takes a slot while paused
+b42          `b42 pause`, `b42 resume`; status.rs, stuck.rs; deploy.rs carries
+             the pause over a restore
+b42-inbox    the pause line in `list`, `batch` and its pane
+b42-board    the board's line, the key `p` and its note line; the line in the
+             inbox pane
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Pause (`pause`) | the one place that reads and changes it | `pauses` |
+| Runner, claim, scheduler | ask it beside the deploy hold | nothing |
+| `b42 pause`, `resume`, key `p` | call the same two functions | through it |
+| Status, board, Inbox, stuck | read it | nothing |
+| Deploy | copies it into a restored database | the restored copy |
+
+No new crate, dependency or process.
+
+### Data of a pause
+
+`pauses`, one row per pause (all names `ASSUMPTION`):
+
+| Column | Meaning |
+| --- | --- |
+| `id` | primary key |
+| `paused_at` | the database's time |
+| `paused_by` | login name on the host |
+| `paused_via` | `cli` or `board` |
+| `note` | one line, or null |
+| `resumed_at` | null while the pause is open |
+| `resumed_by`, `resumed_via` | who ended it, and from where |
+
+A unique index allows one row with `resumed_at` null.
+
+### Interface of `pause.rs`
+
+- `current(db) -> Option<Pause>`: the open pause.
+- `pause(pool, who, via, note)`: under `hold::lock`. With a pause open, it keeps
+  who and since when, and replaces the note only if a new one is given.
+- `resume(pool, who, via) -> Option<Pause>`: under the same lock; `None` when
+  not paused. The command then says so and exits 0.
+- `carry_over(from, to)`: replaces the pauses of `to` with those of `from`,
+  in the columns `to` has.
+
+The note is trimmed and loses its control characters before it is stored; an
+empty one is null. A missing login name is stored as `unknown`
+(`ASSUMPTION`).
