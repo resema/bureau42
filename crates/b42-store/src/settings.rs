@@ -22,6 +22,21 @@ struct Settings {
     /// The `[agent]` table of the same file (#189). `b42-agents` reads and checks it.
     #[serde(rename = "agent")]
     _agent: Option<toml::Table>,
+    /// The `[deploy]` table (#243).
+    #[serde(default)]
+    deploy: DeploySettings,
+}
+
+/// What `b42 deploy` takes from the file when its environment variable is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeploySettings {
+    /// The registered repository that is bureau42 itself.
+    pub self_repo: Option<String>,
+    /// The `cargo` that builds a release.
+    pub cargo: Option<String>,
+    /// The container of the database.
+    pub container: Option<String>,
 }
 
 /// Read the settings from now on; `b42` and `b42d` call it when they start. `b42-agents` finds
@@ -44,15 +59,29 @@ pub fn enable_file(file: PathBuf) {
 /// The share of the plan window at which new runs wait, 0.01 to 1.0; `None`: not set. A file
 /// that is not valid is an error, not a silent default.
 pub fn usage_limit() -> Result<Option<f64>> {
+    read(usage_limit_in)
+}
+
+/// The `[deploy]` table; all `None`: not set.
+pub fn deploy() -> Result<DeploySettings> {
+    read(deploy_in)
+}
+
+/// What `parse` finds in the file; without a file, the default.
+fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
     let Some(file) = FILE.get() else {
-        return Ok(None);
+        return Ok(T::default());
     };
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
     };
-    usage_limit_in(&text).with_context(|| format!("invalid settings in {}", file.display()))
+    parse(&text).with_context(|| format!("invalid settings in {}", file.display()))
+}
+
+fn deploy_in(text: &str) -> Result<DeploySettings> {
+    Ok(toml::from_str::<Settings>(text)?.deploy)
 }
 
 fn usage_limit_in(text: &str) -> Result<Option<f64>> {
@@ -91,6 +120,29 @@ mod tests {
             "nonsense",
         ] {
             assert!(usage_limit_in(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sys64_bug243_the_deploy_table_is_read_and_an_unknown_key_refused() {
+        assert_eq!(deploy_in("").unwrap(), DeploySettings::default());
+        let text = "usage_limit_percent = 95\n[deploy]\nself_repo = \"o/r\"\n\
+                    cargo = \"/opt/cargo\"\ncontainer = \"db\"";
+        assert_eq!(
+            deploy_in(text).unwrap(),
+            DeploySettings {
+                self_repo: Some("o/r".into()),
+                cargo: Some("/opt/cargo".into()),
+                container: Some("db".into()),
+            }
+        );
+        assert_eq!(usage_limit_in(text).unwrap(), Some(0.95));
+        for bad in [
+            "[deploy]\nrepo = \"o/r\"",
+            "[deploy]\ncargo = 1",
+            "deploy = \"o/r\"",
+        ] {
+            assert!(deploy_in(bad).is_err(), "{bad}");
         }
     }
 }
