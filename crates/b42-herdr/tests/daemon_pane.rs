@@ -39,6 +39,7 @@ fn pane(id: &str, label: Option<&str>, tab: &str) -> Pane {
         id: id.into(),
         label: label.map(Into::into),
         tab_id: Some(tab.into()),
+        restore_error: None,
     }
 }
 
@@ -1142,4 +1143,47 @@ fn sys46_from_the_fourth_run_the_largest_run_pane_splits_downwards() {
         ),
         ["pane split w2:p32 --direction down --no-focus"]
     );
+}
+
+/// Bug #242: herdr lists a pane whose saved directory is gone with a `restore_error` and never
+/// gives it a terminal. `up` says that at once, without asking again.
+#[test]
+fn bug242_up_fails_at_once_naming_the_restore_error_of_the_daemon_pane() {
+    let (mut f, root) = restored("bug242-restore-error");
+    let listed = std::fs::read_to_string(root.join("panes.json")).unwrap();
+    let why = "Saved directory is unavailable. Restore the directory and restart this session.";
+    let with_error = listed.replace(
+        r#""pane_id":"w2:p20","#,
+        &format!(r#""pane_id":"w2:p20","restore_error":"{why}","#),
+    );
+    assert_ne!(with_error, listed);
+    std::fs::write(root.join("panes.json"), with_error).unwrap();
+    let broken = root.join("herdr-broken");
+    std::fs::write(
+        &broken,
+        format!(
+            r#"#!/bin/sh
+if [ "$1 $2 $4" = "pane process-info w2:p20" ]; then
+  echo x >> "{root}/asked"; echo "pane_not_found: pane $4 not found" >&2; exit 1
+fi
+exec "{root}/herdr" "$@"
+"#,
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.herdr = f.herdr.with_bin(broken);
+    let mut r = UpReport::default();
+    let e = up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap_err();
+    let e = format!("{e:#}");
+    for part in ["w2:p20", why, "will not start that pane", "not started"] {
+        assert!(e.contains(part), "{part}: {e}");
+    }
+    let asked = std::fs::read_to_string(root.join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
+    assert!(!r.daemon_started);
+    let t = tail(&f);
+    assert!(!t.iter().any(|c| c.starts_with("pane run")), "{t:?}");
 }

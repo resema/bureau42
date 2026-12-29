@@ -318,6 +318,7 @@ fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> 
             id,
             label: Some(label),
             tab_id: None,
+            restore_error: None,
         });
         rep.run_panes.push(run);
     }

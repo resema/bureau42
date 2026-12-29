@@ -134,6 +134,8 @@ pub struct Pane {
     pub id: String,
     pub label: Option<String>,
     pub tab_id: Option<String>,
+    /// Why herdr could not restore the pane; it then never gets a terminal (bug #242).
+    pub restore_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +207,7 @@ pub fn parse_panes(json: &str) -> Result<Vec<Pane>> {
                 id: p["pane_id"].as_str()?.to_owned(),
                 label: p["label"].as_str().map(str::to_owned),
                 tab_id: p["tab_id"].as_str().map(str::to_owned),
+                restore_error: p["restore_error"].as_str().map(str::to_owned),
             })
         })
         .collect())
@@ -447,6 +450,7 @@ pub fn ensure_run_panes_for(
                 id,
                 label: Some(label),
                 tab_id: Some(tab.clone()),
+                restore_error: None,
             }),
         }
     }
@@ -833,7 +837,8 @@ pub enum Holds {
 
 /// Ask herdr what `pane` holds, again for a short while unless it is the daemon or a plain shell
 /// (right after it starts, herdr cannot say). An error: it still cannot. Herdr can list restored
-/// panes and yet answer `pane_not_found` for every call on them, for minutes (bug #196).
+/// panes and yet answer `pane_not_found` for every call on them, for minutes (bug #196). A pane
+/// herdr lists with a `restore_error` never answers: that fails at once (bug #242).
 pub fn holds(h: &Herdr, pane: &str) -> Result<Holds> {
     let (times, pause) = h.asks;
     let mut asked = 1;
@@ -848,6 +853,15 @@ pub fn holds(h: &Herdr, pane: &str) -> Result<Holds> {
                 Holds::Other(lines.join(", "))
             }
         });
+        if answer.is_err()
+            && asked == 1
+            && let Some(why) = restore_error(h, pane)
+        {
+            anyhow::bail!(
+                "herdr could not restore pane {pane}: {why} herdr will not start that pane until \
+                 herdr is restarted with the directory present"
+            );
+        }
         if matches!(answer, Ok(Holds::Daemon | Holds::PlainShell)) || asked >= times {
             return answer.with_context(|| {
                 format!(
@@ -858,6 +872,12 @@ pub fn holds(h: &Herdr, pane: &str) -> Result<Holds> {
         asked += 1;
         std::thread::sleep(pause);
     }
+}
+
+/// The `restore_error` herdr lists `pane` with; `None` also when herdr cannot say.
+fn restore_error(h: &Herdr, pane: &str) -> Option<String> {
+    let panes = parse_panes(&h.run(&["pane", "list"]).ok()?).ok()?;
+    panes.into_iter().find(|p| p.id == pane)?.restore_error
 }
 
 fn program_is(argv: &[String], name: &str) -> bool {
