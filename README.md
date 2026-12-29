@@ -95,7 +95,7 @@ container = "bureau42-v2-db-1"            # B42_DB_CONTAINER
 
 A build older than the `[deploy]` table takes a file that has it as invalid, so
 do not roll back past it with the table in place. The daemon's offer to deploy a
-green `main` still reads only `B42_SELF_REPO`.
+green `main` uses the same repository; it reads it when it starts.
 
 Settings of this host are in `~/.config/bureau42/config.toml` (or the file named
 in `B42_CONFIG`). A change counts from the next pass on, without a restart:

@@ -12,7 +12,6 @@ use b42_inbox::store::{self as inbox, NewItem};
 use b42_inbox::{HerdrNotifier, Notifier};
 use b42_store::heartbeat::PASS_EVERY;
 use b42_store::hold;
-use b42_store::settings::DeploySettings;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -21,13 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The repository (name or `owner/name`) that is bureau42's own; default none.
-pub const SELF_REPO_ENV: &str = "B42_SELF_REPO";
-/// The container of the database, for `pg_dump` and `pg_restore`.
-pub const CONTAINER_ENV: &str = "B42_DB_CONTAINER";
+pub use b42_store::settings::{CARGO_ENV, CONTAINER_ENV, SELF_REPO_ENV};
 pub const DEFAULT_CONTAINER: &str = "bureau42-v2-db-1";
-/// The `cargo` that builds a release, when the daemon's `PATH` has none.
-pub const CARGO_ENV: &str = "B42_CARGO";
 /// Set on the process that does the work, in a session of its own.
 const WORKER_ENV: &str = "B42_DEPLOY_WORKER";
 /// How many dumps `backups` keeps after a deploy that went live.
@@ -145,7 +139,7 @@ pub struct Settings {
 impl Settings {
     pub fn from_env() -> Result<Settings> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let own = own_settings(var, b42_store::settings::deploy()?);
+        let own = b42_store::settings::deploy()?.with_env(var);
         Ok(Settings {
             home: b42_herdr::home_dir(),
             database: b42_store::database_options()?,
@@ -158,16 +152,6 @@ impl Settings {
             health_limit: Duration::from_secs(2 * 60),
             poll: Duration::from_secs(2),
         })
-    }
-}
-
-/// The deploy's own settings: an environment variable wins over the settings file.
-fn own_settings(var: impl Fn(&str) -> Option<String>, file: DeploySettings) -> DeploySettings {
-    let pick = |env, file: Option<String>| var(env).or_else(|| file.filter(|v| !v.is_empty()));
-    DeploySettings {
-        self_repo: pick(SELF_REPO_ENV, file.self_repo),
-        cargo: pick(CARGO_ENV, file.cargo),
-        container: pick(CONTAINER_ENV, file.container),
     }
 }
 
@@ -976,28 +960,4 @@ async fn versions(options: &PgConnectOptions) -> Result<String> {
     .fetch_one(&mut c)
     .await
     .map_err(|e| anyhow!(e))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sys64_bug243_the_environment_wins_over_the_settings_file() {
-        let file = DeploySettings {
-            self_repo: Some("file/repo".into()),
-            cargo: Some("/file/cargo".into()),
-            container: None,
-        };
-        assert_eq!(own_settings(|_| None, file.clone()), file);
-        let env = |k: &str| (k != CARGO_ENV).then(|| format!("env-{k}"));
-        assert_eq!(
-            own_settings(env, file),
-            DeploySettings {
-                self_repo: Some(format!("env-{SELF_REPO_ENV}")),
-                cargo: Some("/file/cargo".into()),
-                container: Some(format!("env-{CONTAINER_ENV}")),
-            }
-        );
-    }
 }
