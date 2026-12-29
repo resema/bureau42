@@ -9,11 +9,11 @@
 
 ## Context
 
-ADR-0001 says: "Anyone who can open an issue on the repository can start the
-lane; the label is the trigger." That no longer holds. Since PR #207 (issue
-#183) the label starts nothing on an issue someone else wrote, or one that
-others edited. No ADR says so yet. The owner now wants to take such an issue
-on, one at a time.
+ADR-0001 says: "Anyone who can open an issue on the repository can start
+the lane; the label is the trigger." That no longer holds. Since PR #207
+(issue #183) the label starts nothing on an issue someone else wrote, or
+one that others edited. No ADR says so yet. The owner now wants to take
+such an issue on, one at a time.
 
 The design was made without the code of #207. What it says about #207 comes
 from the issue text.
