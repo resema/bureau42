@@ -5,7 +5,9 @@
 //! `b42 down`, `kill`. Two things are stand-ins, both owned by the test. `herdr` is a small
 //! script that runs what `b42 up` types into the daemon pane and keeps that pane's output.
 //! "The owner stops the database" cuts the test's own TCP proxy, not the shared Postgres.
-//! The waits are real; the longest scenario takes about six minutes.
+//! Time runs 20 times as fast as for the owner: the observer's minute is [`EVERY`] and the
+//! daemon's two minutes of silence are [`SILENT`], set in the environment of every `b42`. The
+//! defaults are the production ones; unit tests hold them.
 
 use b42_testdb::TestSchema;
 use sqlx::PgPool;
@@ -18,6 +20,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SEC: Duration = Duration::from_secs(1);
+/// A minute of a scenario: the time from one look of the observer to the next.
+const EVERY: Duration = Duration::from_secs(3);
+/// The age of a heartbeat at which the daemon is stuck: two minutes of a scenario.
+const SILENT: Duration = Duration::from_secs(6);
+
+/// A real minute, for ages that are moved back in the database.
+const MIN: Duration = Duration::from_secs(60);
 
 /// `herdr` as far as `b42 up` and `b42 down` need it: one pane, whose output is `pane.log`.
 const FAKE_HERDR: &str = r#"#!/bin/sh
@@ -154,6 +163,9 @@ impl Owner {
             .env("B42_DATABASE_URL", url)
             .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
             .env("B42_HOME", self.home())
+            .env("B42_OBSERVER_EVERY_S", EVERY.as_secs().to_string())
+            .env("B42_DAEMON_SILENT_S", SILENT.as_secs().to_string())
+            .env("B42_HEARTBEAT_EVERY_S", "1")
             .env_remove("B42_CONFIG")
             .env_remove("B42_SELF_REPO")
             .env_remove("GH_CONFIG_DIR")
@@ -243,8 +255,16 @@ impl Owner {
         sqlx::raw_sql(sql).execute(&self.pool).await.unwrap();
     }
 
-    /// A question in the Inbox about `subject`, unanswered for `minutes`.
-    async fn question(&self, subject: &str, minutes: u32) -> i64 {
+    /// When the daemon last wrote its heartbeat.
+    async fn beat_at(&self) -> String {
+        sqlx::query_scalar("select at::text from daemon_heartbeat")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// A question in the Inbox about `subject`, unanswered for `age`.
+    async fn question(&self, subject: &str, age: Duration) -> i64 {
         let out = self.b42(&[
             "inbox",
             "add",
@@ -262,8 +282,9 @@ impl Owner {
         assert!(out.status.success(), "{out:?}");
         let id: i64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
         self.run(&format!(
-            "update inbox_items set created_at = now() - interval '{minutes} minutes' \
-             where id = {id}"
+            "update inbox_items set created_at = now() - interval '{} seconds' \
+             where id = {id}",
+            age.as_secs()
         ))
         .await;
         id
@@ -332,7 +353,7 @@ async fn nothing_is_stuck() {
     // three is there, a minute under its limit
     let owner = Owner::new().await;
     owner.up().await;
-    owner.question("demo#16", 9).await;
+    owner.question("demo#16", 9 * MIN).await;
     owner
         .run(
             "insert into repos (name, github) values ('demo', 'owner/demo'); \
@@ -357,7 +378,7 @@ async fn a_question_nobody_answered() {
     // Given the daemon runs and an Inbox item has had no answer for 10 minutes
     let owner = Owner::new().await;
     owner.up().await;
-    let id = owner.question("demo#16", 10).await;
+    let id = owner.question("demo#16", 10 * MIN).await;
     let since: String = sqlx::query_scalar(
         "select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') \
          from inbox_items where id = $1",
@@ -384,7 +405,7 @@ async fn the_daemon_is_gone() {
     let daemon = owner.daemon().await;
     let out = owner.b42(&["down"]);
     assert!(out.status.success(), "{out:?}");
-    tokio::time::sleep(125 * SEC).await;
+    tokio::time::sleep(SILENT + SEC).await;
     assert!(
         !Path::new(&format!("/proc/{daemon}/exe")).exists(),
         "b42d still runs after `b42 down`"
@@ -465,12 +486,12 @@ fn minute_of(line: &str) -> Option<u32> {
 async fn the_observer_shows_that_it_is_alive() {
     // Given `b42 up` has run and nothing is stuck
     let owner = Owner::new().await;
-    let started = Instant::now();
     owner.up().await;
+    let up = Instant::now();
     let out = owner.b42(&["stuck"]);
     assert_eq!(stdout_lines(&out), ["nothing is stuck"], "{out:?}");
     // When the owner watches the daemon pane for 3 minutes
-    tokio::time::sleep(185 * SEC).await;
+    tokio::time::sleep(3 * EVERY + 2 * SEC).await;
     // Then a new observer line with the time appears every minute
     let seen: Vec<(Instant, String)> = owner
         .pane()
@@ -478,13 +499,21 @@ async fn the_observer_shows_that_it_is_alive() {
         .filter(|(_, l)| l.starts_with("observer:"))
         .collect();
     assert!(seen.len() >= 3, "{:?}", owner.pane_text());
-    assert!(seen[0].0 - started <= 70 * SEC, "{seen:?}");
+    assert!(seen[0].0 <= up + EVERY + 2 * SEC, "{seen:?}");
     for pair in seen.windows(2) {
         let gap = pair[1].0 - pair[0].0;
-        assert!(gap >= 50 * SEC && gap <= 70 * SEC, "{gap:?}: {seen:?}");
-        let (a, b) = (minute_of(&pair[0].1), minute_of(&pair[1].1));
-        let (a, b) = (a.expect("a time"), b.expect("a time"));
-        assert!((1..=2).contains(&((b + 1440 - a) % 1440)), "{seen:?}");
+        assert!(
+            gap >= EVERY - SEC && gap <= 2 * EVERY - SEC,
+            "{gap:?}: {seen:?}"
+        );
+    }
+    // Each line has the time at which it appeared: its minute, or the one just over.
+    for (at, line) in &seen {
+        let now = std::time::SystemTime::now() - at.elapsed();
+        let now = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let now = u32::try_from(now / 60 % 1440).unwrap();
+        let shown = minute_of(line).expect("a time");
+        assert!((0..=1).contains(&((now + 1440 - shown) % 1440)), "{seen:?}");
     }
 }
 
@@ -496,7 +525,7 @@ async fn a_hanging_daemon() {
     let daemon = owner.daemon().await;
     // When the owner freezes the daemon with `kill -STOP` for 4 minutes
     signal("-STOP", daemon);
-    tokio::time::sleep(240 * SEC).await;
+    tokio::time::sleep(4 * EVERY).await;
     // Then the pane shows the daemon stuck, and the Inbox has one item with `ok`
     assert!(
         owner.pane_has("daemon: no heartbeat since"),
@@ -514,7 +543,7 @@ async fn the_daemon_comes_back() {
     let daemon = owner.daemon().await;
     signal("-STOP", daemon);
     owner
-        .wait_for("item about the frozen daemon", 240 * SEC, async || {
+        .wait_for("item about the frozen daemon", 4 * EVERY, async || {
             !owner.inbox(false).is_empty()
         })
         .await;
@@ -523,7 +552,7 @@ async fn the_daemon_comes_back() {
     signal("-CONT", daemon);
     // Then the pane shows it cleared, and the item closes by itself
     owner
-        .wait_for("cleared line and closed item", 90 * SEC, async || {
+        .wait_for("cleared line and closed item", 3 * EVERY, async || {
             owner.pane_has("daemon: cleared") && !owner.inbox(false).iter().any(|i| i["id"] == id)
         })
         .await;
@@ -545,14 +574,20 @@ async fn a_daemon_that_keeps_crashing() {
             tokio::time::sleep(SEC).await;
             daemon = owner.daemon().await;
         }
-        // Let it start fully, as an owner who sees it in the pane would.
-        tokio::time::sleep(3 * SEC).await;
+        // Let it start fully, as an owner who sees it in the pane would: it has written a
+        // heartbeat of its own.
+        let before = owner.beat_at().await;
+        owner
+            .wait_for("heartbeat of this b42d", 30 * SEC, async || {
+                owner.beat_at().await != before
+            })
+            .await;
         signal("-KILL", daemon);
         last = daemon;
     }
     // Then within 4 minutes the pane and the Inbox say that the daemon is stuck
     owner
-        .wait_for("stuck daemon in pane and Inbox", 240 * SEC, async || {
+        .wait_for("stuck daemon in pane and Inbox", 4 * EVERY, async || {
             owner.pane_has("daemon: no heartbeat since") && !owner.inbox(false).is_empty()
         })
         .await;
@@ -571,9 +606,10 @@ async fn a_waiting_question_raises_no_second_item() {
     // Given `b42 up` has run and an Inbox item has had no answer for 9 minutes
     let owner = Owner::new().await;
     owner.up().await;
-    let id = owner.question("demo#16", 9).await;
+    // Its ten minutes are reached one minute of the scenario from now.
+    let id = owner.question("demo#16", 10 * MIN - EVERY).await;
     // When the owner watches the daemon pane for 3 minutes
-    tokio::time::sleep(185 * SEC).await;
+    tokio::time::sleep(3 * EVERY + 2 * SEC).await;
     // Then one line shows that item as stuck, and no item about it is raised
     let shown: Vec<String> = owner
         .pane_text()
@@ -650,9 +686,9 @@ async fn the_observer_cannot_read_the_database() {
     let proxy = Proxy::start(upstream.to_owned());
     let url = format!("{head}@127.0.0.1:{}/{tail}", proxy.port);
     owner.up_at(&url).await;
-    owner.question("demo#16", 20).await;
+    owner.question("demo#16", 20 * MIN).await;
     owner
-        .wait_for("line about the question", 90 * SEC, async || {
+        .wait_for("line about the question", 3 * EVERY, async || {
             owner.pane_text().iter().any(|l| l.starts_with("demo#16:"))
                 && owner.pane_has("observer: alive")
         })
@@ -660,7 +696,7 @@ async fn the_observer_cannot_read_the_database() {
     let before = owner.pane().len();
     // When the owner stops the database for 2 minutes
     proxy.stop();
-    tokio::time::sleep(120 * SEC).await;
+    tokio::time::sleep(2 * EVERY).await;
     // Then the pane says it cannot read it, and no line calls anything cleared
     let during: Vec<String> = owner.pane_text().split_off(before);
     assert!(
@@ -673,7 +709,7 @@ async fn the_observer_cannot_read_the_database() {
     proxy.resume();
     let stopped_end = owner.pane().len();
     owner
-        .wait_for("look after the database is back", 90 * SEC, async || {
+        .wait_for("look after the database is back", 3 * EVERY, async || {
             owner
                 .pane_text()
                 .iter()

@@ -7,7 +7,7 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 use std::time::Duration;
 
-/// A daemon is stuck with a heartbeat this old.
+/// A daemon is stuck with a heartbeat this old; `$B42_DAEMON_SILENT_S` overrides it.
 pub const DAEMON_SILENT: Duration = Duration::from_secs(2 * 60);
 /// A deploy excuses a silent daemon while its hold is at most this old.
 pub const DEPLOY_EXCUSES: Duration = Duration::from_secs(60 * 60);
@@ -133,7 +133,7 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
          from daemon_heartbeat where id = 1",
         shown = shown("at")
     ))
-    .bind(DAEMON_SILENT.as_secs_f64())
+    .bind(heartbeat::seconds_from_env("B42_DAEMON_SILENT_S", DAEMON_SILENT).as_secs_f64())
     .bind(&zone)
     .fetch_optional(&mut *tx)
     .await?;

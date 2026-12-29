@@ -3,6 +3,21 @@
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
 
+This file so far holds only the concepts of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0054 to ADR-0056).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059).
+
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -242,3 +257,216 @@ without a push is not scanned. The owner is asked to accept this
   `B42_DOCKER_TESTS` is set, which CI sets (`ASSUMPTION`).
 - The scan is tested on local git repositories, shallow ones and merges too,
   with made-up values built at run time, so that no test file trips the scan.
+
+## Questions to the owner
+
+All of this is `ASSUMPTION` (F201).
+
+### The marker
+
+A list item (`-`, `*` or `1.`) in `## Next` whose text starts with
+`QUESTION:`, in capitals. It runs to the next list item, blank line or
+heading; its wrapped lines are joined with one space. Text in a fenced block
+is not read. A handoff of Shape is never searched.
+
+### The item
+
+- Kind `question`, one option `answer`, which is refused without a note. The
+  rule is in the Inbox store, so the CLI and both panes share it. The daemon
+  inserts the item itself; `b42 inbox add` keeps its two-option minimum.
+- Subject in the form of the lane (`bug #n`, `feature #n`,
+  `feature #n story <id>`, `feature #n acceptance`), so reports find it. It
+  is no exception in any count.
+- The body is self-contained (SYS-30): the question word for word, the step
+  and the work that asked, its title, the handoff's `## State` and `## Next`,
+  and what answering does.
+- Only the owner answers it. Anything that answers for an absent owner (#179)
+  leaves the kind `question` alone (SYS-146).
+
+### The answer in the file
+
+Under `## Owner answers`, replacing a lone `none`, one block per question: a
+line naming the item, then question and note in a fenced `text` block. The
+fence is longer than any run of backticks inside. So the words are unchanged,
+a note cannot add a section, and long lines pass the Markdown check, which
+skips code blocks.
+
+Question and note are untrusted text in a prompt and a file like any note of
+the owner: they are never run or used in a path or a command.
+
+### Tests of the questions
+
+- The parser and the writer are pure and tested on text.
+- Lane tests use the fakes: a handoff with a question, several passes, no next
+  run and no queue entry; then an answer, one commit and the next run with the
+  answer in its pack.
+- A test answers while CI is pending and sees no commit until CI is judged.
+
+## Holds on new runs
+
+A new run can be held by a deploy (SYS-64), the plan window or a hit usage
+limit (SYS-38), and a bug put first (ADR-0043). All are judged where the run is
+recorded, under one lock, and all reach a lane as the same wait. A lane
+therefore never treats a hold as a failure and needs no rule of its own for a
+new one. Runs in flight, the merge queue and steps without an agent run are not
+held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
+
+## A bug put first
+
+- The command and the key are the owner's writes, made directly like the other
+  planning writes, and count as no touch in the reports (`ASSUMPTION`).
+- The plan chat gets `b42 bug start` in its start command and the rule to run
+  it only after the owner's yes (SYS-86). Nothing enforces the yes.
+- Bug titles in the board and the Plan tab are untrusted text, treated as in
+  "Text in the Plan tab".
+
+## Tests of a bug put first
+
+- A fake `StepRunner` passes by the reservation. A test of the hold or of the
+  choice ending on start runs the real `run_step` with a fake container runtime
+  on a `TestSchema`.
+- The look test's Plan tab reference gains the list `bugs`, which the approved
+  drawing does not have (`ASSUMPTION`: openly in `docs/design/look-test.md`).
+
+## Limits per agent CLI (F190)
+
+| Holds | Claude runs | Codex runs |
+| --- | --- | --- |
+| Plan window, unreadable usage, hit usage limit | yes | no |
+| Codex month or day budget, missing price | no | yes |
+| Deploy hold, same input, invalid settings file | yes | yes |
+| `story_cap`, one step per bug or feature lane | yes | yes |
+
+`story_cap` bounds the story runs going on. A story that only waits to Build
+for a full limit does not count: `building`, `green_sha` empty, no run going on
+and its Build held. A story with a green commit that waits for CI counts
+(ADR-0055, ADR-0056).
+
+A step that another decision makes headless, such as `decide` (ADR-0036, on the
+default branch), stays headless on every CLI (ADR-0056).
+
+There is no fallback: only `[agent]` picks the CLI. A bug put first (F188,
+ADR-0043) holds runs only while the gate would let that bug's own step start;
+F188 is not in this branch (`ASSUMPTION`).
+
+## Money of Codex runs
+
+All of this is `ASSUMPTION` except the two budget keys and the $10.
+
+- A budget holds a new run when the spend reaches it. With Codex runs in
+  flight, it holds when spend, their expected spend and the new run's together
+  reach it.
+- Spend is the sum of `cost_usd` of the Codex runs started in the calendar day
+  or month of the host's time zone. A run `running` for under 120 minutes is in
+  flight and not yet spend; an older one is spend at its expected figure.
+- Expected spend of a step: the 0.75 quantile of its last 20 Codex runs with a
+  cost that is not estimated, $1 with none.
+- A run is inserted with its expected spend, so a run that is killed, lost or
+  ends without tokens keeps it with no further write.
+- The cost is fixed with the price of its start. A later price change does not
+  rewrite it.
+- The figure is computed from tokens. It is not OpenAI's bill.
+
+Claude's figures (pu, $4 per pu, $200 a month) and the plan window count runs of
+`agent = 'claude'` only. Codex dollars are shown apart and never added to them.
+
+## Showing both limits
+
+The board, the cost pane and `b42 cost --line` show Claude's window and the
+Codex spend of the month and of today, each with its budget where it has one,
+and mark the limit that is full. They read the database and the settings file,
+so they do not show what is expected of runs in flight, nor a missing price:
+those are in the daemon log. The cost pane names the CLI of each run and shows a
+Codex run's dollars, marked when estimated.
+
+## Settings and older releases
+
+The settings file refuses unknown keys. A release from before F190 therefore
+starts no run while the new keys are in the file. After going back to such a
+release, the owner takes them out (`ASSUMPTION`).
+
+## Tests of the limits
+
+- Budget, window and gate are tested on a `TestSchema` with rows of both CLIs.
+  Settings are passed in or named by a test file, never the host's.
+- Runner tests use a fake adapter of each kind and need no Codex key and no
+  call to OpenAI.
+
+## A rehearsal cannot act
+
+All of this is `ASSUMPTION`.
+
+- Every process of the rehearsal is built by one function, which clears the
+  environment first. No other place starts one.
+- Before the first daemon, that function's target is checked: its home, herdr
+  directory and database differ from the live ones. Else the rehearsal fails.
+- Emptying is one statement over all tables of all schemas of its own database,
+  `_sqlx_migrations` excepted. No daemon starts on rows: a starting daemon
+  removes the containers of `running` step runs.
+- The stand-ins print that a rehearsal refuses them and exit with an error.
+- The live database is only read, by `pg_dump`.
+
+## Secrets and copies of live data
+
+- The rehearsal's password is in the environment of its processes and of the
+  `docker run` that makes the container. It is in no file, command line, log,
+  journal or Inbox item.
+- The dump is readable by the owner's user only, lies in the rehearsal folder
+  and not in `backups/`, and goes with it.
+- The deploy log keeps log lines of the rehearsal, never rows.
+
+## Time limits
+
+- One deadline covers a rehearsal. Every command it runs is killed with its
+  process group at the deadline, and every database call is under it. A
+  blocking wait for a command without a limit is not used.
+- `remove` has a time of its own.
+
+## Tests of rehearsal and install
+
+- The added environment of `Settings` reaches the rehearsal's processes after
+  the clean base, and the tests give the `herdr` to link. So fake releases can
+  run without herdr.
+- The deploy tests of SYS-64 rehearse too. Their fake `b42` and `b42d` have to
+  work against the rehearsal's database, and they need Docker to make it.
+- No test reaches the live database, the live herdr or the owner's herdr. A
+  test instance has its own home, hence its own container label.
+- At least one test runs real builds and a real herdr through a rehearsal
+  where both are there; fakes cannot show a fault like #196.
+
+## Text from strangers (#209)
+
+- Text of an issue reaches a step only through the stored copy of a feature or
+  bug, and the copy is written only from accepted text (ADR-0065). No step
+  reads comments.
+- The monitor and Accept read issues that are not accepted, to find open ones
+  and their markers. They pass none of that text on.
+- A step and its reruns work on one text: a bug's copy is fixed when the lane
+  first takes it, a feature's when it is claimed.
+- What is checked is what is recorded: text, author and changes come from one
+  answer of GitHub.
+- Unsure means not accepted: a failed or partial read, or a change without a
+  named author. A failed read raises no item and the next pass tries again.
+- A change is a change of title or body, by anyone but the owner. Labels,
+  comments and state are not.
+- `b42 adopt` prints untrusted text. Control and invisible format characters
+  are shown as escapes, line breaks stay; hidden HTML comments are printed as
+  they are.
+- The plan chat's start command does not name `b42 adopt`. Nothing else stops
+  an agent on the owner's host from running it.
+
+## Tests of adoption (#209)
+
+- The rule is tested as a pure function: each author, each order of changes, a
+  change in the same second as the adoption, a change undone.
+- The command and intake are tested on a `TestSchema` with a fake GitHub that
+  holds authors and changes. That the real answer has this shape is tested on
+  recorded `gh` output.
+- The bug lane is tested with a fake runner: a text replaced before reproduce
+  is in the prompt; one replaced while the step runs, or before its rerun, is
+  refused; a run refused without a `step_runs` row clears the mark.
+- The two listings are tested: the owner's open `bug` issue that someone else
+  edited is in `open_bugs` and not in `intake_bugs`; the monitor keeps its row
+  open and opens no second issue; Accept does not report it as dropped.
+- A recorded issue that someone else then edits is tested too: the stored copy
+  stays, the work goes on, and there is one item over two passes.

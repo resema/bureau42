@@ -14,6 +14,8 @@ const BUG_EVERY: Duration = Duration::from_secs(30);
 const FEATURE_EVERY: Duration = Duration::from_secs(30);
 const PANES_EVERY: Duration = Duration::from_secs(5);
 const MILESTONE_EVERY: Duration = Duration::from_secs(30);
+/// `ASSUMPTION` (F149): 30 seconds.
+const REQUIREMENTS_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
 const MONITOR_EVERY: Duration = Duration::from_secs(60);
 const OFFER_EVERY: Duration = Duration::from_secs(60);
@@ -89,6 +91,10 @@ async fn report_loop(pool: sqlx::PgPool) {
     use b42_herdr::tokens::{self, Failure, FailureLog};
     let herdr = b42_herdr::Herdr::from_env().ok();
     let mut log = FailureLog::default();
+    let every = b42_store::heartbeat::seconds_from_env(
+        "B42_HEARTBEAT_EVERY_S",
+        b42_store::heartbeat::PASS_EVERY,
+    );
     loop {
         let mut failures = vec![];
         let mut fail =
@@ -115,7 +121,7 @@ async fn report_loop(pool: sqlx::PgPool) {
         for line in log.update(&failures) {
             eprintln!("{line}");
         }
-        tokio::time::sleep(b42_store::heartbeat::PASS_EVERY).await;
+        tokio::time::sleep(every).await;
     }
 }
 
@@ -160,10 +166,15 @@ async fn orphaned() {
     eprintln!("b42d: the supervisor is gone, stopping");
 }
 
-/// SYS-66: offer a green `main` of bureau42's own repository (`B42_SELF_REPO`) for deploy.
+/// SYS-66: offer a green `main` of bureau42's own repository (`B42_SELF_REPO`, else `self_repo`
+/// under `[deploy]`) for deploy. Both are read once, at the start of the daemon.
 async fn offer_loop(pool: sqlx::PgPool) {
-    let repo = std::env::var("B42_SELF_REPO").unwrap_or_default();
-    let (false, Some(running)) = (repo.is_empty(), b42_store::heartbeat::running_sha()) else {
+    let file = b42_store::settings::deploy().unwrap_or_else(|e| {
+        eprintln!("b42d: {e:#}");
+        Default::default()
+    });
+    let repo = file.with_env(|k| std::env::var(k).ok()).self_repo;
+    let (Some(repo), Some(running)) = (repo, b42_store::heartbeat::running_sha()) else {
         return std::future::pending().await;
     };
     let hub = b42_wire::github::GitHub::default();
@@ -275,9 +286,21 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(MILESTONE_EVERY).await;
             }
         } => {}
+        // F149: the requirements of every repository into Postgres.
+        _ = async {
+            loop {
+                if let Err(e) = features.requirements_pass().await {
+                    eprintln!("b42d: requirements pass: {e:#}");
+                }
+                tokio::time::sleep(REQUIREMENTS_EVERY).await;
+            }
+        } => {}
         // SYS-53, SYS-54: the monitor watches the default branches.
         _ = async {
-            let hub = Arc::new(b42_wire::github::GitHub::default());
+            let hub = Arc::new(b42_wire::github::GitHub::default().telling(
+                pool.clone(),
+                Arc::new(b42_inbox::HerdrNotifier::from_env()),
+            ));
             let monitor = b42_feature::monitor::Monitor::new(pool.clone(), hub.clone(), hub.clone(), hub);
             loop {
                 match b42_wire::features::monitor_pass(&pool, &monitor).await {
@@ -293,7 +316,10 @@ async fn run() -> anyhow::Result<()> {
         } => {}
         // SYS-16: feature intake.
         _ = async {
-            let hub = b42_wire::github::GitHub::default();
+            let hub = b42_wire::github::GitHub::default().telling(
+                pool.clone(),
+                Arc::new(b42_inbox::HerdrNotifier::from_env()),
+            );
             loop {
                 if let Err(e) = b42_feature::intake_all(&pool, &hub).await {
                     eprintln!("b42d: feature intake: {e:#}");

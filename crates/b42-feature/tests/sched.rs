@@ -304,6 +304,34 @@ async fn sys37_dag_a_and_b_start_together_and_c_waits_for_both() {
     w.db.drop().await;
 }
 
+/// #204: the story lane's log says why a story waits. The log is the process's stderr, so the
+/// test runs itself again as a child and reads the child's.
+#[tokio::test]
+async fn issue204_the_story_lane_logs_why_a_story_waits() {
+    const NAME: &str = "issue204_the_story_lane_logs_why_a_story_waits";
+    const CHILD: &str = "B42_TEST_ISSUE204_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // The stepper refuses with `PlanWindowHeld("window held")`.
+        let w = world(&[("a", &[])], true).await;
+        w.pass().await;
+        assert_eq!(w.stepper.ticks_of("a"), 1);
+        w.db.drop().await;
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "{log}");
+    let line = log
+        .lines()
+        .find(|l| l.starts_with("b42d: story ") && l.contains("/a: "))
+        .unwrap_or_else(|| panic!("no line about story a: {log}"));
+    assert!(line.contains("window held"), "the reason is lost: {line}");
+}
+
 #[tokio::test]
 async fn sys37_cap_of_three_with_four_ready_stories() {
     let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false).await;

@@ -61,16 +61,19 @@ pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
 /// Record what was read as a reading, like one of a run.
 async fn record(conn: &mut PgConnection, u: &PlanUsage) -> Result<()> {
     let now = usage::db_now(conn).await?;
+    let seven_day = match &u.seven_day {
+        Some(w) => Some(limit(conn, w).await?),
+        None => None,
+    };
+    if !u.five_hour.resets.is_named() {
+        return usage::record_unused_reading(conn, now, seven_day).await;
+    }
     let five_hour = limit(conn, &u.five_hour).await?;
     // A time already past would leave no current reading, and every pass would ask again.
     anyhow::ensure!(
         five_hour.resets_at > now,
         "the reset time read for the 5 h window is already past"
     );
-    let seven_day = match &u.seven_day {
-        Some(w) => Some(limit(conn, w).await?),
-        None => None,
-    };
     let reading = Reading {
         at: now,
         five_hour: Some(five_hour),
@@ -92,7 +95,15 @@ async fn limit(conn: &mut PgConnection, w: &UsageWindow) -> Result<RawLimit> {
 async fn ask(query: &UsageQuery, limit: Duration) -> Result<PlanUsage> {
     let (program, args) = query.command.split_first().context("no usage command")?;
     let dir = tempfile::tempdir().context("cannot create a directory to read the usage in")?;
-    let child = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    // In a herdr pane the CLI's hook would report this read's session as the pane's, and
+    // herdr would resume it there after a restart (bug #242).
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("HERDR_") {
+            command.env_remove(key);
+        }
+    }
+    let child = command
         .args(args)
         .current_dir(dir.path())
         .stdin(Stdio::null())

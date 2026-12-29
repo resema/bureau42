@@ -164,8 +164,35 @@ impl Pane for FeatureApp {
     }
 }
 
-/// The plan pane: j/k move, enter or space fold, `m` grabs a feature for a milestone, `n` makes a
-/// milestone, `q` quits.
+/// The pane `plan-selected`: the roadmap's data and keys, drawn as the selected feature.
+pub struct SelectedPane(pub PlanApp);
+
+impl Pane for SelectedPane {
+    type Data = PlanView;
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        crate::selected_render::Screen(&self.0).render(area, buf);
+    }
+    fn set_data(&mut self, data: PlanView) {
+        self.0.set_data(data);
+    }
+    fn sync(&mut self) -> bool {
+        self.0.sync()
+    }
+    fn key(&mut self, key: Key) -> bool {
+        self.0.key(key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        Pane::set_error(&mut self.0, error);
+    }
+    fn editing(&self) -> bool {
+        Pane::editing(&self.0)
+    }
+    fn letters(&self) -> &'static str {
+        Pane::letters(&self.0)
+    }
+}
+
+/// The pane `roadmap`: j/k and h/l select a card, `K J p m n i` plan, `q` quits.
 impl Pane for PlanApp {
     type Data = PlanView;
     fn draw(&self, area: Rect, buf: &mut Buffer) {
@@ -173,6 +200,9 @@ impl Pane for PlanApp {
     }
     fn set_data(&mut self, data: PlanView) {
         PlanApp::set_data(self, data);
+    }
+    fn sync(&mut self) -> bool {
+        PlanApp::sync(self)
     }
     fn key(&mut self, key: Key) -> bool {
         PlanApp::key(self, key)
@@ -183,10 +213,10 @@ impl Pane for PlanApp {
         }
     }
     fn editing(&self) -> bool {
-        PlanApp::editing(self)
+        self.asking()
     }
     fn letters(&self) -> &'static str {
-        " mn"
+        "hlKJpmni"
     }
 }
 
@@ -455,151 +485,17 @@ mod tests {
     }
 
     #[test]
-    fn demo_plan_screen_shows_milestones_features_and_stories() {
-        for (w, h) in [(80, 30), (50, 30)] {
+    fn the_roadmap_and_the_selected_pane_fit_narrow_sizes_and_say_when_empty() {
+        for (w, h) in [(80, 30), (40, 12), (7, 2), (1, 1)] {
             let app = crate::plan::PlanApp::new(demo::plan());
-            let text = plan_render::frame_text(&app, w, h);
-            check_fits(&text, w, h);
-            for want in [
-                "plan · 2 milestones · 5 features · 4 stories",
-                "◎ M1  VAT on the invoice",
-                "no milestone",
-                "■ demo F12",
-                "▾ ■ demo F20",
-                "F20.1 S1",
-                "VAT amou",
-                "F20.4 S4",
-                "S2 S3",
-                "shipped",
-                "building",
-                "waiting",
-                "◆ demo F21",
-                "○ demo F25",
-                "j/k · ⏎ fold · space mark · m move · n milestone",
-            ] {
-                assert!(text.contains(want), "{w}x{h}: missing {want:?} in:\n{text}");
-            }
+            check_fits(&plan_render::frame_text(&app, w, h), w, h);
+            check_fits(&crate::selected_render::frame_text(&app, w, h), w, h);
         }
-        let wide = plan_render::frame_text(&crate::plan::PlanApp::new(demo::plan()), 80, 30);
-        assert!(wide.contains("planned · 4 stories · 1 shipped"), "{wide}");
-        assert!(wide.contains("T1 · needs you"), "{wide}");
-        assert!(wide.contains("open · 1 of 2 accepted"), "{wide}");
-    }
-
-    #[test]
-    fn plan_screen_folds_lights_the_selection_and_says_when_empty() {
-        let mut app = crate::plan::PlanApp::new(demo::plan());
-        app.key(crate::model::Key::Down);
-        app.key(crate::model::Key::Enter);
-        let text = plan_render::frame_text(&app, 80, 30);
-        assert!(text.contains("▸ ■ demo F20"), "{text}");
-        assert!(!text.contains("VAT amount per rate"), "{text}");
-        let area = ratatui::layout::Rect::new(0, 0, 80, 30);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        ratatui::widgets::Widget::render(plan_render::Screen(&app), area, &mut buf);
-        assert_eq!(buf[(7, 3)].bg, render::SELECTED);
-        assert_ne!(buf[(7, 4)].bg, render::SELECTED);
-        assert_ne!(
-            buf[(5, 2)].bg,
-            render::SELECTED,
-            "the milestone row is not lit"
-        );
-        let empty = plan_render::frame_text(&crate::plan::PlanApp::new(Default::default()), 60, 12);
-        assert!(empty.contains("no features yet"), "{empty}");
-    }
-
-    #[test]
-    fn plan_screen_shows_a_grab_a_new_milestone_prompt_and_the_footer_of_each() {
-        use crate::model::Key;
-        let mut app = crate::plan::PlanApp::new(demo::plan());
-        app.selected = app
-            .rows()
-            .iter()
-            .position(|r| matches!(*r, crate::plan::Row::Feature(2, 0)))
-            .unwrap();
-        app.key(Key::Char('m'));
-        app.key(Key::Down);
-        let text = plan_render::frame_text(&app, 80, 30);
-        check_fits(&text, 80, 30);
-        assert!(text.contains("move demo F23 to M2 gift orders"), "{text}");
-        assert!(
-            text.contains("j/k choose milestone · enter drop · esc cancel"),
-            "{text}"
-        );
-        let area = ratatui::layout::Rect::new(0, 0, 80, 30);
-        let mut buf = ratatui::buffer::Buffer::empty(area);
-        ratatui::widgets::Widget::render(plan_render::Screen(&app), area, &mut buf);
-        let y = (0..30)
-            .find(|&y| {
-                (0..80)
-                    .map(|x| buf[(x, y)].symbol().to_owned())
-                    .collect::<String>()
-                    .contains("◎ M2")
-            })
-            .unwrap();
-        assert_eq!(
-            buf[(5, y)].bg,
-            render::SELECTED,
-            "the chosen milestone is lit"
-        );
-        app.key(Key::Esc);
-        let mut app = crate::plan::PlanApp::new(demo::plan());
-        app.key(Key::Char('n'));
-        for c in "ship it".chars() {
-            app.key(Key::Char(c));
-        }
-        let text = plan_render::frame_text(&app, 80, 30);
-        assert!(text.contains("new milestone, name: ship it"), "{text}");
-        assert!(text.contains("enter next · esc cancel"), "{text}");
-        app.key(Key::Enter);
-        let text = plan_render::frame_text(&app, 40, 12);
-        check_fits(&text, 40, 12);
-        assert!(text.contains("what is true"), "{text}");
-    }
-
-    #[test]
-    fn plan_screen_shows_a_mark_the_count_and_a_footer_that_fits_50_columns() {
-        use crate::model::Key;
-        let mut app = crate::plan::PlanApp::new(demo::plan());
-        app.selected = app
-            .rows()
-            .iter()
-            .position(|r| matches!(*r, crate::plan::Row::Feature(2, 0)))
-            .unwrap();
-        app.key(Key::Char(' '));
-        let text = plan_render::frame_text(&app, 50, 30);
-        check_fits(&text, 50, 30);
-        assert!(text.contains("✓    ○ demo F23"), "{text}");
-        assert!(text.contains("1 marked · n makes a milestone"), "{text}");
-        assert!(text.contains("space mark"), "{text}");
-        app.key(Key::Char('n'));
-        let text = plan_render::frame_text(&app, 80, 30);
-        assert!(
-            text.contains("new milestone with 1 marked, name:"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn a_long_plan_scrolls_to_the_selection() {
-        let mut v = demo::plan();
-        v.milestones[0].features[0].stories = (0..30)
-            .map(|i| crate::plan::Story {
-                n: i,
-                id: format!("S{i}"),
-                title: "t".into(),
-                after: vec![],
-                paths: 1,
-                state: "waiting".into(),
-            })
-            .collect();
-        let mut app = crate::plan::PlanApp::new(v);
-        for _ in 0..31 {
-            app.key(crate::model::Key::Down);
-        }
-        let text = plan_render::frame_text(&app, 60, 12);
-        assert!(text.contains("S29"), "{text}");
-        assert!(!text.contains("S0 "), "{text}");
+        let empty = crate::plan::PlanApp::new(Default::default());
+        let text = plan_render::frame_text(&empty, 60, 12);
+        assert!(text.contains("no features yet"), "{text}");
+        let text = crate::selected_render::frame_text(&empty, 60, 12);
+        assert!(text.contains("no feature yet"), "{text}");
     }
 
     #[test]
