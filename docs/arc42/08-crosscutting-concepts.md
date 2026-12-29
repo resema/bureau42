@@ -9,6 +9,9 @@ This file so far holds only the concepts of F141 (ADR-0023), F149
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0054 to ADR-0056).
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -318,3 +321,67 @@ held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
   on a `TestSchema`.
 - The look test's Plan tab reference gains the list `bugs`, which the approved
   drawing does not have (`ASSUMPTION`: openly in `docs/design/look-test.md`).
+
+## Limits per agent CLI (F190)
+
+| Holds | Claude runs | Codex runs |
+| --- | --- | --- |
+| Plan window, unreadable usage, hit usage limit | yes | no |
+| Codex month or day budget, missing price | no | yes |
+| Deploy hold, same input, invalid settings file | yes | yes |
+| `story_cap`, one step per bug or feature lane | yes | yes |
+
+`story_cap` bounds the story runs going on. A story that only waits to Build
+for a full limit does not count: `building`, `green_sha` empty, no run going on
+and its Build held. A story with a green commit that waits for CI counts
+(ADR-0055, ADR-0056).
+
+A step that another decision makes headless, such as `decide` (ADR-0036, on the
+default branch), stays headless on every CLI (ADR-0056).
+
+There is no fallback: only `[agent]` picks the CLI. A bug put first (F188,
+ADR-0043) holds runs only while the gate would let that bug's own step start;
+F188 is not in this branch (`ASSUMPTION`).
+
+## Money of Codex runs
+
+All of this is `ASSUMPTION` except the two budget keys and the $10.
+
+- A budget holds a new run when the spend reaches it. With Codex runs in
+  flight, it holds when spend, their expected spend and the new run's together
+  reach it.
+- Spend is the sum of `cost_usd` of the Codex runs started in the calendar day
+  or month of the host's time zone. A run `running` for under 120 minutes is in
+  flight and not yet spend; an older one is spend at its expected figure.
+- Expected spend of a step: the 0.75 quantile of its last 20 Codex runs with a
+  cost that is not estimated, $1 with none.
+- A run is inserted with its expected spend, so a run that is killed, lost or
+  ends without tokens keeps it with no further write.
+- The cost is fixed with the price of its start. A later price change does not
+  rewrite it.
+- The figure is computed from tokens. It is not OpenAI's bill.
+
+Claude's figures (pu, $4 per pu, $200 a month) and the plan window count runs of
+`agent = 'claude'` only. Codex dollars are shown apart and never added to them.
+
+## Showing both limits
+
+The board, the cost pane and `b42 cost --line` show Claude's window and the
+Codex spend of the month and of today, each with its budget where it has one,
+and mark the limit that is full. They read the database and the settings file,
+so they do not show what is expected of runs in flight, nor a missing price:
+those are in the daemon log. The cost pane names the CLI of each run and shows a
+Codex run's dollars, marked when estimated.
+
+## Settings and older releases
+
+The settings file refuses unknown keys. A release from before F190 therefore
+starts no run while the new keys are in the file. After going back to such a
+release, the owner takes them out (`ASSUMPTION`).
+
+## Tests of the limits
+
+- Budget, window and gate are tested on a `TestSchema` with rows of both CLIs.
+  Settings are passed in or named by a test file, never the host's.
+- Runner tests use a fake adapter of each kind and need no Codex key and no
+  call to OpenAI.
