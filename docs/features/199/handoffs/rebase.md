@@ -8,10 +8,10 @@ sides are kept, the default branch's text first and the feature's after it.
 No ID was changed. No code was edited by hand. No tests were run.
 
 In arc42 07, added by both sides, there is one title. The two introductory
-paragraphs stand together under it, then the sections of #184, then those of
-#199. In arc42 05, 06 and 08 the feature's introductory paragraph follows
-those of the default branch, with its first line repeated so that it reads
-whole.
+paragraphs stand together under it, then the sections of #184, then those
+of #199. In arc42 05, 06 and 08 the feature's introductory paragraph
+follows those of the default branch, with its first line repeated so that
+it reads whole.
 
 ## Assumptions
 
