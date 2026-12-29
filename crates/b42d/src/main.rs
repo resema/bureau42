@@ -297,7 +297,10 @@ async fn run() -> anyhow::Result<()> {
         } => {}
         // SYS-53, SYS-54: the monitor watches the default branches.
         _ = async {
-            let hub = Arc::new(b42_wire::github::GitHub::default());
+            let hub = Arc::new(b42_wire::github::GitHub::default().telling(
+                pool.clone(),
+                Arc::new(b42_inbox::HerdrNotifier::from_env()),
+            ));
             let monitor = b42_feature::monitor::Monitor::new(pool.clone(), hub.clone(), hub.clone(), hub);
             loop {
                 match b42_wire::features::monitor_pass(&pool, &monitor).await {
@@ -313,7 +316,10 @@ async fn run() -> anyhow::Result<()> {
         } => {}
         // SYS-16: feature intake.
         _ = async {
-            let hub = b42_wire::github::GitHub::default();
+            let hub = b42_wire::github::GitHub::default().telling(
+                pool.clone(),
+                Arc::new(b42_inbox::HerdrNotifier::from_env()),
+            );
             loop {
                 if let Err(e) = b42_feature::intake_all(&pool, &hub).await {
                     eprintln!("b42d: feature intake: {e:#}");
