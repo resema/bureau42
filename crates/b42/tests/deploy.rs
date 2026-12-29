@@ -5,7 +5,7 @@
 //! The container is `$B42_TEST_DB_CONTAINER`, else compose's `test-db`; without it (a container
 //! without Docker) the tests say so and pass.
 
-use b42::deploy::{Journal, Settings, Source, State, deploy, journal_path};
+use b42::deploy::{Journal, Settings, Source, State, abandon, deploy, journal_path};
 use b42::release;
 use b42_bug::fakes::{Fake, StepScript, commit};
 use b42_feature::cut::{Story, load_stories};
@@ -746,5 +746,111 @@ async fn sys64_bug196_a_failed_rollback_does_not_restore_the_dump_again() {
     assert_eq!(w.deploy(&new).await, State::RolledBack);
     w.runs(&old).await;
     assert!(w.table("work_since").await, "restored again");
+    w.done().await;
+}
+
+/// Bug #243: a rollback whose start fails keeps its state and hold, and `b42 deploy --abandon`
+/// ends it, but only with the old release and its migrations in place.
+#[tokio::test]
+async fn sys64_bug243_a_failed_rollback_is_ended_by_abandon() {
+    let Some(container) = container() else { return };
+    let w = World::new("bug243", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", &w.migration(9001), HEALTHY);
+    let path = journal_path(&w.settings.home);
+
+    // Nothing to abandon: there is no journal.
+    abandon(&w.settings).await.unwrap();
+    assert!(!path.exists());
+
+    w.install_and_start(&old);
+    std::fs::write(w.settings.home.join("herdr-broken"), "").unwrap();
+    let e = deploy(&w.settings, Some(&new), &Quiet).await.unwrap_err();
+    let body: String = sqlx::query_scalar("select body from inbox_items where kind = 'exception'")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    for text in [e.to_string(), body] {
+        assert!(
+            text.contains("retry the rollback") && text.contains("`b42 deploy --abandon`"),
+            "{text}"
+        );
+    }
+    let journal = || -> Journal { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+    let held = || async { b42_store::hold::held(&w.pool).await.unwrap() };
+    assert_eq!(journal().state, State::RollingBack);
+    assert_eq!(held().await, Some(new.clone()));
+
+    // It refuses, and changes nothing.
+    let refused = |want: &'static str| {
+        let (w, path) = (&w, &path);
+        async move {
+            let before = std::fs::read(path).unwrap();
+            let e = abandon(&w.settings).await.unwrap_err().to_string();
+            assert!(e.contains(want), "{e}");
+            assert_eq!(std::fs::read(path).unwrap(), before, "{want}");
+            assert!(b42_store::hold::held(&w.pool).await.unwrap().is_some());
+        }
+    };
+    release::switch(&w.settings.home, &new).unwrap();
+    refused("`current` is").await;
+    release::switch(&w.settings.home, &old).unwrap();
+    sqlx::query(
+        "insert into _sqlx_migrations (version, description, success, checksum, execution_time) \
+         values (9002, 'fake', true, ''::bytea, 0)",
+    )
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    refused("the database has the migrations").await;
+    sqlx::query("delete from _sqlx_migrations where version = 9002")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let stuck = journal();
+    let write = |j: &Journal| std::fs::write(&path, serde_json::to_vec(j).unwrap()).unwrap();
+    write(&Journal {
+        state: State::Checking,
+        ..stuck.clone()
+    });
+    refused("stopped while checking").await;
+
+    // As the live case: the database is back, the journal still names its dump.
+    let dump = std::fs::read_dir(w.settings.home.join("backups"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    write(&Journal {
+        dump: dump.clone(),
+        ..stuck.clone()
+    });
+    abandon(&w.settings).await.unwrap();
+    let ended = journal();
+    assert_eq!(ended.state, State::RolledBack);
+    assert_eq!(
+        ended.reason,
+        format!(
+            "{}; the rollback's start failed; ended with `b42 deploy --abandon`",
+            stuck.reason
+        )
+    );
+    assert_eq!(held().await, None);
+    assert!(dump.exists() && ended.dump == dump, "the dump is kept");
+    assert_eq!(w.current(), old);
+    assert_eq!(
+        w.scalar("select count(*) from deploys where state = 'rolled_back'")
+            .await,
+        1
+    );
+    let log =
+        std::fs::read_to_string(w.settings.home.join(format!("deploys/{}.log", ended.id))).unwrap();
+    assert!(log.contains("start it with `b42 up`"), "{log}");
+
+    // An ended journal: nothing to abandon.
+    let before = std::fs::read(&path).unwrap();
+    abandon(&w.settings).await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     w.done().await;
 }
