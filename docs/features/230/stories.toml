@@ -1,6 +1,10 @@
 # Plan of feature #230 (ADR-0068, ADR-0069).
 # ASSUMPTION: #229 and F190 are built first. Where they built an item named
 # below, use it and do not build it twice.
+# Owner, 2026-12-28, ADR-0009: "the run pane is the live agent chat in the
+# container, typed into directly, for every agent; no vendor lock-in".
+# Headless with a following pane (SYS-164) is only a fallback. Where
+# feature.md, ADR-0069 or arc42 say otherwise, these words win.
 
 [[story]]
 id = "seam"
@@ -110,7 +114,7 @@ list of names: later stories add to it.
 id = "run-mode"
 n = 4
 builds = ["SYS-164", "SYS-165", "SYS-167"]
-title = "The runner stores each run's mode; lacking CLIs fall back"
+title = "Live chat is the rule for every agent; the run's mode is stored"
 after = ["seam", "registry"]
 paths = [
     "crates/b42-runner/src/runner.rs",
@@ -123,12 +127,25 @@ paths = [
     "crates/b42-herdr/src/panes.rs",
     "crates/b42-herdr/src/feature_ws.rs",
     "crates/b42-herdr/tests/feature_ws.rs",
+    "docs/arc42/09-decisions/ADR-0009-run-panes-are-interactive.md",
+    "docs/arc42/09-decisions/ADR-0069-fallbacks-of-a-lacking-cli.md",
+    "docs/arc42/06-runtime-view.md",
+    "docs/requirements/system.md",
+    "docs/features/230/feature.md",
 ]
 changes_tests = [
     "crates/b42-herdr/tests/feature_ws.rs::sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minutes_also_accepted",
 ]
 spec = """
-ADR-0069 and arc42 6, "A step runs on the routed CLI". The mode is
+Docs first. Amend ADR-0009 with the owner's words of 2026-12-28, quoted: "the
+run pane is the live agent chat in the container, typed into directly, for
+every agent; no vendor lock-in". It holds for every agent; headless is a
+fallback for an adapter that has no live chat yet (ADR-0036 stands). Bring
+ADR-0069, arc42 6 and SYS-164 in line: SYS-164 also says the pane's first
+line says the CLI has no live chat yet and the view is read only. In
+feature.md the fake has a live chat that echoes typed text, the demo types
+into it, and the fallback scenario uses a CLI without one (Codex).
+Then build ADR-0069 and arc42 6, "A step runs on the routed CLI". The mode is
 interactive only if it is asked for and the adapter can, else headless with no
 error. It is stored in `step_runs.interactive` (old rows: true if they had a
 session id); runtime, runner and panes read it, never the presence of a
@@ -141,14 +158,16 @@ id fills the row, or it stays null. Permissions are watched only
 for an adapter with prompts. If #229 did not add `step_runs.agent`, add it
 here and write the adapter's id.
 Done when tests with a fake adapter show: an interactive wish runs headless
-and its pane follows; a reported session id is recorded; an interactive run
-without a chosen id is read; no permission item is raised without prompts.
+and its pane follows if the adapter has no live chat; a reported session id is
+recorded; an interactive run without a chosen id is stored as interactive, is
+read, and typed text marks it; its pane attaches; no permission item is raised
+without prompts.
 """
 
 [[story]]
 id = "follow"
 n = 5
-builds = ["SYS-161"]
+builds = ["SYS-161", "SYS-164"]
 title = "`b42 step follow` reads a run with the adapter of its row"
 after = ["registry", "run-mode"]
 paths = [
@@ -163,8 +182,14 @@ spec = """
 the registry's adapter of that name, also when the settings now route the step
 elsewhere. No agent reads as Claude. An unknown name prints the lines as they
 are. `crates/b42` no longer depends on or names an adapter crate.
-Done when a recorded Codex run is shown by Codex's renderer under Claude-only
-settings, and a run of an unknown agent shows its raw lines.
+If the run's adapter has no interactive mode, the first line of the output is
+`<A> has no live chat yet: this view is read only.`, where `<A>` is the
+agent's id with its first letter in upper case. It goes by the capability,
+not by the wish. An adapter with a live chat and an unknown name get no such
+line.
+Done when a recorded Codex run is shown under Claude-only settings with that
+first line and then by Codex's renderer, a Claude run has no such line, and a
+run of an unknown agent shows its raw lines.
 """
 
 [[story]]
@@ -266,12 +291,19 @@ after = ["agent-user", "follow"]
 paths = [
     "docs/how-to/add-an-agent-cli.md",
     "crates/b42-agent-template/**",
+    "docs/arc42/05-building-blocks.md",
     "Cargo.lock",
 ]
 spec = """
-`crates/b42-agent-template` is a complete adapter for a CLI with no optional
-capability: headless, no readings, tokens reported, with a small recorded
-stream and a contract test. It is in no registry.
+`crates/b42-agent-template` is a complete adapter with a live chat: an
+interactive and a headless mode, no chosen session id, no permission prompts,
+no readings, tokens reported, with a small recorded stream and a contract
+test. It is in no registry. arc42 5, "The template and the fake", says so.
+The guide makes interactive mode the goal for every CLI and says what it
+needs: a command that opens the CLI's chat with the prompt, a transcript under
+the run's home, and a decoder for usage, turn end, turn resumed and typed
+text (the runner ends a run by the turn end). A CLI that cannot yet may ship
+headless as a fallback; its pane then says it is read only.
 `docs/how-to/add-an-agent-cli.md` names every place to touch: the copied
 crate, the registry line with its `Cargo.toml` dependency (and `Cargo.lock`),
 one install step per agent image, the host's settings entry and the Keychain
@@ -284,8 +316,8 @@ guide alone.
 [[story]]
 id = "fake-cli"
 n = 10
-builds = ["SYS-160", "SYS-168"]
-title = "Add the fake CLI by following only the guide"
+builds = ["SYS-160", "SYS-167", "SYS-168"]
+title = "Add the fake CLI, with a live chat, by following only the guide"
 after = ["guide", "name-check", "cost-pane"]
 paths = [
     "crates/b42-agent-fake/**",
@@ -301,17 +333,22 @@ the template; its registry line and dependency are behind the feature `fake`.
 Its CLI is a shell script among the crate's test fixtures: it writes a file
 and the handoff its prompt names, does what else the step demands (a failing
 test for Reproduce), commits and prints JSONL with token usage.
+In interactive mode it does the same work, writes those lines to a transcript
+under its home, then stays open: each line typed into it is echoed on the
+terminal and recorded in the transcript as typed text, with a turn resumed
+and a turn end.
 `images/agent-fake` is the agent image plus that script.
 Done when the adapter passes the contract, a crate test runs the script in a
-temporary repository and finds the commit and the usage, and a build with the
-feature accepts `agent = "fake"`.
+temporary repository and finds the commit and the usage in both modes and, in
+interactive mode, the echo of a typed line, and a build with the feature
+accepts `agent = "fake"`.
 """
 
 [[story]]
 id = "fake-end-to-end"
 n = 11
-builds = ["SYS-160", "SYS-161", "SYS-164", "SYS-166"]
-title = "A step routed to the fake CLI runs end to end"
+builds = ["SYS-160", "SYS-161", "SYS-166", "SYS-167"]
+title = "A step on the fake CLI runs end to end, live chat included"
 after = ["fake-cli"]
 paths = [
     "crates/b42-wire/src/routing.rs",
@@ -320,17 +357,23 @@ paths = [
     "crates/b42-wire/tests/fake_cli.rs",
     "crates/b42-runner/src/fake.rs",
     "crates/b42-acceptance/Cargo.toml",
+    "docs/arc42/08-crosscutting-concepts.md",
     "Cargo.lock",
 ]
 spec = """
 Makes the demo of `feature.md` pass. `RoutedRunner` is generic over container
 runtime and token source; Docker and the Keychain stay the default. A test
 runtime runs the fake's script as a local process in the run's work directory
-and home; a test token source gives the dummy credential. `b42-acceptance`
+and home, in both modes; in interactive mode it keeps the script's standard
+input open and types into it, as `docker attach` would. A test token source
+gives the dummy credential. arc42 8, "Tests of a further CLI", says so.
+`b42-acceptance`
 gets the dev-dependencies (feature `fake`) that `f230.rs` needs, so that the
 built `b42` there knows `fake`.
 Done when, with `[agent.steps.reproduce] agent = "fake"`, the reproduce step
 of a seeded bug commits the fake's file on the bug's branch, the run's row
 names `fake`, `b42 step follow` shows its output, and with
-`B42_RUN_MODE=interactive` it runs headless with no plan window holding it.
+`B42_RUN_MODE=interactive` it runs interactively with no plan window holding
+it: a typed line is echoed, the row is stored as interactive and typed into,
+and the run still ends on its own.
 """
