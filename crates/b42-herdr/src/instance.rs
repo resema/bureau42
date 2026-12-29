@@ -1,7 +1,7 @@
 //! `b42 up` and `b42 down`: set up, start and stop bureau42's own herdr.
 
 use crate::panes::{
-    DAEMON_LABEL, LEGACY_DAEMON_LABEL, WORKSPACE, ensure_strip, shell_quote, workspace_id,
+    DAEMON_LABEL, Holds, LEGACY_DAEMON_LABEL, WORKSPACE, ensure_strip, shell_quote, workspace_id,
 };
 use crate::{Herdr, layout, panes};
 use anyhow::{Context, Result};
@@ -358,7 +358,7 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
         && let Some(old) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(LEGACY_DAEMON_LABEL))
-        && panes::pane_runs(s, &old.id, panes::is_daemon)
+        && panes::holds(s, &old.id).with_context(|| not_started(daemon))? == Holds::Daemon
     {
         eprintln!("b42: the daemon still runs in the old pane `{LEGACY_DAEMON_LABEL}`; not moved");
         return Ok(());
@@ -366,9 +366,23 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
     // The strip (SYS-46): the daemon pane is found, moved or made. A daemon that lives on in
     // its pane is left alone; a pane made now, or left a plain shell by a herdr restart, gets it.
     let (pane, made) = ensure_strip(s, ws, &layout_opts(o).strip())?;
-    if made || !panes::pane_runs(s, &pane, panes::is_daemon) {
-        start_daemon_pane(s, &pane, daemon)?;
-        r.daemon_started = true;
+    // Typed only into a plain shell. Herdr may not answer for a pane it restored (bug #196): then
+    // `up` fails and says so.
+    let held = if made {
+        Holds::PlainShell
+    } else {
+        panes::holds(s, &pane).with_context(|| not_started(daemon))?
+    };
+    match held {
+        Holds::Daemon => {}
+        Holds::PlainShell => {
+            start_daemon_pane(s, &pane, daemon)?;
+            r.daemon_started = true;
+        }
+        Holds::Other(what) => anyhow::bail!(
+            "the `{DAEMON_LABEL}` pane {pane} runs `{what}`, not a plain shell: nothing was typed \
+             and the daemon was not started; end that program and run `b42 up` again"
+        ),
     }
     // A `runs` tab made now stands after a `plan` tab that was there: put the tabs in order.
     layout::order_tabs(s, ws);
@@ -388,9 +402,18 @@ fn layout_fresh(s: &Herdr, root: &str, o: &UpOpts) -> Result<(Vec<&'static str>,
     Ok((labels, daemon))
 }
 
+/// Why the daemon is not there, and how to get it, when herdr cannot reach its pane.
+fn not_started(daemon: &str) -> String {
+    format!(
+        "the daemon was not started and nothing was typed: herdr cannot reach a pane it lists \
+         (bug #196); start it by hand outside herdr with `{daemon}`"
+    )
+}
+
 fn start_daemon_pane(s: &Herdr, pane: &str, daemon: &str) -> Result<()> {
     s.run(&["pane", "rename", pane, DAEMON_LABEL])?;
-    s.run(&["pane", "run", pane, daemon])?;
+    s.run(&["pane", "run", pane, daemon])
+        .with_context(|| not_started(daemon))?;
     Ok(())
 }
 

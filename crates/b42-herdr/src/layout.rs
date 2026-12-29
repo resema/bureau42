@@ -12,10 +12,11 @@
 //! The `data` tab (SYS-45) comes after it: the cost pane on the left, the DB pane on the right.
 
 use crate::Herdr;
+pub use crate::panes::parse_foreground as parse_processes;
 use crate::panes::{
     Column, KEEP_HINT_ROW, KEEP_RUNS_ROW, LEGACY_DAEMON_LABEL, Pane, RUNS_PANE_LABEL, RUNS_TAB,
-    STRIP, StripOpts, Tab, WORKSPACE, ensure_strip, list_panes, list_tabs, parse_created_tab,
-    restart_strip, shell_quote, strip_keep, user_shell, workspace_id,
+    STRIP, StripOpts, Tab, WORKSPACE, ensure_strip, list_panes, list_tabs, needs_start,
+    parse_created_tab, restart_strip, shell_quote, strip_keep, user_shell, workspace_id,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -535,42 +536,6 @@ fn on_path(name: &str) -> bool {
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
-/// The foreground processes of a `pane process-info` answer, each as words:
-/// `argv` when herdr gives it, else `cmdline` split at spaces.
-pub fn parse_processes(json: &str) -> Result<Vec<Vec<String>>> {
-    let v: Value = serde_json::from_str(json).context("pane process-info is not JSON")?;
-    let procs = v["result"]["process_info"]["foreground_processes"]
-        .as_array()
-        .context("pane process-info has no foreground processes")?;
-    Ok(procs
-        .iter()
-        .map(|p| {
-            if let Some(a) = p["argv"].as_array() {
-                a.iter()
-                    .filter_map(|s| s.as_str().map(str::to_owned))
-                    .collect()
-            } else {
-                p["cmdline"]
-                    .as_str()
-                    .map(|c| c.split_whitespace().map(str::to_owned).collect())
-                    .unwrap_or_default()
-            }
-        })
-        .collect())
-}
-
-/// True when `pane` runs what `kind` should. When herdr cannot say, true:
-/// better no second start than a doubled one.
-fn pane_runs(h: &Herdr, pane: &str, kind: Kind) -> bool {
-    match h
-        .run(&["pane", "process-info", "--pane", pane])
-        .and_then(|out| parse_processes(&out))
-    {
-        Ok(procs) => procs.iter().any(|w| kind.is_running(w)),
-        Err(_) => true,
-    }
-}
-
 fn split(h: &Herdr, pane: &str, dir: &str, keep: f32, cwd: Option<&Path>) -> Result<String> {
     let keep = keep.to_string();
     let cwd = cwd.map(|c| c.display().to_string());
@@ -826,7 +791,7 @@ pub fn ensure_in(h: &Herdr, ws: &str, o: &Opts) -> Result<Restarted> {
         else {
             continue;
         };
-        if pane_runs(h, &p.id, kind) {
+        if !needs_start(h, &p.id, |w| kind.is_running(w)) {
             continue;
         }
         if let Some(cmd) = kind.command(o) {

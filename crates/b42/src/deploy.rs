@@ -204,6 +204,7 @@ pub struct Journal {
     pub state: State,
     #[serde(default)]
     pub reason: String,
+    /// The backup to go back to; empty once a rollback has the database back.
     #[serde(default)]
     pub dump: PathBuf,
     /// The migrations of the database when it was dumped.
@@ -733,7 +734,13 @@ impl Deploy<'_> {
         let back = async {
             self.stop().await?;
             release::switch(&self.s.home, &self.j.prev)?;
-            self.restore_live().await?;
+            // An empty `dump`: the database is back already. A rollback that resumes after the
+            // start failed must not restore over work done since.
+            if !self.j.dump.as_os_str().is_empty() {
+                self.restore_live().await?;
+                self.j.dump = PathBuf::new();
+                self.save(State::RollingBack).await?;
+            }
             self.start(&self.j.prev.clone()).await
         };
         if let Err(e) = back.await {
