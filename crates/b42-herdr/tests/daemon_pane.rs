@@ -1181,6 +1181,7 @@ exec "{root}/herdr" "$@"
     for part in ["w2:p20", why, "will not start that pane", "not started"] {
         assert!(e.contains(part), "{part}: {e}");
     }
+    assert!(!e.contains("#196"), "{e}");
     let asked = std::fs::read_to_string(root.join("asked")).unwrap();
     assert_eq!(asked.lines().count(), 1, "{asked}");
     assert!(!r.daemon_started);

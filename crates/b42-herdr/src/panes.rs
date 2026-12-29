@@ -835,6 +835,26 @@ pub enum Holds {
     Other(String),
 }
 
+/// herdr lists the pane with this `restore_error`, so it never gets a terminal (bug #242).
+#[derive(Debug)]
+pub struct Unrestored {
+    pane: String,
+    why: String,
+}
+
+impl std::fmt::Display for Unrestored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Unrestored { pane, why } = self;
+        write!(
+            f,
+            "herdr could not restore pane {pane}: {why} herdr will not start that pane until \
+             herdr is restarted with the directory present"
+        )
+    }
+}
+
+impl std::error::Error for Unrestored {}
+
 /// Ask herdr what `pane` holds, again for a short while unless it is the daemon or a plain shell
 /// (right after it starts, herdr cannot say). An error: it still cannot. Herdr can list restored
 /// panes and yet answer `pane_not_found` for every call on them, for minutes (bug #196). A pane
@@ -857,10 +877,8 @@ pub fn holds(h: &Herdr, pane: &str) -> Result<Holds> {
             && asked == 1
             && let Some(why) = restore_error(h, pane)
         {
-            anyhow::bail!(
-                "herdr could not restore pane {pane}: {why} herdr will not start that pane until \
-                 herdr is restarted with the directory present"
-            );
+            let pane = pane.to_owned();
+            return Err(Unrestored { pane, why }.into());
         }
         if matches!(answer, Ok(Holds::Daemon | Holds::PlainShell)) || asked >= times {
             return answer.with_context(|| {

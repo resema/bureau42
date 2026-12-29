@@ -399,7 +399,7 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
         && let Some(old) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(LEGACY_DAEMON_LABEL))
-        && panes::holds(s, &old.id).with_context(|| not_started(daemon))? == Holds::Daemon
+        && held_by(s, &old.id, daemon)? == Holds::Daemon
     {
         eprintln!("b42: the daemon still runs in the old pane `{LEGACY_DAEMON_LABEL}`; not moved");
         return Ok(());
@@ -412,7 +412,7 @@ pub fn up_in(s: &Herdr, ws: &str, o: &UpOpts, daemon: &str, r: &mut UpReport) ->
     let held = if made {
         Holds::PlainShell
     } else {
-        panes::holds(s, &pane).with_context(|| not_started(daemon))?
+        held_by(s, &pane, daemon)?
     };
     match held {
         Holds::Daemon => {}
@@ -441,6 +441,18 @@ fn layout_fresh(s: &Herdr, root: &str, o: &UpOpts) -> Result<(Vec<&'static str>,
         .map(|k| k.label())
         .collect();
     Ok((labels, daemon))
+}
+
+/// What `pane` holds; an error says that the daemon was not started.
+fn held_by(s: &Herdr, pane: &str, daemon: &str) -> Result<Holds> {
+    panes::holds(s, pane).map_err(|e| {
+        let context = if e.is::<panes::Unrestored>() {
+            "the daemon was not started and nothing was typed".to_owned()
+        } else {
+            not_started(daemon)
+        };
+        e.context(context)
+    })
 }
 
 /// Why the daemon is not there, and how to get it, when herdr cannot reach its pane.
