@@ -33,6 +33,25 @@ they release it. (Issue #149.)
 The owner reads which requirements a feature fulfils, their full text, whether
 they are fulfilled and which stories build them. (Issue #149.)
 
+### StR-21 Work goes on while the owner is away
+
+The owner switches an auto mode on when they leave, for a time they always set,
+in which bureau42 takes the decisions itself instead of waiting; it ends by
+itself when the time runs out, and the owner sees that it is on and since when.
+(Issue #179; owner, 2026-12-27.)
+
+### StR-22 Review what was decided in the owner's absence
+
+The owner sees afterwards what bureau42 decided for them, why, and which of it
+is critical, and keeps or undoes each decision. (Issue #179.)
+
+### StR-23 Some decisions stay with the owner
+
+While the owner is away, bureau42 waits for them on a decision that changes an
+ADR or a stakeholder requirement, or has a high risk of losing data. (Owner,
+2026-12-27, issue #179.) `ASSUMPTION`: also on one that throws work away or
+starts new work.
+
 ### StR-31 A step cannot send data where it likes
 
 A prompt that an agent reads cannot make a step send the owner's Claude login
@@ -47,6 +66,21 @@ owner's Claude login. (Owner, issue #184.)
 
 The owner learns in the Inbox what was refused or stopped, and widens the list
 of allowed places themselves. (Owner, issue #184.)
+
+### StR-71 Be asked what a step needs from me
+
+The owner gets every question a step has for them in the Inbox, word for word,
+without reading handoffs to find it. (Issue #201.)
+
+### StR-72 My answer reaches the work
+
+The work that asked does not go on until the owner has answered, and what runs
+next reads the answer, with no edit of the database by hand. (Issue #201.)
+
+### StR-41 Say which bug is next
+
+The owner says which bug bureau42 works on next, from the command line or the
+Plan tab, and sees that choice until work on it has started. (Issue #188.)
 
 ### StR-81 Take on someone else's issue
 

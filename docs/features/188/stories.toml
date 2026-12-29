@@ -1,0 +1,265 @@
+[[story]]
+id = "first-rule"
+n = 1
+builds = ["SYS-110", "SYS-111", "SYS-113"]
+title = "Store the chosen bug: who may be first, when it holds, what it waits for"
+after = []
+paths = [
+    "crates/b42-store/migrations/*bug_first*.sql",
+    "crates/b42-store/src/first.rs",
+    "crates/b42-store/src/lib.rs",
+    "crates/b42-store/tests/first.rs",
+    "crates/b42-store/tests/schema.rs",
+]
+changes_tests = [
+    "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
+]
+spec = """
+arc42 05 "A chosen bug first" and ADR-0043. One migration with the next free
+number: table `bug_first`, at most one row (`bug_id`, deleted with its bug, and
+`chosen_at`). first.rs offers, for the runner, lanes, command and panes:
+- choose by issue number and optional repository, in one transaction under the
+  plan window's lock (the one a deploy hold is set under). It refuses, naming
+  why and changing nothing: no recorded bug with that number; two repositories
+  with it and none given; `fixing`, `green`, `queued`, `done`; `exception`
+  (also dropped); a bug with a `running` run. Another bug replaces the choice,
+  the same one changes nothing;
+- read the choice; delete it;
+- whether it holds: the bug is `recorded` or `red` and has no run `running`,
+  read from `bugs` and `step_runs` each time;
+- what it waits for, the first that applies, in the order and words of arc42 05
+  "What it waits for": deploy hold; hit usage limit, with its end; no current
+  reading, `the plan usage cannot be read: <why>` or `the plan usage is not
+  known yet`, without a time; plan window, as `usage::guard` judges the step
+  (reproduce or fix), with the reset time when the window alone is at the limit
+  and none when only runs in flight leave no room; CI while `reproducing`; the
+  running step of another bug of its repository; nothing. If the window cannot
+  be judged, as with an invalid settings file, that error is the wait. It reads
+  nothing from Claude Code and never answers "nothing" on an error.
+Done when: the table list test includes `bug_first`, and tests on a TestSchema
+show each refusal, replace and repeat, each case of holds and of the wait (an
+unread usage, an unknown one and a window that cannot be judged among them), and
+that deleting the bug removes the choice.
+"""
+
+[[story]]
+id = "hold"
+n = 2
+builds = ["SYS-112", "SYS-114"]
+title = "While the choice holds, no other run is recorded"
+after = ["first-rule"]
+paths = [
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/error.rs",
+    "crates/b42-runner/tests/first_bug.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-wire/tests/agent.rs",
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-feature/tests/sched.rs",
+    "docs/arc42/08-crosscutting-concepts.md",
+]
+spec = """
+arc42 08 "Holds on new runs" and ADR-0043. While the choice holds, `run_step`
+records no run except the reproduce or fix run of the chosen bug. It checks
+before cloning and again in the reservation transaction, beside the deploy
+hold. agent.rs turns the refusal into a wait (`PlanWindowHeld`): no failed run,
+no Inbox item. Recording the chosen bug's run deletes the choice in the same
+transaction. Plan window, deploy hold and usage limit apply to the chosen bug
+as before. Runs in flight are not touched. In sched.rs no story takes a slot
+while the choice holds.
+Also correct the last sentences of arc42 08 "Holds on new runs" (owner,
+2026-12-27): a deploy hold also holds new merges (SYS-64, the claim in
+crates/b42-queue/src/engine.rs); only the bug put first, the plan window and
+the usage limit leave the merge queue alone. Runs in flight and steps without
+an agent run stay not held. This is a text change and needs no test.
+Done when: that section says so, and tests run the real `run_step` with a fake container runtime on a
+TestSchema (arc42 08 "Tests of a bug put first"): another bug's run and a
+feature's run are refused and leave no run row; the chosen bug's run is
+recorded and the choice is gone, after which the others start; with the window
+full the chosen bug is refused too and stays chosen; a `reproducing` chosen bug
+holds nothing. A scheduler test shows that no story starts while it holds.
+"""
+
+[[story]]
+id = "bug-lane"
+n = 3
+builds = ["SYS-112", "SYS-114"]
+title = "The bug lane ticks the chosen bug first and drops a choice that cannot start"
+after = ["first-rule"]
+paths = [
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/tests/daemon.rs",
+    "crates/b42-wire/tests/first_lane.rs",
+]
+spec = """
+arc42 06 "A bug is put first" and "The chosen bug cannot start". The lane run
+of the chosen bug's repository ticks that bug first, before intake and before
+the other bugs, under its claim. A choice that can never start is deleted, with
+a daemon log line naming the bug and why: the bug is `done` or in `exception`
+(dropped too, which the open-bug list leaves out), or the tick that should
+start its step fails for another reason than a wait. A wait keeps the choice,
+and so does a `reproducing` bug waiting for CI, or one that went back to
+`recorded`.
+Done when: tests on a TestSchema with fake ports show: with bugs #1 and #2 and
+#2 chosen, #2 is ticked first, also when intake fails; the choice stays after a
+wait and while `reproducing`; it is deleted for a done, dropped or exception
+bug and after another error.
+"""
+
+[[story]]
+id = "command"
+n = 4
+builds = ["SYS-110", "SYS-111", "SYS-113"]
+title = "b42 bug start <issue> [--repo]"
+after = ["first-rule"]
+paths = [
+    "crates/b42/src/main.rs",
+    "crates/b42/tests/bug_start.rs",
+]
+spec = """
+`b42 bug start <issue> [--repo]` calls the choose function of first.rs.
+`<issue>` is the issue number, not the row id of `b42 bug show`. It prints that
+the bug is first and what it waits for, with the reset time where known, or,
+with nothing to wait for, that it starts on the daemon's next pass. While the
+plan usage is not known or cannot be read it says so and promises no start. A
+refusal prints why, changes nothing and exits non-zero.
+Done when: tests run the built b42 on a TestSchema: #2 is chosen; at 90 % plan
+usage the answer names the plan window; without a reading it says the usage is
+not known yet; a done bug #1 is refused as done; an unknown number and one in
+two repositories are refused, and `--repo` chooses. Demo "a finished bug is
+refused".
+"""
+
+[[story]]
+id = "board-line"
+n = 5
+builds = ["SYS-113", "SYS-115"]
+title = "The board names the chosen bug and what it waits for"
+after = ["first-rule"]
+paths = [
+    "crates/b42-board/src/model.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/render.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/tests/first_line.rs",
+]
+spec = """
+While there is a choice, `b42 board` shows one line under its tabs, such as
+`first: demo#2, waits for the plan window (frees 12:40)`, with the wait from
+first.rs. Without a choice the screen is as before, and so are the `--demo`
+data. Text from the database loses control characters and is cut to the pane.
+Done when: tests load the board from a TestSchema and render it: the line with
+the plan window, with CI and with nothing to wait for, and no line once the
+choice is deleted. The demo "the board names it until it starts" needs a real
+start and is proven by `start-key`.
+"""
+
+[[story]]
+id = "f149-gate"
+n = 9
+builds = ["SYS-116"]
+title = "Gate: the F149 stories this plan builds on are merged"
+after = ["command", "board-line"]
+paths = ["crates/b42-board/tests/f149_gate.rs"]
+spec = """
+A gate, not a build (owner, 2026-12-27: the order must be enforced). It writes
+no test and no code, and it makes no scenario of the demo pass. The Test step
+looks at the default branch for all three:
+- `layout::plan_chat_command()` (F149 `chat-prompt`);
+- the command `b42 plan-selected` (F149 `roadmap-tab`);
+- the keys `K`, `J`, `p`, `m`, `n`, `i` on the selected feature, with their
+  tests (F149 `pane-actions`, planned in
+  `crates/b42-board/tests/plan_keys.rs`).
+If all three are there: commit nothing and give the verdict `satisfied`, naming
+existing tests that cover each of them, among them tests of the keys. If any is
+missing: commit nothing and write NO `.b42/test.json`. Say in the handoff what
+is missing. The rejection, also of the rerun, is intended: it raises an
+exception to the owner, who answers `retry` once F149 is merged. Never give
+`satisfied` for a part that is missing, and never write a test, a stub or code
+to get past the gate.
+Done when: the story is `satisfied`.
+"""
+
+[[story]]
+id = "chat-command"
+n = 6
+builds = ["SYS-86"]
+title = "The plan chat is told b42 bug start"
+after = ["command", "f149-gate"]
+paths = [
+    "crates/b42-herdr/src/layout.rs",
+    "crates/b42-herdr/tests/chat_bug_start.rs",
+]
+spec = """
+Builds on `layout::plan_chat_command()` of F149 (story `chat-prompt`), which
+`f149-gate` has found on the default branch. Its text also names `b42 bug start <issue>` among the commands that change something, so the
+chat runs it only after the owner's yes.
+Done when: a test finds `b42 bug start` in the returned command.
+"""
+
+[[story]]
+id = "plan-bugs"
+n = 7
+builds = ["SYS-116"]
+title = "The Plan tab lists the bugs, marks the chosen one and selects one"
+after = ["command", "board-line", "f149-gate"]
+paths = [
+    "crates/b42-store/migrations/*plan_bug*.sql",
+    "crates/b42-board/src/plan.rs",
+    "crates/b42-board/src/plan_render.rs",
+    "crates/b42-board/src/selected_render.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42-board/tests/plan_bugs.rs",
+    "crates/b42-board/tests/look/**",
+    "docs/design/prototypes/board/plan-tab.png",
+    "docs/design/look-test.md",
+]
+spec = """
+Built on the three-pane Plan tab of F149 (stories `roadmap-tab` and
+`pane-actions`), which `f149-gate` has found on the default branch. arc42 05
+"Plan tab". The pane `roadmap` lists below
+the milestone rows, in a list `bugs`, number, title and state of every bug that
+is not done or dropped, the chosen one marked. `j`/`k` reach it. A selected bug
+is the new nullable `plan_view.bug_id` (migration, next free number), set
+instead of `feature_id`; `plan-selected` shows its number, title and state.
+Titles lose control characters and are cut to the pane. The `--demo` data get
+sample bugs, the look test's Plan tab reference gains the list `bugs` (arc42 08
+"Tests of a bug put first"), and docs/design/look-test.md says openly that the
+approved drawing has no such list; the look test stays green.
+Done when: tests on a TestSchema show the list without done and dropped bugs,
+the mark, and selection by `j`/`k` from the features to a bug and back, seen
+by `plan-selected`.
+"""
+
+[[story]]
+id = "start-key"
+n = 8
+builds = ["SYS-117"]
+title = "Key s puts the selected bug first"
+after = ["plan-bugs", "hold", "bug-lane"]
+paths = [
+    "crates/b42-board/src/plan.rs",
+    "crates/b42-board/src/plan_render.rs",
+    "crates/b42-board/src/selected_render.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42-board/tests/start_key.rs",
+    "crates/b42-board/tests/look/**",
+    "crates/b42-acceptance/tests/f188.rs",
+]
+spec = """
+`s` on a selected bug, in either pane through the shared key handler, calls the
+same choose function as `b42 bug start` through the pane's writer, at once and
+without a question. A refusal shows in that pane and nothing changes. On a
+selected feature `s` does nothing. The hint line names the key.
+Done when: tests with a fake writer show the call for a selected bug, none for
+a feature, and a shown refusal; after `s` on #2 the choice and the mark are as
+after `b42 bug start 2`. Every scenario of feature.md's acceptance demo passes.
+crates/b42-acceptance/tests/f188.rs proves "the board names it until it
+starts" with a real start: #2 is chosen while no run may start, the board names
+it; then the real `run_step` with a fake container runtime records the run of
+#2, and the board, loaded again, has no such line.
+"""

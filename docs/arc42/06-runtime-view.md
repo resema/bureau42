@@ -1,5 +1,14 @@
 # 6. Runtime view
 
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), F179 (ADR-0034 to ADR-0036) and feature #184 (ADR-0038, ADR-0039).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030) and F201 (ADR-0048).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F188 (ADR-0043).
+
 This file so far holds only the scenarios of F141 (ADR-0023), F149
 (ADR-0029, ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209
 (ADR-0065).
@@ -127,6 +136,65 @@ and its `plan-chat` with the three panes, and the old chat session ends. A
 `plan` pane elsewhere is left as it is. A tab that the owner closed stays
 closed.
 
+## One pass of auto mode (F179)
+
+Every 10 seconds, in `b42d`, beside the lanes so that a long step delays no
+answer. It does nothing while auto mode is off or a deploy holds (a rollback
+would lose what it wrote). The numbers here are `ASSUMPTION`.
+
+1. Take open items without an `auto_left` row for this period, oldest first, up
+   to 3 runs at a time.
+2. Classify. A case that waits gets its `auto_left` row and no run.
+3. Apply the rules that need no agent: ADR and StR files, data loss, protected
+   files, the repository, the once-only limits. A hit is `auto_left`, no run.
+4. Run `decide` (90 seconds), restricted as in ADR-0035 point 6. It is
+   headless and has a follow pane on the Runs tab (ADR-0036). Its pack holds
+   the item, the diff (for a deploy, from the running build to the one offered)
+   and the changed migrations. A diff over 400 000 characters cannot be rated
+   and is not run.
+5. Gate the proposal. A run that had another tool or mode, or whose proposal
+   holds the token, gives none. In one transaction, only if auto mode is still
+   on and the item still open: write the answer as `bureau42` and the record.
+   Else write nothing.
+
+A run refused by the usage guard or stopped by the usage limit leaves no
+`auto_left` row, so a later pass tries again. Any other failure does.
+
+```text
+lane        Inbox row          decide pass        run        GitHub
+ |-- raise ----->|                  |              |            |
+ |               |<-- open? --------|              |            |
+ |               |                  |-- files, diff ----------->|
+ |               |                  |-- pack ----->|            |
+ |               |                  |<- proposal --|            |
+ |               |<- answer+record -|  (on, open)  |            |
+ |<-- answer ----|                  |              |            |
+```
+
+## Switching and the end
+
+`b42 auto on --for 8h` and the board key write `auto_mode`. It is on while the
+database's clock is before the end and nobody switched it off; no timer has to
+fire. `off`, and the board after switching off, show the critical list.
+
+## Keep and undo
+
+`keep` marks the record. For an open question it also asks the decision lane to
+remove the unconfirmed mark, on the branch or by a `keep/<n>` pull request.
+
+`undo` of a merged protected path of a bug:
+
+```text
+owner       auto_undos     bug lane          queue             owner
+ | undo 4 ----->|              |                |                |
+ |              |<-- tick -----|                |                |
+ |              |              |-- revert PR -->|-- SYS-62 item->|
+ |              |              |                |<-- approve ----|
+ |              |              |<-- merged -----|                |
+ |              |              |-- fix again on a fresh branch ->|
+ |              |              |                |-- SYS-62 item->|
+```
+
 ## A step run behind its proxy
 
 ```text
@@ -165,6 +233,114 @@ runner                 Docker                proxy              Inbox
 6. The lane raises the exception of its work item at once, without the
    automatic rerun. `retry` reruns the step with the finding (never the value)
    as new input (SYS-9); `drop` drops the work, as other exceptions do.
+
+## A step asks, the owner answers (F201)
+
+The bug of the issue, with a question in the Reproduce handoff
+(`ASSUMPTION` throughout).
+
+```text
+lane                     Postgres             GitHub               owner
+ | accept Reproduce       |                     |                     |
+ |-- push -------------------------------------->|                     |
+ |-- save + question + item -->|                |                     |
+ |-- toast --------------------------------------------------------->|
+ | wait for red CI (not gated) |                |                     |
+ |<------------------------------ red ----------|                     |
+ | gate: held             |<-- answer + note ---------------------------|
+ | gate: all answered     |                     |                     |
+ |-- commit `## Owner answers` ---------------->|                     |
+ |-- stored copy, settled -->|                  |                     |
+ | start Fix, answers in its pack               |                     |
+```
+
+1. The lane accepts the step as today. A rejected or failed run records no
+   question.
+2. The push comes first. The lane's new state, its stored handoff and the
+   questions are then saved in one transaction. A crash before it leaves no
+   question, and the step runs again as it does today; a crash after it asks
+   nothing twice. The toast follows the transaction (SYS-11).
+3. CI waits and queue polls go on.
+4. At the next gated point the lane returns `Waiting` while an item is open.
+5. When the items of one handoff are all answered, the gate reads the file on
+   the branch, adds the questions and answers, and commits it, only if the
+   file is still as read. It then updates the stored copy, rebuilds the
+   description of an open pull request and sets `settled_at`.
+6. The gate is free; the next step starts.
+
+A failed commit leaves the rows unsettled and the next pass tries again. A
+crash after the commit is harmless: the file already names the item, so
+nothing is added twice. With no branch (`satisfied`), or with the branch or
+file gone, only the stored copy is written.
+
+### Where the gate is
+
+| Work | Gated | Not gated |
+| --- | --- | --- |
+| Bug | Reproduce, Fix, open and queue the PR | CI waits, queue |
+| Feature | Shape, Design, Cut, Check, T1, T2, queueing | queue |
+| Story | Test, Build, Resolve, queueing | CI waits, queue |
+| Acceptance | Accept, queueing | CI waits, bugs, queue |
+
+Fix asks `close_if_green` first, so a bug that needs no fix still closes.
+Rebase follows a failed queue entry, so no question can be open then.
+
+### A held story
+
+The scheduler starts no run for it and does not count it against the story
+cap, whatever its state. A `satisfied` story with an unsettled question is not
+done: stories after it wait and the feature is not `built`. The scheduler
+settles it, since no lane ticks a `satisfied` story.
+
+### Work that is dropped
+
+A pass of `b42d` closes the open question items of a bug, feature, story or
+acceptance that is dropped or done, or whose issue is closed. The item gets
+the answer `cleared`, appended to its options as the observer does. Only the
+answer `answer` settles a question, so work whose issue was closed by hand
+stays held.
+
+## A bug is put first while the plan window is full
+
+```text
+owner      b42            Postgres            feature lanes     bug lane
+ | bug start 2 |-- row ------>|                    |               |
+ |<-- "first, waits" ---------|                    |               |
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- wait: window --->|               |
+ |       window frees         |                    |               |
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- wait: #2 first ->|               |
+ |             |              |<-- reserve reproduce #2 -----------|
+ |             |              |-- run recorded, row deleted ------>|
+ |             |              |<-- reserve run ----|               |
+ |             |              |-- ok, if room ---->|               |
+```
+
+1. `b42 bug start` sets the choice and prints what the bug waits for. While the
+   plan usage is not known or cannot be read, it says so and promises no start
+   on the next pass (arc42 05 "What it waits for").
+2. From then on every other reservation is refused while the choice holds. The
+   refused lane leaves its work as it is and asks again on its next pass.
+3. The bug lane of the repository ticks the chosen bug first, before intake, so
+   a failing intake cannot leave it unticked.
+4. Recording its run deletes the choice. The others start as before.
+
+A lane run of that repository that is in another bug's step finishes it first.
+The chosen bug is taken on the next lane run at the latest.
+
+## The chosen bug waits for CI
+
+The bug is `reproducing`: the choice does not hold, and others start. The poll
+moves it to `red`; from then on the choice holds, and the next lane run starts
+the fix, which ends the choice.
+
+## The chosen bug cannot start
+
+The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
+`done` (its test is green already) or `exception`, or the tick failed for
+another reason than a wait, as with an unreadable `bureau42.toml`. The bug
+lane deletes the choice and the daemon log says which bug and why.
 
 ## `b42 adopt` (#209)
 
