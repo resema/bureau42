@@ -2,8 +2,8 @@
 
 ## State
 
-- The queue part of `b42::stuck::look` (`crates/b42/src/stuck.rs`) now has
-  two more rules:
+- The queue part of `b42::stuck::look` (`crates/b42/src/stuck.rs`) has two
+  more rules:
   - A `queued` entry is not reported while an entry of the same repository
     added before it is `updating` or `checking`. While a queue run holds the
     repository, any entry in flight hides it.
@@ -14,15 +14,15 @@
 - An `updating` that never ends is reported after 30 minutes, as before. An
   entry whose Inbox item is open still shows as waiting.
 - SYS-74 in `docs/requirements/system.md` says the new rules.
-- Checked again on 2026-12-28 at 373c1fc: the fix was already there, so no
+- Checked again on 2026-12-29 at 4919e2d: the fix was already there, so no
   code changed in this run. Only this handoff changed.
 - After `b42-postgres`, `cargo nextest run --workspace --profile ci
   --no-fail-fast`: 1149 tests passed, 1 skipped, the two `sys74_bug202_*`
   tests among them. `cargo clippy --workspace --all-targets -- -D warnings`
   and `cargo fmt --all --check` are clean.
-- No test file changed by the fix.
-- The CI output file given to this run was empty. No failure was reproduced
-  here.
+- No test file changed in this run.
+- The CI output given to this run was one line, `The fix step produced no
+  commit.`, with no test output. The two named tests did not fail here.
 
 ## Assumptions
 
@@ -39,10 +39,10 @@ none
 
 ## Next
 
-- Not changed, and likely the next bug: the queue itself gives up on pending
-  checks after 30 minutes (`RunOpts::default()`, `engine.rs`), so a CI run of
-  50 minutes fails the entry with `timed out waiting for checks`. Seen in the
-  code only, not run.
+- QUESTION: Should the queue's own wait for checks be raised above 30
+  minutes, as a separate bug? By the code (`RunOpts::default()`,
+  `engine.rs`), a CI run of 50 minutes fails the entry with `timed out
+  waiting for checks`. This was not changed or run here.
 - Because of that timeout, the 60-minute limit is reached under the daemon
   only when the queue run itself hangs. A dead run frees the lock, so its
   entry is reported after 30 minutes.
