@@ -284,17 +284,34 @@ impl Widget for Screen<'_> {
                 fg(DIM),
             );
         }
-        if let Some(message) = &app.message {
-            let width = usize::from(area.width).saturating_sub(1);
+        let width = usize::from(area.width).saturating_sub(1);
+        let status = match app.question() {
+            Some((question, typed)) => Some(prompt_line(question, typed, width)),
+            None => app.notice().map(|notice| clip(notice, width)),
+        };
+        if let Some(status) = status {
             buf.set_stringn(
                 area.x + 1,
                 area.bottom() - 1,
-                format!("{:<width$}", clip(message, width)),
+                format!("{status:<width$}"),
                 width,
                 fg(YELLOW),
             );
         }
     }
+}
+
+/// An open question with what is typed, in at most `width`: a long answer shows its end.
+pub(crate) fn prompt_line(question: &str, typed: &str, width: usize) -> String {
+    let room = width.saturating_sub(question.chars().count() + 3);
+    let length = typed.chars().count();
+    let shown = if length <= room {
+        typed.to_owned()
+    } else {
+        let tail = typed.chars().skip(length + 1 - room.max(1));
+        format!("…{}", tail.collect::<String>())
+    };
+    clip(&format!("{question}: {shown}▏"), width)
 }
 
 /// One frame as plain text, without styling.
