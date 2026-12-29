@@ -1145,3 +1145,54 @@ kept as first. (StR-41. `ASSUMPTION`: the place, the fields and the mark.)
 WHEN the owner presses `s` on a selected bug in the Plan tab, THE SYSTEM SHALL
 do what `b42 bug start` does for it, with the same refusals shown in the pane.
 (StR-41. `ASSUMPTION`: the key.)
+
+## Feature 234: pause and resume
+
+From [the feature](../features/234/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges.
+
+### SYS-170 A pause is its own record
+
+WHEN the owner runs `b42 pause [--note "<why>"]` or pauses from the board, THE
+SYSTEM SHALL keep in Postgres, apart from a deploy's hold, a pause for all
+repositories with who made it, when and why. (StR-101. `ASSUMPTION`: all
+repositories; the note is optional.)
+
+### SYS-171 Nothing new starts while paused
+
+WHILE bureau42 is paused, THE SYSTEM SHALL start no agent step run and no
+merge-queue entry, SHALL let the runs and entries in flight finish, and SHALL
+treat what it holds back as waiting, not as failed. (StR-101. `ASSUMPTION`:
+every agent run, one started by hand included.)
+
+### SYS-172 Resume
+
+WHEN the owner runs `b42 resume` or resumes from the board, THE SYSTEM SHALL end
+the pause, and SHALL start the waiting work from the next pass on, within its
+other rules. (StR-101.)
+
+### SYS-173 Only the owner pauses and resumes
+
+THE SYSTEM SHALL pause and resume only by the owner's command on the host or the
+owner's action on the board, and never by a step, a lane or auto mode. (StR-101.
+`ASSUMPTION`: access to the host and the board stands for the owner.)
+
+### SYS-174 A deploy leaves the pause as it is
+
+WHEN `b42 deploy` runs during a pause, goes back included, THE SYSTEM SHALL
+neither end or change the pause nor take it for the deploy's own hold, so that
+lifting a hold leaves the pause and `b42 resume` leaves a hold. (StR-101.
+`ASSUMPTION`: a release older than this feature is not covered.)
+
+### SYS-175 The pause is shown
+
+WHILE bureau42 is paused, THE SYSTEM SHALL show on the board, in `b42 status
+--line` and in the Inbox that it is paused, since when and why. (StR-102.
+`ASSUMPTION`: in the Inbox a line above the items, not an item.)
+
+### SYS-176 A held queue entry is not stuck
+
+WHILE bureau42 is paused, THE SYSTEM SHALL NOT report a queue entry that only
+waits for the resume as stuck, neither in `b42 stuck` nor in the observer, and
+SHALL count its time under SYS-74 from the resume. (StR-102. `ASSUMPTION`: the
+whole entry.)
