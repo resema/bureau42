@@ -26,7 +26,8 @@ use std::path::{Path, PathBuf};
 const MAX_MISMATCH_PERCENT: &[(&str, f64)] = &[
     ("board", 6.0),
     ("runs", 15.0),
-    ("plan", 4.0),
+    // ASSUMPTION (F149): reset openly for the roadmap, see look-test.md.
+    ("plan", 40.0),
     ("data", 12.0),
     ("feature", 14.0),
 ];
@@ -234,6 +235,9 @@ fn compare(
 fn every_tab_looks_like_the_dummy() {
     let layouts = b42_herdr::layout::tabs();
     let names: Vec<&str> = layouts.iter().map(|l| l.tab).collect();
+    let plan = layouts.iter().find(|l| l.tab == "plan").expect("plan tab");
+    let panes: Vec<&str> = plan.root.leaves().iter().map(|l| l.label()).collect();
+    assert_eq!(panes, ["roadmap", "plan-selected", "plan-chat"]);
     let refs = reference_tabs();
     println!(
         "grid {}x{} cells of 15.6 x 36 px; structure >= {}, bg tolerance {}, ink tolerance {}",

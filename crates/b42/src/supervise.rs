@@ -62,7 +62,13 @@ pub async fn command() -> Result<i32> {
     let mut crashes: Vec<Instant> = Vec::new();
     loop {
         let path = b42d(&home)?;
-        let mut child = Command::new(&path)
+        let mut command = Command::new(&path);
+        // The daemon pane's herdr variables end here: an agent CLI that b42d starts would
+        // report its session for this pane, and herdr would resume it there (bug #242).
+        for v in b42_herdr::HERDR_VARS {
+            command.env_remove(v);
+        }
+        let mut child = command
             .env("B42_SUPERVISED", std::process::id().to_string())
             .stderr(Stdio::piped())
             .spawn()

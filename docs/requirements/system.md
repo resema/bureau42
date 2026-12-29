@@ -339,6 +339,12 @@ the actual usage from Claude Code on the host, at most once a minute after a
 failure. IF the usage cannot be read, THEN THE SYSTEM SHALL NOT start a run and
 SHALL say why in the daemon log and the cost pane. (Owner, 2026-12-26, #145.)
 
+THE SYSTEM SHALL NOT start a run on a reading older than a few minutes; it
+SHALL read the usage again first. WHEN the usage read has a week line and no
+current-session line, THE SYSTEM SHALL take the 5-hour window as 0 % used.
+(Issue #208.) ASSUMPTION: "a few minutes" is 5, and the usage is read anew
+from 4 minutes on; the cost pane still shows a reading for 30 minutes.
+
 IF a run hits Claude's usage limit, THEN THE SYSTEM SHALL end it with the reason
 `usage-limit`, treat it as a wait and not as a failure, and start no run before
 the reset time Claude named. (Issue #159.) ASSUMPTION: the message is a
@@ -620,6 +626,13 @@ merged differs from what was approved. WHEN a pull request touches a `never`
 path, THE SYSTEM SHALL NOT merge it. THE SYSTEM SHALL match `ask` and `never`
 without regard to case, and WHERE either is set SHALL count a path with
 non-ASCII characters as protected. (G5.Q2 A; ADR-0021.)
+
+WHEN the owner sends a bug's pull request back, THE SYSTEM SHALL give the note
+to every later fix run. WHERE the note asks for a test, THE SYSTEM SHALL accept
+new tests despite the rule against changing test files, still reject a change
+to a file of the reproduce commit, and, when no test is added, say so at the
+top of the pull request's description. (`ASSUMPTION`, to be confirmed by the
+owner; bug #187.)
 
 ### SYS-63 Required checks succeed
 
@@ -1023,3 +1036,256 @@ WHEN THE SYSTEM stops a push, THE SYSTEM SHALL raise an Inbox exception that
 says what was found (its kind, commit, file and line, or why the scan did not
 complete) and offers to run the step again or to drop the work. (StR-32,
 StR-33. `ASSUMPTION`: the two options.)
+
+## Feature 201: a step's question reaches the owner
+
+From [the feature](../features/201/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges.
+
+### SYS-140 How a step asks the owner
+
+WHEN an agent step other than Shape that writes a handoff starts, THE SYSTEM
+SHALL tell it to mark each question the owner must decide as a list item in
+`## Next` of the handoff that starts with `QUESTION:`. (StR-71. `ASSUMPTION`:
+the marker; Shape is left out, as ADR-0005 has it ask nothing.)
+
+### SYS-141 A question item
+
+WHEN THE SYSTEM accepts a handoff, other than Shape's, with marked questions,
+THE SYSTEM SHALL raise for each one, once, an Inbox item of kind `question` with
+the question word for word, what asked it and its context, and the one option
+`answer`, which it refuses without a note. (StR-71. `ASSUMPTION`: kind, option
+and note.)
+
+### SYS-142 Work waits for its answer
+
+WHILE a question item of a bug, feature or story is unanswered, THE SYSTEM SHALL
+start no further agent step of it, raise no T1 or T2 item for it, pass no T2 and
+merge no pull request of it, and SHALL go on with other work. (StR-72.
+`ASSUMPTION`: T1, T2 and the merge; a story holds only itself.)
+
+### SYS-143 The answer in the handoff
+
+WHEN every question of a handoff is answered, THE SYSTEM SHALL write each
+question and its answer word for word into `## Owner answers` of the stored
+copy of that handoff and, where the handoff was committed to a branch, of the
+file on that branch (a `satisfied` Test step commits none, SYS-35), and give
+them to the next step before it starts. (StR-72. `ASSUMPTION`: the daemon's
+commit and the prompt.)
+
+### SYS-144 A question that no longer matters
+
+WHEN a bug or feature is dropped or its issue is closed, THE SYSTEM SHALL close
+its unanswered question items. (StR-71. `ASSUMPTION`.)
+
+### SYS-145 A question is one more owner touch
+
+THE SYSTEM SHALL raise a question item also where it is a further Inbox item
+than the two of SYS-26, or an owner touch without an exception under SYS-43 or
+SYS-56, and for a bug also beyond the exceptions of ADR-0002, which narrows
+those three requirements and widens that decision. (StR-71. `ASSUMPTION`.)
+
+### SYS-146 Only the owner answers a question
+
+WHILE an auto mode answers Inbox items for an absent owner (#179), THE SYSTEM
+SHALL leave every question item open for the owner. (StR-72. `ASSUMPTION`.)
+
+## Feature 188: start a chosen bug first
+
+From [the feature](../features/188/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. SYS-116 adds a list of bugs to the
+drawing that SYS-89 names (`ASSUMPTION`).
+
+### SYS-110 Put a bug first
+
+WHEN the owner runs `b42 bug start <issue>` for a recorded bug that has an agent
+step ahead and none running, THE SYSTEM SHALL keep that bug, and no other, as
+the bug to start first. (StR-41. `ASSUMPTION`: one over all repositories; the
+states `recorded`, `reproducing` and `red`.)
+
+### SYS-111 A bug that cannot be started
+
+IF `b42 bug start` names no recorded bug, more than one, or a bug that has no
+agent step ahead or has one running, THEN THE SYSTEM SHALL say why, change
+nothing and end with a non-zero exit code. (StR-41.)
+
+### SYS-112 The first bug's step starts before any other
+
+WHILE the next agent step of the bug put first is ready to start, THE SYSTEM
+SHALL start no other agent run, of any bug or feature, before that step has
+started, and SHALL let runs in flight finish. (StR-41. `ASSUMPTION`: the hold
+over all lanes and repositories; none while the bug waits for CI. The step
+itself starts only when SYS-38 allows.)
+
+### SYS-113 Say that the first bug waits
+
+WHEN the owner puts a bug first while no run may start, THE SYSTEM SHALL say
+that the bug is first, what it waits for and, where known, from when runs may
+start. (StR-41. `ASSUMPTION`.)
+
+### SYS-114 The choice ends
+
+WHEN the step of the bug put first has started, or cannot start for another
+reason than a wait, THE SYSTEM SHALL no longer keep that bug as first. (StR-41.
+`ASSUMPTION`: the second case, with a line in the daemon log.)
+
+### SYS-115 The board names the first bug
+
+WHILE a bug is kept as first, THE SYSTEM SHALL show on the board which bug it
+is and what it waits for. (StR-41.)
+
+### SYS-116 Bugs in the Plan tab
+
+THE SYSTEM SHALL list in the Plan tab, below the milestone rows, every bug that
+is not done or dropped with its number, title and state, and SHALL mark the bug
+kept as first. (StR-41. `ASSUMPTION`: the place, the fields and the mark.)
+
+### SYS-117 Start the selected bug
+
+WHEN the owner presses `s` on a selected bug in the Plan tab, THE SYSTEM SHALL
+do what `b42 bug start` does for it, with the same refusals shown in the pane.
+(StR-41. `ASSUMPTION`: the key.)
+
+## Feature 190: Claude and Codex runs in parallel
+
+From [the feature](../features/190/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. Once it does, SYS-120 and SYS-121
+narrow to the runs of Claude only these rules of SYS-38: the plan window, usage
+that cannot be read and a hit usage limit. Its rule on a settings file that is
+not valid stays for every run: while it is not valid, no Claude run and no Codex
+run starts. SYS-122 narrows the story cap of SYS-37 and leaves the feature cap
+of SYS-83 as it is (`ASSUMPTION`). SYS-122 also says when the hold of a bug put
+first (F188, ADR-0043, neither in this branch) counts (`ASSUMPTION`).
+
+### SYS-120 A Codex run passes Claude's limits
+
+WHEN a step routed to Codex is due, THE SYSTEM SHALL start it whatever Claude's
+plan window, its readability or a hit Claude usage limit say. (StR-51.)
+
+### SYS-121 Claude's window counts Claude only
+
+WHEN THE SYSTEM judges whether a Claude run may start, THE SYSTEM SHALL count
+Claude runs only, in the usage in flight and in the usage expected of a step.
+(StR-51.)
+
+### SYS-122 Waiting work holds nothing back
+
+WHILE work waits for the limit of one CLI, THE SYSTEM SHALL go on starting work
+routed to the other, counting no story that only waits against the story cap,
+never running more story runs at once than that cap, starting no feature of
+`next` beyond the feature cap of SYS-83, which counts a waiting feature too, and
+letting a bug put first (F188, ADR-0043) hold runs of either CLI only while that
+bug's own step could start, so no Codex run while it waits for a full Claude
+window.
+(StR-51. `ASSUMPTION`: the rules about both caps and the bug put first.)
+
+### SYS-123 The CLI of each run
+
+THE SYSTEM SHALL record with every step run which CLI it runs on, from its
+start, and count a run recorded before this as Claude's. (StR-51, StR-52.)
+
+### SYS-124 The Codex budget
+
+WHILE the Codex spend of this month reaches `codex_monthly_budget_usd` ($10
+without the key) or that of today reaches `codex_daily_budget_usd` of the host's
+settings file, counting, with at least one Codex run in flight, also the spend
+expected of the runs in flight and of the new run, THE SYSTEM SHALL start no
+Codex run, let the runs in flight finish and hold no Claude run for it. (StR-52.
+Both keys, each optional, and the $10: owner, 2026-12-27. `ASSUMPTION`: no daily
+limit without the daily key, calendar days and months in the host's time zone,
+and the expected spend as in the feature.)
+
+### SYS-125 What a Codex run costs
+
+WHEN a Codex run ends, THE SYSTEM SHALL record its cost in dollars from its
+tokens and the owner's prices for its model, and SHALL record the spend expected
+of its step when it reported no tokens. (StR-52. `ASSUMPTION`: both rules.)
+
+### SYS-126 No price, no Codex run
+
+IF the model of a Codex step has no price in the settings file, THEN THE SYSTEM
+SHALL NOT start the run and SHALL say which price is missing. (StR-52.
+`ASSUMPTION`.)
+
+### SYS-127 Both limits on screen
+
+THE SYSTEM SHALL show on the board, in the cost pane and in the cost line that
+`b42 cost --line` prints both Claude's plan window and the Codex spend of this
+month and of today, each against its budget where it has one, and which limit
+makes work wait. (StR-53. The `runs` tab has no cost line, removed on
+2026-12-24; SYS-45 still places one there.)
+
+### SYS-128 The run mode per CLI
+
+WHILE `B42_RUN_MODE` is `interactive`, THE SYSTEM SHALL run each Claude run as
+an interactive session and each Codex run headless. (StR-51. Codex headless:
+owner, 2026-12-24, Q6 A of the Codex design. `ASSUMPTION`: that the variable
+then acts on Claude runs only.)
+
+## Feature 199: rehearse each deploy
+
+From [the feature](../features/199/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. It adds a step to the deploy of
+SYS-64, which otherwise holds.
+
+### SYS-130 Rehearse before anything stops
+
+WHEN `b42 deploy` has built a commit, THE SYSTEM SHALL rehearse it on a second
+instance and SHALL hold no new work and stop nothing of the live instance until
+the rehearsal has passed. (StR-61. `ASSUMPTION`: the rehearsal comes before the
+hold.)
+
+### SYS-131 A rehearsal instance of its own
+
+WHEN a rehearsal starts, THE SYSTEM SHALL give it its own `B42_HOME`, its own
+herdr with its own `XDG_CONFIG_HOME` and no inherited `HERDR_*`, and its own
+database container with a new random password, published on 127.0.0.1 only and
+restored from a fresh dump of the live database. (StR-61, StR-62.)
+
+### SYS-132 The rehearsal does what the deploy does
+
+WHEN a rehearsal runs, THE SYSTEM SHALL start the old build in its herdr with
+`b42 up` on the unmigrated database, stop it and its herdr, start the new build,
+which migrates the database, stop it and start the old build again, restoring
+the dump first if a migration ran, and SHALL require after each start a
+heartbeat of that build. (StR-61. `ASSUMPTION`: the old build is started
+first.)
+
+### SYS-133 A rehearsal cannot act
+
+WHILE a rehearsal runs, THE SYSTEM SHALL keep its database free of registered
+repositories and of work before any daemon starts on it, and SHALL give its
+processes no GitHub login, no Docker, no `claude` and no access to the live
+database, the live herdr or the owner's herdr. (StR-62. `ASSUMPTION`: this way
+and no flag.)
+
+### SYS-134 A failed rehearsal stops the deploy
+
+IF a rehearsal step fails or cannot run, THEN THE SYSTEM SHALL end the deploy
+as failed with the live daemon running, and SHALL raise an Inbox exception that
+names the step, the reason, the last log lines and the command that installs the
+release by hand. (StR-61, StR-63. `ASSUMPTION`: `b42 deploy` has no option to
+skip the rehearsal.)
+
+### SYS-135 A rehearsal ends in time
+
+IF a rehearsal has not passed within 10 minutes, THEN THE SYSTEM SHALL fail it
+at the step it is in. (StR-61. `ASSUMPTION`: 10 minutes.)
+
+### SYS-136 A rehearsal leaves nothing
+
+WHEN a rehearsal ends, passed or failed, and WHEN `b42 deploy` finds one left
+by a deploy that died, THE SYSTEM SHALL stop its daemon and herdr and remove
+its folder, database container and dump. (StR-62. `ASSUMPTION`: the logs are
+kept in the deploy log.)
+
+### SYS-137 Install a release by hand
+
+WHEN a person runs `b42 install <sha>` for a built release while no deploy runs,
+THE SYSTEM SHALL end any unfinished deploy, hold new steps and merges without
+waiting for running work, stop the daemon and its herdr, then back up the
+database and check that the backup restores, point `current` at the release,
+start it and wait up to 2 minutes for its heartbeat, without one go back as
+SYS-64 does and report the failure, and lift the hold once the new or the old
+release beats. (StR-63. `ASSUMPTION`: the hold, the backup after the stop, the
+way back and the ending of an unfinished deploy.)

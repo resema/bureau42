@@ -15,6 +15,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+/// What a fix does to test files under a note that asks for a test.
+#[derive(Default)]
+struct RequestedTests {
+    /// The changed test files the note allows.
+    allowed: Vec<String>,
+    /// Those of them that are new on the branch.
+    new: Vec<String>,
+    /// One of the allowed files gains lines.
+    adds_lines: bool,
+}
+
 /// The five ports of the lane.
 #[derive(Clone)]
 pub struct Ports {
@@ -66,6 +77,13 @@ fn fix_summary(commits: &[CommitInfo]) -> String {
         subjects.join("; "),
         files.join(", ")
     )
+}
+
+/// The owner's note, when it asks for a test (SYS-62).
+fn test_request(bug: &Bug) -> Option<&str> {
+    bug.owner_note
+        .as_deref()
+        .filter(|n| policy::asks_for_test(n))
 }
 
 /// The text a failed CI run feeds back: the log tail, else the test messages.
@@ -197,8 +215,15 @@ impl Lane {
         } else {
             ""
         };
+        let unmet = match test_request(bug) {
+            Some(note) if !bug.owner_test_added => format!(
+                "Not done: you sent the pull request back with a request for a test, and no \
+                 pushed fix adds one. Your note: {note}\n\n"
+            ),
+            _ => String::new(),
+        };
         let body = format!(
-            "Bug #{n} \"{}\" stopped.\n\n\
+            "Bug #{n} \"{}\" stopped.\n\n{unmet}\
              What happened: {title}.\n\n\
              What was tried: the work of the `{}` state ran{rerun}. The error text:\n\n{text}\n\n\
              What each option does:\n{retry_line}- {DROP}: leave the bug stopped, nothing more runs\n",
@@ -588,13 +613,18 @@ impl Lane {
         let branch = bug.branch.clone().context("red without branch")?;
         let hpath =
             handoff::path(Work::Bug, bug.issue_number, Step::Fix).expect("fix has a handoff");
-        let (prompt, pack) = prompts::fix(
+        let (mut prompt, mut pack) = prompts::fix(
             &Self::issue(bug),
             &policy,
             &bug.failing_tests,
             bug.input.as_deref().unwrap_or(""),
             &hpath,
         );
+        // Kept apart from `input`, which a rejected fix or a red CI overwrites.
+        if let Some(note) = &bug.owner_note {
+            prompt.push_str(&prompts::send_back(note, &bug.repro_files));
+            pack.push(("owner-note.txt".into(), note.clone()));
+        }
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
@@ -617,7 +647,14 @@ impl Lane {
                 .await;
         }
         let commits = handoff::strip(&res.commits, &hpath);
-        match policy::check_fix(&policy, &commits, &bug.repro_files) {
+        let tests = match test_request(bug) {
+            Some(_) => {
+                self.requested_tests(bug, repo, &policy, &branch, &commits)
+                    .await?
+            }
+            None => RequestedTests::default(),
+        };
+        match policy::check_fix_allowing(&policy, &commits, &bug.repro_files, &tests.allowed) {
             FixVerdict::Never(m) => {
                 return self
                     .raise(bug, State::Red, "fix touches a never path", m)
@@ -645,11 +682,87 @@ impl Lane {
             .push_branch(repo, &res.repo_dir, &branch, false)
             .await?;
         bug.green_sha = Some(sha);
+        bug.owner_test_added |= tests.adds_lines;
+        bug.owner_new_tests.extend(tests.new);
         // What the fix changed, for the note that closes the issue.
         bug.detail = fix_summary(&commits);
         bug.input = None;
         bug.set_state(State::Fixing);
         Ok(Outcome::Advanced)
+    }
+
+    /// The test files a fix may change for a note that asks for a test: a new file, one an
+    /// earlier fix created for the note, or one that only gains lines. Never a file of the
+    /// reproduce commit.
+    async fn requested_tests(
+        &self,
+        bug: &Bug,
+        repo: &RepoRef,
+        policy: &Policy,
+        branch: &str,
+        commits: &[CommitInfo],
+    ) -> Result<RequestedTests> {
+        let mut files: Vec<&String> = commits
+            .iter()
+            .flat_map(|c| c.files.iter().chain(c.removed.keys()))
+            .filter(|f| policy.is_test_path(f) && !bug.repro_files.contains(f))
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        let mut tests = RequestedTests::default();
+        for f in files {
+            let adds = commits
+                .iter()
+                .any(|c| c.added.get(f).is_some_and(|l| !l.is_empty()));
+            let removes = commits.iter().any(|c| c.removed.contains_key(f));
+            if !bug.owner_new_tests.contains(f) {
+                // The branch as it is before this fix is pushed.
+                if self.ports.code.read_file(repo, branch, f).await?.is_none() {
+                    tests.new.push(f.clone());
+                } else if removes || !adds {
+                    continue;
+                }
+            }
+            tests.adds_lines |= adds;
+            tests.allowed.push(f.clone());
+        }
+        Ok(tests)
+    }
+
+    /// Put at the top of the description, which the merge queue's Inbox item shows, that the
+    /// owner's request for a test was not met; or take that line out again.
+    async fn describe_again(&self, bug: &Bug, repo: &RepoRef, pr: i32, branch: &str) -> Result<()> {
+        // Only a send-back can have left such a line in the description.
+        if bug.owner_note.is_none() {
+            return Ok(());
+        }
+        let mut top = self.proofs(bug);
+        if let Some(note) = test_request(bug).filter(|_| !bug.owner_test_added) {
+            // One line: the item shows only the first lines of the description.
+            let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+            top = format!(
+                "**Not done: you asked for a test, and the fix adds none.** Your note: {note}\n\n\
+                 {top}"
+            );
+        }
+        let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
+        let line = handoff::run_line(Step::Fix, run);
+        let dir = handoff::dir(Work::Bug, bug.issue_number);
+        let body = handoff::build_body(&*self.ports.code, repo, branch, &dir, &top, &line).await?;
+        self.ports.code.edit_pr_body(repo, pr, &body).await
+    }
+
+    /// The top of the pull request's description.
+    fn proofs(&self, bug: &Bug) -> String {
+        format!(
+            "Fixes the bug reported in #{}.\n\nRed proof: {} (CI fails only on the added tests: {}) {}\nGreen proof: {} (CI passes) {}\n",
+            bug.issue_number,
+            bug.red_sha.as_deref().unwrap_or("?"),
+            bug.repro_tests.join(", "),
+            bug.red_ci_url.as_deref().unwrap_or(""),
+            bug.green_sha.as_deref().unwrap_or("?"),
+            bug.green_ci_url.as_deref().unwrap_or(""),
+        )
     }
 
     // fixing: wait for CI on the fix's head (green proof, SYS-5).
@@ -675,19 +788,6 @@ impl Lane {
                     .await
             }
         }
-    }
-
-    /// The top of the pull request's description: the issue and both proofs.
-    fn pr_top(bug: &Bug) -> String {
-        format!(
-            "Fixes the bug reported in #{}.\n\nRed proof: {} (CI fails only on the added tests: {}) {}\nGreen proof: {} (CI passes) {}\n",
-            bug.issue_number,
-            bug.red_sha.as_deref().unwrap_or("?"),
-            bug.repro_tests.join(", "),
-            bug.red_ci_url.as_deref().unwrap_or(""),
-            bug.green_sha.as_deref().unwrap_or("?"),
-            bug.green_ci_url.as_deref().unwrap_or(""),
-        )
     }
 
     /// Bringing `main` into the bug branch did not work. `rerun`: one more try by itself may
@@ -806,7 +906,7 @@ impl Lane {
             pr,
             &branch,
             &handoff::dir(Work::Bug, n),
-            &Self::pr_top(bug),
+            &self.proofs(bug),
             &handoff::run_line(Step::Fix, run),
         )
         .await;
@@ -817,10 +917,14 @@ impl Lane {
     async fn open_pr(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         let branch = bug.branch.clone().context("green without branch")?;
         let pr = match bug.pr_number {
-            Some(pr) => pr,
+            Some(pr) => {
+                // Before it is queued again: the queue's item quotes the description.
+                self.describe_again(bug, repo, pr, &branch).await?;
+                pr
+            }
             None => {
                 let n = bug.issue_number;
-                let top = Self::pr_top(bug);
+                let top = self.proofs(bug);
                 // SYS-32: the brief: the run line, the commits, each handoff in full.
                 let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
                 let line = handoff::run_line(Step::Fix, run);
@@ -873,10 +977,15 @@ impl Lane {
                 }
                 CiStatus::Success { .. } => {
                     let comment = format!(
-                        "Fixed (merged as {}, pull request #{}). {}",
+                        "Fixed (merged as {}, pull request #{}). {}{}",
                         merge.chars().take(7).collect::<String>(),
                         bug.pr_number.unwrap_or_default(),
-                        bug.detail
+                        bug.detail,
+                        match test_request(bug) {
+                            Some(_) if !bug.owner_test_added =>
+                                " The test the owner asked for was not added.",
+                            _ => "",
+                        }
                     );
                     self.ports
                         .forge
@@ -953,10 +1062,10 @@ impl Lane {
             }
             // SYS-62: the owner's note is the fix step's new input; no retry is used up.
             QueueState::SentBack => {
-                bug.input = Some(format!(
-                    "The owner sent the pull request back: {}",
-                    e.detail
-                ));
+                bug.owner_note = Some(e.detail);
+                bug.owner_new_tests = Vec::new();
+                bug.owner_test_added = false;
+                bug.input = None;
                 bug.retries = 0;
                 bug.queue_entry_id = None;
                 bug.set_state(State::Red);

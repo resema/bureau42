@@ -2,7 +2,7 @@
 //! command and the failure output, and nothing from bureau42 itself.
 
 use crate::playbook;
-use crate::policy::Policy;
+use crate::policy::{self, Policy};
 use crate::ports::Issue;
 
 const MAX_LOG_LINES: usize = 200;
@@ -130,6 +130,27 @@ pub fn merge(
         ("failure.txt".to_string(), out),
     ];
     (p, pack)
+}
+
+/// What the fix prompt adds after a send-back (SYS-62): the owner's note, and, when it asks for
+/// a test, what of the rule against changing test files it lifts.
+pub fn send_back(note: &str, repro_files: &[String]) -> String {
+    let note = tail(note);
+    let files = repro_files.join(", ");
+    let mut sections = vec!["send_back"];
+    if policy::asks_for_test(&note) {
+        sections.push("send_back_test");
+    }
+    sections
+        .into_iter()
+        .map(|s| {
+            playbook::render(
+                playbook::section(playbook::FIX, s).expect("fix playbook"),
+                &[("note", &note), ("repro_files", &files)],
+            )
+            .expect("fix playbook renders")
+        })
+        .collect()
 }
 
 #[cfg(test)]

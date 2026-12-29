@@ -3,6 +3,7 @@
 //! rectangles come from `b42_herdr::layout` (the tree `b42 up` builds), so a pane added there
 //! is framed here without an edit. Test support, not product code.
 
+use b42_board::selected_render;
 use b42_board::{
     cost::CostApp,
     cost_render,
@@ -206,6 +207,7 @@ fn title(label: &str) -> &str {
         "daemon" => "daemon · b42d",
         "run panes" => "run-35 · shape demo F23",
         "plan-chat" => "chat · plan",
+        "plan-selected" => "selected",
         "rail" => "rail · b42 feature 28",
         "spec" => "spec · fee-type",
         "cost" => "cost · b42 cost",
@@ -269,6 +271,7 @@ fn draw_demo(sub: &str, area: Rect, buf: &mut Buffer) -> bool {
         "steps" => steps_render::Screen(&demo::steps()).render(area, buf),
         "prs" => prs_render::Screen(&PrsApp::new(demo::prs())).render(area, buf),
         "plan" => plan_render::Screen(&PlanApp::new(demo::plan())).render(area, buf),
+        "plan-selected" => selected_render::Screen(&PlanApp::new(demo::plan())).render(area, buf),
         "cost" => cost_render::Screen(&CostApp::new(demo::cost())).render(area, buf),
         "db" => dbpane_render::Screen(&DbApp::new(demo::db())).render(area, buf),
         "feature" | "feature-spec" => {

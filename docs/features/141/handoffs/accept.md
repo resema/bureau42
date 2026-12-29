@@ -30,6 +30,10 @@ The tests run the built `b42` and `b42d`: `b42 up`, `b42 stuck`, `b42 down`,
 `b42 inbox` and `kill`. They wait in real time. The longest takes about four
 minutes, the whole file about seven with 10 processors.
 
+Since 2026-12-28 they no longer wait in real time: the tests set
+`B42_OBSERVER_EVERY_S=3`, `B42_DAEMON_SILENT_S=6` and `B42_HEARTBEAT_EVERY_S=1`
+(production: 60, 120, 5), so "every minute" is 2 to 5 seconds between lines.
+
 ## Assumptions
 
 - ASSUMPTION: a stand-in `herdr` script in the test is good enough for the
