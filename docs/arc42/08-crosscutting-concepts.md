@@ -15,6 +15,9 @@ ADR-0030) and F190 (ADR-0054 to ADR-0056).
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F199 (ADR-0058, ADR-0059).
 
+This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -430,3 +433,40 @@ All of this is `ASSUMPTION`.
   test instance has its own home, hence its own container label.
 - At least one test runs real builds and a real herdr through a rehearsal
   where both are there; fakes cannot show a fault like #196.
+
+## Text from strangers (#209)
+
+- Text of an issue reaches a step only through the stored copy of a feature or
+  bug, and the copy is written only from accepted text (ADR-0065). No step
+  reads comments.
+- The monitor and Accept read issues that are not accepted, to find open ones
+  and their markers. They pass none of that text on.
+- A step and its reruns work on one text: a bug's copy is fixed when the lane
+  first takes it, a feature's when it is claimed.
+- What is checked is what is recorded: text, author and changes come from one
+  answer of GitHub.
+- Unsure means not accepted: a failed or partial read, or a change without a
+  named author. A failed read raises no item and the next pass tries again.
+- A change is a change of title or body, by anyone but the owner. Labels,
+  comments and state are not.
+- `b42 adopt` prints untrusted text. Control and invisible format characters
+  are shown as escapes, line breaks stay; hidden HTML comments are printed as
+  they are.
+- The plan chat's start command does not name `b42 adopt`. Nothing else stops
+  an agent on the owner's host from running it.
+
+## Tests of adoption (#209)
+
+- The rule is tested as a pure function: each author, each order of changes, a
+  change in the same second as the adoption, a change undone.
+- The command and intake are tested on a `TestSchema` with a fake GitHub that
+  holds authors and changes. That the real answer has this shape is tested on
+  recorded `gh` output.
+- The bug lane is tested with a fake runner: a text replaced before reproduce
+  is in the prompt; one replaced while the step runs, or before its rerun, is
+  refused; a run refused without a `step_runs` row clears the mark.
+- The two listings are tested: the owner's open `bug` issue that someone else
+  edited is in `open_bugs` and not in `intake_bugs`; the monitor keeps its row
+  open and opens no second issue; Accept does not report it as dropped.
+- A recorded issue that someone else then edits is tested too: the stored copy
+  stays, the work goes on, and there is one item over two passes.

@@ -114,3 +114,13 @@ afterwards. (Owner, 2026-12-27, issue #199.)
 
 When a rehearsal blocks a deploy, the owner has a tested way to install the
 release all the same, and the Inbox says how. (Owner, 2026-12-27, issue #199.)
+
+### StR-81 Take on someone else's issue
+
+The owner lets bureau42 work on an issue someone else wrote, one issue at a
+time, and nobody else can. (Issue #209.)
+
+### StR-82 Work only on text the owner accepted
+
+bureau42 does not act on text in an issue that someone else wrote or changed
+unless the owner adopted that text. (Issue #209; `ASSUMPTION`: the wording.)

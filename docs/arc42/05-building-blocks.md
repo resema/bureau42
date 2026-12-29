@@ -21,6 +21,11 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F199 (ADR-0058, ADR-0059). Earlier blocks are described in the
 ADRs. All names of new items below are `ASSUMPTION`.
 
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
+Earlier blocks are described in the ADRs. All names of new items below are
+`ASSUMPTION`.
+
 ## Stuck look and observer
 
 ```text
@@ -521,3 +526,73 @@ The fixed list is `HOME`, `PATH`, `SHELL=/bin/sh`, `USER`, `LOGNAME`, `TERM`,
 is not there), `B42_REPO_DIR` (the folder), `B42_DATABASE_URL`,
 `GH_CONFIG_DIR` (empty), `DOCKER_HOST` (leads nowhere) and `B42_USAGE_CLAUDE`
 (the stand-in). `herdr` also gets `XDG_CONFIG_HOME` as always.
+
+## Adopting an issue (#209)
+
+The author check of PR #207 is not on the default branch: intake takes every
+open issue with the label. This feature adds the check, the "left alone" Inbox
+item and what keeps that item told once (ADR-0065, `ASSUMPTION`).
+
+```text
+b42-gh        reads one issue: title, body, author, state, its changes
+b42-bug       adoption.rs: the rule, pure, no database and no GitHub
+b42-store     adoptions, `bugs.text_taken_at`, which issues the owner was
+              told about; one migration (next free)
+b42           `b42 adopt <issue> [--repo owner/name]`
+b42-bug       ports.rs: `intake_bugs` beside `open_bugs`; fakes.rs
+              lane.rs: intake uses it; reproduce takes the text
+b42-wire      github.rs: intake applies the rule, the listing does not
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Issue reader | one answer with the text and who changed it when | nothing |
+| Rule | accepted or not, from issue, owner and adoption | nothing |
+| `b42 adopt` | refuses or records, prints what it took | see below |
+| Intake filter | applies the rule, raises and closes the item | own items |
+| Bug lane | marks the text as taken before reproduce | the mark |
+
+The listing of open issues and intake are two calls (ADR-0065):
+
+| Call | Returns | Used by |
+| --- | --- | --- |
+| `IssueForge::open_bugs` | every open `bug` issue | monitor, Accept |
+| `IssueForge::intake_bugs` (new) | the accepted ones | bug lane intake |
+| `FeatureForge::open_features` | the accepted ones | feature intake |
+
+`intake_bugs` has no default body, so no adapter accepts all by omission. Only
+the two intake calls raise or close the "left alone" item. The author check is
+new and sits in intake, not in the listing that `open_bugs` uses. The owner it
+compares with is the owner part of `owner/name` (`ASSUMPTION`).
+
+The "left alone" item is one per repository and issue. It names
+`b42 adopt <issue>` and is not raised again, also after the owner answered it,
+until an adoption or an accepted intake clears the stored "told" mark.
+
+The reader is in `b42-gh` because the command (`b42`) and the daemon
+(`b42-wire`) both need it, and `b42` does not depend on `b42-wire`. No new
+crate, dependency or process.
+
+`adoptions`, one row per adopted issue, replaced when adopted again:
+
+| Column | Meaning |
+| --- | --- |
+| `repo_id`, `issue_number` | primary key |
+| `title`, `body` | the text taken, raw |
+| `changed_at` | newest change in that answer, else the issue's creation |
+| `adopted_at` | the database's time of the command |
+
+`b42 adopt` writes in one transaction:
+
+- the row of `adoptions`;
+- the title and body of a recorded feature that is still `idea` with no
+  `started_at`, or of a recorded bug that is still `recorded` with no
+  `text_taken_at`. Each is one `update` with that condition;
+- the closing of the open item that says this issue is left alone, with the
+  answer `adopted`;
+- the clearing of the "told" mark, so that a later change is told again.
+
+`bugs.text_taken_at` is null until the bug lane first takes the text for a
+step. The migration sets it for every bug that has a row in `step_runs` or is
+not `recorded`. Saving a bug after a tick writes neither title, body nor mark,
+as it writes no title or body today.

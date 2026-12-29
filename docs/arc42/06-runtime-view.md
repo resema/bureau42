@@ -15,6 +15,10 @@ ADR-0030) and F190 (ADR-0054 to ADR-0056).
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F199 (ADR-0058, ADR-0059).
 
+This file so far holds only the scenarios of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209
+(ADR-0065).
+
 ## `b42 stuck`
 
 1. Connect, read in one read only transaction, close. The whole of it has 10
@@ -476,3 +480,70 @@ pass after the next successful read.
 A Shape run held by either limit undoes the claim and claims nothing more in
 this lane run, as under "The lane takes the next feature". A feature already in
 `now` that waits for a later step counts against the feature cap.
+
+## `b42 adopt` (#209)
+
+1. Pick the repository: `--repo`, else the only registered one. Refuse one that
+   is not registered.
+2. Read the issue in one answer. Refuse a closed issue, a pull request, one
+   that cannot be read, and one whose changes cannot be read completely.
+   Nothing is written; the exit code is not zero.
+3. Write in one transaction (arc42 5).
+4. Print the title and body as stored, control characters made visible. Say if
+   the issue has neither `bug` nor `feature`, and if recorded work keeps its
+   older text because it was taken for a step.
+
+The command records no bug or feature itself. The daemon's next pass does, so
+an adopted feature is an `idea` in `later` like any other (SYS-82).
+
+## Intake of an issue (#209)
+
+For each open issue with the label, in the intake of both lanes. The monitor
+and Accept list open `bug` issues without these steps: an issue that is not
+accepted is still open for them.
+
+1. Read the issue and its adoption, if any.
+2. With no adoption: accepted if the owner wrote it and nobody else changed its
+   title or body. This check is new with this feature; PR #207 is not on the
+   default branch (ADR-0065).
+3. With an adoption: accepted if nobody but the owner changed it after
+   `changed_at`, and either the owner did or title and body equal the stored
+   ones.
+4. Accepted: record the text just checked, unless the issue is recorded
+   already. Close an item still open that says it is left alone, and clear the
+   "told" mark.
+5. Not accepted: record nothing, and tell the owner once. The item names the
+   issue and `b42 adopt <issue>` (SYS-156), with `--repo` if more than one
+   repository is registered.
+
+Step 4 also closes an item that a pass raised while the command ran.
+
+An issue that is recorded already and then edited by someone else takes step 5
+too. Its feature or bug keeps the stored title and body and goes on with them,
+started or not; the item says so. Only `b42 adopt` replaces the copy, and only
+while no step has taken the text (ADR-0065).
+
+## The bug lane takes a text (#209)
+
+1. A tick of a `recorded` bug gets to the reproduce step.
+2. In one statement it sets `text_taken_at`, if empty, and reads title and body
+   back. The prompt is built from what it read.
+3. An adoption committed before that statement is in the prompt. One that comes
+   after finds the mark and leaves the copy alone.
+4. The run fails with an error and the bug has no row in `step_runs` (a held
+   plan window, a failed clone): the lane clears the mark.
+5. A failed reproduce that goes back to `recorded` keeps the mark, so the rerun
+   works on the same text.
+
+## A change after the adoption (#209)
+
+```text
+owner        b42 adopt      Postgres         b42d            author
+ |--------------->|-- row ------>|                             |
+ |                |              |            GitHub <-- edits body
+ |                |              |<-- row ------|              |
+ |                |              |   changed after the row: no |
+ |<------------------- item: "b42 adopt <issue>" --|           |
+ |--------------->|-- new row -->|<-- row ------|              |
+ |                |              |<-- record ---|              |
+```

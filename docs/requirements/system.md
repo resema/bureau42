@@ -1289,3 +1289,58 @@ start it and wait up to 2 minutes for its heartbeat, without one go back as
 SYS-64 does and report the failure, and lift the hold once the new or the old
 release beats. (StR-63. `ASSUMPTION`: the hold, the backup after the stop, the
 way back and the ending of an unfinished deploy.)
+
+## Feature 209: the owner adopts an issue someone else wrote
+
+From [the feature](../features/209/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges.
+
+### SYS-150 Adopt an issue
+
+WHEN the owner runs `b42 adopt <issue>` on an open issue, THE SYSTEM SHALL
+record its title and body as they are then and treat the issue from then on as
+one the owner wrote. (StR-81. `ASSUMPTION`: the title too.)
+
+### SYS-151 Show what was adopted
+
+WHEN `b42 adopt` records an issue, THE SYSTEM SHALL print the recorded title and
+raw body, hidden HTML comments included and control characters made visible.
+(StR-82. `ASSUMPTION`.)
+
+### SYS-152 A later change ends the adoption
+
+WHEN anyone but the owner changes the title or body of an adopted issue, THE
+SYSTEM SHALL treat the issue as not the owner's until the owner adopts it again.
+(StR-82. `ASSUMPTION`: the author's own change counts, and the title too.)
+
+### SYS-153 Only accepted text reaches a step
+
+THE SYSTEM SHALL give no step a title or body of an issue that someone else
+wrote or changed, other than the text the owner adopted or one the owner edited
+afterwards. (StR-82. `ASSUMPTION`.)
+
+### SYS-154 Adopt refuses what it cannot take
+
+IF the issue of `b42 adopt` is closed, is a pull request or cannot be read, THEN
+THE SYSTEM SHALL change nothing, say why and end with a non-zero exit code.
+(StR-81. `ASSUMPTION`.)
+
+### SYS-155 Only the owner adopts
+
+THE SYSTEM SHALL take an adoption only from the `b42 adopt` command on the
+owner's host, never from a comment, a label, issue text or a step container.
+(StR-81. `ASSUMPTION`: this is what "owner only" means.)
+
+### SYS-156 The Inbox says how to adopt
+
+WHEN THE SYSTEM tells the owner that it leaves an issue alone, THE SYSTEM SHALL
+name `b42 adopt <issue>` in that Inbox item, and SHALL close the item when the
+issue is adopted. (StR-81. `ASSUMPTION`.)
+
+### SYS-157 An issue not accepted is not recorded
+
+IF an issue labelled `bug` or `feature` was written by someone other than the
+owner and is not adopted, or someone other than the owner changed its title or
+body and the owner has not adopted it since, THEN THE SYSTEM SHALL not record it
+as a bug or a feature. This is an exception to SYS-1 and SYS-16. (StR-82.
+`ASSUMPTION`: the title counts too.)
