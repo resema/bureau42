@@ -29,7 +29,7 @@
   it.
 - ASSUMPTION: the slow-CI test expects no report at all at 31 minutes, as
   "How to show it" says. A fix that reports the front entry with "waits for
-  CI run <id>" (also allowed by expectation 2) would fail it.
+  CI run `<id>`" (also allowed by expectation 2) would fail it.
 - ASSUMPTION: the fix learns of the running CI from the database or from a
   longer limit. `b42::stuck::look` takes only a connection, so the test
   cannot hand it a forge. A fix that asks the forge from the stuck-check

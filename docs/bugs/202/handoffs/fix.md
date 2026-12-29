@@ -14,15 +14,15 @@
 - An `updating` that never ends is reported after 30 minutes, as before. An
   entry whose Inbox item is open still shows as waiting.
 - SYS-74 in `docs/requirements/system.md` says the new rules.
-- Checked again on 2026-12-29 at 4919e2d: the fix was already there, so no
-  code changed in this run. Only this handoff changed.
+- The CI output given to this run showed one failure, in the `markdown` job:
+  MD033 (inline HTML) at `reproduce.md:32`, a bare `<id>`. It is now in
+  backticks. No markdown linter is installed here, so the job was not rerun.
+- The code fix was already at 6e26b71, so no code and no test file changed in
+  this run.
 - After `b42-postgres`, `cargo nextest run --workspace --profile ci
   --no-fail-fast`: 1149 tests passed, 1 skipped, the two `sys74_bug202_*`
   tests among them. `cargo clippy --workspace --all-targets -- -D warnings`
   and `cargo fmt --all --check` are clean.
-- No test file changed in this run.
-- The CI output given to this run was one line, `The fix step produced no
-  commit.`, with no test output. The two named tests did not fail here.
 
 ## Assumptions
 
@@ -46,5 +46,7 @@ none
 - Because of that timeout, the 60-minute limit is reached under the daemon
   only when the queue run itself hangs. A dead run frees the lock, so its
   entry is reported after 30 minutes.
+- The fix touches `crates/b42-queue/`, a path in `ask` of `bureau42.toml`, so
+  its merge needs the owner's word.
 - No new test covers "a run that ended without the queue noticing" or a
   `checking` entry past 60 minutes under a held lock.
