@@ -1,0 +1,295 @@
+[[story]]
+id = "question-items"
+n = 1
+builds = ["SYS-141", "SYS-146"]
+title = "Read marked questions and raise one question item for each"
+after = []
+paths = [
+    "crates/b42-store/migrations/*question*.sql",
+    "crates/b42-store/tests/schema.rs",
+    "crates/b42-store/src/refs.rs",
+    "crates/b42-bug/src/question.rs",
+    "crates/b42-bug/src/lib.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/Cargo.toml",
+    "Cargo.lock",
+    "crates/b42-bug/tests/question.rs",
+    "crates/b42-feature/src/ports.rs",
+    "crates/b42-wire/src/inbox.rs",
+    "crates/b42-inbox/src/store.rs",
+    "crates/b42-inbox/src/cli.rs",
+    "crates/b42-inbox/src/tui.rs",
+    "crates/b42-inbox/tests/question.rs",
+]
+changes_tests = [
+    "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
+]
+spec = """
+ADR-0048 and arc42 05 and 08 "Questions to the owner". Add the next free
+migration (0045_questions.sql if still free) with table `questions`. In the new
+question.rs: parse(handoff), pure, by the marker rules of arc42 08; and
+record(transaction, work, step, branch, path, handoff), which inserts one item
+and one row per question in the caller's transaction. `work` is a bug, feature,
+story or acceptance. `step` Shape records nothing.
+Item: kind `question`, one option `answer`, subject in the lane's form, a self
+contained body as arc42 08 "The item" says. The daemon inserts it itself; `b42
+inbox add` keeps its two option minimum.
+The Inbox store refuses `answer` on a `question` item without a note; a
+question item with other options answers as before. CLI and panes must not
+say `send back` in that refusal.
+refs.rs names a question item by the work that asked. Give the Inbox ports of
+both lanes a method that shows the toast of an item already inserted, with a
+default that does nothing, and implement it in DbInbox (SYS-11).
+SYS-146: add nothing that answers a question item for the owner.
+Done when: tests show the parser cases (wrapped lines, fence, `question:` in
+lower case, two questions), one item per question with the words unchanged,
+none for Shape, `answer` refused without a note and taken with one, and the
+table list test includes `questions`.
+"""
+
+[[story]]
+id = "answer-gate"
+n = 2
+builds = ["SYS-142", "SYS-143"]
+title = "The gate: hold work with a question and write the answer in the handoff"
+after = ["question-items"]
+paths = [
+    "crates/b42-bug/src/question.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42-bug/tests/question_gate.rs",
+    "crates/b42-wire/src/github.rs",
+    "crates/b42-wire/tests/question_commit.rs",
+]
+spec = """
+arc42 05 "Interface of question.rs", 06 steps 4 to 6 and 08 "The answer in the
+file". Add gate(work) and answers(work), and a guarded one file commit on
+CodeHost (commit only if the file is still as read), with a default that
+errors, in the fake and in GitHub. The four lanes are built side by side on
+this and may not edit question.rs: the API must cover all of them, and gate
+must tell the caller that it wrote, so the lane can rebuild its pull request
+description.
+Held while an item of the work is open or an answer is not yet written. Only
+the answer `answer` settles a question. When all questions of one handoff are
+answered: write the blocks under `## Owner answers` (replacing a lone `none`),
+commit to the branch, update the stored copy, set settled_at. With no branch,
+or branch or file gone, write the stored copy only. A failed commit leaves the
+rows unsettled. A second try adds nothing twice. answers() for a story or an
+acceptance includes the feature's own.
+Done when: tests with the fake host and a TestSchema show each case above, one
+commit for two questions, held after only one of the two is answered, and a
+note with backticks and a `## ` line that stays inside its fence.
+"""
+
+[[story]]
+id = "marker-playbooks"
+n = 3
+builds = ["SYS-140"]
+title = "Tell every step with a handoff, but Shape, how to ask the owner"
+after = []
+paths = [
+    "playbooks/accept.md",
+    "playbooks/build.md",
+    "playbooks/cut.md",
+    "playbooks/design.md",
+    "playbooks/fix.md",
+    "playbooks/rebase.md",
+    "playbooks/reproduce.md",
+    "playbooks/resolve.md",
+    "playbooks/test.md",
+    "playbooks/README.md",
+    "crates/b42-bug/tests/question_playbooks.rs",
+]
+spec = """
+In the handoff instruction of each of these playbooks say: mark each question
+the owner must decide as a list item in `## Next` that starts with
+`QUESTION:`; other notes are not asked. Shape's playbook stays as it is
+(ADR-0005).
+Done when: a test reads the prompt of every playbook with a handoff but Shape
+and finds the marker, and does not find it in Shape's.
+"""
+
+[[story]]
+id = "bug-questions"
+n = 4
+builds = ["SYS-141", "SYS-142", "SYS-143", "SYS-145"]
+title = "The bug lane records questions, waits and passes the answer on"
+after = ["answer-gate"]
+paths = [
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/prompts.rs",
+    "crates/b42-bug/src/store.rs",
+    "crates/b42-bug/tests/question_lane.rs",
+]
+spec = """
+arc42 06 "A step asks, the owner answers". For an accepted Reproduce or Fix
+handoff: push, then save the bug, its stored handoff and the questions in one
+transaction, then toast. For this, save and set_handoff in store.rs must accept
+the caller's transaction; callers that pass the pool keep compiling unchanged.
+A rejected or failed run records nothing. Gate
+Reproduce, Fix, opening and queueing the pull request; do not gate CI waits or
+queue polls; close_if_green still runs before Fix. Later steps get answers()
+in their pack. Rebuild an open pull request's description after the gate
+wrote.
+Done when (demo scenarios 1 to 4 and 7): lane tests with the fakes show the
+item after Reproduce, no Fix run and no queue entry over several passes, still
+held with one of two answered, then one commit and Fix with the note in the
+handoff and in its pack; no commit while CI is pending; a handoff with notes
+only goes on. A question item is raised also where no exception happened.
+"""
+
+[[story]]
+id = "feature-questions"
+n = 5
+builds = ["SYS-141", "SYS-142", "SYS-143", "SYS-145"]
+title = "The feature lane holds Design, Cut, Check, T1, T2 and the merge"
+after = ["answer-gate"]
+paths = [
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/check.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-feature/src/brief.rs",
+    "crates/b42-feature/src/store.rs",
+    "crates/b42-feature/tests/question_feature.rs",
+]
+spec = """
+Record the questions of accepted Design, Cut and Rebase handoffs, in the
+transaction that saves the result and the stored handoff, then toast. For this,
+save in store.rs must accept the caller's transaction, as must the handoff
+write in brief.rs. Callers of save that pass the pool keep compiling unchanged:
+sched.rs and accept.rs belong to other stories.
+Never search a Shape handoff.
+Before Shape, Design, Cut, Check, raising T1, raising or passing T2 and
+queueing, ask the gate (arc42 06 "Where the gate is"). Later steps get
+answers() in their pack; rebuild the description after the gate wrote.
+Done when (demo scenarios 5 and 7): lane tests with the fakes show that a
+`QUESTION:` in Shape raises only the `intent` item; that a Design question
+stops Cut and a Cut question stops Check and T2 (no `cut` item, no pass by
+itself, no queue entry) until answered; and that the answer is then in the
+branch file, the stored copy and the next pack.
+"""
+
+[[story]]
+id = "story-questions"
+n = 6
+builds = ["SYS-141", "SYS-142", "SYS-143", "SYS-145"]
+title = "A story with a question is held while the other stories go on"
+after = ["answer-gate"]
+paths = [
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-feature/tests/question_story.rs",
+]
+spec = """
+Record the questions of accepted Test, Build and Resolve handoffs, also of a
+Test step ending `satisfied` (no branch). Gate Test, Build, Resolve and
+queueing, not CI waits or queue polls. A held story gets no run and takes no
+place of the story cap. A `satisfied` story with an unsettled question is not
+done: stories after it wait and the feature is not `built`; the scheduler
+settles it. Later steps get answers() in their pack.
+Done when (demo scenario 6): tests with two independent stories show that one
+builds while the asking one has no Build run; a held story frees its slot; a
+satisfied one blocks its successors until answered, and its stored copy then
+holds the note.
+"""
+
+[[story]]
+id = "accept-questions"
+n = 7
+builds = ["SYS-141", "SYS-142", "SYS-143", "SYS-145"]
+title = "A question of the Accept step holds the merge of its pull request"
+after = ["answer-gate"]
+paths = [
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/tests/question_accept.rs",
+]
+spec = """
+Record the questions of an accepted Accept handoff. Gate the Accept step and
+queueing its pull request, not CI waits, bugs or queue polls. A rerun of
+Accept gets answers() in its pack. Rebuild the description after the gate
+wrote.
+Done when: tests with the fakes show the item, no queue entry over several
+passes, then after the answer one commit with the note under `## Owner
+answers` and the pull request queued.
+"""
+
+[[story]]
+id = "question-cleanup"
+n = 8
+builds = ["SYS-144"]
+title = "Close the questions of dropped or closed work, and on demo reset"
+after = ["answer-gate"]
+paths = [
+    "crates/b42-wire/src/question.rs",
+    "crates/b42-wire/src/lib.rs",
+    "crates/b42-wire/src/github.rs",
+    "crates/b42-wire/tests/question_withdraw.rs",
+    "crates/b42-bug/src/ports.rs",
+    "crates/b42-bug/src/fakes.rs",
+    "crates/b42d/src/main.rs",
+    "crates/b42/src/demo.rs",
+    "crates/b42/tests/demo.rs",
+    "crates/b42/tests/question_demo_reset.rs",
+]
+spec = """
+A pass of b42d closes the open question items of a bug, feature, story or
+acceptance that is dropped or done, or whose issue is closed: answer
+`cleared`, appended to the options, as the observer does (arc42 06 "Work that
+is dropped"). `cleared` does not settle a question. No code reads today whether
+an issue is closed: add that to the forge port, with a default of `not
+closed`. A failed read closes nothing. `b42 demo reset` deletes the questions
+of the demo repository and their items, and nothing else.
+Done when: tests show each closing case, that items of live work stay open,
+and that demo reset succeeds with questions present and leaves those of other
+repositories.
+"""
+
+[[story]]
+id = "board-waits"
+n = 9
+builds = ["SYS-141"]
+title = "The panes count an open question as waiting for the owner"
+after = ["question-items"]
+paths = [
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/tests/question.rs",
+]
+spec = """
+Where db.rs tells that a bug or feature waits for the owner by its open item,
+an open question of it (its stories and acceptance too) counts the same, also
+in the "stuck over 1 h" figure.
+Done when: tests on a TestSchema show a bug and a feature with only an open
+question item as waiting for the owner, and not once it is answered.
+"""
+
+[[story]]
+id = "question-demo"
+n = 10
+builds = ["SYS-142", "SYS-143"]
+title = "The acceptance demo runs through the wired daemon and b42"
+after = [
+    "marker-playbooks",
+    "bug-questions",
+    "feature-questions",
+    "story-questions",
+    "accept-questions",
+    "question-cleanup",
+    "board-waits",
+]
+paths = [
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/tests/question_demo.rs",
+]
+spec = """
+Run the scenarios of the acceptance demo of feature.md through the daemon's
+bug and feature loops with DbInbox, fake GitHub and runner, answering with the
+store call behind `b42 inbox answer`. Fix in daemon.rs and features.rs what
+keeps a scenario from passing, such as a held bug or feature that is not
+ticked again after the answer. Do not write
+crates/b42-acceptance/tests/f201.rs: the Accept step does.
+Done when: all seven scenarios pass, with a toast for each question item, and
+the answered work goes on by itself on a later pass.
+"""

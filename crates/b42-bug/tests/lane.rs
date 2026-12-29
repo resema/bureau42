@@ -1410,6 +1410,76 @@ async fn sys62_a_pull_request_sent_back_runs_fix_again_with_the_note_as_often_as
     w.db.drop().await;
 }
 
+/// The owner's note of bug 187: a send-back that asks for a test.
+const ASKS_FOR_TEST: &str = "add one test: a negative subtotal keeps its sign";
+
+/// A bug whose pull request is sent back once with [`ASKS_FOR_TEST`], after
+/// which the fix step runs `after`, one script per run.
+async fn sent_back_for_a_test(after: [StepScript; 2]) -> (World, i64) {
+    let w = world().await;
+    let id = w.bug_id().await;
+    w.script_repro(repro());
+    w.script_fix(fix());
+    for s in after {
+        w.script_fix(s);
+    }
+    w.script_ci(red_on_new_test());
+    w.script_ci(ci_green());
+    w.script_ci(ci_green());
+    w.fake.with(|f| {
+        f.queue_outcomes.push_back(QueueEntryState {
+            state: QueueState::SentBack,
+            detail: ASKS_FOR_TEST.into(),
+        })
+    });
+    (w, id)
+}
+
+#[tokio::test]
+async fn sys62_a_send_back_that_asks_for_a_test_lets_the_fix_add_one() {
+    let adds_test = StepScript::ok(vec![commit(
+        "Fix #7: add the test the owner asked for",
+        &[(
+            "tests/test_negative.py",
+            &["def test_negative_subtotal():", "    assert True"],
+        )],
+    )]);
+    // As in bug 187: a rerun, if there is one, changes only the handoff.
+    let only_handoff = StepScript::ok(vec![commit("Fix #7: handoff", &[])]);
+    let (w, id) = sent_back_for_a_test([adds_test, only_handoff]).await;
+
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+
+    assert_eq!(w.bug(id).await.state, "done");
+    w.fake.with(|f| {
+        // Reproduce, fix, and the fix after the send-back: nothing rejected.
+        assert_eq!(f.runs.len(), 3, "the new test was rejected");
+        assert!(f.inbox.is_empty());
+    });
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys62_the_rerun_of_a_rejected_fix_still_has_the_owners_note() {
+    let edits_repro_test = StepScript::ok(vec![commit(
+        "Fix #7: weaken the reproduce test",
+        &[(TEST_FILE, &["def test_zero_discount():", "    assert True"])],
+    )]);
+    let (w, id) = sent_back_for_a_test([edits_repro_test, fix()]).await;
+
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+
+    w.fake.with(|f| {
+        assert_eq!(f.runs.len(), 4);
+        // Reproduce, fix, rerun: the edit of the reproduce test is not pushed.
+        assert_eq!(f.pushes.len(), 3);
+        let rerun = &f.runs[3].prompt;
+        assert!(rerun.contains("must not change test files"), "{rerun}");
+        assert!(rerun.contains(ASKS_FOR_TEST), "{rerun}");
+    });
+    w.db.drop().await;
+}
+
 #[tokio::test]
 async fn sys62_a_dropped_pull_request_stops_the_bug() {
     let w = world().await;

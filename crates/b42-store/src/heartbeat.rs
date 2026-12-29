@@ -10,6 +10,18 @@ use std::time::Duration;
 /// Time between two daemon passes that write the heartbeat.
 pub const PASS_EVERY: Duration = Duration::from_secs(5);
 
+/// `default`, unless `variable` holds a number of whole seconds above zero (tests set it, so
+/// that they need not wait in real time).
+pub fn seconds_from_env(variable: &str, default: Duration) -> Duration {
+    seconds(std::env::var(variable).ok().as_deref(), default)
+}
+
+fn seconds(set: Option<&str>, default: Duration) -> Duration {
+    set.and_then(|v| v.parse().ok())
+        .filter(|s| *s > 0)
+        .map_or(default, Duration::from_secs)
+}
+
 /// A heartbeat older than this many passes is stale.
 pub const STALE_AFTER_PASSES: u32 = 2;
 
@@ -111,7 +123,17 @@ pub async fn read(pool: &PgPool) -> Result<Option<Heartbeat>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{release_of, zone_from};
+    use super::{PASS_EVERY, release_of, seconds, zone_from};
+    use std::time::Duration;
+
+    #[test]
+    fn only_a_number_of_seconds_above_zero_replaces_a_default() {
+        assert_eq!(PASS_EVERY, Duration::from_secs(5));
+        for set in [None, Some(""), Some("0"), Some("-1"), Some("1.5")] {
+            assert_eq!(seconds(set, PASS_EVERY), PASS_EVERY, "{set:?}");
+        }
+        assert_eq!(seconds(Some("1"), PASS_EVERY), Duration::from_secs(1));
+    }
 
     #[test]
     fn sys64_a_binary_in_a_release_folder_knows_its_commit() {

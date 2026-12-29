@@ -19,7 +19,7 @@
 use crate::Herdr;
 use crate::panes::{
     self, Pane, expired_run_panes, hint_command, is_attach, is_follow, list_panes, missing_runs,
-    pane_command, pane_runs, parse_pane_sizes, run_label, run_of_label, shell_quote,
+    needs_start, pane_command, parse_pane_sizes, run_label, run_of_label, shell_quote,
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -253,7 +253,7 @@ fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> 
     panes.retain(|p| !expired.contains(&p.id));
     for (label, spec) in [(RAIL_LABEL, false), (SPEC_LABEL, true)] {
         if let Some(p) = panes.iter().find(|p| p.label.as_deref() == Some(label))
-            && !pane_runs(h, &p.id, |argv| is_b42_feature(argv, spec))
+            && needs_start(h, &p.id, |argv| is_b42_feature(argv, spec))
         {
             h.run(&[
                 "pane",
@@ -269,7 +269,7 @@ fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> 
         if let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(label.as_str()))
-            && !pane_runs(h, &p.id, |argv| {
+            && needs_start(h, &p.id, |argv| {
                 if interactive {
                     is_attach(argv, *run)
                 } else {
@@ -318,6 +318,7 @@ fn ensure_panes(h: &Herdr, ws: &str, w: &Want, b42: &Path, rep: &mut Report) -> 
             id,
             label: Some(label),
             tab_id: None,
+            restore_error: None,
         });
         rep.run_panes.push(run);
     }

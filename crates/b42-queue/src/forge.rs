@@ -19,6 +19,8 @@ pub struct PrInfo {
     pub body: String,
     pub base: String,
     pub mergeable: Option<bool>,
+    /// The head is in another repository (#183): the queue leaves it alone.
+    pub fork: bool,
 }
 
 /// One file of a diff.

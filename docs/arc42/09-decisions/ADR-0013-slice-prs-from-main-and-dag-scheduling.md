@@ -98,6 +98,18 @@ itself. The owner decided: read the actual usage, do not estimate.
 6. The 85 % is the default. `usage_limit_percent` in the host's settings file
    (SYS-38) replaces it, also against the usage read here.
 
+## Amendment: a new window and old readings (#208)
+
+Right after the 5-hour window reset, `/usage` had no current-session line, so
+no reading succeeded and no run started. `ASSUMPTION`: the owner has not
+confirmed the points below.
+
+1. A result with a week line and no current-session line is 0 % of the 5-hour
+   window, recorded with no reset time.
+2. A run starts only on a reading at most 5 minutes old, and the usage is read
+   anew from 4 minutes on. This replaces the 30 minutes of point 1 above for
+   reading and starting; the cost pane still shows a reading for 30 minutes.
+
 ## Amendment (2026-12-28): the default window size (#204)
 
 The default of 2.5 pu held ready stories at 30-39 % usage. `ASSUMPTION`: the
