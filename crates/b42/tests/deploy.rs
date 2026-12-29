@@ -48,6 +48,8 @@ case "$1" in
 up)
   # What the deploy sets for itself must not reach the daemon.
   [ -z "$B42_DEPLOY_WORKER" ] || exit 1
+  # A test makes herdr unreachable: `up` fails, as the real one does then.
+  [ ! -f "$B42_HOME/herdr-broken" ] || { echo "herdr cannot reach a pane it lists" >&2; exit 1; }
   nohup "$B42_HOME/current/b42d" </dev/null >>"$B42_HOME/daemon.log" 2>&1 &
   echo $! >"$B42_HOME/daemon.pid" ;;
 down)
@@ -700,5 +702,49 @@ async fn sys64_a_deploy_that_died_is_finished_or_undone() {
     w.b42("down");
     assert_eq!(w.deploy(&new).await, State::RolledBack);
     w.runs(&old).await;
+    w.done().await;
+}
+
+/// Bug #196: a rollback whose start fails has put the database back already. Running
+/// `b42 deploy` again must not restore the dump a second time, over work done since.
+#[tokio::test]
+async fn sys64_bug196_a_failed_rollback_does_not_restore_the_dump_again() {
+    let Some(container) = container() else { return };
+    let w = World::new("bug196", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", &w.migration(9001), HEALTHY);
+    w.install_and_start(&old);
+    let broken = w.settings.home.join("herdr-broken");
+    std::fs::write(&broken, "").unwrap();
+
+    // Neither the new build nor the old one starts.
+    let e = deploy(&w.settings, Some(&new), &Quiet).await.unwrap_err();
+    assert!(e.to_string().contains("the rollback failed too"), "{e}");
+    let journal = || -> Journal {
+        serde_json::from_slice(&std::fs::read(journal_path(&w.settings.home)).unwrap()).unwrap()
+    };
+    let id = journal().id;
+    assert_eq!(journal().state, State::RollingBack);
+    assert_eq!(journal().dump, PathBuf::new(), "the database is back");
+    let log = std::fs::read_to_string(w.settings.home.join(format!("deploys/{id}.log"))).unwrap();
+    assert!(log.contains("herdr cannot reach a pane it lists"), "{log}");
+
+    // Work done since, and a migration that a build started by hand brought: a restore would
+    // run now, and lose both.
+    for sql in [
+        "create table work_since ()",
+        "insert into _sqlx_migrations (version, description, success, checksum, execution_time) \
+         values (9002, 'fake', true, ''::bytea, 0)",
+    ] {
+        sqlx::query(sql).execute(&w.pool).await.unwrap();
+    }
+
+    // Still broken: it stays rolling back. Then herdr answers again.
+    assert!(deploy(&w.settings, Some(&new), &Quiet).await.is_err());
+    assert!(w.table("work_since").await, "restored again");
+    std::fs::remove_file(&broken).unwrap();
+    assert_eq!(w.deploy(&new).await, State::RolledBack);
+    w.runs(&old).await;
+    assert!(w.table("work_since").await, "restored again");
     w.done().await;
 }

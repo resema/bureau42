@@ -10,7 +10,6 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use sqlx::PgPool;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// The workspace bureau42 keeps in its own herdr.
 pub const WORKSPACE: &str = "bureau";
@@ -359,7 +358,7 @@ pub fn ensure_run_panes_for(
         if let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(label.as_str()))
-            && !pane_runs(h, &p.id, |argv| {
+            && needs_start(h, &p.id, |argv| {
                 if interactive.contains(run) {
                     is_attach(argv, *run)
                 } else {
@@ -712,7 +711,7 @@ pub fn restart_strip(h: &Herdr, panes: &[Pane], o: &StripOpts) -> Result<Vec<&'s
         let Some(p) = panes.iter().find(|p| p.label.as_deref() == Some(label)) else {
             continue;
         };
-        if is_plain_shell_pane(h, &p.id) {
+        if needs_start(h, &p.id, |_| false) {
             h.run(&["pane", "run", &p.id, &cmd])?;
             done.push(label);
         }
@@ -720,19 +719,13 @@ pub fn restart_strip(h: &Herdr, panes: &[Pane], o: &StripOpts) -> Result<Vec<&'s
     Ok(done)
 }
 
-/// The process is herdr's default shell, a plain non-login `sh` at its prompt.
+/// The process is herdr's default shell, a plain non-login `sh` at its prompt: not a script and
+/// not `sh -c`.
 pub fn is_plain_shell(argv: &[String]) -> bool {
     argv.first()
         .and_then(|a| Path::new(a).file_name())
         .is_some_and(|f| f.to_string_lossy().trim_start_matches('-') == "sh")
-}
-
-/// True when a foreground process of `pane` is a plain shell. When herdr cannot say, false:
-/// better nothing typed than a command typed into the owner's program.
-fn is_plain_shell_pane(h: &Herdr, pane: &str) -> bool {
-    h.run(&["pane", "process-info", "--pane", pane])
-        .and_then(|out| parse_foreground(&out))
-        .is_ok_and(|procs| procs.iter().any(|argv| is_plain_shell(argv)))
+        && argv[1..].iter().all(|a| a == "-i" || a == "-l")
 }
 
 /// The width and height of each pane in a `pane layout` answer.
@@ -786,7 +779,8 @@ fn biggest_run_pane(h: &Herdr, run_panes: &[&Pane], score: fn(u64, u64) -> u64) 
     Some(best.map_or_else(|| last.id.clone(), |(id, _)| id))
 }
 
-/// The argv of each foreground process of a `pane process-info` answer.
+/// The foreground processes of a `pane process-info` answer, each as words: `argv` when herdr
+/// gives it, else `cmdline` split at spaces.
 pub fn parse_foreground(json: &str) -> Result<Vec<Vec<String>>> {
     let v: Value = serde_json::from_str(json).context("pane process-info is not JSON")?;
     let procs = v["result"]["process_info"]["foreground_processes"]
@@ -795,49 +789,75 @@ pub fn parse_foreground(json: &str) -> Result<Vec<Vec<String>>> {
     Ok(procs
         .iter()
         .map(|p| {
-            p["argv"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|s| s.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default()
+            if let Some(a) = p["argv"].as_array() {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            } else {
+                p["cmdline"]
+                    .as_str()
+                    .map(|c| c.split_whitespace().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }
         })
         .collect())
 }
 
-/// True when a foreground process of `pane` matches. When herdr cannot say,
-/// true: better no restart than a second daemon.
-pub fn pane_runs(h: &Herdr, pane: &str, matches: impl Fn(&[String]) -> bool) -> bool {
-    ask_pane_runs(h, pane, &matches).unwrap_or(true)
-}
-
-fn ask_pane_runs(h: &Herdr, pane: &str, matches: impl Fn(&[String]) -> bool) -> Result<bool> {
+fn foreground(h: &Herdr, pane: &str) -> Result<Vec<Vec<String>>> {
     h.run(&["pane", "process-info", "--pane", pane])
         .and_then(|out| parse_foreground(&out))
-        .map(|procs| procs.iter().any(|argv| matches(argv)))
 }
 
-/// ASSUMPTION: a herdr that just started answers `process-info` within 5 s.
-const ASKS: u32 = 25;
-const ASK_PAUSE: Duration = Duration::from_millis(200);
+/// Every foreground process is a plain shell: the pane waits at its prompt. A program that runs
+/// a shell of its own (Claude Code's tool calls) is not that.
+fn all_plain_shells(procs: &[Vec<String>]) -> bool {
+    !procs.is_empty() && procs.iter().all(|argv| is_plain_shell(argv))
+}
 
-/// Like [`pane_runs`], but an answer that cannot be read is asked again for a short while (right
-/// after it starts, herdr cannot say). `None`: it still cannot.
-pub fn pane_runs_asked_again(
-    h: &Herdr,
-    pane: &str,
-    matches: impl Fn(&[String]) -> bool,
-) -> Option<bool> {
-    for left in (0..ASKS).rev() {
-        match ask_pane_runs(h, pane, &matches) {
-            Ok(runs) => return Some(runs),
-            Err(e) if left == 0 => eprintln!("b42: herdr cannot say what runs in {pane}: {e:#}"),
-            Err(_) => std::thread::sleep(ASK_PAUSE),
+/// True when `b42` may type into `pane` to start what `runs` recognises: it does not run that,
+/// and it is at a plain shell. When herdr cannot say, false: better nothing typed than a command
+/// typed into the owner's program.
+pub fn needs_start(h: &Herdr, pane: &str, runs: impl Fn(&[String]) -> bool) -> bool {
+    foreground(h, pane)
+        .is_ok_and(|procs| !procs.iter().any(|argv| runs(argv)) && all_plain_shells(&procs))
+}
+
+/// What a pane that should run the daemon holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Holds {
+    Daemon,
+    PlainShell,
+    /// Something else, as the command lines of its processes.
+    Other(String),
+}
+
+/// Ask herdr what `pane` holds, again for a short while unless it is the daemon or a plain shell
+/// (right after it starts, herdr cannot say). An error: it still cannot. Herdr can list restored
+/// panes and yet answer `pane_not_found` for every call on them, for minutes (bug #196).
+pub fn holds(h: &Herdr, pane: &str) -> Result<Holds> {
+    let (times, pause) = h.asks;
+    let mut asked = 1;
+    loop {
+        let answer = foreground(h, pane).map(|procs| {
+            if procs.iter().any(|argv| is_daemon(argv)) {
+                Holds::Daemon
+            } else if all_plain_shells(&procs) {
+                Holds::PlainShell
+            } else {
+                let lines: Vec<String> = procs.iter().map(|argv| argv.join(" ")).collect();
+                Holds::Other(lines.join(", "))
+            }
+        });
+        if matches!(answer, Ok(Holds::Daemon | Holds::PlainShell)) || asked >= times {
+            return answer.with_context(|| {
+                format!(
+                    "herdr lists pane {pane} but cannot say what runs in it, after {times} tries"
+                )
+            });
         }
+        asked += 1;
+        std::thread::sleep(pause);
     }
-    None
 }
 
 fn program_is(argv: &[String], name: &str) -> bool {

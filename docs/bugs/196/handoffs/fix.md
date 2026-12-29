@@ -2,53 +2,63 @@
 
 ## State
 
-- `b42 up` asks herdr again when `pane process-info` cannot be read: 25 times
-  with 200 ms pauses, about 5 s plus the calls (`pane_runs_asked_again`,
-  `crates/b42-herdr/src/panes.rs`).
-- If herdr still cannot say about the `daemon` pane, `up` types the daemon
-  command. The daemon lock keeps a second daemon from running.
-- If herdr still cannot say about the old `b42d` pane, `up` starts nothing, as
-  before.
-- A rollback clears `dump` in the journal once the database is back. A resumed
-  rollback then does not restore again (`crates/b42/src/deploy.rs`). The dump
-  file stays in `backups/`.
-- ADR-0022's table of crash points has a row for this.
-- An earlier attempt at this step ran longer than 1200 s. The code was already
-  committed, so this attempt checked it again and changed only this handoff.
-- `cargo nextest run --workspace --profile ci`: 1126 passed, 1 skipped, none
-  failed. It includes the test that the step named as failing. The build took
-  84 s and the tests 660 s, without the crate download.
-- 16 tests ran longer than 60 s, those reported as slow being in
-  `b42-acceptance::f141` and `b42::observer_supervise`.
-- `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo fmt --all --check` pass.
-- Expected 3 has no test. Docker is not here, so the deploy tests that need it
-  skip and pass: the rollback change was not run.
+The owner's note on #206 asked for three things. All three are done.
+
+1. A herdr that does not answer for a pane.
+   - What happened on 2026-12-27: for more than 8 minutes `pane list` showed
+     the restored panes, and every call on them answered `pane_not_found`.
+   - `b42 up` asks `pane process-info` again, 25 times with 200 ms pauses
+     (`panes::holds`). `Herdr::with_asks` sets other values in tests.
+   - If herdr still cannot say, `up` fails. The message names the pane and
+     herdr's error, and gives the command to start the supervisor by hand. It
+     types nothing. This holds for the `daemon` pane and for the old `b42d`
+     pane.
+   - `up` does not start the supervisor outside herdr by itself. `b42 down`
+     only stops herdr, so it could not stop such a supervisor, and a deploy
+     would then fail with "the daemon did not stop".
+2. Typing only into a plain shell.
+   - Every place that starts a restored pane again uses `panes::needs_start`:
+     the daemon pane, the board, plan and data panes, the strip, the run panes
+     and the feature workspace.
+   - A plain shell means: every foreground process is `sh`, with no argument
+     but `-i` or `-l`. A script, `sh -c` or Claude Code with a shell child is
+     not one.
+   - If the `daemon` pane runs something else, `up` fails and says what runs.
+   - If herdr cannot say, nothing is typed.
+3. A failed rollback.
+   - A rollback clears `dump` in the journal once the database is back. A
+     resumed rollback then does not restore again
+     (`crates/b42/src/deploy.rs`). The dump file stays in `backups/`.
+   - ADR-0022's table of crash points has a row for this.
+
+Tests: `sys33_bug196_*` and `sys29_bug196_*` in
+`crates/b42-herdr/tests/daemon_pane.rs`, and
+`sys64_bug196_a_failed_rollback_does_not_restore_the_dump_again` in
+`crates/b42/tests/deploy.rs`. The new ones fail on the code of `main`. The
+deploy tests ran with the test database's container.
 
 ## Assumptions
 
-- ASSUMPTION: a herdr that just started answers `process-info` within 5 s.
-- ASSUMPTION: the 1200 s overrun came from the length of the whole suite plus
-  the build, on a slower or busier machine. No test hung in this run.
-- ASSUMPTION: when herdr never answers, starting the daemon is better than
-  leaving a plain shell. If a daemon does run there, the typed line waits in
-  the terminal and the shell may run it after that daemon ends.
+- ASSUMPTION: a herdr that just started answers `process-info` within 5 s,
+  unless it is in the lasting failure above.
+- ASSUMPTION: the panes' shell is `sh`, as bureau42's herdr config sets it. A
+  config with another `default_shell` gets no restarts, and `up` fails for the
+  daemon pane.
+- ASSUMPTION: the real herdr gives the pane's shell as `sh` with no other
+  arguments. No real herdr was run.
 - ASSUMPTION: keeping the database as it is on a resumed rollback is right even
   if a newer build migrated it since. The old build may then not start, and
   putting the dump back is a manual step.
 
 ## Owner answers
 
-none
+- 2026-12-27: "The failed rollback should not restore the dump again."
 
 ## Next
 
-- Check in CI that `sys64_a_deploy_that_died_is_finished_or_undone` passes with
-  Docker.
-- The test command leaves little room under a 1200 s step limit. If the step
-  overruns again, raise the limit or shorten the slow tests.
+- Why herdr loses its restored panes is not known. While it does, a deploy and
+  its rollback both fail, now with the cause in the deploy log, and bureau42
+  stays down until the supervisor is started by hand.
+- A rehearsal with a real herdr restart is #199.
 - A resumed rollback still stops the daemon and switches `current` to `prev`,
   and the hold stays set until it succeeds.
-- Not changed, same race: `restart_strip` and the board panes
-  (`crates/b42-herdr/src/layout.rs`) type nothing when herdr cannot say, so
-  after a restart they can stay plain shells until the next `b42 up`.
