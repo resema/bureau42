@@ -91,6 +91,10 @@ async fn report_loop(pool: sqlx::PgPool) {
     use b42_herdr::tokens::{self, Failure, FailureLog};
     let herdr = b42_herdr::Herdr::from_env().ok();
     let mut log = FailureLog::default();
+    let every = b42_store::heartbeat::seconds_from_env(
+        "B42_HEARTBEAT_EVERY_S",
+        b42_store::heartbeat::PASS_EVERY,
+    );
     loop {
         let mut failures = vec![];
         let mut fail =
@@ -117,7 +121,7 @@ async fn report_loop(pool: sqlx::PgPool) {
         for line in log.update(&failures) {
             eprintln!("{line}");
         }
-        tokio::time::sleep(b42_store::heartbeat::PASS_EVERY).await;
+        tokio::time::sleep(every).await;
     }
 }
 
