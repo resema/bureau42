@@ -2,12 +2,24 @@
 
 ## State
 
-- Wrote `docs/features/230/stories.toml`: 11 stories that build SYS-160 to
-  SYS-169.
-- Order: `seam` first. Then `agent-user`, `registry` and `run-mode` side by
-  side. `follow`, `limits`, `cost-pane`, `name-check` and `guide` come next.
-  `fake-cli` and `fake-end-to-end` are last.
+- `docs/features/230/stories.toml` holds 11 stories that build SYS-160 to
+  SYS-169. Numbers and ids are those of the first run.
+- Order: `seam` first. Then `agent-user` and `registry` side by side.
+  `run-mode` follows `registry`. `follow`, `limits`, `cost-pane`,
+  `name-check` and `guide` come next. `fake-cli` and `fake-end-to-end` are
+  last.
 - Stories that share a file are ordered by `after`.
+- Fixed from the Check step:
+  - `run-mode` passes the stored mode to the runtime beside the spec, so
+    `ContainerSpec` gains no field and the two existing tests still compile.
+    The proposed fix (change those tests) was not taken: a Test step cannot
+    add a struct field by a stub, so its tests would not compile.
+  - `registry` removes the runner's Claude model and effort and now runs
+    before `run-mode`.
+  - `cost-pane` names the window's agent in the window texts and changes one
+    test in `crates/b42-board/tests/cost.rs`.
+- Also fixed, same cause as the first: `seam` now says how its changed Codex
+  tests compile before the new names exist.
 - Only the plan and this handoff changed. Nothing was run or tested.
 - The clone has none of #229, F190 or #184 (the code is the fact).
 
@@ -24,6 +36,11 @@
   pane titles for SYS-162.
 - ASSUMPTION: `Cargo.lock` and the adapter's dependency line count as part of
   "one registry arm".
+- ASSUMPTION: the agent's name in the window texts is its id with the first
+  letter in upper case. The pane then says "Claude's rate limits", no longer
+  "Claude Code's".
+- ASSUMPTION: unit tests inside `src` files are not protected tests
+  (`bureau42.toml` names `crates/*/tests/**`), so Build may change them.
 - ASSUMPTION: `limits` can keep the signatures existing tests call, so it names
   no changed test.
 - ASSUMPTION: the golden tests of Claude can map the old home to the new one
@@ -40,7 +57,7 @@
 The issue's words, owner, 2026-12-28: "I also want to be able to extend with a
 third or forth cli like codex, claude. There shall be an easy way to expand
 b42." And: "I also do not want a vendor lock in!" Proof with a fake CLI (owner,
-2026-12-28).
+2026-12-28). The note on this rerun holds the Check step's three findings.
 
 ## Next
 
@@ -53,3 +70,5 @@ b42." And: "I also do not want a vendor lock in!" Proof with a fake CLI (owner,
   between them.
 - The guide is not in the paths of `fake-cli`. A gap found there is a fix to
   `guide`, so that the fake's commit stays within the guide's places.
+- #184 will add a field to `ContainerSpec` (arc42 5). The two tests that build
+  it field by field will then need an edit that a Test step cannot compile.

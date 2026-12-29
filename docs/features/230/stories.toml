@@ -34,6 +34,9 @@ model and effort are the runner's of today. If #184 is built, the run's
 allowed hosts and push scan take both from the adapter.
 The contract also checks each fallback of a lacking capability. No comment in
 `b42-agent` names an adapter crate.
+A Test step cannot name the renamed field or the new event before they exist
+(a stub cannot add them): the two changed Codex tests check `Debug` text,
+`usage_readings: false` and an event starting `Session(`.
 Done when Claude, Codex and the fake agent of the tests pass the contract,
 and a wrong adapter is reported for each fallback.
 """
@@ -83,6 +86,9 @@ paths = [
     "crates/b42-agents/tests/registry.rs",
     "crates/b42-wire/src/agent.rs",
     "crates/b42-runner/src/cli.rs",
+    "crates/b42-runner/src/spec.rs",
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/tests/defaults.rs",
 ]
 spec = """
 The registry is one list with one line per adapter; names come from
@@ -90,7 +96,12 @@ The registry is one list with one line per adapter; names come from
 table takes its names from the list, and so does the error for an unknown
 name. Model and effort that the settings do not name come from the adapter's
 `defaults`, on every path that starts a step.
-Done when a test looks up an adapter that no step is routed to, and a Claude
+The runner keeps no default of its own: `DEFAULT_MODEL` and `DEFAULT_EFFORT`
+leave `spec.rs`, `StepSpec::new` leaves both empty, and `run_step` fills an
+empty one from the agent's `defaults` before the input hash and the run's row.
+`b42 step run` and its help text name no model.
+Done when a test looks up an adapter that no step is routed to, a run of a
+fake adapter with no model named records that adapter's defaults, and a Claude
 step still gets the model and effort of today. Tests must not pin the exact
 list of names: later stories add to it.
 """
@@ -100,7 +111,7 @@ id = "run-mode"
 n = 4
 builds = ["SYS-164", "SYS-165", "SYS-167"]
 title = "The runner stores each run's mode; lacking CLIs fall back"
-after = ["seam"]
+after = ["seam", "registry"]
 paths = [
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/runtime.rs",
@@ -121,8 +132,12 @@ ADR-0069 and arc42 6, "A step runs on the routed CLI". The mode is
 interactive only if it is asked for and the adapter can, else headless with no
 error. It is stored in `step_runs.interactive` (old rows: true if they had a
 session id); runtime, runner and panes read it, never the presence of a
-session id. A session id is chosen only for an adapter that takes one; else
-the reported id fills the row, or it stays null. Permissions are watched only
+session id. The runtime gets the mode beside the spec, by a new
+`ContainerRuntime` method. `ContainerSpec` gains no field and
+`DockerCli::run_args(spec)` keeps its signature: existing tests build the spec
+field by field, and a Test step could not compile a new field there.
+A session id is chosen only for an adapter that takes one; else the reported
+id fills the row, or it stays null. Permissions are watched only
 for an adapter with prompts. If #229 did not add `step_runs.agent`, add it
 here and write the adapter's id.
 Done when tests with a fake adapter show: an interactive wish runs headless
@@ -172,6 +187,7 @@ paths = [
     "crates/b42-wire/src/features.rs",
     "crates/b42-feature/src/sched.rs",
     "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/cost.rs",
 ]
 spec = """
 Build what F190 did not (ADR-0069, arc42 6 and 8). Readings, window, expected
@@ -182,7 +198,9 @@ until the named reset time, else 30 minutes. `b42d` reads the usage of every
 routed adapter that can; a failed read holds only that agent. `plan_agent()`
 goes. A wait for a bug put first (F188), if built, uses the routed agent's
 window. Keep the signatures that existing tests call; add variants beside
-them.
+them. `PlanWindow` and `LimitHold` carry the id of their agent (`agent`); the
+constructors keep their signatures. `cost.rs` is in the paths only for what
+that needs to compile.
 Done when a full Claude window does not hold a run of an adapter without
 readings, that run's row has null plan usage, and its reported limit holds
 its own runs only.
@@ -200,6 +218,10 @@ paths = [
     "crates/b42-board/src/db.rs",
     "crates/b42-board/src/demo.rs",
     "crates/b42-board/tests/cost_agents.rs",
+    "crates/b42-board/tests/cost.rs",
+]
+changes_tests = [
+    "crates/b42-board/tests/cost.rs::real_usage_the_cost_line_and_pane_use_a_valid_reading_and_show_none_when_it_is_stale",
 ]
 spec = """
 pu, dollars and budget share sum over runs of agents with usage readings only.
@@ -208,8 +230,14 @@ pu, dollars and budget share are missing; their tokens and wall time show as
 usual. Which agent has readings comes from the registry's adapter, not from a
 null or a zero, so old Codex rows with 0 pu are named too. A null or unknown
 agent follows arc42 6 and 8.
-Done when a pane over runs of Claude and Codex shows that note for Codex and
-the figures of Claude only.
+The window's texts in the line and the pane name the window's agent, its id
+with the first letter in upper case (`<A>`), and no fixed CLI:
+`<A> usage limit hit`, `<A> usage cannot be read: <why>` (in the pane
+`the <A> usage cannot be read`) and `read from <A>'s rate limits`. The unit
+tests inside `cost.rs` and `cost_render.rs` change with these texts.
+Done when a window of another agent shows its name in all of them, and a
+pane over runs of Claude and Codex shows that note for Codex and the figures
+of Claude only.
 """
 
 [[story]]
