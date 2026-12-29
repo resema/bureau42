@@ -184,12 +184,15 @@ impl Pane for SelectedPane {
     fn set_error(&mut self, error: Option<String>) {
         Pane::set_error(&mut self.0, error);
     }
+    fn editing(&self) -> bool {
+        Pane::editing(&self.0)
+    }
     fn letters(&self) -> &'static str {
         Pane::letters(&self.0)
     }
 }
 
-/// The pane `roadmap`: j/k and h/l select a card, `q` quits.
+/// The pane `roadmap`: j/k and h/l select a card, `K J p m n i` plan, `q` quits.
 impl Pane for PlanApp {
     type Data = PlanView;
     fn draw(&self, area: Rect, buf: &mut Buffer) {
@@ -209,8 +212,11 @@ impl Pane for PlanApp {
             self.message = error;
         }
     }
+    fn editing(&self) -> bool {
+        self.asking()
+    }
     fn letters(&self) -> &'static str {
-        "hl"
+        "hlKJpmni"
     }
 }
 

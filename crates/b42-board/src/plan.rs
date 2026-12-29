@@ -129,6 +129,87 @@ pub trait Shared {
     fn select(&mut self, feature: i64) -> anyhow::Result<()>;
 }
 
+/// What the planning keys write through (arc42 05 "One rule for both ways in"): one method per
+/// function the commands call. An error is a refusal.
+pub trait Writer {
+    /// `K`.
+    fn earlier(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `J`.
+    fn later(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `p` in `next`.
+    fn park(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `p` in `later`.
+    fn release(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `m` on a feature without a milestone.
+    fn add(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()>;
+    /// `m` from one milestone to another.
+    fn move_to(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()>;
+    /// `m` from the last milestone to none.
+    fn remove(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// `n`.
+    fn new_milestone(&mut self, name: &str, demo: &str) -> anyhow::Result<()>;
+    /// `i`: the selected feature, whose repository takes the idea, and its milestone.
+    fn new_idea(
+        &mut self,
+        feature: Option<i64>,
+        milestone: Option<i64>,
+        text: &str,
+    ) -> anyhow::Result<()>;
+}
+
+/// The repository (`owner/name`) a new idea goes to: the selected feature's, else the only
+/// registered one, else a refusal.
+pub async fn idea_repo(pool: &sqlx::PgPool, feature: Option<i64>) -> anyhow::Result<String> {
+    if let Some(feature) = feature {
+        let repo: Option<String> = sqlx::query_scalar(
+            "select r.github from features f join repos r on r.id = f.repo_id where f.id = $1",
+        )
+        .bind(feature)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(repo) = repo {
+            return Ok(repo);
+        }
+    }
+    let mut repos: Vec<String> = sqlx::query_scalar("select github from repos order by id")
+        .fetch_all(pool)
+        .await?;
+    if repos.len() != 1 {
+        anyhow::bail!(
+            "{} repositories are registered and no feature is selected",
+            repos.len()
+        );
+    }
+    Ok(repos.remove(0))
+}
+
+/// One action of the selected feature, as the pane `plan-selected` shows it.
+pub struct Action {
+    pub key: char,
+    pub label: String,
+    /// `false` when the feature's column does not allow it: the key then does nothing.
+    pub allowed: bool,
+}
+
+/// What `n` or `i` asks for.
+enum Ask {
+    Name,
+    Demo {
+        name: String,
+    },
+    /// The feature and milestone that were selected when `i` was pressed.
+    Idea {
+        feature: Option<i64>,
+        milestone: Option<i64>,
+    },
+}
+
+/// An open question and what is typed so far.
+struct Asking {
+    ask: Ask,
+    typed: String,
+}
+
 /// Where a card stands: row, column and position in its cell.
 #[derive(Clone, Copy)]
 struct At {
@@ -145,6 +226,12 @@ pub struct PlanApp {
     pub message: Option<String>,
     shared: Option<Box<dyn Shared>>,
     read_at: Option<Instant>,
+    writer: Option<Box<dyn Writer>>,
+    asking: Option<Asking>,
+    /// Why the last write was refused; unlike `message` it stays until the next key.
+    refusal: Option<String>,
+    /// A write went through and the data is not loaded again yet.
+    written: bool,
 }
 
 impl PlanApp {
@@ -160,6 +247,155 @@ impl PlanApp {
         self.shared = Some(shared);
         self.read();
         self
+    }
+
+    /// A pane whose planning keys write through `writer`.
+    pub fn with_writer(mut self, writer: Box<dyn Writer>) -> PlanApp {
+        self.writer = Some(writer);
+        self
+    }
+
+    /// `true` while `n` or `i` asks: every key is then part of the answer.
+    pub fn asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// The open question and what is typed so far.
+    pub fn question(&self) -> Option<(&'static str, &str)> {
+        let asking = self.asking.as_ref()?;
+        let question = match asking.ask {
+            Ask::Name => "new milestone, name",
+            Ask::Demo { .. } => "new milestone, demo sentence",
+            Ask::Idea { .. } => "new idea, one line",
+        };
+        Some((question, &asking.typed))
+    }
+
+    /// What the pane has to say: a refusal, else its message.
+    pub fn notice(&self) -> Option<&str> {
+        self.refusal.as_deref().or(self.message.as_deref())
+    }
+
+    /// The milestone `m` moves to from `from`: the next in number order, then none, then the
+    /// first. `None` when there is no milestone to move to or from.
+    fn next_milestone(&self, from: Option<i64>) -> Option<Option<i64>> {
+        let mut ids = self.view.milestones.iter().filter_map(|m| m.id);
+        match from {
+            Some(from) => Some(ids.find(|&id| id > from)),
+            None => ids.next().map(Some),
+        }
+    }
+
+    /// The six actions for the selected feature, in the order of the drawing.
+    pub fn actions(&self) -> [Action; 6] {
+        let selected = self.selected();
+        let column = selected.map(|(_, f)| f.column);
+        let to = selected.and_then(|(m, _)| self.next_milestone(m.id));
+        let next = column == Some(Column::Next);
+        let later = column == Some(Column::Later);
+        let action = |key, label: &str, allowed| Action {
+            key,
+            label: label.to_owned(),
+            allowed,
+        };
+        [
+            action('K', "earlier", next),
+            action('J', "later in the order", next),
+            if later {
+                action('p', "release: put it in next", true)
+            } else {
+                action('p', "park: put it in later", next)
+            },
+            Action {
+                key: 'm',
+                label: match to {
+                    Some(Some(id)) => format!("move to {}", names::milestone(id)),
+                    _ => "move to no milestone".to_owned(),
+                },
+                allowed: to.is_some() && column != Some(Column::Done),
+            },
+            action('n', "new milestone", true),
+            action('i', "new idea", true),
+        ]
+    }
+
+    /// Call the writer. Success makes the next [`PlanApp::sync`] reload; an error is shown.
+    fn write(&mut self, call: impl FnOnce(&mut dyn Writer) -> anyhow::Result<()>) {
+        let result = match self.writer.as_mut() {
+            Some(writer) => call(writer.as_mut()),
+            None => Err(anyhow::anyhow!("demo data: nothing is written")),
+        };
+        match result {
+            Ok(()) => self.written = true,
+            Err(e) => self.refusal = Some(format!("{e:#}").replace('\n', " ")),
+        }
+    }
+
+    /// One planning key: `K`, `J`, `p`, `m`, `n` or `i`.
+    fn plan(&mut self, key: char) {
+        if !self.actions().iter().any(|a| a.key == key && a.allowed) {
+            return;
+        }
+        let selected = self.selected();
+        let feature = selected.map(|(_, f)| f.id);
+        let milestone = selected.and_then(|(m, _)| m.id);
+        let later = selected.is_some_and(|(_, f)| f.column == Column::Later);
+        let ask = |ask| {
+            Some(Asking {
+                ask,
+                typed: String::new(),
+            })
+        };
+        match (key, feature) {
+            ('n', _) => self.asking = ask(Ask::Name),
+            ('i', _) => self.asking = ask(Ask::Idea { feature, milestone }),
+            ('K', Some(f)) => self.write(|w| w.earlier(f)),
+            ('J', Some(f)) => self.write(|w| w.later(f)),
+            ('p', Some(f)) if later => self.write(|w| w.release(f)),
+            ('p', Some(f)) => self.write(|w| w.park(f)),
+            ('m', Some(f)) => match (milestone, self.next_milestone(milestone)) {
+                (None, Some(Some(to))) => self.write(|w| w.add(to, f)),
+                (Some(_), Some(Some(to))) => self.write(|w| w.move_to(to, f)),
+                (Some(_), Some(None)) => self.write(|w| w.remove(f)),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// A key while a question is open.
+    fn answer(&mut self, key: Key) {
+        let Some(mut asking) = self.asking.take() else {
+            return;
+        };
+        match key {
+            Key::Esc => return,
+            Key::Char(c) => asking.typed.push(c),
+            Key::Backspace => {
+                asking.typed.pop();
+            }
+            Key::Enter => {
+                let typed = asking.typed;
+                match asking.ask {
+                    Ask::Name => {
+                        self.asking = Some(Asking {
+                            ask: Ask::Demo { name: typed },
+                            typed: String::new(),
+                        });
+                    }
+                    Ask::Demo { name } => self.write(|w| w.new_milestone(&name, &typed)),
+                    Ask::Idea { .. } if typed.trim().is_empty() => {
+                        self.refusal = Some("the idea is empty".to_owned());
+                    }
+                    Ask::Idea { feature, milestone } => {
+                        self.write(|w| w.new_idea(feature, milestone, &typed));
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.asking = Some(asking);
     }
 
     pub fn set_data(&mut self, view: PlanView) {
@@ -233,8 +469,17 @@ impl PlanApp {
     /// `true` to quit.
     pub fn key(&mut self, key: Key) -> bool {
         self.message = None;
+        self.refusal = None;
+        if self.asking() {
+            self.answer(key);
+            return false;
+        }
         if matches!(key, Key::Quit | Key::Esc) {
             return true;
+        }
+        if let Key::Char(c @ ('K' | 'J' | 'p' | 'm' | 'n' | 'i')) = key {
+            self.plan(c);
+            return false;
         }
         let Some(from) = self.at() else {
             return false;
@@ -277,9 +522,12 @@ impl PlanApp {
         }
     }
 
-    /// Take the other pane's selection; `true` when it is a feature this pane does not have yet,
-    /// so the data must be loaded again.
+    /// Take the other pane's selection; `true` when the data must be loaded again: after a write,
+    /// or when the selection is a feature this pane does not have yet.
     pub fn sync(&mut self) -> bool {
+        if std::mem::take(&mut self.written) {
+            return true;
+        }
         if self.read_at.is_some_and(|t| t.elapsed() < SYNC) || !self.read() {
             return false;
         }
