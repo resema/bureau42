@@ -9,9 +9,15 @@ be `None`. `bugs.handoff` is `text not null default ''` (migration 0020), so
 it reads `Some("")`. A fix needs the test or a migration, both outside this
 step, so another Build attempt cannot turn CI green.
 
-A second Build attempt reproduced that failure and changed no code. In a
+A second and a third Build attempt reproduced that failure and changed no
+code. The third ran `question_lane.rs` again: 11 passed, 1 failed. In a
 scratch clone with only that expectation changed to `Some(String::new())`,
-all 12 tests of `question_lane.rs` passed.
+all 12 passed.
+
+The owner's note asks to store the handoff and the questions in one
+transaction, or nothing. `accept` in `lane.rs` already does that. The empty
+string after a refused save is not a stored handoff: it is the column's
+default, there since the bug was recorded.
 
 - `lane.rs`: Reproduce, Fix, the merge of main (a Fix run), and opening and
   queueing the pull request ask `gate`. CI waits and queue polls do not.
@@ -22,9 +28,10 @@ all 12 tests of `question_lane.rs` passed.
 - `store.rs`: `save` and `set_handoff` take any `PgExecutor`.
 - `prompts.rs` is unchanged.
 
-Checks, with `-p` for `b42-bug` and the crates that depend on it: 1036 tests
-passed, the one above failed. `cargo clippy --all-targets -- -D warnings` for
-the same crates and `cargo fmt --all --check` pass.
+Checks of the first attempt, with `-p` for `b42-bug` and the crates that
+depend on it: 1036 tests passed, the one above failed.
+`cargo clippy --all-targets -- -D warnings` for the same crates and
+`cargo fmt --all --check` passed. Not rerun since: no code changed.
 
 ## Assumptions
 
@@ -38,13 +45,17 @@ the same crates and `cargo fmt --all --check` pass.
 
 ## Owner answers
 
-none
+- Note answered for the owner (delegated, 2026-12-30): the real failure is
+  line 693 of `question_lane.rs` in CI run 52737460789; "store the handoff and
+  the questions in one transaction, or store nothing". The code already does
+  so (see State), so the note led to no code change.
 
 ## Next
 
 - QUESTION: Line 693 of `question_lane.rs` expects `None` for a column that
-  cannot be null. Change the test to expect `Some("")` (my recommendation), or
-  make `bugs.handoff` nullable by a migration?
+  cannot be null, so no change in this story's source files meets it. May the
+  Test step change it to expect `Some("")` (my recommendation), or should
+  `bugs.handoff` become nullable by a migration?
 - A rerun of Reproduce force-pushes the bug branch, so an answer commit made
   before it leaves the branch. The rerun still gets the answer in its pack.
 - A commit by `gate` moves the branch head past `green_sha`. The "Green proof"
