@@ -38,8 +38,15 @@
   earlier run. Rows of other bugs do not count.
 
 ## Owner answers
+Inbox item 427:
 
-none
+```text
+Question:
+the undo part of the spec has nothing to build on, as `undo-bug` of 179 is not on this branch. Should s5 be built now and `undo-bug` take over that rule, or should s5 wait for 179?
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): build s5 now without the undo part; F179 story undo-bug takes over the rule 'a tick that carries out an undo leaves title, body and mark as they were' and its test.
+```
 
 ## Next
 
