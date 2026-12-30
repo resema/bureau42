@@ -1,12 +1,12 @@
 //! `IssueForge` and `CodeHost` over `gh api` (REST) and `git`.
 
+use crate::excerpt::excerpt;
 use crate::gh::{Gh, enc};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::policy::Policy;
 use b42_bug::ports::*;
-use b42_bug::prompts::tail;
 use b42_gh::limit::git_output_async;
 use b42_queue::gh::{not_started, parse_check_runs, parse_pr, restart_ci};
 use b42_queue::{CheckStatus, PrState};
@@ -106,7 +106,7 @@ impl GitHub {
     }
 
     /// CI of `sha`: check-runs; on a failure, the workflow run's JUnit
-    /// artifact and the tail of its failed log.
+    /// artifact and the excerpt of its failed log.
     /// `lane`: `sha` is on a branch a lane pushed, where the repository's required checks
     /// hold (SYS-63).
     async fn ci(&self, repo: &RepoRef, sha: &str, lane: bool) -> Result<CiStatus> {
@@ -277,7 +277,7 @@ impl GitHub {
             .run(&["run", "view", &id, "-R", g, "--log-failed"])
             .await
         {
-            Ok(l) => tail(&l),
+            Ok(l) => excerpt(&l),
             Err(e) => {
                 eprintln!("b42d: no log for run {id}: {e}");
                 String::new()
