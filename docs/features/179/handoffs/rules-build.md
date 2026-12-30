@@ -41,7 +41,6 @@
   non-SQL file there waits.
 
 ## Owner answers
-
 - Owner, 2026-12-30, on the pull request: `PROTECTED_FILES` must cover every
   glob of `ask` (or read `ask` at run time), so auto mode can never approve
   changes to its own rules and the other protected paths; add a test that fails
@@ -56,6 +55,16 @@
   crates/b42-queue/** included, waits for the owner. Change both scenarios
   of feature.md.
   ```
+
+Inbox item 441:
+
+```text
+Question:
+The Build step cannot change the two out-of-date tests, so CI stays red. Will you have them changed as in point 1 above, by the Test step or by hand?
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): by the Test step. Change f179_a_protected_path_merge_of_other_files_in_the_own_repository_is_not_held to expect that b42-queue, b42-auto, trusted.rs and launch.rs changes are held for the owner, and make ONLY_IN_ASK empty in f179_the_rule_lists_differ_from_ask_only_as_intended (rules and ask must match). Build changes no test.
+```
 
 ## Next
 
