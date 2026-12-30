@@ -98,7 +98,7 @@ agent = "codex"
 | `B42_CARGO` | `cargo` | The `cargo` that builds a release |
 | `B42_RUNS_DIR` | `~/.local/share/bureau42/runs` | Where agent runs keep their files |
 | `B42_STEP_BUDGET_TOKENS` | `5000000` | Token budget of one agent step |
-| `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step |
+| `B42_STEP_TIMEOUT_S` | `1200` | Wall-clock limit of one agent step; a step that has committed gets a tenth more |
 | `B42_USAGE_CLAUDE` | `claude` | Program asked for the plan usage (SYS-38) |
 | `B42_AGENT_IMAGE` | `b42-agent:dev` | Docker image of the agent |
 

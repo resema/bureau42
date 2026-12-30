@@ -20,7 +20,7 @@ Do exactly this:
 
 1. Run `git merge origin/{default_branch}`. Use a merge, not a rebase: do not rewrite, squash or drop any commit.
 2. For every file in conflict, resolve it so that both stories' specs hold: the story's own spec above and the specs of the stories already merged. Keep what the default branch added; add what this story adds; change as little as possible.
-3. If the merge is clean but CI was red, change the story's own code so that the test command passes with the default branch merged in. Run the test command.
+3. If the merge is clean but CI was red, change the story's own code so that the test command passes with the default branch merged in. Run only the tests that failed and those of what you touched, never the whole suite (the step has a time limit and CI runs the rest): in a Rust workspace `cargo nextest run -p <crate>`, after any setup the test command does first.
 4. Touch only files inside the story paths. Do not change a test, unless the conflict is in one: then keep both sides' tests and make this story's tests pass. Do not touch configuration, workflows or any file outside the story paths, and do not fix or improve anything else.
 5. Leave no conflict marker in any file: no line that starts with `<<<<<<<` or `>>>>>>>`, and no line that is only `=======`.
 6. Write `{handoff}` and add it to the merge commit (`git add` it before you commit), so that the result is still one commit. It has exactly four sections: `## State` (what you merged and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes you used, or `none`), `## Next` (what the reviewer needs to know). The step fails when the file is missing or lacks a section.

@@ -11,6 +11,8 @@ Judge the feature as a user of its public interface would. Read the public inter
 
 The tests should pass: the feature is built. If one fails because the feature does not do what the scenario says, keep the test exact. Do not weaken it to make it pass, and do not change the code: a red scenario is a finding, not a failure of this step. You cannot ask questions: whatever you cannot know, write down as an assumption in the handoff.
 
+Run only your acceptance tests, never the whole suite: the step has a time limit and other runs share the host. In a Rust workspace run `cargo nextest run -p <crate>` for the crate that holds them, narrowed to your test files, after any setup the test command does first (such as starting a database). Elsewhere, run the test command on your files only.
+
 Handoff (required): write `{handoff}` and commit it together with the tests, in the same commit. It has exactly four sections: `## State` (what you did and what is true now; the scenario each test covers), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the reader needs to know). The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Accept {n}: {title}`, and include the handoff in that commit.
