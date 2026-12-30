@@ -23,7 +23,10 @@ fn bug266_a_week_line_with_a_year_is_read() {
     let u = parse(&out(AFTER_RESET)).unwrap();
     let week = u.seven_day.expect("the week line names the year");
     assert_eq!(week.pct, 20.0);
-    assert_eq!((week.resets.month, week.resets.day, week.resets.hour), (1, 5, 14));
+    assert_eq!(
+        (week.resets.month, week.resets.day, week.resets.hour),
+        (1, 5, 14)
+    );
 }
 
 #[test]
