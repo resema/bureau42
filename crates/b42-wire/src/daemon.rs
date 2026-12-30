@@ -308,7 +308,8 @@ async fn poll(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> Result<
 async fn open_bugs(pool: &PgPool, repo: i64) -> Result<Vec<i64>> {
     Ok(sqlx::query_scalar(
         "select id from bugs where repo_id = $1 and state <> 'done'
-         and not (state = 'exception' and detail = 'dropped') order by id",
+         and not (state = 'exception' and (detail = 'dropped'
+             or (resume_state is null and detail like 'dropped: %'))) order by id",
     )
     .bind(repo)
     .fetch_all(pool)

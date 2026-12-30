@@ -507,15 +507,29 @@ impl PlanApp {
         None
     }
 
-    /// `j`/`k`: the card below or above in the same column, also in another row.
+    /// `j`/`k`: the card below or above in the same column, also in another row. When the column
+    /// has none that way, a card of the next row that way that has one, in the nearest column
+    /// (ties: the left one): its first card going down, its last going up.
     fn along(&self, from: At, step: isize) -> Option<i64> {
-        let column: Vec<At> = self
-            .places()
-            .into_iter()
-            .filter(|p| p.column == from.column)
-            .collect();
-        let i = column.iter().position(|p| p.feature == from.feature)?;
-        column.get(i.checked_add_signed(step)?).map(|p| p.feature)
+        let mut places = self.places();
+        // Going up is going down the list backwards.
+        if step < 0 {
+            places.reverse();
+        }
+        let ahead = places
+            .iter()
+            .skip_while(|p| p.feature != from.feature)
+            .skip(1);
+        ahead
+            .clone()
+            .find(|p| p.column == from.column)
+            .or_else(|| {
+                ahead.filter(|p| p.row != from.row).min_by_key(|p| {
+                    let row = p.row.abs_diff(from.row);
+                    (row, p.column.abs_diff(from.column), p.column)
+                })
+            })
+            .map(|p| p.feature)
     }
 
     /// The requirement `id` of the selected feature's repository.

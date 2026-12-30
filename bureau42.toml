@@ -59,6 +59,8 @@ ask = [
     "crates/*/migrations/**",
     # The merge queue and the owner's answer.
     "crates/b42-queue/**",
+    # Auto mode's own rules (F179).
+    "crates/b42-auto/**",
     "crates/b42-inbox/src/store.rs",
     "crates/b42-wire/src/queue.rs",
     # The proof rules and what reads CI for them.
