@@ -47,6 +47,7 @@ pub fn strip(commits: &[CommitInfo], path: &str) -> Vec<CommitInfo> {
             let mut c = c.clone();
             c.files.retain(|f| f != path);
             c.added.remove(path);
+            c.removed.remove(path);
             c
         })
         .collect()
