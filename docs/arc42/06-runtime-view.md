@@ -21,6 +21,8 @@ This file so far holds only the scenarios of F141 (ADR-0023), F149
 
 It also holds the scenarios of feature #234 (ADR-0073), at the end.
 
+It also holds those of feature #230 (ADR-0068 to ADR-0070), at the end.
+
 ## `b42 stuck`
 
 1. Connect, read in one read only transaction, close. The whole of it has 10
@@ -610,3 +612,58 @@ entries waiting for an item, runs, items and the daemon are judged as before.
 The look still runs no migration: it asks whether `pauses` exists, and reads
 without a pause if not. The observer closes the item of an entry that the look
 no longer lists, as for any thing that cleared.
+
+## A step runs on the routed CLI (#230)
+
+All of this is `ASSUMPTION`.
+
+1. The lane's step is routed to an adapter with its model and effort, from the
+   settings or the adapter's defaults.
+2. The runner sets the mode: interactive only if it is asked for and the
+   adapter can, else headless. For an adapter without interactive mode that is
+   no error (SYS-164).
+3. It judges the holds. A CLI billed per token is judged by its money budget
+   (F190). Another one is judged by its own plan window if it has usage
+   readings, else by neither (ADR-0070). Deploy hold, a bug put first and this
+   agent's usage limit hold apply to all.
+4. It records the run with agent, mode and, if the adapter takes one, a chosen
+   session id. It builds `Launch`; allowed hosts come from the adapter.
+5. Headless: it reads standard output through the decoder. A `Session` event
+   fills the row's session id if it has none.
+6. Interactive: it reads the file `transcript` names. Without a chosen id the
+   adapter finds the session in the run's own home, which holds only that one.
+   Permission requests are watched only if the adapter has prompts, status
+   line readings only if it names a file.
+7. It ends the run. A billed run records its dollars as F190 does.
+   `plan_usage` is null for it and without usage readings.
+
+```text
+runner                Postgres             container            run pane
+ | route, mode           |                     |                    |
+ | limit of agent ------>|                     |                    |
+ | run: agent, mode ---->|                     |                    |
+ | start ------------------------------------->|                    |
+ |                       |<-- agent, mode -------------------------|
+ |                       |                     |<-- attach ---------|
+ |                       |        headless:  `step follow`, adapter |
+ |<-- lines, events ---------------------------|   of the row       |
+ | end: tokens, usage -->|                     |                    |
+```
+
+## A run is read later (#230)
+
+`b42 step follow <run>` reads the run's agent from its row, asks the registry
+for that name and renders with it, also when the settings now route the step
+elsewhere (SYS-161). A name the build does not know, such as `fake` in a
+release build, prints the lines as they are.
+
+The cost pane does the same for each run's figures (SYS-166).
+
+## The plan usage is read (#230)
+
+`b42d` reads, for each routed adapter that has a `usage_query` and is not
+billed per token, that agent's usage when its reading expired. A failure holds
+only that agent's runs (SYS-38). A step of another agent starts, so one lane
+pass can have one step waiting and the next one starting. What a chosen bug
+waits for (ADR-0043) is judged with the limit, window or budget, of the agent
+its next step is routed to.
