@@ -24,6 +24,13 @@
   now get "the settings file has no price for the Codex model". The spec asks
   for that refusal. The file is outside the story paths, so it is unchanged.
 - `crates/b42-runner/tests/budget.rs` was not added.
+- Second attempt, after CI rejected the first: the code is unchanged. The same
+  crates were run again with `--no-fail-fast`: 502 run, 500 passed, only the
+  two tests above failed, 1 skipped. CI stopped at its first failures, so it
+  had not run all of them.
+- No change inside the story paths makes these two tests pass and keeps the
+  refusal of a missing price. A default price or a special case for `gpt-test`
+  would break that rule, so neither was added.
 
 ## Assumptions
 
@@ -48,7 +55,12 @@ none
 - QUESTION: may `crates/b42/tests/bug229.rs` be changed to set a price for
   `gpt-test`? It needs `b42_store::settings::enable_file` with a
   `[codex_price."gpt-test"]` table. Without that, this story cannot pass CI
-  and keep "a missing price refuses a Codex run".
+  and keep "a missing price refuses a Codex run". Running this step again
+  cannot fix it.
+- The change for `bug229.rs`, not tried here: in `run_on_codex`, write that
+  table with `input`, `cached_input` and `output` to a file in a temp dir and
+  pass it to `enable_file` before `run_step`. The file must still exist when
+  `run_step` reads it, and only the first `enable_file` of a process counts.
 - A host that routes a step to Codex now needs a `model` in that route and a
   price for it. Without them the step waits.
 - A budget refusal of a step that ran before costs one clone on each pass.
