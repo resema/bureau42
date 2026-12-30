@@ -26,6 +26,9 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 struct Settings {
     /// From how many percent of the plan window on new runs wait (SYS-38).
     usage_limit_percent: Option<f64>,
+    /// Hosts that step containers may reach besides the built-in ones (SYS-101).
+    #[serde(default)]
+    allowed_hosts: Vec<String>,
     /// The `[agent]` table of the same file (#189). `b42-agents` reads and checks it.
     #[serde(rename = "agent")]
     _agent: Option<toml::Table>,
@@ -115,6 +118,40 @@ fn usage_limit_in(text: &str) -> Result<Option<f64>> {
         "usage_limit_percent must be from 1 to 100, got {pct}"
     );
     Ok(Some(pct / 100.0))
+}
+
+/// The owner's exact host names that step containers may reach besides the built-in ones; empty:
+/// no file or no entry. An invalid entry or file is an error.
+pub fn allowed_hosts() -> Result<Vec<String>> {
+    read(allowed_hosts_in)
+}
+
+fn allowed_hosts_in(text: &str) -> Result<Vec<String>> {
+    let hosts = toml::from_str::<Settings>(text)?.allowed_hosts;
+    for host in &hosts {
+        anyhow::ensure!(
+            is_host_name(host),
+            "allowed_hosts takes exact host names only (no wildcard, scheme, port, path or IP \
+             address), got {host:?}"
+        );
+    }
+    Ok(hosts)
+}
+
+/// Labels of 1 to 63 letters, digits and inner hyphens, 253 characters in all. A last label that
+/// is a number makes an IPv4 address in one of its spellings (`127.1`, `0x7f000001`).
+fn is_host_name(host: &str) -> bool {
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let number = |l: &str| match l.strip_prefix("0x").or_else(|| l.strip_prefix("0X")) {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => l.bytes().all(|b| b.is_ascii_digit()),
+    };
+    host.len() <= 253 && host.split('.').all(label) && !host.rsplit('.').next().is_some_and(number)
 }
 
 #[cfg(test)]
