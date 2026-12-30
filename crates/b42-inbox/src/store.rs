@@ -1,6 +1,7 @@
 //! Inbox rows in Postgres.
 
 use serde::Serialize;
+use sqlx::PgConnection;
 use sqlx::{PgPool, Row};
 
 pub const KINDS: [&str; 7] = [
@@ -212,6 +213,18 @@ pub async fn answer(
     } else {
         Err(AnswerError::Db("answer was not stored".into()))
     }
+}
+
+/// Answer an item as bureau42, under the rules of [`answer`]: the first answer
+/// wins (SYS-10). Takes a connection, so that the caller can write its record in
+/// the same transaction.
+pub async fn answer_as_bureau42(
+    conn: &mut PgConnection,
+    id: i64,
+    option: &str,
+    note: Option<&str>,
+) -> Result<(), AnswerError> {
+    todo!()
 }
 
 #[cfg(test)]
