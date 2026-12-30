@@ -52,7 +52,7 @@ pub enum Rule {
     AdrOrStr,
     /// The risk of losing data is high.
     DataLoss,
-    /// A protected-path merge that touches a file of SYS-94.
+    /// A protected-path merge that touches a protected file.
     ProtectedFile,
     /// A protected-path merge outside bureau42's own repository.
     OtherRepository,
@@ -65,13 +65,17 @@ const ADR_OR_STR_FILES: &[&str] = &[
 
 const MIGRATION_FILES: &[&str] = &["crates/*/migrations/**"];
 
+/// Every glob of `ask` in `bureau42.toml` (owner, 2026-12-30): auto mode never approves a change
+/// to a protected path, its own rules included.
 const PROTECTED_FILES: &[&str] = &[
+    // CI, the policy and the rules for agents.
     "bureau42.toml",
     ".github/**",
     "**/AGENTS.md",
     "**/CLAUDE.md",
     "**/.claude/**",
     "playbooks/**",
+    // What a run and the build are made of.
     "images/**",
     "compose.yaml",
     "scripts/**",
@@ -81,8 +85,44 @@ const PROTECTED_FILES: &[&str] = &[
     "**/Cargo.toml",
     "Cargo.lock",
     "**/build.rs",
-    "crates/b42-testdb/**",
     "crates/*/migrations/**",
+    // The merge queue and the owner's answer.
+    "crates/b42-queue/**",
+    // Auto mode's own rules.
+    "crates/b42-auto/**",
+    "crates/b42-inbox/src/store.rs",
+    "crates/b42-wire/src/queue.rs",
+    // The proof rules and what reads CI for them.
+    "crates/b42-bug/src/policy.rs",
+    "crates/b42-bug/src/testid.rs",
+    "crates/b42-bug/src/stubs.rs",
+    "crates/b42-bug/src/junit.rs",
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-bug/src/handoff.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-wire/src/github.rs",
+    // Isolation of the runs.
+    "crates/b42-confined/**",
+    "crates/b42-runner/src/trusted.rs",
+    "crates/b42-runner/src/runtime.rs",
+    "crates/b42-runner/src/workspace.rs",
+    "crates/b42-runner/src/permission.rs",
+    "crates/b42-agent-claude/src/launch.rs",
+    "crates/b42-agent-claude/src/permission.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-testdb/**",
+    // Deploy and supervisor.
+    "crates/b42/src/deploy*",
+    "crates/b42/src/release*",
+    "crates/b42/src/supervise*",
+    "crates/b42-wire/src/deploy*",
+    "crates/b42-store/src/hold.rs",
+    // The live database's password.
+    "crates/b42-store/src/database.rs",
+    "crates/b42-store/src/keychain.rs",
+    "crates/b42-store/src/rotate.rs",
 ];
 
 const DATA_LOSS_FILES: &[&str] = &[
@@ -145,7 +185,7 @@ pub fn holds(case: &Case, own_repository: bool, changes: Option<&Changes>) -> BT
     held
 }
 
-/// The files of SYS-94, as globs.
+/// The protected files, as globs.
 pub fn protected_files() -> &'static [&'static str] {
     PROTECTED_FILES
 }
