@@ -111,7 +111,8 @@ const PLAN_CHAT_PROMPT: &str = concat!(
     "b42 milestone new \"<name>\" \"<demo>\"; ",
     "b42 milestone add M<n> F<n>; ",
     "b42 milestone move M<n> F<n>; ",
-    "b42 milestone remove F<n>. ",
+    "b42 milestone remove F<n>; ",
+    "b42 bug start <issue> (work on this bug next). ",
     "b42 feature list only reads. Every other command here changes something: ",
     "say which one you would run, and run it only after the owner says yes.",
 );
