@@ -126,7 +126,6 @@ name = "b42"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "b42-agent-claude",
  "b42-agents",
  "b42-auto",
  "b42-board",
