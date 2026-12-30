@@ -370,7 +370,7 @@ async fn process<F: QueueForge>(
     let github = &repo.github;
     let mut head_changes = 0;
     let mut renumberings = 0;
-    loop {
+    'entry: loop {
         set_state(pool, id, "updating", "").await?;
         let info = forge.pr(github, pr).await?;
         match &info.state {
@@ -552,6 +552,13 @@ async fn process<F: QueueForge>(
                     break;
                 }
                 CheckStatus::Failure(names) => {
+                    // A newer push cancels the run of the old head (#329): start over with
+                    // the new one. Before `not_started`: such a job may have run no step.
+                    if forge.only_cancelled(github, &head).await?
+                        && forge.pr(github, pr).await?.head_sha != head
+                    {
+                        continue 'entry;
+                    }
                     if let Some(n) = forge.not_started(github, &head).await? {
                         no_ci(pool, forge, repo, &head, &n).await?;
                         let detail = format!("CI does not run: {}", n.reason);
