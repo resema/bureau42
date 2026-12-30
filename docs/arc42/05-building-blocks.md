@@ -26,6 +26,8 @@ ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
 Earlier blocks are described in the ADRs. All names of new items below are
 `ASSUMPTION`.
 
+It also holds the blocks of feature #234 (ADR-0073), at the end.
+
 ## Stuck look and observer
 
 ```text
@@ -374,25 +376,33 @@ now for reproduce.
 One function, used by the command's answer and the board, the first that
 applies (`ASSUMPTION`):
 
-1. a deploy's hold;
-2. a hit usage limit, with the time it ends;
-3. no current reading of the plan usage, for which `usage::guard` refuses every
+1. a pause (#234), in the words `bureau42 is paused since <time>: <note>`;
+2. a deploy's hold;
+3. a hit usage limit, with the time it ends;
+4. no current reading of the plan usage, for which `usage::guard` refuses every
    run: with a recorded read error, `the plan usage cannot be read: <why>`;
    without one, `the plan usage is not known yet` (the daemon reads it before it
    starts a run). Neither names a time;
-4. the plan window, as `usage::guard` judges the step: with the reset time when
+5. the plan window, as `usage::guard` judges the step: with the reset time when
    the window alone is at the limit; with no time when only the runs in flight
    leave no room;
-5. CI, while the bug is `reproducing`;
-6. the running step of another bug of its repository;
-7. nothing: it starts on the daemon's next pass.
+6. CI, while the bug is `reproducing`;
+7. the running step of another bug of its repository;
+8. nothing: it starts on the daemon's next pass.
 
 If the window cannot be judged at all, as with an invalid settings file, that
-error is the wait. The function never falls through to 7 on an error. It reads
+error is the wait. The function never falls through to 8 on an error. It reads
 nothing from Claude Code: the command answers at once, and the daemon's
 `run_step` reads the usage as for every run (SYS-38). So right after an idle
 time the answer can be "not known yet" although the next pass then starts the
 step.
+
+The pause in this list (`ASSUMPTION`) is built by whichever of the two features
+comes second. `first.rs` is not on this branch, so this is a change to the first
+story of #188 (`first-rule`), whose own list of waits does not name the pause:
+it asks `pause::current` first, and a test shows that wait. The board's line and
+`b42 bug start` take it from there. If `first.rs` is merged before #234 is
+built, #234 needs one more story, after `record`, that adds the same.
 
 ### Plan tab
 
@@ -596,3 +606,59 @@ crate, dependency or process.
 step. The migration sets it for every bug that has a row in `step_runs` or is
 not `recorded`. Saving a bug after a tick writes neither title, body nor mark,
 as it writes no title or body today.
+
+## Pause and resume (#234)
+
+```text
+b42-store    pause.rs: current, pause, resume, carry over; one migration
+             (next free number)
+b42-runner   runner.rs refuses every run while paused (`RunnerError::Paused`)
+b42-wire     agent.rs: that refusal is a wait
+b42-queue    engine.rs: `claim` puts nothing in flight while paused
+b42-feature  sched.rs: no story takes a slot while paused
+b42          `b42 pause`, `b42 resume`; status.rs, stuck.rs; deploy.rs carries
+             the pause over a restore
+b42-inbox    the pause line in `list`, `batch` and its pane
+b42-board    the board's line, the key `p` and its note line; the line in the
+             inbox pane
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Pause (`pause`) | the one place that reads and changes it | `pauses` |
+| Runner, claim, scheduler | ask it beside the deploy hold | nothing |
+| `b42 pause`, `resume`, key `p` | call the same two functions | through it |
+| Status, board, Inbox, stuck | read it | nothing |
+| Deploy | copies it into a restored database | the restored copy |
+
+No new crate, dependency or process.
+
+### Data of a pause
+
+`pauses`, one row per pause (all names `ASSUMPTION`):
+
+| Column | Meaning |
+| --- | --- |
+| `id` | primary key |
+| `paused_at` | the database's time |
+| `paused_by` | login name on the host |
+| `paused_via` | `cli` or `board` |
+| `note` | one line, or null |
+| `resumed_at` | null while the pause is open |
+| `resumed_by`, `resumed_via` | who ended it, and from where |
+
+A unique index allows one row with `resumed_at` null.
+
+### Interface of `pause.rs`
+
+- `current(db) -> Option<Pause>`: the open pause.
+- `pause(pool, who, via, note)`: under `hold::lock`. With a pause open, it keeps
+  who and since when, and replaces the note only if a new one is given.
+- `resume(pool, who, via) -> Option<Pause>`: under the same lock; `None` when
+  not paused. The command then says so and exits 0.
+- `carry_over(from, to)`: replaces the pauses of `to` with those of `from`,
+  in the columns `to` has.
+
+The note is trimmed and loses its control characters before it is stored; an
+empty one is null. A missing login name is stored as `unknown`
+(`ASSUMPTION`).
