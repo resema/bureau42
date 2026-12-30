@@ -15,6 +15,9 @@ pub enum RunnerError {
     /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
     #[error("waiting: the deploy of {sha} holds new steps")]
     Held { sha: String },
+    /// F188: a bug put first holds every other run; no run starts, nothing is recorded.
+    #[error("waiting: bug #{issue} of {repo} is put first")]
+    BugFirst { repo: String, issue: i32 },
     /// #159: a run hit Claude's usage limit; no run starts until the hold ends.
     #[error("waiting: {0}")]
     UsageLimit(LimitHold),

@@ -711,6 +711,46 @@ async fn sys37_one_scheduler_per_repository() {
     w.db.drop().await;
 }
 
+#[tokio::test]
+async fn f188_no_story_takes_a_slot_while_the_chosen_bug_holds() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    // `b` waits for a Build run, `a` for its Test run.
+    sqlx::query("update stories set state = 'building' where story_id = 'b'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    // The chosen bug is in another repository: it holds there too.
+    sqlx::query(
+        "with r as (insert into repos (name, github) values ('other', 'o/other') returning id) \
+         insert into bugs (repo_id, issue_number, title, state) \
+         select id, 9, 't', 'recorded' from r",
+    )
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    b42_store::first::choose(&w.db.pool, 9, None).await.unwrap();
+    w.pass().await;
+    assert!(w.stepper.ticks.lock().unwrap().is_empty());
+    let s = w.states().await;
+    assert_eq!(
+        (st(&s, "a").as_str(), st(&s, "b").as_str()),
+        ("ready", "building")
+    );
+    let started: i64 =
+        sqlx::query_scalar("select count(*) from stories where started_at is not null")
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(started, 0);
+    assert!(w.design.with(|d| d.items.is_empty()));
+
+    b42_store::first::delete(&w.db.pool).await.unwrap();
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "testing");
+    assert_eq!(w.stepper.ticks_of("b"), 1);
+    w.db.drop().await;
+}
+
 struct SlowAccept {
     ticks: Mutex<usize>,
     gate: Semaphore,

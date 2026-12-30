@@ -5,7 +5,7 @@ plan; agents shape, design, build and ship it, and a daemon schedules, merges
 and reports.
 
 This is the second version. The first, with its 11-desk rail, is archived
-read-only as [resema/bureau42-v1](https://github.com/resema/bureau42-v1).
+read-only in a private repository.
 
 ## Status
 

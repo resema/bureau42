@@ -26,6 +26,15 @@ pub const KEYCHAIN_ITEM: &str = "bureau42-claude-token";
 
 pub struct ClaudeAgent;
 
+/// The CLI's own config in the run's home.
+fn config_file() -> HomeFile {
+    HomeFile {
+        rel: ".claude.json".into(),
+        content: launch::claude_config_json(),
+        executable: false,
+    }
+}
+
 impl AgentCli for ClaudeAgent {
     fn id(&self) -> AgentId {
         AgentId("claude")
@@ -40,12 +49,20 @@ impl AgentCli for ClaudeAgent {
         }
     }
 
+    fn restricted_launch(&self, req: &StepRequest) -> Result<Launch> {
+        Ok(Launch {
+            command: launch::claude_decide_command(&req.prompt, &req.model, &req.effort),
+            dirs: vec![".claude".into()],
+            files: vec![config_file()],
+        })
+    }
+
+    fn restricted_start_ok(&self, first_line: &str) -> bool {
+        launch::is_decide_init_line(first_line)
+    }
+
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch> {
-        let config = HomeFile {
-            rel: ".claude.json".into(),
-            content: launch::claude_config_json(),
-            executable: false,
-        };
+        let config = config_file();
         match mode {
             RunMode::Headless => Ok(Launch {
                 command: launch::claude_command(&req.prompt, &req.model, &req.effort),

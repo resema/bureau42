@@ -729,6 +729,10 @@ impl Slots {
         if b42_store::hold::held(&self.pool).await?.is_some() {
             return Ok(false);
         }
+        // F188: nor while a bug put first holds other runs.
+        if b42_store::first::holds(&self.pool).await? {
+            return Ok(false);
+        }
         let window = usage::plan_window(&self.pool, self.window_pu).await?;
         if window.held() {
             if !self.logged.swap(true, Ordering::Relaxed) {
