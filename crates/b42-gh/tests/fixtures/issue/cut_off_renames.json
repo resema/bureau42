@@ -1,0 +1,33 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "__typename": "Issue",
+        "title": "Renamed very often",
+        "body": "Text.",
+        "state": "OPEN",
+        "createdAt": "2026-12-20T09:15:00Z",
+        "author": { "login": "mallory" },
+        "labels": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [{ "name": "bug" }]
+        },
+        "userContentEdits": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        },
+        "timelineItems": {
+          "pageInfo": { "hasNextPage": true },
+          "nodes": [
+            {
+              "createdAt": "2026-12-21T10:00:00Z",
+              "actor": { "login": "mallory" },
+              "previousTitle": "Renamed often",
+              "currentTitle": "Renamed very often"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
