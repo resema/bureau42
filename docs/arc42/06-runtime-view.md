@@ -461,10 +461,10 @@ a green commit: Build; `queued` with input: Resolve):
 
 1. Ask the gate for that step. If it gives a reason, take no slot and log the
    reason once per pass and reason.
-2. Else count the slots. A `building` story counts for nothing only if it has
-   no green commit (`green_sha` empty), no run going on and a Build the gate
-   holds. Other `testing` and `building` stories count as before, also one with
-   a green commit that waits for CI.
+2. Else count the slots: the stories with a run going on, and those whose CI
+   is waited for (`testing`, or `building` with a green commit). A `building`
+   story with no green commit and no run holds none, whether it waits for a
+   retry, the owner or a limit (bug #258).
 3. With a slot under `story_cap`, start the run.
 
 So more than `story_cap` stories can be begun. No more than `story_cap` story

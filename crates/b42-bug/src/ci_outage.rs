@@ -41,7 +41,7 @@ pub fn item(github: &str, reason: &str, url: &str) -> (String, String, String) {
         format!(
             "GitHub did not start the CI job: {reason}\n\n{url}\n\n\
              No step is judged and no rerun is used up. The waiting checks are asked to run \
-             again every {} minutes, and the steps go on once CI runs.",
+             again at once and then every {} minutes, and the steps go on once CI runs.",
             RESTART_EVERY.as_secs() / 60
         ),
     )
@@ -75,7 +75,9 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// CI of `sha` did not start. Whether it is time to ask for it to run again.
+/// CI of `sha` did not start. Whether it is time to ask for it to run again: at once for a
+/// commit that did not wait yet, so that a `retry` does not only read the old refused check
+/// (#223), then every [`RESTART_EVERY`].
 pub async fn waits(pool: &PgPool, repo_id: i64, sha: &str) -> Result<bool> {
     let now = now();
     change(pool, repo_id, |o| {
@@ -85,12 +87,13 @@ pub async fn waits(pool: &PgPool, repo_id: i64, sha: &str) -> Result<bool> {
         if o.waiting.is_empty() {
             o.told = false;
         }
+        let first = !o.waiting.contains_key(sha);
         let w = o.waiting.entry(sha.to_owned()).or_insert(Wait {
             seen: now,
             restarted: now,
         });
         w.seen = now;
-        let due = now.saturating_sub(w.restarted) >= RESTART_EVERY.as_secs();
+        let due = first || now.saturating_sub(w.restarted) >= RESTART_EVERY.as_secs();
         if due {
             w.restarted = now;
         }

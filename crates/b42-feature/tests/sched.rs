@@ -33,6 +33,8 @@ struct FakeStepper {
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// The first tick of these stories panics.
     panics: Mutex<HashSet<String>>,
+    /// Every tick of these stories fails, as a run that fails or times out.
+    fails: Mutex<HashSet<String>>,
 }
 
 impl FakeStepper {
@@ -65,6 +67,9 @@ impl StoryStepper for FakeStepper {
         let gate = self.gates.lock().unwrap().get(story_id).cloned();
         if let Some(gate) = gate {
             gate.acquire().await?.forget();
+        }
+        if self.fails.lock().unwrap().contains(story_id) {
+            anyhow::bail!("the run of story {story_id} failed");
         }
         if self.refuse {
             return Err(PlanWindowHeld("window held".into()).into());
@@ -175,6 +180,7 @@ async fn world(stories: &[(&str, &[&str])], refuse: bool) -> World {
         read_after_run: Mutex::default(),
         gates: Mutex::default(),
         panics: Mutex::default(),
+        fails: Mutex::default(),
     });
     let sched = Scheduler::new(
         db.pool.clone(),
@@ -693,6 +699,38 @@ async fn sys37_a_task_that_panics_gives_its_story_back() {
     w.db.drop().await;
 }
 
+/// #258: a `building` story whose runs keep failing has no run going on between two of them.
+/// Its feature comes after the other one, so a pass asks for c's slot while a has no run.
+#[tokio::test]
+async fn issue258_a_story_that_keeps_failing_holds_no_slot_between_its_runs() {
+    let w = world(&[("b", &[]), ("c", &[])], false).await;
+    w.fake.with(|s| s.config = Some("story_cap = 2\n".into()));
+    w.add_feature(&["a"]).await;
+    w.set("a", "building").await;
+    w.stepper.fails.lock().unwrap().insert("a".into());
+    // c is not to be started yet.
+    w.set("c", "dropped").await;
+    // b's run goes on throughout: it has one of the two slots.
+    let b = w.stepper.gate("b");
+    // a fails in a loop.
+    for n in 1..=3 {
+        w.start_pass().await;
+        w.ticked("a", n).await;
+        // Time for the failed run's task to end.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    w.ticked("b", 1).await;
+    w.set("c", "ready").await;
+    w.start_pass().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let s = w.states().await;
+    assert_eq!(st(&s, "a"), "building");
+    assert_eq!(st(&s, "c"), "testing", "the second slot is free for c");
+    b.add_permits(10);
+    w.sched.idle().await;
+    w.db.drop().await;
+}
+
 #[tokio::test]
 async fn sys37_one_scheduler_per_repository() {
     let w = world(&[("a", &[])], false).await;
@@ -708,6 +746,46 @@ async fn sys37_one_scheduler_per_repository() {
     other.run_repo(w.repo).await.unwrap();
     other.idle().await;
     assert_eq!(w.stepper.ticks_of("a"), 2, "the first pass's ticks only");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn f188_no_story_takes_a_slot_while_the_chosen_bug_holds() {
+    let w = world(&[("a", &[]), ("b", &[])], false).await;
+    // `b` waits for a Build run, `a` for its Test run.
+    sqlx::query("update stories set state = 'building' where story_id = 'b'")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    // The chosen bug is in another repository: it holds there too.
+    sqlx::query(
+        "with r as (insert into repos (name, github) values ('other', 'o/other') returning id) \
+         insert into bugs (repo_id, issue_number, title, state) \
+         select id, 9, 't', 'recorded' from r",
+    )
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    b42_store::first::choose(&w.db.pool, 9, None).await.unwrap();
+    w.pass().await;
+    assert!(w.stepper.ticks.lock().unwrap().is_empty());
+    let s = w.states().await;
+    assert_eq!(
+        (st(&s, "a").as_str(), st(&s, "b").as_str()),
+        ("ready", "building")
+    );
+    let started: i64 =
+        sqlx::query_scalar("select count(*) from stories where started_at is not null")
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(started, 0);
+    assert!(w.design.with(|d| d.items.is_empty()));
+
+    b42_store::first::delete(&w.db.pool).await.unwrap();
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "testing");
+    assert_eq!(w.stepper.ticks_of("b"), 1);
     w.db.drop().await;
 }
 
