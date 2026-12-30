@@ -11,13 +11,18 @@
 - The `--demo` data have three bugs. `plan-tab.png` and
   `docs/design/look-test.md` are updated. The look test is green (plan
   35.65 %, bound 40 unchanged).
-- One of the seven named tests still fails, and no code can make it pass:
+- One of the seven named tests still fails, also in CI, and code that shows
+  what the spec asks cannot make it pass:
   `plan_bugs_the_list_shows_every_bug_that_is_not_done_or_dropped`. It names
   a milestone `alpha goal` and a bug `alpha`. It asks for exactly one line
   with `alpha goal` above the list, and for exactly one line with `alpha`
   inside the list. The milestone line also contains `alpha`, so there are two.
-  Renaming the milestone or the bug in the test fixes it. I did not change the
-  test. The output of the run shows the list as the other assertions want it.
+- Checked after that CI run: in a temporary copy of the test file, with only
+  the milestone renamed to `first goal`, all seven tests pass. The copy is
+  deleted and the committed test is unchanged.
+- Local run of `b42-store`, `b42` and the crates that depend on them: 1479
+  tests, 1478 passed, 4 skipped. The one failure is the test above. No code
+  changed since the last attempt, only this handoff.
 
 ## Assumptions
 
@@ -47,4 +52,7 @@ none
 - The `s` key of arc42 05 "Plan tab" is not part of this story.
 - With a bug selected, `n` and `i` still act. `i` then has no feature, so it
   needs exactly one registered repository, else it refuses.
-- The failing test above needs a change by the step that owns the tests.
+- QUESTION: May the step that owns the tests rename the milestone in
+  `crates/b42-board/tests/plan_bugs.rs` from `alpha goal` to `first goal`
+  (in `World::new` and in the assertion that looks for it)? Without a change
+  to the test, CI stays red and another Build attempt cannot help.
