@@ -35,11 +35,14 @@ case "$1 $2" in
         case "$1" in --title) title=$2 ;; --repo) repo=$2 ;; esac
         shift 2
     done
-    printf '{"number":%s,"title":"%s","body":"","user":{"login":"owner"}}' \
-        "$n" "$title" >"$S/issues/$n"
+    printf '{"number":%s,"node_id":"I_%s","title":"%s","body":"","user":{"login":"owner"}}' \
+        "$n" "$n" "$title" >"$S/issues/$n"
     echo "https://github.com/$repo/issues/$n" ;;
 "api -X")
     case "$4" in
+    graphql)
+        # Nobody edited or renamed an issue.
+        echo '{"data":{"node":{"userContentEdits":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]},"renames":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}' ;;
     *'/issues?labels=feature'*)
         printf '['; sep=
         for f in "$S"/issues/*; do
@@ -56,7 +59,7 @@ case "$1 $2" in
         fi ;;
     */commits/main) echo '{"sha":"abc123"}' ;;
     */check-runs*) echo '{"check_runs":[]}' ;;
-    */pulls/7) echo '{"number":7,"merged":true,"merge_commit_sha":"abc123","state":"closed","head":{"sha":"def456","ref":"feature/30"},"base":{"ref":"main"}}' ;;
+    */pulls/7) echo '{"number":7,"merged":true,"merge_commit_sha":"abc123","state":"closed","head":{"sha":"def456","ref":"feature/30","repo":{"full_name":"owner/demo"}},"base":{"ref":"main","repo":{"full_name":"owner/demo"}}}' ;;
     *) echo '[]' ;;
     esac ;;
 *) echo '[]' ;;

@@ -1037,6 +1037,7 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
         let detail = table_detail(pool, &name, &quoted).await?;
         tables.push(TableRow { name, rows, detail });
     }
+    let connections = b42_store::connections::read(&mut *pool.acquire().await?).await?;
     let opts = pool.connect_options();
     let host = format!("{}:{}", opts.get_host(), opts.get_port());
     Ok(dbpane::build(DbInput {
@@ -1052,6 +1053,7 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
         reruns,
         id_blocks,
         tables,
+        connections,
     }))
 }
 

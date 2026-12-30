@@ -164,6 +164,9 @@ async fn raise(conn: &mut PgConnection, look: &Look, notifier: &dyn Notifier) ->
             Kind::Story => {
                 "The observer repairs nothing. The story starts when a story slot is free."
             }
+            Kind::Connections => {
+                "The observer repairs nothing. The DB pane shows who holds the connections."
+            }
         };
         let has_row: bool =
             sqlx::query_scalar("select exists(select 1 from stuck_things where key = $1)")
