@@ -274,13 +274,16 @@ impl Scheduler {
         Ok(got)
     }
 
-    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already.
+    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already,
+    /// and of every `accepted` one whose issue is still to be closed (#319).
     async fn run_accepts(&self, repo_id: i64) -> Result<()> {
         let Some(acceptor) = &self.acceptor else {
             return Ok(());
         };
         let ids: Vec<i64> = sqlx::query_scalar(
-            "select id from features where repo_id = $1 and state = 'built' order by id",
+            "select f.id from features f left join accepts a on a.feature_id = f.id \
+             where f.repo_id = $1 and (f.state = 'built' or (f.state = 'accepted' \
+             and a.pr_number is not null and not a.issue_closed)) order by f.id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
