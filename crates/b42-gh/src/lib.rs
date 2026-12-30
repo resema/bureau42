@@ -2,6 +2,7 @@
 //! ...): the binary, its environment, the error mapping. It has no b42
 //! dependencies, so the merge queue, the wiring and the CLI can all use it.
 
+pub mod issue;
 pub mod limit;
 
 use anyhow::{Result, anyhow};
