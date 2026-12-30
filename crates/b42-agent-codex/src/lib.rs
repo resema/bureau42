@@ -50,7 +50,7 @@ impl AgentCli for CodexAgent {
         Ok(Launch {
             command: launch::exec_command(&req.prompt, &req.model, &req.effort),
             dirs: vec![],
-            files: vec![],
+            files: vec![launch::config_file()],
         })
     }
 
