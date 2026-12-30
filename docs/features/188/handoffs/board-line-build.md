@@ -11,7 +11,7 @@
   - `…, waits for the plan window (frees HH:MM)`
   - `…, waits for CI of the bug's test` (the same form for another bug's step)
   - `…, pu cannot be read: <why>`
-  - every other wait: `…, ` and the words of `first.rs`
+  - every other wait: `…,`, a space and the words of `first.rs`
 - `cargo nextest run --workspace --profile ci`: 1283 passed, 3 skipped.
   `cargo fmt --all --check` and clippy on `b42-board` are clean.
 - No test was changed.
