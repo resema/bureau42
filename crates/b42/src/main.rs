@@ -26,6 +26,14 @@ enum Command {
     Deploy(b42::deploy::DeployArgs),
     /// Run the daemon and restart it after a crash (what the daemon pane runs)
     Supervise,
+    /// Pause bureau42
+    Pause {
+        /// Why; replaces the note of an open pause
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// End the pause
+    Resume,
     /// Repositories
     #[command(subcommand)]
     Repo(b42_queue::RepoCmd),
@@ -522,6 +530,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             println!("migrated");
             Ok(0)
         }
+        Command::Pause { note } => b42::pause::pause_command(note.as_deref()).await,
+        Command::Resume => b42::pause::resume_command().await,
         Command::Repo(c) => {
             c.execute(&b42_store::connect_from_env().await?).await?;
             Ok(0)

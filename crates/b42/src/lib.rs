@@ -7,6 +7,7 @@ pub mod forge;
 pub mod git;
 pub mod milestone_report;
 pub mod observer;
+pub mod pause;
 pub mod release;
 pub mod report;
 pub mod seeds;

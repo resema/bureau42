@@ -1,10 +1,16 @@
 //! The pause of the owner (arc42 05 "Pause and resume").
 
+use crate::{heartbeat, hold};
 use anyhow::Result;
 use sqlx::{PgExecutor, PgPool};
 
+/// The columns of a [`Pause`]; `$1` is the host's time zone.
+const COLUMNS: &str = "to_char(paused_at at time zone \
+     coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
+     'YYYY-MM-DD HH24:MI') as since, paused_by as by, paused_via as via, note";
+
 /// One pause.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Pause {
     /// When it began, `YYYY-MM-DD HH:MM` in the host's time zone.
     pub since: String,
@@ -19,26 +25,66 @@ pub struct Pause {
 impl Pause {
     /// The note, or `no note`.
     pub fn reason(&self) -> &str {
-        todo!()
+        self.note.as_deref().unwrap_or("no note")
     }
 
     /// `bureau42 is paused since <time>: <note>`.
     pub fn text(&self) -> String {
-        todo!()
+        format!("bureau42 is paused since {}: {}", self.since, self.reason())
     }
+}
+
+/// The note as stored: without control characters, trimmed, never empty.
+fn clean(note: &str) -> Option<String> {
+    let kept: String = note.chars().filter(|c| !c.is_control()).collect();
+    Some(kept.trim().to_owned()).filter(|n| !n.is_empty())
 }
 
 /// The open pause.
 pub async fn current<'e>(db: impl PgExecutor<'e>) -> Result<Option<Pause>> {
-    todo!()
+    Ok(sqlx::query_as(&format!(
+        "select {COLUMNS} from pauses where resumed_at is null"
+    ))
+    .bind(heartbeat::local_zone())
+    .fetch_optional(db)
+    .await?)
 }
 
 /// Pause, or with a pause open replace its note if one is given.
 pub async fn pause(pool: &PgPool, who: &str, via: &str, note: Option<&str>) -> Result<Pause> {
-    todo!()
+    let mut tx = pool.begin().await?;
+    hold::lock(&mut tx).await?;
+    // The clock, not `now()`: the pause begins when the lock is held.
+    let paused = sqlx::query_as(&format!(
+        "insert into pauses (paused_at, paused_by, paused_via, note) \
+         values (clock_timestamp(), $2, $3, $4) \
+         on conflict ((true)) where resumed_at is null \
+         do update set note = coalesce(excluded.note, pauses.note) \
+         returning {COLUMNS}"
+    ))
+    .bind(heartbeat::local_zone())
+    .bind(who)
+    .bind(via)
+    .bind(note.and_then(clean))
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(paused)
 }
 
 /// End the open pause and give it; `None` when not paused.
 pub async fn resume(pool: &PgPool, who: &str, via: &str) -> Result<Option<Pause>> {
-    todo!()
+    let mut tx = pool.begin().await?;
+    hold::lock(&mut tx).await?;
+    let ended = sqlx::query_as(&format!(
+        "update pauses set resumed_at = clock_timestamp(), resumed_by = $2, resumed_via = $3 \
+         where resumed_at is null returning {COLUMNS}"
+    ))
+    .bind(heartbeat::local_zone())
+    .bind(who)
+    .bind(via)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ended)
 }
