@@ -32,6 +32,7 @@ async fn sys12_migrations_create_all_tables() {
             "auto_left",
             "auto_mode",
             "auto_undos",
+            "bug_first",
             "bugs",
             "daemon_heartbeat",
             "decision_items",
