@@ -2,7 +2,7 @@
 
 ## State
 
-- Migration `0050_run_cli.sql` adds `step_runs.agent` (text, not null, default
+- Migration `0051_run_cli.sql` adds `step_runs.agent` (text, not null, default
   `claude`), `cost_usd` (double precision, null) and `cost_estimated`
   (boolean, not null, default false).
 - `run_step_with_window` writes the adapter's id into `agent` in the insert.
