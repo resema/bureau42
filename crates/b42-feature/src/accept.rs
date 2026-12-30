@@ -819,9 +819,10 @@ impl AcceptLane {
     // All it needs is in `accepts` and `bugs`, so a restart of the daemon changes nothing.
     async fn fixing(&self, a: &mut AcceptRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         // A bug the lane has not taken in yet has no row: it is not done.
-        let bugs: Vec<(i32, String, String)> = sqlx::query_as(
-            "select issue_number, state, detail from bugs \
-             where repo_id = $1 and issue_number = any($2)",
+        let bugs: Vec<(i32, String, bool)> = sqlx::query_as(
+            "select issue_number, state, coalesce(detail = 'dropped' \
+                    or (resume_state is null and detail like 'dropped: %'), false) \
+             from bugs where repo_id = $1 and issue_number = any($2)",
         )
         .bind(repo.id)
         .bind(&a.bug_issues)
@@ -832,7 +833,7 @@ impl AcceptLane {
         for issue in &a.bug_issues {
             match bugs.iter().find(|b| b.0 == *issue) {
                 Some((_, s, _)) if s == "done" => {}
-                Some((_, s, d)) if s == "exception" && d == "dropped" => dropped.push(*issue),
+                Some((_, s, true)) if s == "exception" => dropped.push(*issue),
                 Some(_) => return Ok(Outcome::Waiting),
                 None => {
                     if open.is_none() {
