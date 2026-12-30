@@ -41,7 +41,10 @@ fn argv_golden() {
     .map(String::from)
     .into();
     assert_eq!(l.command, expect);
-    assert!(l.dirs.is_empty() && l.files.is_empty());
+    assert!(l.dirs.is_empty());
+    // #232: the only file is the run's Codex config.
+    let files: Vec<_> = l.files.iter().map(|f| f.rel.as_os_str()).collect();
+    assert_eq!(files, [".codex/config.toml"]);
 }
 
 #[test]

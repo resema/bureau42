@@ -5,6 +5,7 @@ use crate::deploy::{WORKER_ENV, short};
 use anyhow::{Context, Result};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -37,6 +38,11 @@ impl Target {
     /// `<release>/b42 down`, then wait until the daemon is gone.
     pub async fn stop(&self, release: &Path) -> Result<()> {
         self.b42(release, &["down"]).await?;
+        self.await_daemon_gone().await
+    }
+
+    /// Wait until no daemon of this home holds `daemon.lock`.
+    pub(crate) async fn await_daemon_gone(&self) -> Result<()> {
         let lock = std::fs::File::create(self.home.join("daemon.lock"))?;
         let start = Instant::now();
         while lock.try_lock().is_err() {
@@ -90,6 +96,24 @@ impl Target {
                 limit.as_secs()
             );
             self.pause(poll).await;
+        }
+    }
+
+    /// Wait up to `limit` until the database takes a login over TCP.
+    pub(crate) async fn await_login(&self, limit: Duration) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            // A port that is published but not served yet may never answer.
+            let attempt = tokio::time::timeout(Duration::from_secs(5), self.connect_admin());
+            if let Ok(Ok(Ok(_))) = self.bounded(async { Ok(attempt.await) }).await {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                !self.expired() && start.elapsed() < limit,
+                "the database of {} takes no login",
+                self.container
+            );
+            self.pause(Duration::from_millis(200)).await;
         }
     }
 
@@ -184,7 +208,7 @@ impl Target {
         c
     }
 
-    fn log_file(&self) -> Result<std::fs::File> {
+    pub(crate) fn log_file(&self) -> Result<std::fs::File> {
         Ok(std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -204,7 +228,7 @@ impl Target {
     }
 
     /// A database call, ended at the deadline.
-    async fn bounded<T>(&self, call: impl Future<Output = Result<T>>) -> Result<T> {
+    pub(crate) async fn bounded<T>(&self, call: impl Future<Output = Result<T>>) -> Result<T> {
         match self.deadline {
             None => call.await,
             Some(at) => tokio::time::timeout_at(at.into(), call)
@@ -228,6 +252,26 @@ pub(crate) async fn run(
     let status = finish(cmd, &name, deadline).await?;
     anyhow::ensure!(status.success(), "{name} failed: {status}");
     Ok(())
+}
+
+/// Run a program that must succeed and return what it prints; its errors go into `log`.
+pub(crate) async fn output(
+    cmd: &mut Command,
+    log: std::fs::File,
+    deadline: Option<Instant>,
+) -> Result<String> {
+    let name = program(cmd);
+    // A file, not a pipe: nothing has to read it while the program runs.
+    let mut out = tempfile::tempfile()?;
+    cmd.stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(log);
+    let status = finish(cmd, &name, deadline).await?;
+    anyhow::ensure!(status.success(), "{name} failed: {status}");
+    out.rewind()?;
+    let mut text = String::new();
+    out.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 /// Wait for a program to end. With a deadline it runs in a process group of its own, which is

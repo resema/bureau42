@@ -10,6 +10,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 b42-agent.workspace = true
 b42-agents.workspace = true
+b42-auto.workspace = true
 b42-bug.workspace = true
 b42-feature.workspace = true
 b42-gh.workspace = true

@@ -226,8 +226,21 @@ pub struct StepResult {
     pub merge_head: Option<String>,
 }
 
+/// Why an issue is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    Completed,
+    NotPlanned,
+    Duplicate,
+}
+
 #[async_trait]
 pub trait IssueForge: Send + Sync {
+    /// How the issue was closed; `None` while it is open. A forge that cannot
+    /// tell keeps the default, which says open.
+    async fn closed_as(&self, _repo: &RepoRef, _issue: i32) -> Result<Option<Closed>> {
+        Ok(None)
+    }
     /// Open issues labelled `bug`.
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>>;
     /// Open an issue labelled `bug`; returns its number.
