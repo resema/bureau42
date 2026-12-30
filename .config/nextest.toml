@@ -2,6 +2,14 @@
 # target/nextest/ci/junit.xml.
 [profile.ci]
 fail-fast = false
+# A test that waits in real time is caught at its own PR: set short intervals instead.
+slow-timeout = { period = "60s", terminate-after = 1 }
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# The deploy tests build and switch real releases; one took 60 s locally (41 s in CI).
+# They get 120 s until they are made faster (owner, 2026-12-29).
+[[profile.ci.overrides]]
+filter = "package(b42) & binary(deploy)"
+slow-timeout = { period = "120s", terminate-after = 1 }

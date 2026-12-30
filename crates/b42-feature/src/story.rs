@@ -41,13 +41,13 @@
 
 use crate::names;
 use crate::ports::{DesignHost, FeatureInbox};
-use crate::rebase::is_marker;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::store as feature_store;
 use anyhow::{Context, Result};
 use b42_bug::ci_outage;
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
+use b42_bug::policy::is_marker;
 use b42_bug::policy::{self, FixVerdict, Policy};
 use b42_bug::ports::{
     CiStatus, CodeHost, CommitInfo, FailReason, FailedTest, Queue, QueueState, RepoRef, Report,

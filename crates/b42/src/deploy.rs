@@ -20,13 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The repository (name or `owner/name`) that is bureau42's own; default none.
-pub const SELF_REPO_ENV: &str = "B42_SELF_REPO";
-/// The container of the database, for `pg_dump` and `pg_restore`.
-pub const CONTAINER_ENV: &str = "B42_DB_CONTAINER";
+pub use b42_store::settings::{CARGO_ENV, CONTAINER_ENV, SELF_REPO_ENV};
 pub const DEFAULT_CONTAINER: &str = "bureau42-v2-db-1";
-/// The `cargo` that builds a release, when the daemon's `PATH` has none.
-pub const CARGO_ENV: &str = "B42_CARGO";
 /// Set on the process that does the work, in a session of its own.
 const WORKER_ENV: &str = "B42_DEPLOY_WORKER";
 /// How many dumps `backups` keeps after a deploy that went live.
@@ -35,7 +30,7 @@ const KEEP_DUMPS: usize = 10;
 #[derive(clap::Args, Clone)]
 pub struct DeployArgs {
     /// The commit to deploy
-    #[arg(required_unless_present = "main", conflicts_with = "main")]
+    #[arg(required_unless_present_any = ["main", "abandon"], conflicts_with = "main")]
     pub sha: Option<String>,
     /// The head of the default branch
     #[arg(long)]
@@ -43,12 +38,20 @@ pub struct DeployArgs {
     /// Do not wait for the deploy to end
     #[arg(long)]
     pub detach: bool,
+    /// End a deploy whose rollback's start failed, keeping the release and database in place
+    #[arg(long, conflicts_with_all = ["sha", "main", "detach"])]
+    pub abandon: bool,
 }
 
 /// `b42 deploy`: run the work in a new session, so that stopping the daemon and its herdr does
 /// not stop it, and wait for it unless `--detach`.
 pub async fn command(args: DeployArgs) -> Result<i32> {
     use std::os::unix::process::CommandExt;
+    // It stops and starts nothing, so it needs no session of its own.
+    if args.abandon {
+        abandon(&Settings::from_env()?).await?;
+        return Ok(0);
+    }
     if std::env::var_os(WORKER_ENV).is_some() {
         let settings = Settings::from_env()?;
         let notifier = HerdrNotifier::from_env();
@@ -136,14 +139,15 @@ pub struct Settings {
 impl Settings {
     pub fn from_env() -> Result<Settings> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let own = b42_store::settings::deploy()?.with_env(var);
         Ok(Settings {
             home: b42_herdr::home_dir(),
             database: b42_store::database_options()?,
             env: Vec::new(),
-            container: var(CONTAINER_ENV).unwrap_or_else(|| DEFAULT_CONTAINER.into()),
-            cargo: var(CARGO_ENV).unwrap_or_else(|| "cargo".into()),
+            container: own.container.unwrap_or_else(|| DEFAULT_CONTAINER.into()),
+            cargo: own.cargo.unwrap_or_else(|| "cargo".into()),
             source: None,
-            self_repo: var(SELF_REPO_ENV),
+            self_repo: own.self_repo,
             wait_limit: Duration::from_secs(40 * 60),
             health_limit: Duration::from_secs(2 * 60),
             poll: Duration::from_secs(2),
@@ -204,6 +208,7 @@ pub struct Journal {
     pub state: State,
     #[serde(default)]
     pub reason: String,
+    /// The backup to go back to; empty once a rollback has the database back.
     #[serde(default)]
     pub dump: PathBuf,
     /// The migrations of the database when it was dumped.
@@ -246,14 +251,80 @@ struct Deploy<'a> {
     j: Journal,
 }
 
-/// Deploy `want` (`None`: the head of the default branch), after finishing or undoing a deploy
-/// that died. Returns the state the deploy ended in.
-pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -> Result<State> {
-    std::fs::create_dir_all(s.home.join("deploys"))?;
-    let lock = std::fs::File::create(s.home.join("deploy.lock"))?;
+/// The one deploy at a time; held while the file is open.
+fn lock(home: &Path) -> Result<std::fs::File> {
+    std::fs::create_dir_all(home.join("deploys"))?;
+    let lock = std::fs::File::create(home.join("deploy.lock"))?;
     if lock.try_lock().is_err() {
         bail!("another deploy runs");
     }
+    Ok(lock)
+}
+
+/// `b42 deploy --abandon` (#243): end a deploy that is stuck in `rolling_back`, once the old
+/// release and the database it expects are in place. It lifts the hold and keeps the dump.
+pub async fn abandon(s: &Settings) -> Result<()> {
+    let _lock = lock(&s.home)?;
+    let Some(j) = read_journal(&s.home)?.filter(|j| !j.state.ended()) else {
+        println!("there is no deploy to abandon");
+        return Ok(());
+    };
+    anyhow::ensure!(
+        j.state == State::RollingBack,
+        "the deploy of {} stopped while {}, not while rolling back: plain `b42 deploy` \
+         finishes or undoes it",
+        short(&j.sha),
+        j.state.as_str()
+    );
+    let current = release::current_sha(&s.home);
+    anyhow::ensure!(
+        current.as_ref() == Some(&j.prev),
+        "`current` is {}, expected {}: run `b42 deploy {}` again to retry the rollback",
+        current.as_deref().map_or("missing", short),
+        short(&j.prev),
+        short(&j.sha)
+    );
+    // What `restore_live` takes as back; the old build must not run on other migrations.
+    let live = versions(&s.database).await.with_context(|| {
+        format!(
+            "the live database does not answer: run `b42 deploy {}` again to put the backup back",
+            short(&j.sha)
+        )
+    })?;
+    anyhow::ensure!(
+        live == j.versions,
+        "the database has the migrations [{live}], expected [{}]: run `b42 deploy {}` again to \
+         put the backup back",
+        j.versions,
+        short(&j.sha)
+    );
+    let notifier = HerdrNotifier::from_env();
+    let mut d = Deploy {
+        s,
+        notifier: &notifier,
+        j,
+    };
+    hold::lift(&d.pool().await?).await?;
+    d.j.reason
+        .push_str("; the rollback's start failed; ended with `b42 deploy --abandon`");
+    d.save(State::RolledBack).await?;
+    let since = d.now().await?;
+    let limit = s.health_limit.min(PASS_EVERY * 3);
+    let daemon = match d.await_beat(&d.j.prev, &since, limit).await {
+        Ok(()) => "its daemon beats",
+        Err(_) => "no heartbeat of its daemon is seen: start it with `b42 up`",
+    };
+    d.log(&format!(
+        "abandoned: {} is in place, the hold is lifted, {daemon}",
+        short(&d.j.prev)
+    ));
+    Ok(())
+}
+
+/// Deploy `want` (`None`: the head of the default branch), after finishing or undoing a deploy
+/// that died. Returns the state the deploy ended in.
+pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -> Result<State> {
+    let _lock = lock(&s.home)?;
     if let Some(j) = read_journal(&s.home)?.filter(|j| !j.state.ended()) {
         let same = want.is_some_and(|w| j.sha.starts_with(w));
         let mut old = Deploy { s, notifier, j };
@@ -309,7 +380,10 @@ async fn resolve(s: &Settings, want: Option<&str>) -> Result<String> {
         Some(source) => source.clone(),
         None => {
             let name = s.self_repo.as_deref().with_context(|| {
-                format!("{SELF_REPO_ENV} is not set: which repository is bureau42's own?")
+                format!(
+                    "which repository is bureau42's own? Set {SELF_REPO_ENV}, or `self_repo` \
+                     under `[deploy]` in ~/.config/bureau42/config.toml"
+                )
             })?;
             let pool = b42_store::connect_with(s.database.clone()).await?;
             let row: Option<(String, String)> = sqlx::query_as(
@@ -733,17 +807,27 @@ impl Deploy<'_> {
         let back = async {
             self.stop().await?;
             release::switch(&self.s.home, &self.j.prev)?;
-            self.restore_live().await?;
+            // An empty `dump`: the database is back already. A rollback that resumes after the
+            // start failed must not restore over work done since.
+            if !self.j.dump.as_os_str().is_empty() {
+                self.restore_live().await?;
+                self.j.dump = PathBuf::new();
+                self.save(State::RollingBack).await?;
+            }
             self.start(&self.j.prev.clone()).await
         };
         if let Err(e) = back.await {
             let why = format!("the rollback failed too: {e:#}");
             self.log(&why);
-            self.raise(&format!("{}; {why}", self.j.reason)).await;
-            bail!(
-                "{why}; run `b42 deploy` again with the b42 of {}",
-                self.j.prev
+            let ways_out = format!(
+                "fix the cause and run `b42 deploy {}` again to retry the rollback, or, once \
+                 the old build {} runs by other means, `b42 deploy --abandon`",
+                short(&self.j.sha),
+                short(&self.j.prev)
             );
+            self.raise(&format!("{}; {why}\n\n{ways_out}", self.j.reason))
+                .await;
+            bail!("{why}; {ways_out}");
         }
         hold::lift(&self.pool().await?).await?;
         self.raise(&self.j.reason.clone()).await;

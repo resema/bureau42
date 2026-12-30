@@ -28,4 +28,8 @@ context pack. It holds named placeholders such as `{issue}`; rendering
 fills them all and refuses unknown ones. Text before the first
 `<!-- section: ... -->` line is not part of the prompt.
 
+Every playbook with a handoff, except `shape.md` (ADR-0005), tells the step to
+mark each question the owner must decide as a list item in `## Next` that
+starts with `QUESTION:`. Other notes are not asked.
+
 Edit a playbook through a pull request, like code.
