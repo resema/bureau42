@@ -521,6 +521,22 @@ impl b42_feature::monitor::MainWatch for GitHub {
 
 #[async_trait]
 impl IssueForge for GitHub {
+    async fn closed_as(&self, repo: &RepoRef, issue: i32) -> Result<Option<Closed>> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        if v["state"].as_str().context("issue answer without state")? != "closed" {
+            return Ok(None);
+        }
+        // ASSUMPTION: an issue closed without a reason (an old one) counts as completed,
+        // and a reason that is not known here as not planned.
+        Ok(Some(match v["state_reason"].as_str() {
+            Some("completed") | None => Closed::Completed,
+            Some("duplicate") => Closed::Duplicate,
+            Some(_) => Closed::NotPlanned,
+        }))
+    }
+
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
         self.open_issues(repo, "bug").await
     }

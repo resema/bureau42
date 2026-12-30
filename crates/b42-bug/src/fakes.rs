@@ -307,6 +307,16 @@ impl Fake {
 
 #[async_trait]
 impl IssueForge for Fake {
+    /// Only what `close` closed is closed, as completed.
+    async fn closed_as(&self, _repo: &RepoRef, issue: i32) -> Result<Option<Closed>> {
+        Ok(self.with(|s| {
+            s.closed
+                .iter()
+                .any(|c| c.0 == issue)
+                .then_some(Closed::Completed)
+        }))
+    }
+
     async fn open_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
         Ok(self.with(|s| s.issues.clone()))
     }
