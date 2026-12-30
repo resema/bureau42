@@ -445,6 +445,9 @@ impl FeatureLane {
     async fn shape(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let n = f.issue_number;
         let br = branch(n);
+        if self.held(f, repo).await? {
+            return Ok(Outcome::Waiting);
+        }
         // The StR and SYS numbers of this feature, reserved once.
         let blocks = self.shape_blocks(f, repo).await?;
         // A pull request means the branch exists: a send-back or an exception
@@ -535,7 +538,9 @@ impl FeatureLane {
             Ok(t) => t,
             Err(m) => return self.retry_or_raise(f, "Shape", "Shape rejected", m).await,
         };
-        self.keep_handoff(f, Step::Shape, &brief).await?;
+        // Shape asks nothing (ADR-0005): its handoff is kept and never searched.
+        self.keep_handoff(&self.pool, f, Step::Shape, &brief)
+            .await?;
         // The branch may hold an earlier first attempt: replace it. With a
         // pull request it holds the owner's reviewed draft: only add.
         self.ports
@@ -598,6 +603,10 @@ impl FeatureLane {
         let n = f.issue_number;
         f.pr_number.context("shaped without a pull request")?;
         let Some(item) = f.inbox_item_id else {
+            // Before Check and before T1.
+            if self.held(f, repo).await? {
+                return Ok(Outcome::Waiting);
+            }
             // SYS-31: the proposal is checked before the owner reads it. A revise round sends
             // the feature back to Shape once; a failed check does not stop the item.
             let note = match self.gate(f, repo, Stage::T1).await? {
