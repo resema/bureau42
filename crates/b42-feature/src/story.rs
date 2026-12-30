@@ -38,6 +38,10 @@
 //! second look at the result. A second failure, or a failed Resolve, is an Inbox exception with
 //! `retry` and `drop`. A merged entry makes the story `shipped`, with `shipped_at`, `merge_sha`
 //! and `pr_number` for the scheduler's `built` check.
+//!
+//! Questions (SYS-141, SYS-142): the `QUESTION:` items of an accepted Test, Build or Resolve
+//! handoff become Inbox items. While one is not settled, Test, Build, Resolve and queueing wait
+//! ([`question::gate`]); CI waits and queue polls go on. Later runs get the answers in their pack.
 
 use crate::names;
 use crate::ports::{DesignHost, FeatureInbox};
@@ -54,6 +58,7 @@ use b42_bug::ports::{
     Step, StepRequest, StepRunner, StepStatus, TestCase,
 };
 use b42_bug::prompts::tail;
+use b42_bug::question;
 use b42_bug::stubs;
 use b42_bug::testid;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -160,7 +165,7 @@ pub async fn list(pool: &PgPool, feature_id: i64) -> Result<Vec<StoryRow>> {
     )
 }
 
-async fn save(pool: &PgPool, s: &StoryRow) -> Result<()> {
+async fn save<'e>(db: impl sqlx::PgExecutor<'e>, s: &StoryRow) -> Result<()> {
     sqlx::query(
         "update stories set state=$3, branch=$4, pr_number=$5, red_sha=$6, green_sha=$7, \
          red_ci_url=$8, green_ci_url=$9, inbox_item_id=$10, retries=$11, input=$12, \
@@ -189,14 +194,19 @@ async fn save(pool: &PgPool, s: &StoryRow) -> Result<()> {
     .bind(s.queue_entry_id)
     .bind(s.resolves)
     .bind(&s.merge_sha)
-    .execute(pool)
+    .execute(db)
     .await
     .context("cannot save story")?;
     Ok(())
 }
 
 /// SYS-9 on the handoff: keep the newest handoff of the story's branch for the board.
-async fn set_handoff(pool: &PgPool, s: &StoryRow, step: Step, text: &str) -> Result<()> {
+async fn set_handoff<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    s: &StoryRow,
+    step: Step,
+    text: &str,
+) -> Result<()> {
     sqlx::query(
         "update stories set handoff = $3, handoff_step = $4 where feature_id = $1 and story_id = $2",
     )
@@ -204,10 +214,18 @@ async fn set_handoff(pool: &PgPool, s: &StoryRow, step: Step, text: &str) -> Res
     .bind(&s.story_id)
     .bind(text)
     .bind(step.as_str())
-    .execute(pool)
+    .execute(db)
     .await
     .context("cannot save the handoff")?;
     Ok(())
+}
+
+/// The story as the work that asks questions.
+fn work(s: &StoryRow) -> question::Work {
+    question::Work::Story {
+        feature: s.feature_id,
+        story: s.story_id.clone(),
+    }
 }
 
 fn globset(patterns: &[String]) -> Result<GlobSet, String> {
@@ -825,6 +843,10 @@ impl crate::sched::StoryStepper for StoryLane {
     async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
         StoryLane::tick(self, feature_id, story_id).await
     }
+
+    async fn gate(&self, feature_id: i64, story_id: &str) -> Result<bool> {
+        StoryLane::gate(self, feature_id, story_id).await
+    }
 }
 
 /// The ports of the story lane: the bug lane's code host, runner and merge queue, and the
@@ -872,6 +894,75 @@ impl StoryLane {
         b42_store::unsaved::until_saved(self.tick_marked(feature_id, story_id)).await
     }
 
+    /// Write the answered handoffs of the story, then say whether a question still holds it
+    /// (SYS-142). The scheduler asks before it gives a run a slot, and for a `satisfied` story,
+    /// which no tick settles.
+    pub async fn gate(&self, feature_id: i64, story_id: &str) -> Result<bool> {
+        let s = get(&self.pool, feature_id, story_id)
+            .await?
+            .with_context(|| format!("no story {story_id} in feature {feature_id}"))?;
+        let f = feature_store::get(&self.pool, feature_id)
+            .await?
+            .with_context(|| format!("no feature {feature_id}"))?;
+        let repo = self.repo(f.repo_id).await?;
+        self.gate_row(&s, &repo, f.issue_number, &f.title).await
+    }
+
+    async fn gate_row(
+        &self,
+        s: &StoryRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_title: &str,
+    ) -> Result<bool> {
+        let gate = question::gate(&self.pool, self.ports.code.as_ref(), repo, &work(s)).await?;
+        if gate.wrote && s.pr_number.is_some() {
+            let step = if s.resolves > 0 {
+                Step::Resolve
+            } else {
+                Step::Build
+            };
+            self.rebuild_brief(s, repo, n, feature_title, step, None)
+                .await;
+        }
+        Ok(gate.held)
+    }
+
+    /// Save the story, its handoff and the handoff's questions in one transaction, then show a
+    /// toast for each question (SYS-141, SYS-11). `branch` is `None` when the handoff was never
+    /// committed.
+    async fn accept(
+        &self,
+        s: &StoryRow,
+        step: Step,
+        branch: Option<&str>,
+        path: &str,
+        handoff: &str,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        save(&mut *tx, s).await?;
+        set_handoff(&mut *tx, s, step, handoff).await?;
+        let items = question::record(&mut tx, &work(s), step, branch, path, handoff).await?;
+        tx.commit().await?;
+        for item in items {
+            if let Err(e) = self.ports.inbox.toast(item).await {
+                eprintln!("b42: toast of inbox item {item}: {e:#}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Add the owner's answers, the story's and the feature's, to a run's pack (SYS-143).
+    async fn add_answers(&self, s: &StoryRow, pack: &mut Vec<(String, String)>) -> Result<()> {
+        if let Some(a) = question::answers(&self.pool, &work(s)).await? {
+            pack.push((
+                "15-owner-answers.md".into(),
+                format!("# Owner answers\n\n{a}\n"),
+            ));
+        }
+        Ok(())
+    }
+
     async fn tick_marked(&self, feature_id: i64, story_id: &str) -> Result<Outcome> {
         let mut s = get(&self.pool, feature_id, story_id)
             .await?
@@ -881,6 +972,16 @@ impl StoryLane {
             .with_context(|| format!("no feature {feature_id}"))?;
         let repo = self.repo(f.repo_id).await?;
         let n = f.issue_number;
+        // Gated: the states whose next unit is Test, Build, Resolve or queueing.
+        let gated = match s.state.as_str() {
+            state::READY | state::GREEN => true,
+            state::BUILDING => s.green_sha.is_none(),
+            state::QUEUED => s.queue_entry_id.is_none(),
+            _ => false,
+        };
+        if gated && self.gate_row(&s, &repo, n, &f.title).await? {
+            return Ok(Outcome::Waiting);
+        }
         let out = match s.state.as_str() {
             state::READY => self.test(&mut s, &repo, n, feature_id).await?,
             state::TESTING => self.check_red(&mut s, &repo, n).await?,
@@ -1114,7 +1215,7 @@ impl StoryLane {
                 &format!("docs/features/{n}/feature.md"),
             )
             .await?;
-        let (prompt, pack) = test_prompt(
+        let (prompt, mut pack) = test_prompt(
             n,
             s,
             &policy,
@@ -1122,6 +1223,7 @@ impl StoryLane {
             s.input.as_deref(),
             &hpath,
         );
+        self.add_answers(s, &mut pack).await?;
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
@@ -1218,7 +1320,6 @@ impl StoryLane {
                 .retry_or_raise(s, n, state::READY, "Test rejected", m)
                 .await;
         }
-        set_handoff(&self.pool, s, Step::Test, &brief).await?;
         let br = branch(n, &s.story_id);
         // The branch may hold an earlier Test attempt: replace it.
         let sha = self
@@ -1233,6 +1334,8 @@ impl StoryLane {
         s.test_ids = named_ids(&s.changes_tests);
         s.input = None;
         s.state = state::TESTING.into();
+        self.accept(s, Step::Test, s.branch.as_deref(), &hpath, &brief)
+            .await?;
         Ok(Outcome::Advanced)
     }
 
@@ -1265,11 +1368,11 @@ impl StoryLane {
                     .await;
             }
         };
-        set_handoff(&self.pool, s, Step::Test, &brief).await?;
         s.detail = format!("already on main: covered by {}", tests.join(", "));
         s.input = None;
         s.retries = 0;
         s.state = state::SATISFIED.into();
+        self.accept(s, Step::Test, None, hpath, &brief).await?;
         Ok(Outcome::Advanced)
     }
 
@@ -1375,7 +1478,9 @@ impl StoryLane {
         let policy = self.policy(repo).await?;
         let br = s.branch.clone().context("building without branch")?;
         let hpath = handoff_path(n, &s.story_id, Step::Build);
-        let (prompt, pack) = build_prompt(n, s, &policy, s.input.as_deref().unwrap_or(""), &hpath);
+        let (prompt, mut pack) =
+            build_prompt(n, s, &policy, s.input.as_deref().unwrap_or(""), &hpath);
+        self.add_answers(s, &mut pack).await?;
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
@@ -1440,7 +1545,6 @@ impl StoryLane {
                     .await;
             }
         };
-        set_handoff(&self.pool, s, Step::Build, &brief).await?;
         let sha = self
             .ports
             .code
@@ -1448,6 +1552,8 @@ impl StoryLane {
             .await?;
         s.green_sha = Some(sha);
         s.input = None;
+        self.accept(s, Step::Build, Some(&br), &hpath, &brief)
+            .await?;
         Ok(Outcome::Advanced)
     }
 
@@ -1562,10 +1668,12 @@ impl StoryLane {
             s.green_sha.as_deref().unwrap_or("?"),
             s.green_ci_url.as_deref().unwrap_or(""),
         );
-        if let Some(sha) = resolved {
+        // A description rebuilt for an answer no longer has the merge's sha.
+        if resolved.is_some() || s.resolves > 0 {
+            let as_sha = resolved.map(|sha| format!(" as {sha}")).unwrap_or_default();
             top.push_str(&format!(
                 "Resolve: the merge queue could not merge this pull request; merged the default \
-                 branch in as {sha}.\n"
+                 branch in{as_sha}.\n"
             ));
         }
         let mut handoffs = Vec::new();
@@ -1584,6 +1692,29 @@ impl StoryLane {
                 top
             }
         })
+    }
+
+    /// Rebuild the description of the open pull request (SYS-32); best effort, as for the other
+    /// lanes.
+    async fn rebuild_brief(
+        &self,
+        s: &StoryRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_title: &str,
+        step: Step,
+        resolved: Option<&str>,
+    ) {
+        let Some(pr) = s.pr_number else {
+            return;
+        };
+        let edited = match self.brief(s, repo, n, feature_title, step, resolved).await {
+            Ok(body) => self.ports.code.edit_pr_body(repo, pr, &body).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = edited {
+            eprintln!("b42: brief of story {}: {e:#}", s.story_id);
+        }
     }
 
     /// SYS-36: one pull request per story, from `story/<n>/<id>` into the default branch.
@@ -1728,7 +1859,7 @@ impl StoryLane {
             .collect();
         let mut files = self.ports.code.pr_files(repo, pr).await?;
         files.sort();
-        let (prompt, pack) = resolve_prompt(
+        let (prompt, mut pack) = resolve_prompt(
             n,
             s,
             &others,
@@ -1738,6 +1869,7 @@ impl StoryLane {
             s.input.as_deref().unwrap_or(""),
             &hpath,
         );
+        self.add_answers(s, &mut pack).await?;
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
@@ -1785,7 +1917,6 @@ impl StoryLane {
                     .await;
             }
         };
-        set_handoff(&self.pool, s, Step::Resolve, &brief).await?;
         // A merge on top of the branch: only add, never force.
         let sha = self
             .ports
@@ -1793,20 +1924,13 @@ impl StoryLane {
             .push_branch(repo, &res.repo_dir, &br, false)
             .await?;
         s.resolves += 1;
-        // SYS-32: the description gets the Resolve handoff; best effort, as for the other lanes.
-        match self
-            .brief(s, repo, n, feature_title, Step::Resolve, Some(&sha))
-            .await
-        {
-            Ok(body) => {
-                if let Err(e) = self.ports.code.edit_pr_body(repo, pr, &body).await {
-                    eprintln!("b42: brief of story {}: {e:#}", s.story_id);
-                }
-            }
-            Err(e) => eprintln!("b42: brief of story {}: {e:#}", s.story_id),
-        }
         s.retries = 0;
         s.input = None;
+        self.accept(s, Step::Resolve, Some(&br), &hpath, &brief)
+            .await?;
+        // SYS-32: the description gets the Resolve handoff.
+        self.rebuild_brief(s, repo, n, feature_title, Step::Resolve, Some(&sha))
+            .await;
         Ok(Outcome::Advanced)
     }
 
