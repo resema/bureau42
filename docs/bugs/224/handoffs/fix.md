@@ -21,6 +21,15 @@ the retry runs all get it. The feature lane's item was not tested on its own.
 No test file is changed. No test covers the 150-line limit or a long
 `failures:` list.
 
+Retry on 2026-12-30, after "The merge queue ended Failed: conflict with main":
+
+- The conflict is NOT resolved. This clone has no `main` ref, and
+  `git fetch origin main` failed for lack of GitHub credentials.
+- No product code changed in this retry, only this handoff.
+- On this branch `cargo nextest run --workspace --profile ci` passed (1159
+  passed, 1 skipped), including the three #224 tests. `cargo fmt --all --check`
+  and `cargo clippy --workspace --all-targets -- -D warnings` are clean.
+
 ## Assumptions
 
 - ASSUMPTION: 2 lines before and 6 after are the "few lines of context".
@@ -37,6 +46,8 @@ none
 
 ## Next
 
+- `bug/224` still has to be rebased onto the current `main` by a step or person
+  that can read it, then tested again. The conflicting files are not known here.
 - The playbooks `fix.md`, `build.md` and `resolve.md` still say "last 200 lines
   at most". The text can now be an excerpt. They are unchanged, because a test
   in `crates/b42-bug/src/prompts.rs` pins that wording.
