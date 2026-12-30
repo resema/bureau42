@@ -46,8 +46,8 @@ fn fake(name: &str, doc: &str) -> FakeGh {
         .route(
             "GET repos/o/r/pulls?state=open&per_page=100",
             &format!(
-                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr"}}}},
-                    {{"number": 30, "labels": [{{"name": "bug"}}], "head": {{"ref": "other"}}}}]"#
+                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr", "repo": {{"full_name": "o/r"}}}}}},
+                    {{"number": 30, "labels": [{{"name": "bug"}}], "head": {{"ref": "other", "repo": {{"full_name": "o/r"}}}}}}]"#
             ),
         )
         .route(
@@ -61,7 +61,7 @@ fn fake(name: &str, doc: &str) -> FakeGh {
         )
         .route(
             "GET repos/o/r/pulls/29",
-            r#"{"state": "open", "head": {"ref": "ui-board-herdr"}}"#,
+            r#"{"state": "open", "head": {"ref": "ui-board-herdr", "repo": {"full_name": "o/r"}}}"#,
         )
         .route(
             &format!("GET repos/o/r/contents/{PATH}?ref=ui-board-herdr"),
@@ -273,13 +273,13 @@ async fn u10_a_failed_commit_is_reported_and_retried() {
         .route(
             "GET repos/o/r/pulls?state=open&per_page=100",
             &format!(
-                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr"}}}}]"#
+                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr", "repo": {{"full_name": "o/r"}}}}}}]"#
             ),
         )
         .route("GET repos/o/r/pulls/29/files?per_page=100&page=1", "[]")
         .route(
             "GET repos/o/r/pulls/29",
-            r#"{"state": "closed", "head": {"ref": "ui-board-herdr"}}"#,
+            r#"{"state": "closed", "head": {"ref": "ui-board-herdr", "repo": {"full_name": "o/r"}}}"#,
         );
     let (s, _) = sync(&db.pool, broken, &rec);
     let errors = s.pass().await;
