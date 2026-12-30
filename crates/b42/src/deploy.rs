@@ -133,6 +133,58 @@ pub struct Settings {
     pub poll: Duration,
 }
 
+/// #198: for the tests of `b42 deploy`, whose daemon runs on when a test ends early. A `home`
+/// in the temporary folder that is gone when its settings are dropped was a test's: end what
+/// still runs from it. A home that exists, as the live one does, is left alone.
+impl Drop for Settings {
+    fn drop(&mut self) {
+        let temporary = self.home.starts_with(std::env::temp_dir());
+        if temporary && matches!(self.home.try_exists(), Ok(false)) {
+            kill_left_under(&self.home);
+        }
+    }
+}
+
+/// SIGKILL every process whose command line names something under `home`, and their children.
+fn kill_left_under(home: &Path) {
+    let Ok(out) = Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=,ppid=,args="])
+        .output()
+    else {
+        return;
+    };
+    let dir = format!("{}/", home.display());
+    let table = String::from_utf8_lossy(&out.stdout);
+    let processes: Vec<(i32, i32, &str)> = table
+        .lines()
+        .filter_map(|line| {
+            let (pid, rest) = line.trim().split_once(' ')?;
+            let (ppid, args) = rest.trim_start().split_once(' ')?;
+            Some((pid.parse().ok()?, ppid.parse().ok()?, args))
+        })
+        .collect();
+    let mut left: Vec<i32> = processes
+        .iter()
+        .filter(|(_, _, args)| args.contains(&dir))
+        .map(|&(pid, _, _)| pid)
+        .collect();
+    let mut next = 0;
+    while let Some(&parent) = left.get(next) {
+        for &(pid, ppid, _) in &processes {
+            if ppid == parent && !left.contains(&pid) {
+                left.push(pid);
+            }
+        }
+        next += 1;
+    }
+    for pid in left {
+        if pid > 1 && pid.unsigned_abs() != std::process::id() {
+            // Safety: `kill` takes no pointers.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
 impl Settings {
     pub fn from_env() -> Result<Settings> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
