@@ -8,6 +8,14 @@ use b42_bug::ports::{Issue, RepoRef};
 pub trait FeatureForge: Send + Sync {
     /// Open issues (not pull requests) labelled `feature`.
     async fn open_features(&self, repo: &RepoRef) -> Result<Vec<Issue>>;
+
+    /// Whether the current title of issue `number` is the owner's (#183, #260).
+    async fn title_by_owner(&self, _repo: &RepoRef, _number: i32) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// Tell the owner about a new Inbox item.
+    async fn notify(&self, _title: &str, _body: &str) {}
 }
 
 /// The owner's answer to an Inbox item: one of its options and the note that

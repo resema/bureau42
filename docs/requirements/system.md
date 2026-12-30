@@ -121,6 +121,11 @@ SYSTEM SHALL record it as a feature in state `idea` within 2 minutes
 (`ASSUMPTION`: the same 30 s polling as SYS-1). `b42 feature "<text>"` SHALL
 open such an issue.
 
+WHILE a feature is in state `idea`, WHEN the owner edits its issue, THE SYSTEM
+SHALL take over the new title and body (#260). `ASSUMPTION`: later, until the
+feature is accepted or dropped, an edit SHALL raise an Inbox item and leave the
+feature unchanged.
+
 ### SYS-17 Shape
 
 WHEN a feature is recorded, THE SYSTEM SHALL run a Shape step that opens a

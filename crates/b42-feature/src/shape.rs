@@ -567,6 +567,17 @@ impl FeatureLane {
             // A send-back or an exception retry: the pull request exists, rebuild its brief.
             self.refresh_brief(f, repo, &br, Step::Shape).await;
         }
+        // #260: intake may have taken over an edit of the issue while this ran. The draft is
+        // of the old text then: stay `idea`, and the next tick shapes the new one.
+        let now = store::get(&self.pool, f.id)
+            .await?
+            .context("feature is gone")?;
+        if (&now.title, &now.body) != (&f.title, &f.body) {
+            f.input =
+                Some("The issue was edited while Shape ran. Follow the issue text above.".into());
+            f.retries = 0;
+            return Ok(Outcome::Advanced);
+        }
         f.input = None;
         f.retries = 0;
         // What T1 shows the owner; `detail` is free while the feature is shaped.
