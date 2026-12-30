@@ -1,6 +1,7 @@
 //! Which database bureau42 talks to (SYS-67). `B42_DATABASE_URL` wins; without it the
 //! password comes from the Keychain and is never part of a URL, an argument or a variable.
 
+use crate::connections::named;
 use crate::{DATABASE_URL_ENV, keychain};
 use anyhow::{Context, Result, anyhow};
 use sqlx::postgres::PgConnectOptions;
@@ -30,12 +31,14 @@ pub fn local_options(password: &str) -> Result<PgConnectOptions> {
             .with_context(|| format!("{PORT_ENV} is not a port: {p}"))?,
         Err(_) => PORT,
     };
-    Ok(PgConnectOptions::new_without_pgpass()
-        .host("127.0.0.1")
-        .port(port)
-        .username("postgres")
-        .database("postgres")
-        .password(password))
+    Ok(named(
+        PgConnectOptions::new_without_pgpass()
+            .host("127.0.0.1")
+            .port(port)
+            .username("postgres")
+            .database("postgres")
+            .password(password),
+    ))
 }
 
 /// The database from the environment, else the local one with the Keychain's password.
@@ -43,6 +46,7 @@ pub fn database_options() -> Result<PgConnectOptions> {
     if let Ok(url) = std::env::var(DATABASE_URL_ENV) {
         return url
             .parse()
+            .map(named)
             .with_context(|| format!("{DATABASE_URL_ENV} is not a database URL"));
     }
     let item = keychain_item();

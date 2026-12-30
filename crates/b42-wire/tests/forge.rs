@@ -27,9 +27,9 @@ fn hub(f: FakeGh) -> (GitHub, FakeGh) {
 }
 
 const ISSUES: &str = r#"[
- {"number": 7, "title": "Zero discount gives -0.00", "body": "prints -0.00", "labels": [{"name": "bug"}]},
+ {"number": 7, "node_id": "I_7", "user": {"login": "o"}, "title": "Zero discount gives -0.00", "body": "prints -0.00", "labels": [{"name": "bug"}]},
  {"number": 8, "title": "A pull request", "body": "x", "pull_request": {"url": "u"}},
- {"number": 9, "title": "No body", "body": null}
+ {"number": 9, "node_id": "I_9", "user": {"login": "o"}, "title": "No body", "body": null}
 ]"#;
 
 const CHECKS_PENDING: &str = r#"{"total_count": 2, "check_runs": [
@@ -50,12 +50,20 @@ fn junit() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/junit.xml")
 }
 
+/// The answer to the edits query: nobody edited or renamed.
+const NO_EDITS: &str = r#"{"data": {"node": {
+ "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+ "timelineItems": {"nodes": []},
+ "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []}}}}"#;
+
 #[tokio::test]
 async fn sys1_open_bugs_lists_issues_not_pull_requests() {
-    let (h, f) = hub(FakeGh::new("issues").route(
-        "GET repos/o/r/issues?labels=bug&state=open&per_page=100",
-        ISSUES,
-    ));
+    let (h, f) = hub(FakeGh::new("issues")
+        .route(
+            "GET repos/o/r/issues?labels=bug&state=open&per_page=100",
+            ISSUES,
+        )
+        .route("POST graphql", NO_EDITS));
     let bugs = h.open_bugs(&repo()).await.unwrap();
     assert_eq!(
         bugs,
@@ -72,10 +80,17 @@ async fn sys1_open_bugs_lists_issues_not_pull_requests() {
             },
         ]
     );
+    let calls = f.calls();
+    let (edits, others): (Vec<_>, Vec<_>) = calls
+        .iter()
+        .partition(|c| c.starts_with("api -X POST graphql "));
     assert_eq!(
-        f.calls(),
+        others,
         ["api -X GET repos/o/r/issues?labels=bug&state=open&per_page=100"]
     );
+    // One edits query for each of the two issues, none for the pull request.
+    let asked: Vec<_> = edits.iter().map(|c| c.rsplit(' ').next()).collect();
+    assert_eq!(asked, [Some("id=I_7"), Some("id=I_9")]);
 }
 
 #[tokio::test]
@@ -283,10 +298,12 @@ async fn ci_failure_without_a_workflow_run_names_the_failing_checks() {
 
 #[tokio::test]
 async fn sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests() {
-    let (h, _f) = hub(FakeGh::new("features").route(
-        "GET repos/o/r/issues?labels=feature&state=open&per_page=100",
-        ISSUES,
-    ));
+    let (h, _f) = hub(FakeGh::new("features")
+        .route(
+            "GET repos/o/r/issues?labels=feature&state=open&per_page=100",
+            ISSUES,
+        )
+        .route("POST graphql", NO_EDITS));
     let got = b42_feature::FeatureForge::open_features(&h, &repo())
         .await
         .unwrap();

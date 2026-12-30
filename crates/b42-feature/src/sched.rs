@@ -18,6 +18,9 @@
 //!   features. With no slot or a held window nothing changes and a later pass asks again. The
 //!   runner asks the window once more, counting the runs in flight
 //!   (`b42_store::usage::guard`);
+//! - a story with an unsettled question is held (SYS-142): no run starts for it and it holds no
+//!   slot. A `satisfied` one is not done until the question is settled, which this scheduler
+//!   does ([`StoryStepper::gate`]);
 //! - a story the cap leaves without a slot is logged once per wait, and since when it has
 //!   waited is kept in `stories.slot_wait_since` for the stuck-check (#259);
 //! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
@@ -100,6 +103,11 @@ pub trait StoryStepper: Send + Sync {
         true
     }
     async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome>;
+    /// Write the owner's answers that are in, then say whether a question still holds the
+    /// story (SYS-142).
+    async fn gate(&self, _feature_id: i64, _story_id: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Does one unit of work of the Accept lane for one `built` feature (G4 B2, `AcceptLane::tick`).
@@ -191,12 +199,14 @@ struct StoryRow {
     state: String,
     /// Dropped, and the owner said to go on without it.
     left_out: bool,
+    /// `satisfied`, with a question that is not settled.
+    unsettled: bool,
 }
 
 impl StoryRow {
     /// Nothing of it is left to wait for before the feature is `built`.
     fn done(&self) -> bool {
-        self.state == SHIPPED || self.state == SATISFIED || self.left_out
+        self.state == SHIPPED || (self.state == SATISFIED && !self.unsettled) || self.left_out
     }
 }
 
@@ -365,6 +375,7 @@ impl Scheduler {
                 after,
                 state,
                 left_out,
+                unsettled: false,
             })
             .collect())
     }
@@ -390,10 +401,19 @@ impl Scheduler {
                 .await;
         }
 
-        // waiting -> ready: every `after` story is shipped or satisfied.
+        // No lane ticks a `satisfied` story: settle its questions here.
+        for s in stories.iter_mut().filter(|s| s.state == SATISFIED) {
+            s.unsettled = match Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
+                Some(_claim) => held(self.stepper.as_ref(), id, &s.id).await,
+                // Its task has not ended yet: a later pass looks.
+                None => true,
+            };
+        }
+
+        // waiting -> ready: every `after` story is shipped or satisfied, with no open question.
         let shipped: HashSet<String> = stories
             .iter()
-            .filter(|s| s.state == SHIPPED || s.state == SATISFIED)
+            .filter(|s| s.state == SHIPPED || (s.state == SATISFIED && !s.unsettled))
             .map(|s| s.id.clone())
             .collect();
         for s in stories.iter_mut().filter(|s| s.state == WAITING) {
@@ -415,7 +435,9 @@ impl Scheduler {
         }
 
         // A story is dropped and no other can move on: every unfinished one waits for it.
+        // A story may also wait for an answer: then nothing is stuck yet.
         let stuck = stories.iter().any(|s| s.state == DROPPED)
+            && !stories.iter().any(|s| s.unsettled)
             && stories
                 .iter()
                 .all(|s| [SHIPPED, SATISFIED, DROPPED, WAITING].contains(&s.state.as_str()));
@@ -469,6 +491,10 @@ impl Scheduler {
                 let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                     continue;
                 };
+                // A held story takes no slot, and the next one is looked at.
+                if held(self.stepper.as_ref(), id, &s.id).await {
+                    continue;
+                }
                 if full {
                     slots.waits(&claim).await?;
                     continue;
@@ -695,6 +721,17 @@ async fn tick(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> Op
     }
 }
 
+/// Whether a question holds the story. An error is logged and holds it until a later pass.
+async fn held(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> bool {
+    stepper
+        .gate(feature_id, story_id)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
+            true
+        })
+}
+
 /// Tick one story until it stops advancing, or its next step is a run that has to wait.
 async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) {
     let (feature_id, Some(story_id)) = &claim.job else {
@@ -702,6 +739,8 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
     };
     for _ in 0..MAX_TICKS_PER_STORY {
         let go = match slots.runs_next(*feature_id, story_id).await {
+            // Only this task adds questions to the story, so none appears after the gate.
+            Ok(true) if held(stepper.as_ref(), *feature_id, story_id).await => break,
             Ok(true) => slots.take(&claim).await.map(|s| s == Slot::Taken),
             Ok(false) => Ok(true),
             Err(e) => Err(e),
@@ -799,11 +838,13 @@ impl Slots {
                 .unzip()
         };
         // Without a run, a story holds a slot only while its CI is waited for (#258). One that
-        // waits for its Build (also a retry of it) holds none.
+        // waits for its Build (also a retry of it) holds none, nor does a held one (SYS-142).
         let others: i64 = sqlx::query_scalar(
             "select count(*) from stories s join features f on f.id = s.feature_id \
              where f.repo_id = $1 \
              and (s.state = 'testing' or (s.state = 'building' and s.green_sha is not null)) \
+             and not exists (select 1 from questions q where q.feature_id = s.feature_id \
+             and q.story_id = s.story_id and q.settled_at is null) \
              and (s.feature_id, s.story_id) not in (select * from unnest($2::bigint[], $3::text[]))",
         )
         .bind(self.repo_id)

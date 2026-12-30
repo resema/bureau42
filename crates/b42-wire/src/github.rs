@@ -40,23 +40,32 @@ impl Default for GitHub {
     }
 }
 
-/// The body edits of an issue and the times its labels were set. REST's issue events do not
-/// record body edits, so this is GraphQL.
+/// The body edits of an issue, the renames of its title and the times its labels were set.
+/// REST's issue events do not record body edits, so this is GraphQL.
 const EDITS_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on Issue { \
     lastEditedAt editor { login } \
     userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { editedAt editor { login } } } \
     timelineItems(itemTypes: [LABELED_EVENT], last: 100) { \
-    nodes { ... on LabeledEvent { createdAt label { name } } } } } } }";
+    nodes { ... on LabeledEvent { createdAt label { name } } } } \
+    renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 100) { \
+    pageInfo { hasPreviousPage } \
+    nodes { ... on RenamedTitleEvent { createdAt actor { login } } } } } } }";
 
-/// Whether someone but `owner` edited the body after `label` was last set, by the answer
-/// to [`EDITS_QUERY`]. An edit of an unknown editor counts, and so does every edit when
-/// no setting of the label shows, or when the edits do not fit one page.
+/// Whether someone but `owner` edited the body or renamed the title after `label` was last
+/// set, by the answer to [`EDITS_QUERY`]. An edit of an unknown account counts, and so does
+/// every edit when no setting of the label shows, or when the edits or renames do not fit
+/// one page.
 fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
     let issue = &v["data"]["node"];
     let edits = issue["userContentEdits"]["nodes"]
         .as_array()
         .context("issue answer without its edits")?;
-    if issue["userContentEdits"]["pageInfo"]["hasNextPage"] == true {
+    let renames = issue["renames"]["nodes"]
+        .as_array()
+        .context("issue answer without its renames")?;
+    if issue["userContentEdits"]["pageInfo"]["hasNextPage"] == true
+        || issue["renames"]["pageInfo"]["hasPreviousPage"] == true
+    {
         return Ok(true);
     }
     // GitHub's times are all `YYYY-MM-DDTHH:MM:SSZ`: they compare as text.
@@ -79,7 +88,8 @@ fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
                 .is_some_and(|l| l.eq_ignore_ascii_case(owner))
     };
     Ok(other(&issue["lastEditedAt"], &issue["editor"])
-        || edits.iter().any(|e| other(&e["editedAt"], &e["editor"])))
+        || edits.iter().any(|e| other(&e["editedAt"], &e["editor"]))
+        || renames.iter().any(|r| other(&r["createdAt"], &r["actor"])))
 }
 
 /// `git push` with `gh` as credential helper, so no git config changes.
@@ -149,7 +159,8 @@ fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
 
 impl GitHub {
     /// Open issues (not pull requests) with `label` that the repository's owner wrote, and
-    /// whose body nobody else changed since the label was set (#183).
+    /// whose title and body nobody else changed since the label was set (#183). A field
+    /// GitHub leaves out means "not the owner's" (#210).
     async fn open_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Issue>> {
         let v = self
             .api(
@@ -178,29 +189,30 @@ impl GitHub {
                 continue;
             };
             // GitHub sends `user` with every issue, null when the account is gone.
-            if let Some(user) = i.get("user") {
-                let author = user["login"].as_str();
-                if !author.is_some_and(|a| a.eq_ignore_ascii_case(owner)) {
-                    let why = format!("written by {}", author.unwrap_or("a deleted account"));
-                    self.left_alone(repo, number, "not the owner's", &why).await;
-                    continue;
-                }
+            let author = i["user"]["login"].as_str();
+            if !author.is_some_and(|a| a.eq_ignore_ascii_case(owner)) {
+                let why = format!("written by {}", author.unwrap_or("a deleted account"));
+                self.left_alone(repo, number, "not the owner's", &why).await;
+                continue;
             }
             // GitHub sends `node_id` with every issue.
-            if let Some(id) = i["node_id"].as_str() {
-                let edits = self
-                    .api("POST", "graphql", &[("query", EDITS_QUERY), ("id", id)])
-                    .await?;
-                if edited_by_others(&edits, label, owner)? {
-                    let why = format!(
-                        "its body was changed by another account after the label `{label}` \
-                         was set. To accept the body as it is now, remove the label and set \
-                         it again"
-                    );
-                    self.left_alone(repo, number, "changed by another", &why)
-                        .await;
-                    continue;
-                }
+            let Some(id) = i["node_id"].as_str() else {
+                let why = "GitHub sent no id for it, so its edits cannot be checked";
+                self.left_alone(repo, number, "not the owner's", why).await;
+                continue;
+            };
+            let edits = self
+                .api("POST", "graphql", &[("query", EDITS_QUERY), ("id", id)])
+                .await?;
+            if edited_by_others(&edits, label, owner)? {
+                let why = format!(
+                    "its title or body was changed by another account after the label \
+                     `{label}` was set. To accept them as they are now, remove the label \
+                     and set it again"
+                );
+                self.left_alone(repo, number, "changed by another", &why)
+                    .await;
+                continue;
             }
             out.push(Issue {
                 number,
@@ -636,6 +648,13 @@ impl IssueForge for GitHub {
             self.close(repo, issue, comment).await
         }
     }
+
+    async fn issue_closed(&self, repo: &RepoRef, issue: i32) -> Result<bool> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        Ok(v["state"] == "closed")
+    }
 }
 
 #[async_trait]
@@ -991,6 +1010,7 @@ mod tests {
             .collect();
         json!({"data": {"node": {
             "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
+            "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []},
             "timelineItems": {"nodes": [
                 {"createdAt": "2026-12-27T12:00:00Z", "label": {"name": "bug"}}]}}}})
     }
@@ -1012,6 +1032,27 @@ mod tests {
         let v = node(&[(before, "mallory")]);
         assert!(edited_by_others(&v, "feature", "o").unwrap());
         assert!(edited_by_others(&json!({"data": {"node": null}}), "bug", "o").is_err());
+    }
+
+    #[test]
+    fn bug210_another_accounts_rename_after_the_label_counts() {
+        let renamed = |at: &str, actor: Value| {
+            let mut v = node(&[]);
+            v["data"]["node"]["renames"]["nodes"] = json!([{"createdAt": at, "actor": actor}]);
+            edited_by_others(&v, "bug", "o").unwrap()
+        };
+        let (before, after) = ("2026-12-27T11:00:00Z", "2026-12-27T13:00:00Z");
+        assert!(!renamed(before, json!({"login": "mallory"})));
+        assert!(!renamed(after, json!({"login": "O"})));
+        assert!(renamed(after, json!({"login": "mallory"})));
+        assert!(renamed(after, Value::Null));
+        // Renames that do not fit one page count.
+        let mut v = node(&[]);
+        v["data"]["node"]["renames"]["pageInfo"]["hasPreviousPage"] = json!(true);
+        assert!(edited_by_others(&v, "bug", "o").unwrap());
+        // An answer without the renames is an error, not "none".
+        v["data"]["node"]["renames"] = Value::Null;
+        assert!(edited_by_others(&v, "bug", "o").is_err());
     }
 
     #[tokio::test]

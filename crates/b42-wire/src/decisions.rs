@@ -116,35 +116,40 @@ impl DecisionSync {
         Ok(())
     }
 
-    /// Open PRs with the `decision` label.
+    /// Open PRs with the `decision` label, from every page: others' PRs must
+    /// not push a decision PR out of sight (#210).
     async fn decision_prs(&self, github: &str) -> Result<Vec<Pr>> {
-        let v = self
-            .gh
-            .api(
-                "GET",
-                &format!("repos/{github}/pulls?state=open&per_page=100"),
-                &[],
-            )
-            .await
-            .map_err(api_err)?;
-        Ok(v.as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .filter(|p| {
-                p["labels"]
-                    .as_array()
-                    .is_some_and(|l| l.iter().any(|l| l["name"] == LABEL))
-            })
-            // A fork's branch name means nothing here: it may be `main` (#183).
-            .filter(|p| !from_fork(p, github))
-            .filter_map(|p| {
-                Some(Pr {
-                    number: p["number"].as_i64()? as i32,
-                    branch: p["head"]["ref"].as_str()?.to_owned(),
-                })
-            })
-            .collect())
+        let first = format!("repos/{github}/pulls?state=open&per_page=100");
+        let mut out = Vec::new();
+        for page in 1.. {
+            let path = match page {
+                1 => first.clone(),
+                _ => format!("{first}&page={page}"),
+            };
+            let v = self.gh.api("GET", &path, &[]).await.map_err(api_err)?;
+            let pulls = v.as_array().map(Vec::as_slice).unwrap_or_default();
+            out.extend(
+                pulls
+                    .iter()
+                    .filter(|p| {
+                        p["labels"]
+                            .as_array()
+                            .is_some_and(|l| l.iter().any(|l| l["name"] == LABEL))
+                    })
+                    // A fork's branch name means nothing here: it may be `main` (#183).
+                    .filter(|p| !from_fork(p, github))
+                    .filter_map(|p| {
+                        Some(Pr {
+                            number: p["number"].as_i64()? as i32,
+                            branch: p["head"]["ref"].as_str()?.to_owned(),
+                        })
+                    }),
+            );
+            if pulls.len() < 100 {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// The markdown files under `docs/` the PR changes (not removes).
