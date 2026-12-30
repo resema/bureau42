@@ -2,7 +2,8 @@
 
 ## State
 
-Built, with one named test still failing because its assertion cannot hold.
+Built, but one named test still fails: line 683 of `question_feature.rs` cannot
+hold with the current schema. CI will stay red on it.
 
 - Accepted Design, Cut and Rebase handoffs: `save_step` (`brief.rs`) saves the
   feature, the stored handoff and the questions in one transaction, then
@@ -14,24 +15,25 @@ Built, with one named test still failing because its assertion cannot hold.
 - `store::save` takes a pool or a transaction. `sched.rs` and `accept.rs`
   compile unchanged.
 
-Checks: tests of `b42-feature`, `b42`, `b42-board`, `b42-acceptance`,
-`b42-wire` and `b42d`: 844 run, 843 passed, 1 failed. `cargo clippy -p
-b42-feature --all-targets -- -D warnings` and `cargo fmt --all --check` pass.
+Why `Some("")` is not a partial write:
 
-The failure is
-`questions_are_saved_in_one_transaction_with_the_result_and_the_handoff`.
-Line 683 of `question_feature.rs` expects `stored()` to be `(None, None)`.
-`features.handoff` is `text not null default ''` (migration 0020), so a
-feature with no handoff reads `(Some(""), None)`. I think the test is wrong:
-no change inside the story paths can make that column read as `None`.
+- Migration `0020_handoff.sql` declares `features.handoff` as
+  `text not null default ''`. A feature row holds `""` from its insert, before
+  any tick, and the column cannot hold NULL, so `stored()` never reads `None`
+  for it.
+- The refused save does roll back: `handoff_step`, written by the same
+  statement as `handoff`, reads `None`.
+- No empty handoff is written anywhere by this story.
 
-Second attempt, after the CI failure: the same run gave the same result (844
-run, 843 passed, 1 failed at line 683), and clippy and fmt pass. The CI output
-I got holds only the database log, so that CI failed on this test is an
-inference. In a scratch clone outside the repository, with only line 683
-changed to `(Some(String::new()), None)`, all 11 tests of the file passed. The
-test file here is unchanged, and so is the code. CI will stay red until the
-assertion or the schema changes.
+Checks in this attempt:
+
+- Tests of `b42-feature`, `b42`, `b42-board`, `b42-acceptance`, `b42-wire` and
+  `b42d`: 844 run, 843 passed, 1 failed (line 683).
+- `cargo clippy -p b42-feature --all-targets -- -D warnings` and
+  `cargo fmt --all --check` pass.
+- In a scratch clone outside the repository, with only line 683 changed to
+  `(Some(String::new()), None)`, all 11 tests of the file passed, the six
+  refused-save cases included. The test here is unchanged, and so is the code.
 
 ## Assumptions
 
@@ -43,16 +45,24 @@ assertion or the schema changes.
   of the step in `handoff_step`.
 - ASSUMPTION: the answers count against the pack limit of Design, Cut and
   Check; they are never left out. Rebase has no limit.
+- ASSUMPTION: "F201.4 (item 367)" in the owner's note is not something I could
+  read here, so nothing rests on it.
 
 ## Owner answers
 
-none
+- Note answered for the owner (delegated 2026-12-30): the result, the handoff
+  and the questions go in one transaction, no empty handoff is written outside
+  it, and the test is not changed. The code does the first two and the test is
+  untouched. The note expects this to turn the test green; it cannot, because
+  the `""` it reports is the column default (see State).
 
 ## Next
 
-- QUESTION: CI fails on line 683 of `question_feature.rs`. May the assertion be
-  changed to `(Some(String::new()), None)`? I recommend it. The other way is a
-  migration that makes `features.handoff` nullable, outside this story.
+- QUESTION: line 683 of `question_feature.rs` expects NULL in a `not null`
+  column. May it be changed to `(Some(String::new()), None)`? I recommend it:
+  it still proves the rollback. The other way is a migration that drops
+  `not null` and the default on `features.handoff`, plus changes to whatever
+  reads it as a string; both are outside this story's paths.
 - A later Design or Cut run writes its handoff file anew, so earlier answer
   blocks in that file are gone. The answers still reach the pack.
 - `wrote` is not stored: a tick that stops between the gate and the rebuild
