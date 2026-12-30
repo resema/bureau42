@@ -1,6 +1,6 @@
 //! Errors the runner reports on purpose.
 
-use b42_store::usage::{LimitHold, Source};
+use b42_store::usage::{LimitHold, Source, WeekHold};
 
 /// A refusal or failure with a stable meaning for callers.
 #[derive(Debug, thiserror::Error)]
@@ -18,9 +18,13 @@ pub enum RunnerError {
     /// #159: a run hit Claude's usage limit; no run starts until the hold ends.
     #[error("waiting: {0}")]
     UsageLimit(LimitHold),
-    /// SYS-38: the plan window is at its limit (85 % by default) or more, or its usage cannot be
-    /// read; no run starts, nothing is recorded. The share is always Claude Code's own figure.
-    #[error("{}", usage_guard_text(*share, *basis, unread.as_deref(), *reserved, *limit, frees_at.as_deref()))]
+    /// SYS-38: the 5 h or the seven day window is at its limit (85 % by default) or more, or the
+    /// usage cannot be read; no run starts, nothing is recorded. The share is always Claude
+    /// Code's own figure.
+    #[error("{}", match week {
+        Some(week) => week_text(week, *limit),
+        None => usage_guard_text(*share, *basis, unread.as_deref(), *reserved, *limit, frees_at.as_deref()),
+    })]
     UsageGuard {
         /// See `PlanWindow::used_pu`.
         used_pu: f64,
@@ -35,7 +39,17 @@ pub enum RunnerError {
         /// Share from which on new runs wait.
         limit: f64,
         frees_at: Option<String>,
+        /// Set when the seven day window is at the limit (#233).
+        week: Option<WeekHold>,
     },
+}
+
+fn week_text(week: &WeekHold, limit: f64) -> String {
+    format!(
+        "waiting: {week}, new runs wait from {:.0} %; frees from {}",
+        limit * 100.0,
+        week.frees_at
+    )
 }
 
 fn usage_guard_text(

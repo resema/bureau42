@@ -732,9 +732,11 @@ impl Slots {
         let window = usage::plan_window(&self.pool, self.window_pu).await?;
         if window.held() {
             if !self.logged.swap(true, Ordering::Relaxed) {
-                let why = window
-                    .usage_limit
-                    .map_or(String::new(), |h| format!(": {h}"));
+                let why = match (window.week_hold(), &window.usage_limit) {
+                    (Some(week), _) => format!(": {week}, free {}", week.frees_at),
+                    (None, Some(hit)) => format!(": {hit}"),
+                    (None, None) => String::new(),
+                };
                 eprintln!(
                     "b42d: repo {}: plan window held, no story run starts (SYS-38){why}",
                     self.repo

@@ -101,8 +101,8 @@ Settings of this host are in `~/.config/bureau42/config.toml` (or the file named
 in `B42_CONFIG`). A change counts from the next pass on, without a restart:
 
 ```toml
-# From how many percent of the 5 h plan window on new runs wait. Default 85.
-# At 100 the window is used up; runs may then end at Claude's own limit.
+# From how many percent of the 5 h or the 7 day plan window on new runs wait.
+# Default 85. At 100 runs may end at Claude's own limit.
 usage_limit_percent = 85
 ```
 
