@@ -1,0 +1,12 @@
+rust	Run cargo nextest	2026-12-28T09:00:01.0000000Z     Starting 812 tests across 74 binaries
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z         FAIL [   0.213s] b42-store::usage a_reading_expires
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z   stdout ───
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     running 1 test
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     test a_reading_expires ... FAILED
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     failures:
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z         a_reading_expires
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z   stderr ───
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     thread 'a_reading_expires' panicked at crates/b42-store/tests/usage.rs:40:5:
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     assertion `left == right` failed
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z       left: 30
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z      right: 10

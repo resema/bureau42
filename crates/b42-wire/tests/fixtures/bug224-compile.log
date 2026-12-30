@@ -1,0 +1,8 @@
+rust	Run cargo nextest	2026-12-28T09:00:01.0000000Z <ESC>[1m<ESC>[92m   Compiling<ESC>[0m b42-wire v0.1.0 (/home/runner/work/o/r/crates/b42-wire)
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z <ESC>[1m<ESC>[91merror[E0050]<ESC>[0m<ESC>[1m: method `push_branch` has 5 parameters but the declaration in trait `b42_bug::ports::CodeHost::push_branch` has 6<ESC>[0m
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z   <ESC>[1m<ESC>[94m--> <ESC>[0mcrates/b42-wire/src/github.rs:120:26
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     <ESC>[1m<ESC>[94m|<ESC>[0m
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z <ESC>[1m<ESC>[91merror[E0061]<ESC>[0m<ESC>[1m: this method takes 5 arguments but 4 arguments were supplied<ESC>[0m
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z    <ESC>[1m<ESC>[94m--> <ESC>[0mcrates/b42-wire/src/forge.rs:88:14
+rust	Run cargo nextest	2026-12-28T09:00:02.0000000Z     <ESC>[1m<ESC>[94m|<ESC>[0m
+rust	Run cargo nextest	2026-12-28T09:00:03.0000000Z <ESC>[1m<ESC>[91merror<ESC>[0m: could not compile `b42-wire` (lib) due to 2 previous errors
