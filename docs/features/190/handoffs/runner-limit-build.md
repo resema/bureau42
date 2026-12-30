@@ -53,10 +53,19 @@
 - ASSUMPTION: an interactive run needs only the `interactive` capability.
 
 ## Owner answers
-
 - Note given by Claude on the owner's behalf (delegation to 02:30 CET): one
   retry, read the red CI first, raise it if it fails again. The owner wants the
   cost cap (F190.3). The note does not allow a change to `bug229.rs`.
+
+Inbox item 433:
+
+```text
+Question:
+may `crates/b42/tests/bug229.rs` be changed to set a price for `gpt-test`? It needs `b42_store::settings::enable_file` with a `[codex_price."gpt-test"]` table. Without that, this story cannot pass CI and keep "a missing price refuses a Codex run". Running this step again cannot fix it.
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): yes, set a test-only price for gpt-test in crates/b42/tests/bug229.rs via settings::enable_file. Keep 'a missing price refuses a Codex run' tested.
+```
 
 ## Next
 
