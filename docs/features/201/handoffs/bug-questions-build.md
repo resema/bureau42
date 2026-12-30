@@ -2,13 +2,16 @@
 
 ## State
 
-Built, but one of the 12 new tests fails and CI will be red on it:
+Built, but one of the 12 new tests fails and CI will stay red on it:
 `the_bug_its_handoff_and_the_questions_are_saved_together`. I think the test
 is wrong. Line 693 expects the stored handoff of a bug that saved nothing to
 be `None`. `bugs.handoff` is `text not null default ''` (migration 0020), so
 it reads `Some("")`. A fix needs the test or a migration, both outside this
-step. In a scratch clone with only that expectation changed to
-`Some(String::new())`, all 12 tests of `question_lane.rs` passed.
+step, so another Build attempt cannot turn CI green.
+
+A second Build attempt reproduced that failure and changed no code. In a
+scratch clone with only that expectation changed to `Some(String::new())`,
+all 12 tests of `question_lane.rs` passed.
 
 - `lane.rs`: Reproduce, Fix, the merge of main (a Fix run), and opening and
   queueing the pull request ask `gate`. CI waits and queue polls do not.
