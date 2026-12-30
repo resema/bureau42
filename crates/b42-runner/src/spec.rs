@@ -58,6 +58,12 @@ Read files with the Read and Glob tools, never a shell loop. Edit files with Edi
 never python, sed or a heredoc. Run one simple command per Bash call: no `;`, `&&`, pipes or \
 loops.";
 
+/// Appended to the prompt of the deciding run of auto mode instead (ADR-0035 point 6): it has
+/// no shell, writes one proposal and commits nothing.
+pub const DECIDE_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \
+The clone in /work is read-only for you: write no file except `/work/.b42/decide.json`, the \
+proposal the prompt describes. You cannot run commands. Make no commit.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Reproduce,
@@ -75,6 +81,9 @@ pub enum Step {
     Resolve,
     /// A feature.s Accept step: ADR-0017.
     Accept,
+    /// The deciding run of auto mode: no bug and no feature, restricted and headless
+    /// (ADR-0035 point 6, ADR-0036).
+    Decide,
 }
 
 impl Step {
@@ -91,6 +100,7 @@ impl Step {
             Step::Build => "build",
             Step::Resolve => "resolve",
             Step::Accept => "accept",
+            Step::Decide => "decide",
         }
     }
 }
@@ -110,8 +120,9 @@ impl std::str::FromStr for Step {
             "build" => Ok(Step::Build),
             "resolve" => Ok(Step::Resolve),
             "accept" => Ok(Step::Accept),
+            "decide" => Ok(Step::Decide),
             other => Err(format!(
-                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check|test|build|resolve|accept)"
+                "unknown step '{other}' (reproduce|fix|shape|design|cut|rebase|check|test|build|resolve|accept|decide)"
             )),
         }
     }
@@ -176,6 +187,7 @@ impl StepSpec {
             Step::Check => CHECK_FOOTER,
             Step::Test => TEST_FOOTER,
             Step::Accept => ACCEPT_FOOTER,
+            Step::Decide => DECIDE_FOOTER,
             _ => PROMPT_FOOTER,
         };
         format!("{}{}", self.prompt, footer)

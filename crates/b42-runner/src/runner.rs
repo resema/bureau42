@@ -8,14 +8,14 @@ use crate::runtime::{
     ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource, container_name,
 };
 use crate::session::SessionTail;
-use crate::spec::StepSpec;
+use crate::spec::{Step, StepSpec};
 use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, ResetClock, SessionRef, StepRequest, Usage};
-use b42_store::hold;
 use b42_store::usage::{self, window_pu_from_env};
-use sqlx::PgPool;
+use b42_store::{first, hold};
+use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,43 @@ pub struct StepOutcome {
     pub work_dir: PathBuf,
     /// The tail of the container's stderr (token redacted).
     pub agent_stderr: String,
+    /// See [`StepOutcome::proposal`].
+    proposal: Option<String>,
+}
+
+impl StepOutcome {
+    /// The proposal of a `decide` run, `.b42/decide.json` as the run left it; `None` when
+    /// the run's checks refuse it (ADR-0035 point 6).
+    pub fn proposal(&self) -> Option<&str> {
+        self.proposal.as_deref()
+    }
+}
+
+/// Where a `decide` run leaves its proposal, below the working dir.
+const PROPOSAL_DIR: &str = ".b42";
+const PROPOSAL_FILE: &str = "decide.json";
+
+/// Before a `decide` run: a proposal (or a link in its place) that the branch itself holds
+/// must not pass for the run's.
+fn clear_proposal(work_dir: &Path) -> Result<()> {
+    let dir = work_dir.join(PROPOSAL_DIR);
+    if dir.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        std::fs::remove_file(&dir).context("cannot clear the proposal's directory")?;
+    }
+    match std::fs::remove_file(dir.join(PROPOSAL_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).context("cannot clear the proposal")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The proposal as the run left it: a plain file in a plain directory, never a link.
+fn read_proposal(work_dir: &Path) -> Option<String> {
+    let dir = work_dir.join(PROPOSAL_DIR);
+    let file = dir.join(PROPOSAL_FILE);
+    let plain = dir.symlink_metadata().ok()?.is_dir() && file.symlink_metadata().ok()?.is_file();
+    plain.then(|| std::fs::read_to_string(file).ok()).flatten()
 }
 
 /// The default runs dir: `$B42_RUNS_DIR` or `~/.local/share/bureau42/runs`.
@@ -116,7 +153,11 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
 }
 
 fn refused(g: usage::Guard) -> anyhow::Error {
-    if let Some(hold) = g.window.usage_limit {
+    let week = g.window.week_hold();
+    // #233: the seven day window is named also beside a hit usage limit: it may end later.
+    if week.is_none()
+        && let Some(hold) = g.window.usage_limit
+    {
         return RunnerError::UsageLimit(hold).into();
     }
     RunnerError::UsageGuard {
@@ -128,8 +169,32 @@ fn refused(g: usage::Guard) -> anyhow::Error {
         reserved: g.reserved,
         limit: g.window.limit,
         frees_at: g.window.frees_at,
+        week,
     }
     .into()
+}
+
+/// Refuse the run while a bug put first holds other runs (F188, ADR-0043). True when it is
+/// that bug's own reproduce or fix run: recording it ends the choice.
+async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
+    let Some(chosen) = first::read(&mut *conn).await? else {
+        return Ok(false);
+    };
+    // A feature's run carries the feature's id in `bug_id`: it is never the chosen bug's.
+    if spec.feature_id.is_none()
+        && spec.bug_id == chosen.bug_id
+        && matches!(spec.step.as_str(), "reproduce" | "fix")
+    {
+        return Ok(true);
+    }
+    if first::holds(&mut *conn).await? {
+        return Err(RunnerError::BugFirst {
+            repo: chosen.repo,
+            issue: chosen.issue,
+        }
+        .into());
+    }
+    Ok(false)
 }
 
 /// `run_step` with the plan window size given (SYS-38). With no current reading of the plan
@@ -149,6 +214,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     if let Some(sha) = hold::held(pool).await? {
         return Err(RunnerError::Held { sha }.into());
     }
+    judge_first(&mut *pool.acquire().await?, &req.spec).await?;
     plan_usage::refresh(pool, agent).await?;
     let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
     if early.held() {
@@ -157,7 +223,14 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
     // input. It goes into the prompt, so the input hash differs from the earlier run's.
     let amended;
-    let req = match typed_text_of_last_run(pool, &req.spec).await? {
+    // The deciding run takes no typed input (ADR-0036).
+    let decide = req.spec.step == Step::Decide;
+    let typed = if decide {
+        None
+    } else {
+        typed_text_of_last_run(pool, &req.spec).await?
+    };
+    let req = match typed {
         Some((id, text)) => {
             amended = RunRequest {
                 spec: StepSpec {
@@ -211,14 +284,18 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         None => base_sha.clone(),
     });
 
-    // A run belongs to a feature (Shape) or to a bug; each has its own column.
+    // A run belongs to a feature (Shape) or to a bug; each has its own column. A `decide`
+    // run belongs to neither.
     let (owner_col, owner_id) = match spec.feature_id {
-        Some(f) => ("feature_id", f),
-        None => ("bug_id", spec.bug_id),
+        _ if decide => ("bug_id", None),
+        Some(f) => ("feature_id", Some(f)),
+        None => ("bug_id", Some(spec.bug_id)),
     };
     // An interactive run has a session id from the start: the pane manager reads it to
-    // decide between attaching and following.
-    let session_id: Option<String> = match spec.mode {
+    // decide between attaching and following. `decide` is headless whatever the mode says
+    // (ADR-0036).
+    let mode = if decide { RunMode::Headless } else { spec.mode };
+    let session_id: Option<String> = match mode {
         RunMode::Interactive => Some(
             sqlx::query_scalar("select gen_random_uuid()::text")
                 .fetch_one(pool)
@@ -228,23 +305,28 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     };
     // The row is the run's reservation: judged and written in one transaction.
     let mut tx = pool.begin().await?;
-    // The guard takes the lock a deploy sets its hold under: read the hold after it.
+    // The guard takes the lock a deploy sets its hold under, and `first::choose` its choice:
+    // read both after it.
     let guard = match usage::guard(&mut tx, window_pu, step).await {
         Ok(g) if !g.held() => match hold::held(&mut *tx).await {
-            Ok(None) => Ok(()),
+            Ok(None) => judge_first(&mut tx, spec).await,
             Ok(Some(sha)) => Err(RunnerError::Held { sha }.into()),
             Err(e) => Err(e),
         },
         Ok(g) => Err(refused(g)),
         Err(e) => Err(e),
     };
-    if let Err(e) = guard {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(e);
-    }
+    let ends_choice = match guard {
+        Ok(ends) => ends,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
-        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, story_id, \
-         agent) values ($1, $2, $3, 'running', $4, $5, $6, $7) returning id"
+        "insert into step_runs \
+             ({owner_col}, step, input_hash, status, model, session_id, story_id, agent) \
+         values ($1, $2, $3, 'running', $4, $5, $6, $7) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -256,7 +338,16 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {
-        Ok(id) => tx.commit().await.map(|()| id),
+        Ok(id) => {
+            // In the reservation's transaction: the run is recorded and the choice gone, or
+            // neither.
+            if ends_choice && let Err(e) = first::delete(&mut *tx).await {
+                let _ = tx.rollback().await;
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+            tx.commit().await.map(|()| id)
+        }
         Err(e) => {
             // Give the lock and the aborted transaction back before reading on.
             let _ = tx.rollback().await;
@@ -281,7 +372,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
             .await?;
             return Err(RunnerError::SameInput {
                 existing,
-                bug: owner_id,
+                // Never null here: the unique indexes leave ownerless runs out.
+                bug: owner_id.unwrap_or_default(),
                 step: spec.step.as_str().to_owned(),
             }
             .into());
@@ -372,20 +464,27 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     }
     // What the CLI needs in its home (config, hook and status line scripts) is the adapter's.
     let session = session_id.map(|s| SessionRef(s.to_owned()));
-    let mut launch = agent.launch(
-        &StepRequest {
-            prompt: spec.full_prompt(),
-            model: spec.model.clone(),
-            effort: spec.effort.clone(),
-            session: session.clone(),
-        },
-        if session.is_some() {
+    let request = StepRequest {
+        prompt: spec.full_prompt(),
+        model: spec.model.clone(),
+        effort: spec.effort.clone(),
+        session: session.clone(),
+    };
+    let decide = spec.step == Step::Decide;
+    let launch = if decide {
+        clear_proposal(&work_dir)?;
+        // Restricted: the repository's `allow` is not added.
+        agent.restricted_launch(&request)?
+    } else {
+        let mode = if session.is_some() {
             RunMode::Interactive
         } else {
             RunMode::Headless
-        },
-    )?;
-    agent.allow_tools(&mut launch.command, &spec.allow);
+        };
+        let mut launch = agent.launch(&request, mode)?;
+        agent.allow_tools(&mut launch.command, &spec.allow);
+        launch
+    };
     launch.install(&home_dir)?;
 
     let token = tokens.token()?;
@@ -413,6 +512,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut usage = Usage::default();
     let mut reason: Option<&str> = None;
     let mut stopped_idle = false;
+    // `decide` only: the first output line showed the restriction.
+    let mut restriction_kept = false;
     // Set when the CLI said the usage limit is hit; inside, the reset time it named.
     let mut limit: Option<Option<ResetClock>> = None;
     let deadline = tokio::time::sleep(spec.wall_timeout);
@@ -519,6 +620,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             let _ = r.poll(pool).await;
         }
     } else {
+        let mut first_line = true;
         loop {
             tokio::select! {
                 biased;
@@ -531,6 +633,9 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                     None => break,
                     Some(l) => {
                         writeln!(transcript, "{}", token.redact(&l))?;
+                        if std::mem::take(&mut first_line) {
+                            restriction_kept = decide && agent.restricted_start_ok(&l);
+                        }
                         for ev in decoder.feed(&l) {
                             match ev {
                                 AgentEvent::Usage(u) => usage.add(&u),
@@ -611,7 +716,15 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     .await
     .context("cannot update the step run")?;
 
+    // Fail closed (ADR-0035 points 5 and 6): a failed run, a first line that does not show
+    // the restriction, or a proposal holding the token gives none.
+    let proposal = (restriction_kept && reason.is_none())
+        .then(|| read_proposal(&work_dir))
+        .flatten()
+        .filter(|p| !p.contains(token.expose()));
+
     Ok(StepOutcome {
+        proposal,
         run_id,
         status: status.to_owned(),
         exit_reason: reason.map(str::to_owned),

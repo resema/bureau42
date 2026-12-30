@@ -135,3 +135,15 @@ they choose. (Owner, 2026-12-28, issue #234.)
 
 The owner sees that bureau42 is paused, since when and why, on the board, in the
 status line and in the Inbox. (Issue #234.)
+
+### StR-91 Add another agent CLI easily
+
+The owner extends bureau42 with a third or fourth agent CLI, like Claude Code
+or Codex CLI, in an easy way: by a guide, in a few known places. (Owner,
+2026-12-28, issue #230.)
+
+### StR-92 No vendor lock-in
+
+bureau42 does not tie the owner to one vendor of an agent CLI: what runs, shows
+and limits a step works with each of them, also with one that can do less.
+(Owner, 2026-12-28, issue #230. `ASSUMPTION`: the second half.)

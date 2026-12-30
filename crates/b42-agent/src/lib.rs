@@ -286,6 +286,22 @@ pub trait AgentCli: Send + Sync {
     /// [`RunMode::Interactive`].
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch>;
 
+    /// The restricted command of the deciding run (ADR-0035 point 6). An adapter that has
+    /// none refuses.
+    fn restricted_launch(&self, _req: &StepRequest) -> Result<Launch> {
+        anyhow::bail!(
+            "{} has no restricted command for the deciding run",
+            self.id()
+        )
+    }
+
+    /// Whether the first output line of a [`AgentCli::restricted_launch`] run shows that the
+    /// CLI kept the restriction: no other tool, and the mode that asks. An adapter that cannot
+    /// tell says no.
+    fn restricted_start_ok(&self, _first_line: &str) -> bool {
+        false
+    }
+
     fn credential(&self) -> CredentialSpec;
 
     /// A fresh decoder for one run.

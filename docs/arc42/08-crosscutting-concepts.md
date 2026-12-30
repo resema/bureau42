@@ -20,6 +20,8 @@ ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
 
 It also holds the concepts of feature #234 (ADR-0073), at the end.
 
+It also holds those of feature #230 (ADR-0068 to ADR-0070), at the end.
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -311,9 +313,10 @@ window or a hit usage limit (SYS-38), and a bug put first (ADR-0043). All are
 judged where the run is recorded, under one lock, and all reach a lane as the
 same wait. A lane therefore never treats a hold as a failure and needs no rule
 of its own for a new one. Runs in flight and steps without an agent run are not
-held. The merge queue starts no entry under a pause or a deploy's hold; the
-other holds do not stop it. A manual `b42 step run` is a run like any other
-(`ASSUMPTION`).
+held. A pause and a deploy's hold (SYS-64) also hold new merges: the merge
+queue starts no entry under them. Only the bug put first, the plan window and
+the usage limit leave the merge queue alone. A manual `b42 step run` is a run
+like any other (`ASSUMPTION`).
 
 ## A bug put first
 
@@ -342,9 +345,9 @@ other holds do not stop it. A manual `b42 step run` is a run like any other
 | `story_cap`, one step per bug or feature lane | yes | yes |
 
 `story_cap` bounds the story runs going on. A story that only waits to Build
-for a full limit does not count: `building`, `green_sha` empty, no run going on
-and its Build held. A story with a green commit that waits for CI counts
-(ADR-0055, ADR-0056).
+does not count, whatever it waits for: `building`, `green_sha` empty, no run
+going on (bug #258). A story whose CI is waited for counts: `testing`, or
+`building` with a green commit (ADR-0055, ADR-0056).
 
 A step that another decision makes headless, such as `decide` (ADR-0036, on the
 default branch), stays headless on every CLI (ADR-0056).
@@ -541,3 +544,48 @@ that `b42` hands in, as the inbox pane does, and shows an error in the pane.
 - A deploy test pauses, rolls back with a restore and reads the same pause, and
   a pause made after the backup.
 - No test reaches the live database.
+
+## Neutral outside the adapters (#230)
+
+All of this is `ASSUMPTION` (ADR-0068 to ADR-0070).
+
+- Shipped code outside an adapter and the registry never asks which CLI it
+  has. It asks a capability or reads a fact of the adapter.
+- Pane titles and the container user are the same for every CLI. $4 per pu and
+  the monthly budget stay one figure each (SYS-45); how much a token weighs in
+  pu is the adapter's.
+- The cost pane sums pu over runs with plan usage only. A billed CLI keeps the
+  dollars and the spend against its budgets that F190 shows; the pane says
+  that its pu and budget share are missing. For an agent neither billed nor
+  read it says that pu, dollars and budget share are missing. Tokens and wall
+  time show as usual. What an agent is comes from the adapter, not from a null
+  or a zero, so earlier Codex rows with 0 pu are named too (ADR-0070).
+- A window, its reason when it cannot be read, a budget hold and a usage limit
+  hold name the agent. A usage limit hold of an agent without a window ends at
+  the reset time it named, else after 30 minutes.
+- Expected usage of runs in flight and of a new run counts only runs of the
+  same agent.
+- A recorded agent name is text from the database. It is only looked up, never
+  run or used in a path.
+- The `chat` and `plan-chat` panes start `claude`. They are the owner's chats,
+  no step runs, and stay so.
+
+## Tests of a further CLI (#230)
+
+- The contract runs against every adapter in the workspace, the template and
+  the fake too. It also checks each fallback: no interactive launch; no usage
+  query and no reading file; no permission directory; and the session id the
+  recorded stream reports, or none. A billed adapter gives a price for its
+  tokens. That every tool is allowed shows in the
+  adapter's own command, which its fixtures hold.
+- A test lists the crates `crates/b42-agent-*` and fails when one of them has
+  no contract test.
+- The check on names reads `crates/*/Cargo.toml` (all dependency tables but
+  dev-dependencies) and `crates/*/src/`. Comments count, so no doc comment of
+  another crate names an adapter. The workspace's dependency list in the root
+  manifest is not checked. The test is also run on a made-up tree that breaks
+  the rule.
+- The fake's run from end to end has no Docker: a test runtime runs the
+  script as a local process in the run's work directory, with the run's home,
+  and a test token source gives the dummy credential. GitHub is the fake of
+  the lane tests. That the script runs in `images/agent-fake` is shown by hand.

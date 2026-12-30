@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "__typename": "PullRequest",
+        "title": "Fix the export",
+        "body": "Closes the export bug.",
+        "state": "OPEN",
+        "createdAt": "2026-12-24T12:00:00Z",
+        "author": { "login": "mallory" },
+        "labels": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        },
+        "userContentEdits": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        },
+        "timelineItems": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        }
+      }
+    }
+  }
+}

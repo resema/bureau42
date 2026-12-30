@@ -78,7 +78,7 @@ pub async fn follow<W: Write>(
     }
 }
 
-/// The agent `step_runs` recorded for a run; `None` for a run from before it was recorded.
+/// The agent `step_runs` recorded for a run.
 async fn recorded_agent(pool: &PgPool, run_id: i64) -> Result<Option<String>> {
     sqlx::query_scalar("select agent from step_runs where id = $1")
         .bind(run_id)
