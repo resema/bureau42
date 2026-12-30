@@ -7,13 +7,17 @@ use async_trait::async_trait;
 use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::policy::Policy;
 use b42_bug::ports::*;
-use b42_gh::limit::git_output_async;
+use b42_gh::limit::{git_output, git_output_async};
+use b42_inbox::Notifier;
 use b42_queue::gh::{not_started, parse_check_runs, parse_pr, restart_ci};
 use b42_queue::{CheckStatus, PrState};
 use b42_runner::trusted::Trusted;
+use b42_runner::workspace;
 use base64::Engine;
 use serde_json::Value;
+use sqlx::PgPool;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The artifact the CI of a repository uploads its JUnit report as.
 pub const JUNIT_ARTIFACT: &str = "junit";
@@ -22,6 +26,8 @@ pub struct GitHub {
     pub gh: Gh,
     /// Where git pushes to: `<git_base>/<owner/name>.git`.
     pub git_base: String,
+    /// Where the owner hears of an issue left alone (#183); silent without it.
+    pub inbox: Option<(PgPool, Arc<dyn Notifier>)>,
 }
 
 impl Default for GitHub {
@@ -29,8 +35,51 @@ impl Default for GitHub {
         GitHub {
             gh: Gh::default(),
             git_base: "https://github.com".into(),
+            inbox: None,
         }
     }
+}
+
+/// The body edits of an issue and the times its labels were set. REST's issue events do not
+/// record body edits, so this is GraphQL.
+const EDITS_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on Issue { \
+    lastEditedAt editor { login } \
+    userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { editedAt editor { login } } } \
+    timelineItems(itemTypes: [LABELED_EVENT], last: 100) { \
+    nodes { ... on LabeledEvent { createdAt label { name } } } } } } }";
+
+/// Whether someone but `owner` edited the body after `label` was last set, by the answer
+/// to [`EDITS_QUERY`]. An edit of an unknown editor counts, and so does every edit when
+/// no setting of the label shows, or when the edits do not fit one page.
+fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
+    let issue = &v["data"]["node"];
+    let edits = issue["userContentEdits"]["nodes"]
+        .as_array()
+        .context("issue answer without its edits")?;
+    if issue["userContentEdits"]["pageInfo"]["hasNextPage"] == true {
+        return Ok(true);
+    }
+    // GitHub's times are all `YYYY-MM-DDTHH:MM:SSZ`: they compare as text.
+    let set_at = issue["timelineItems"]["nodes"]
+        .as_array()
+        .context("issue answer without its timeline")?
+        .iter()
+        .filter(|e| {
+            e["label"]["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(label))
+        })
+        .filter_map(|e| e["createdAt"].as_str())
+        .max()
+        .unwrap_or_default();
+    let other = |at: &Value, editor: &Value| {
+        at.as_str().is_some_and(|at| at >= set_at)
+            && !editor["login"]
+                .as_str()
+                .is_some_and(|l| l.eq_ignore_ascii_case(owner))
+    };
+    Ok(other(&issue["lastEditedAt"], &issue["editor"])
+        || edits.iter().any(|e| other(&e["editedAt"], &e["editor"])))
 }
 
 /// `git push` with `gh` as credential helper, so no git config changes.
@@ -52,6 +101,38 @@ pub fn push_args(url: &str, branch: &str, force: bool) -> Vec<String> {
     a
 }
 
+/// The files a merge of `branch` and `base` leaves in conflict, tried in a clone of our own.
+fn conflicting_files(url: &str, base: &str, branch: &str) -> Result<Vec<String>> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("repo");
+    workspace::prepare(url, base, &dir)?;
+    let head = workspace::fetch_merge_head(url, &dir, branch)?;
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(&dir).args([
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+        "HEAD",
+        &head,
+    ]);
+    let out = git_output(&mut cmd, "merge-tree", None)?;
+    // 0: a clean merge; 1: conflicts, listed after the tree's id.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        bail!(
+            "git merge-tree failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .skip(1)
+        .filter(|f| !f.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -67,7 +148,8 @@ fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 impl GitHub {
-    /// Open issues (not pull requests) with `label`.
+    /// Open issues (not pull requests) with `label` that the repository's owner wrote, and
+    /// whose body nobody else changed since the label was set (#183).
     async fn open_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Issue>> {
         let v = self
             .api(
@@ -79,26 +161,115 @@ impl GitHub {
                 &[],
             )
             .await?;
-        Ok(v.as_array()
+        // ASSUMPTION: bureau42 runs as the account that owns `owner/name`.
+        let owner = repo.github.split('/').next().unwrap_or_default();
+        let mut out = Vec::new();
+        // The issues API lists pull requests too.
+        for i in v
+            .as_array()
             .into_iter()
             .flatten()
-            // The issues API lists pull requests too.
             .filter(|i| i.get("pull_request").is_none())
-            .filter_map(|i| {
-                Some(Issue {
-                    number: i32::try_from(i["number"].as_i64()?).ok()?,
-                    title: i["title"].as_str()?.to_owned(),
-                    body: i["body"].as_str().unwrap_or_default().to_owned(),
-                })
-            })
-            .collect())
+        {
+            let Some(number) = i["number"].as_i64().and_then(|n| i32::try_from(n).ok()) else {
+                continue;
+            };
+            let Some(title) = i["title"].as_str() else {
+                continue;
+            };
+            // GitHub sends `user` with every issue, null when the account is gone.
+            if let Some(user) = i.get("user") {
+                let author = user["login"].as_str();
+                if !author.is_some_and(|a| a.eq_ignore_ascii_case(owner)) {
+                    let why = format!("written by {}", author.unwrap_or("a deleted account"));
+                    self.left_alone(repo, number, "not the owner's", &why).await;
+                    continue;
+                }
+            }
+            // GitHub sends `node_id` with every issue.
+            if let Some(id) = i["node_id"].as_str() {
+                let edits = self
+                    .api("POST", "graphql", &[("query", EDITS_QUERY), ("id", id)])
+                    .await?;
+                if edited_by_others(&edits, label, owner)? {
+                    let why = format!(
+                        "its body was changed by another account after the label `{label}` \
+                         was set. To accept the body as it is now, remove the label and set \
+                         it again"
+                    );
+                    self.left_alone(repo, number, "changed by another", &why)
+                        .await;
+                    continue;
+                }
+            }
+            out.push(Issue {
+                number,
+                title: title.to_owned(),
+                body: i["body"].as_str().unwrap_or_default().to_owned(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Tell the owner, once per issue and `reason`, that an issue is left alone. The issue's
+    /// own text stays out of the item. A failure is logged; the next pass tries again.
+    async fn left_alone(&self, repo: &RepoRef, issue: i32, reason: &str, why: &str) {
+        let Some((pool, notifier)) = &self.inbox else {
+            return;
+        };
+        let subject = format!("issue #{issue}");
+        let title = format!("Issue #{issue} is left alone: {reason}");
+        let body = format!(
+            "bureau42 starts no work for https://github.com/{}/issues/{issue}: {why}.",
+            repo.github
+        );
+        let added: Result<bool> = async {
+            let mut tx = pool.begin().await?;
+            // The bug and the feature intake may see one issue at the same time.
+            sqlx::query(
+                "select pg_advisory_xact_lock(hashtext(current_schema() || ':left-alone'), $1)",
+            )
+            .bind(repo.id as i32)
+            .execute(&mut *tx)
+            .await?;
+            let rows = sqlx::query(
+                "insert into inbox_items (kind, subject, title, body, options, repo_id) \
+                 select 'exception', $1, $2, $3, '{ok}', $4 where not exists \
+                 (select 1 from inbox_items where repo_id = $4 and subject = $1 and title = $2)",
+            )
+            .bind(&subject)
+            .bind(&title)
+            .bind(&body)
+            .bind(repo.id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            tx.commit().await?;
+            Ok(rows == 1)
+        }
+        .await;
+        match added {
+            Ok(true) => {
+                let (n, head) = (notifier.clone(), format!("{subject} needs you"));
+                let _ = tokio::task::spawn_blocking(move || n.notify(&head, &title)).await;
+            }
+            Ok(false) => {}
+            Err(e) => eprintln!("b42d: {}: {title}: {e:#}", repo.github),
+        }
     }
 
     pub fn new(gh: Gh, git_base: &str) -> GitHub {
         GitHub {
             gh,
             git_base: git_base.trim_end_matches('/').to_owned(),
+            inbox: None,
         }
+    }
+
+    /// Raise the Inbox items of issues left alone in `pool`.
+    pub fn telling(mut self, pool: PgPool, notifier: Arc<dyn Notifier>) -> GitHub {
+        self.inbox = Some((pool, notifier));
+        self
     }
 
     async fn api(&self, method: &str, path: &str, f: &[(&str, &str)]) -> Result<Value> {
@@ -457,6 +628,12 @@ impl CodeHost for GitHub {
         Ok(out)
     }
 
+    async fn conflict_files(&self, repo: &RepoRef, branch: &str) -> Result<Vec<String>> {
+        let url = format!("{}/{}.git", self.git_base, repo.github);
+        let (base, branch) = (repo.default_branch.clone(), branch.to_owned());
+        tokio::task::spawn_blocking(move || conflicting_files(&url, &base, &branch)).await?
+    }
+
     async fn push_branch(
         &self,
         repo: &RepoRef,
@@ -668,5 +845,135 @@ impl b42_feature::DesignHost for GitHub {
             )
             .await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use b42_testdb::TestSchema;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Quiet;
+
+    impl Notifier for Quiet {
+        fn notify(&self, _title: &str, _body: &str) {}
+    }
+
+    /// The answer to the edits query: the label set at 12:00, then `edits` as (time, editor).
+    fn node(edits: &[(&str, &str)]) -> Value {
+        let nodes: Vec<Value> = edits
+            .iter()
+            .map(|(at, who)| json!({"editedAt": at, "editor": {"login": who}}))
+            .collect();
+        json!({"data": {"node": {
+            "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
+            "timelineItems": {"nodes": [
+                {"createdAt": "2026-12-27T12:00:00Z", "label": {"name": "bug"}}]}}}})
+    }
+
+    #[test]
+    fn bug183_only_another_accounts_edit_after_the_label_counts() {
+        let changed = |edits: &[(&str, &str)]| edited_by_others(&node(edits), "bug", "o").unwrap();
+        let (before, after) = ("2026-12-27T11:00:00Z", "2026-12-27T13:00:00Z");
+        assert!(!changed(&[]));
+        assert!(!changed(&[(before, "mallory")]));
+        assert!(!changed(&[(after, "o")]));
+        assert!(changed(&[(after, "mallory")]));
+        // The owner's later edit does not take another's text back.
+        assert!(changed(&[
+            ("2026-12-27T14:00:00Z", "o"),
+            (after, "mallory")
+        ]));
+        // No setting of this label shows: every edit counts.
+        let v = node(&[(before, "mallory")]);
+        assert!(edited_by_others(&v, "feature", "o").unwrap());
+        assert!(edited_by_others(&json!({"data": {"node": null}}), "bug", "o").is_err());
+    }
+
+    #[tokio::test]
+    async fn bug183_the_owner_is_told_once_of_each_issue_left_alone() {
+        let schema = TestSchema::create("wire").await;
+        let pool = PgPool::connect(&schema.url).await.unwrap();
+        b42_store::migrate(&pool).await.unwrap();
+        let id: i64 = sqlx::query_scalar(
+            "insert into repos (name, github) values ('demo', 'o/r') returning id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let issues = json!([
+            {"number": 7, "node_id": "I7", "title": "t", "body": "b", "user": {"login": "o"}},
+            {"number": 8, "node_id": "I8", "title": "t", "body": "b", "user": {"login": "m"}}
+        ]);
+        std::fs::write(dir.path().join("issues"), issues.to_string()).unwrap();
+        let edits = node(&[("2026-12-27T13:00:00Z", "m")]);
+        std::fs::write(dir.path().join("edits"), edits.to_string()).unwrap();
+        let bin = dir.path().join("gh");
+        let script = format!(
+            "#!/bin/sh\ncase \"$4\" in graphql) cat '{0}/edits' ;; *) cat '{0}/issues' ;; esac\n",
+            dir.path().display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hub = GitHub::new(
+            Gh::with_bin(bin.display().to_string()),
+            "https://github.com",
+        )
+        .telling(pool.clone(), Arc::new(Quiet));
+        let repo = RepoRef {
+            id,
+            name: "demo".into(),
+            github: "o/r".into(),
+            default_branch: "main".into(),
+        };
+
+        for _ in 0..2 {
+            assert_eq!(hub.open_bugs(&repo).await.unwrap(), vec![]);
+        }
+
+        let told: Vec<String> =
+            sqlx::query_scalar("select title from inbox_items order by subject")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            told,
+            [
+                "Issue #7 is left alone: changed by another",
+                "Issue #8 is left alone: not the owner's",
+            ]
+        );
+        pool.close().await;
+    }
+
+    #[test]
+    fn bug205_the_files_in_conflict_are_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            workspace::git(dir, &all).unwrap();
+        };
+        let commit = |file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git(&["add", file]);
+            git(&["commit", "-q", "-m", file]);
+        };
+        git(&["init", "-q", "-b", "main"]);
+        commit("a.txt", "base\n");
+        git(&["checkout", "-q", "-b", "bug/1"]);
+        commit("a.txt", "bug\n");
+        commit("b.txt", "new\n");
+        git(&["checkout", "-q", "-b", "bug/2", "main"]);
+        commit("c.txt", "new\n");
+        git(&["checkout", "-q", "main"]);
+        commit("a.txt", "main\n");
+        let url = format!("file://{}", dir.display());
+        assert_eq!(conflicting_files(&url, "main", "bug/1").unwrap(), ["a.txt"]);
+        assert!(conflicting_files(&url, "main", "bug/2").unwrap().is_empty());
     }
 }

@@ -27,7 +27,7 @@ pub fn live_ports(
     notifier: Arc<dyn Notifier>,
     agents: &Registry,
 ) -> anyhow::Result<Ports> {
-    let hub = Arc::new(github::GitHub::default());
+    let hub = Arc::new(github::GitHub::default().telling(pool.clone(), notifier.clone()));
     Ok(Ports {
         forge: hub.clone(),
         code: hub,
@@ -43,7 +43,7 @@ pub fn live_feature_ports(
     notifier: Arc<dyn Notifier>,
     agents: &Registry,
 ) -> anyhow::Result<b42_feature::Ports> {
-    let hub = Arc::new(github::GitHub::default());
+    let hub = Arc::new(github::GitHub::default().telling(pool.clone(), notifier.clone()));
     Ok(b42_feature::Ports {
         forge: hub.clone(),
         code: hub.clone(),

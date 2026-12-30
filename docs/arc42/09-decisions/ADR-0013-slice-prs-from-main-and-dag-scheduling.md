@@ -109,3 +109,19 @@ confirmed the points below.
 2. A run starts only on a reading at most 5 minutes old, and the usage is read
    anew from 4 minutes on. This replaces the 30 minutes of point 1 above for
    reading and starting; the cost pane still shows a reading for 30 minutes.
+
+## Amendment (2026-12-28): the default window size (#204)
+
+The default of 2.5 pu held ready stories at 30-39 % usage. `ASSUMPTION`: the
+default of `B42_PLAN_WINDOW_PU` is 35 pu, from one interval measured on
+2026-12-27 (12.22 pu of runs while the reading rose from 4 % to 38 %).
+
+## Amendment: the seven day window holds too (#233)
+
+The guard judged only the 5-hour window, so runs went on with the week at 98 %.
+
+1. New runs wait while the 5-hour or the seven-day window is at the limit or
+   above. The hold ends at the latest reset of what holds.
+2. `ASSUMPTION`: one limit applies to both windows. The usage expected of runs
+   in flight is counted against the 5-hour window only, as the size of the week
+   window in pu is not known.

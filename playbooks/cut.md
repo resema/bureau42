@@ -19,7 +19,7 @@ Cut thin: each story should be small enough to build and review on its own, and 
 
 Each story's spec must ask only for tests that stay true once the whole feature is built. Do not ask for a test that pins behaviour a later story of this plan changes: no "unchanged in this story", no "not yet", no assertion that something a later story adds is absent. The Build step of a later story may not change tests, so such a test would block it.
 
-Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). The step fails when the file is missing or lacks a section.
+Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). Mark each question the owner must decide as a list item in `## Next` that starts with `QUESTION:`; other notes are not asked. The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Cut #{n}: {title}`. Do not push.
 <!-- section: retry -->

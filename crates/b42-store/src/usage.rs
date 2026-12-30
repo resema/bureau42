@@ -1,6 +1,7 @@
-//! The plan window (SYS-38): the actual usage of the plan's five hour window. The usage guard
-//! holds new runs while it is at the limit ([`GUARD_SHARE`], or the settings file's) or more;
-//! the cost pane draws the same figures.
+//! The plan window (SYS-38): the actual usage of the plan's five hour and seven day windows.
+//! The usage guard holds new runs while either is at the limit ([`GUARD_SHARE`], or the
+//! settings file's) or more (#233); the cost pane draws the same figures. What is expected of
+//! runs in flight is counted against the five hour window only (`ASSUMPTION`).
 //! What is already used is never estimated (owner decision, 2026-12-26).
 //!
 //! Readings come from two places, both in `plan_usage_readings`. Claude Code reports
@@ -64,12 +65,13 @@ pub const GUARD_SHARE: f64 = 0.85;
 /// Environment variable with the window size in pu.
 pub const WINDOW_PU_ENV: &str = "B42_PLAN_WINDOW_PU";
 
-/// `ASSUMPTION`: the window holds 2.5 pu. Not measured; the cost drawing of
-/// 2026-12-24 shows 0.95 pu as 38 %.
-pub const DEFAULT_WINDOW_PU: f64 = 2.5;
+/// `ASSUMPTION`: the window holds 35 pu. From one interval (#204, 2026-12-27): runs started
+/// 11:45 to 12:55 UTC used 12.22 pu while the reading rose from 4 % to 38 %, other sessions on
+/// the plan included, so the window holds about 35 pu or more. [`WINDOW_PU_ENV`] replaces it.
+pub const DEFAULT_WINDOW_PU: f64 = 35.0;
 
-/// `ASSUMPTION`: the usage expected of a run of a step that has no recorded usage yet (10 % of
-/// the default window). Not measured.
+/// `ASSUMPTION`: the usage expected of a run of a step that has no recorded usage yet. Not
+/// measured.
 pub const FALLBACK_RUN_PU: f64 = 0.25;
 
 /// `ASSUMPTION`: how many of a step's latest runs with usage its expected usage comes from.
@@ -141,19 +143,47 @@ pub struct PlanWindow {
     pub window_pu: f64,
     /// Share of the window at which new runs wait: [`GUARD_SHARE`] or the settings file's.
     pub limit: f64,
-    /// When the window resets, from the reading: `HH:MM` in the host's time zone.
+    /// When new runs start again while something holds them: the latest reset of what
+    /// holds. Else when the 5 h window resets. `HH:MM` in the host's time zone, the seven day
+    /// reset with its weekday.
     pub frees_at: Option<String>,
+    /// When the 5 h window resets, from the reading: `HH:MM` in the host's time zone.
+    pub five_hour_frees_at: Option<String>,
     pub source: Source,
     /// Used share of the 5 h window in percent, from a valid reading; `Some` exactly
     /// when `source` is `Claude`.
     pub claude_pct: Option<f64>,
-    /// The seven day window of a valid reading, shown only; no guard on it.
+    /// The seven day window of a valid reading; new runs wait at `limit` as for the 5 h
+    /// window (#233).
     pub seven_day: Option<Limit>,
     /// Without a valid reading: why the last try to read the usage failed, when it did.
     pub unread: Option<String>,
-    /// Set while a run that hit Claude's usage limit holds new runs; `frees_at` is then the
-    /// time this hold ends.
+    /// Set while a run that hit Claude's usage limit holds new runs.
     pub usage_limit: Option<LimitHold>,
+}
+
+/// New runs wait because the seven day window is at the limit (#233). Shares in percent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeekHold {
+    pub week_pct: u32,
+    /// Set when the 5 h window is at the limit too.
+    pub five_hour_pct: Option<u32>,
+    /// When new runs start again, as far as the readings tell.
+    pub frees_at: String,
+}
+
+impl std::fmt::Display for WeekHold {
+    /// Which windows hold; the caller adds `frees_at`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.five_hour_pct {
+            Some(five) => write!(
+                f,
+                "the 5 h window is at {five} % and the 7-day window at {} %",
+                self.week_pct
+            ),
+            None => write!(f, "the 7-day window is at {} %", self.week_pct),
+        }
+    }
 }
 
 /// New runs wait because a run hit Claude's usage limit (#159).
@@ -192,6 +222,7 @@ impl PlanWindow {
             window_pu,
             limit: GUARD_SHARE,
             frees_at: None,
+            five_hour_frees_at: None,
             source: Source::Unread,
             claude_pct: None,
             seven_day: None,
@@ -203,6 +234,7 @@ impl PlanWindow {
     /// A window with a reading of `pct` percent.
     pub fn read(used_pu: f64, window_pu: f64, pct: f64, frees_at: Option<String>) -> PlanWindow {
         PlanWindow {
+            five_hour_frees_at: frees_at.clone(),
             frees_at,
             source: Source::Claude,
             claude_pct: Some(pct),
@@ -215,10 +247,41 @@ impl PlanWindow {
         self.claude_pct.map_or(f64::NAN, |pct| pct / 100.0)
     }
 
-    /// True while the usage read is at the limit or above, or a hit usage limit holds (#159).
-    /// Without either it is false: the run's [`guard`] reads the usage and refuses without one.
+    /// True while either window read is at the limit or above (#233), or a hit usage limit
+    /// holds (#159). Else it is false: the run's [`guard`] reads the usage and refuses without
+    /// one.
     pub fn held(&self) -> bool {
-        self.usage_limit.is_some() || self.share() >= self.limit
+        self.usage_limit.is_some() || self.five_hour_full() || self.full_week().is_some()
+    }
+
+    /// True when the 5 h window read is at the limit or above.
+    pub fn five_hour_full(&self) -> bool {
+        self.share() >= self.limit
+    }
+
+    fn full_week(&self) -> Option<&Limit> {
+        self.seven_day
+            .as_ref()
+            .filter(|week| week.pct / 100.0 >= self.limit)
+    }
+
+    /// The hold of the seven day window, when it is at the limit or above (#233).
+    pub fn week_hold(&self) -> Option<WeekHold> {
+        let week = self.full_week()?;
+        let other = self.five_hour_full() || self.usage_limit.is_some();
+        Some(WeekHold {
+            week_pct: week.pct.round() as u32,
+            five_hour_pct: self
+                .claude_pct
+                .filter(|_| self.five_hour_full())
+                .map(|pct| pct.round() as u32),
+            // Alone it ends with its own reset; beside another hold, with the latest.
+            frees_at: self
+                .frees_at
+                .clone()
+                .filter(|_| other)
+                .unwrap_or_else(|| week.frees_at.clone()),
+        })
     }
 }
 
@@ -411,17 +474,19 @@ pub async fn reset_epoch(
 }
 
 /// The newest reading of a window that has not reset yet and is at most `max_age` minutes old:
-/// its percentage and reset time. An unused window (0 %) has no reset time.
+/// its percentage and reset time, as text and in Unix seconds. An unused window (0 %) has no
+/// reset time.
 async fn newest_valid(
     conn: &mut PgConnection,
     window: &str,
     format: &str,
     max_age: i32,
-) -> Result<Option<(f64, Option<String>)>> {
+) -> Result<Option<(f64, Option<String>, Option<i64>)>> {
     sqlx::query_as(&format!(
         "select {window}_pct, to_char({window}_resets_at \
                 at time zone coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
-                '{format}') \
+                '{format}'), \
+                floor(extract(epoch from {window}_resets_at))::bigint \
          from plan_usage_readings \
          where {window}_pct is not null \
            and ({window}_resets_at > now() \
@@ -453,13 +518,26 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Res
     .context("cannot read the plan window")?;
     let mut w = PlanWindow::unread(used_pu, window_pu);
     w.limit = crate::settings::usage_limit()?.unwrap_or(GUARD_SHARE);
-    w.seven_day = newest_valid(conn, "seven_day", "Dy HH24:MI", max_age)
-        .await?
-        .and_then(|(pct, at)| at.map(|frees_at| Limit { pct, frees_at }));
-    if let Some((pct, frees_at)) = newest_valid(conn, "five_hour", "HH24:MI", max_age).await? {
+    // The reset times of what holds new runs: the hold ends with the latest.
+    let mut holds: Vec<(i64, String)> = Vec::new();
+    if let Some((pct, Some(frees_at), Some(resets_at))) =
+        newest_valid(conn, "seven_day", "Dy HH24:MI", max_age).await?
+    {
+        if pct / 100.0 >= w.limit {
+            holds.push((resets_at, frees_at.clone()));
+        }
+        w.seven_day = Some(Limit { pct, frees_at });
+    }
+    if let Some((pct, frees_at, resets_at)) =
+        newest_valid(conn, "five_hour", "HH24:MI", max_age).await?
+    {
         w.source = Source::Claude;
         w.claude_pct = Some(pct);
-        w.frees_at = frees_at;
+        w.five_hour_frees_at = frees_at.clone();
+        w.frees_at = frees_at.clone();
+        if w.five_hour_full() {
+            holds.extend(resets_at.zip(frees_at));
+        }
     } else {
         // A reading newer than the failure clears its reason.
         w.unread = sqlx::query_scalar(
@@ -472,23 +550,28 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Res
         .context("cannot read the plan usage readings")?
         .flatten();
     }
-    if let Some(hold) = limit_hold_on(conn).await? {
-        w.frees_at = Some(hold.until.clone());
+    if let Some((hold, ends_at)) = limit_hold_on(conn).await? {
+        holds.push((ends_at, hold.until.clone()));
         w.usage_limit = Some(hold);
+    }
+    if let Some((_, frees_at)) = holds.into_iter().max_by_key(|(at, _)| *at) {
+        w.frees_at = Some(frees_at);
     }
     Ok(w)
 }
 
 /// The hold a run that hit Claude's usage limit puts on new runs, if it still stands.
 pub async fn limit_hold(pool: &PgPool) -> Result<Option<LimitHold>> {
-    limit_hold_on(&mut *pool.acquire().await?).await
+    let hold = limit_hold_on(&mut *pool.acquire().await?).await?;
+    Ok(hold.map(|(hold, _)| hold))
 }
 
-async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<LimitHold>> {
-    let row: Option<(String, bool)> = sqlx::query_as(&format!(
+/// The hold and when it ends, in Unix seconds.
+async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<(LimitHold, i64)>> {
+    let row: Option<(String, bool, i64)> = sqlx::query_as(&format!(
         "select to_char(until at time zone \
                     coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
-                    'HH24:MI'), reset_read \
+                    'HH24:MI'), reset_read, floor(extract(epoch from until))::bigint \
          from (select coalesce(r.limit_reset_at, \
                                r.ended_at + interval '{READING_TTL_MINUTES} minutes') as until, \
                       r.limit_reset_at is not null as reset_read \
@@ -506,7 +589,7 @@ async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<LimitHold>> {
     .fetch_optional(conn)
     .await
     .context("cannot read the usage limit hold")?;
-    Ok(row.map(|(until, reset_read)| LimitHold { until, reset_read }))
+    Ok(row.map(|(until, reset_read, ends_at)| (LimitHold { until, reset_read }, ends_at)))
 }
 
 /// Keep the reset time a run's usage limit message named: the next `hour:minute` in `zone`. It
