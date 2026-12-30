@@ -44,10 +44,31 @@ pub struct DeployArgs {
     pub abandon: bool,
 }
 
+/// This command again, as the worker in a new session.
+pub(crate) fn spawn_worker(detach: bool) -> Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    let mut worker = Command::new(std::env::current_exe()?);
+    worker
+        .args(std::env::args_os().skip(1))
+        .env(WORKER_ENV, "1")
+        .env_remove("B42_SUPERVISED")
+        .stdin(Stdio::null());
+    if detach {
+        worker.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    // Safety: `setsid` is async-signal-safe and touches no memory of the parent.
+    unsafe {
+        worker.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    Ok(worker.spawn()?)
+}
+
 /// `b42 deploy`: run the work in a new session, so that stopping the daemon and its herdr does
 /// not stop it, and wait for it unless `--detach`.
 pub async fn command(args: DeployArgs) -> Result<i32> {
-    use std::os::unix::process::CommandExt;
     // It stops and starts nothing, so it needs no session of its own.
     if args.abandon {
         abandon(&Settings::from_env()?).await?;
@@ -65,23 +86,7 @@ pub async fn command(args: DeployArgs) -> Result<i32> {
             }
         };
     }
-    let mut worker = Command::new(std::env::current_exe()?);
-    worker
-        .args(std::env::args_os().skip(1))
-        .env(WORKER_ENV, "1")
-        .env_remove("B42_SUPERVISED")
-        .stdin(Stdio::null());
-    if args.detach {
-        worker.stdout(Stdio::null()).stderr(Stdio::null());
-    }
-    // Safety: `setsid` is async-signal-safe and touches no memory of the parent.
-    unsafe {
-        worker.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = worker.spawn().context("cannot start the deploy")?;
+    let mut child = spawn_worker(args.detach).context("cannot start the deploy")?;
     if args.detach {
         println!(
             "the deploy runs on its own; its log is in {}",
@@ -94,7 +99,7 @@ pub async fn command(args: DeployArgs) -> Result<i32> {
 
 /// A deploy that could not begin has no journal to tell of it, and a detached one no terminal.
 async fn tell_not_started(s: &Settings, notifier: &dyn Notifier, why: &str) {
-    if read_journal(&s.home).is_ok_and(|j| j.is_some_and(|j| !j.state.ended())) {
+    if read_journal(&s.home).is_ok_and(|j| j.is_some_and(|(j, _)| !j.state.ended())) {
         return;
     }
     let title = "Deploy did not start";
@@ -276,11 +281,24 @@ pub fn journal_path(home: &Path) -> PathBuf {
     home.join("deploys").join("journal.json")
 }
 
-fn read_journal(home: &Path) -> Result<Option<Journal>> {
+/// The journal as it is in the file. `by_hand` marks the one of a `b42 install` (ADR-0059); it
+/// is not a field of [`Journal`], so that code which builds one still compiles.
+#[derive(Serialize, Deserialize)]
+struct Stored<J> {
+    #[serde(flatten)]
+    journal: J,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    by_hand: bool,
+}
+
+/// The journal, and whether it is one of an install.
+pub(crate) fn read_journal(home: &Path) -> Result<Option<(Journal, bool)>> {
     match std::fs::read(journal_path(home)) {
-        Ok(bytes) => Ok(Some(
-            serde_json::from_slice(&bytes).context("the journal is not valid")?,
-        )),
+        Ok(bytes) => {
+            let stored: Stored<Journal> =
+                serde_json::from_slice(&bytes).context("the journal is not valid")?;
+            Ok(Some((stored.journal, stored.by_hand)))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -298,14 +316,31 @@ fn tail(path: &Path, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-struct Deploy<'a> {
-    s: &'a Settings,
+/// A deploy, or an install (`by_hand`).
+pub(crate) struct Deploy<'a> {
+    pub(crate) s: &'a Settings,
     notifier: &'a dyn Notifier,
-    j: Journal,
+    pub(crate) j: Journal,
+    by_hand: bool,
+    /// A release that pruning keeps besides those of the journal.
+    pub(crate) spare: Option<String>,
+}
+
+/// The live instance of `s`, with no dump and no log yet.
+pub(crate) fn target_of(s: &Settings) -> Target {
+    Target {
+        home: s.home.clone(),
+        env: Environment::Deploy(s.env.clone()),
+        database: s.database.clone(),
+        container: s.container.clone(),
+        dump: PathBuf::new(),
+        log: PathBuf::new(),
+        deadline: None,
+    }
 }
 
 /// The one deploy at a time; held while the file is open.
-fn lock(home: &Path) -> Result<std::fs::File> {
+pub(crate) fn lock(home: &Path) -> Result<std::fs::File> {
     std::fs::create_dir_all(home.join("deploys"))?;
     let lock = std::fs::File::create(home.join("deploy.lock"))?;
     if lock.try_lock().is_err() {
@@ -318,7 +353,7 @@ fn lock(home: &Path) -> Result<std::fs::File> {
 /// release and the database it expects are in place. It lifts the hold and keeps the dump.
 pub async fn abandon(s: &Settings) -> Result<()> {
     let _lock = lock(&s.home)?;
-    let Some(j) = read_journal(&s.home)?.filter(|j| !j.state.ended()) else {
+    let Some((j, by_hand)) = read_journal(&s.home)?.filter(|(j, _)| !j.state.ended()) else {
         println!("there is no deploy to abandon");
         return Ok(());
     };
@@ -352,11 +387,7 @@ pub async fn abandon(s: &Settings) -> Result<()> {
         short(&j.sha)
     );
     let notifier = HerdrNotifier::from_env();
-    let mut d = Deploy {
-        s,
-        notifier: &notifier,
-        j,
-    };
+    let mut d = Deploy::new(s, &notifier, j, by_hand);
     hold::lift(&d.pool().await?).await?;
     d.j.reason
         .push_str("; the rollback's start failed; ended with `b42 deploy --abandon`");
@@ -379,15 +410,12 @@ pub async fn abandon(s: &Settings) -> Result<()> {
 /// that died. Returns the state the deploy ended in.
 pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -> Result<State> {
     let _lock = lock(&s.home)?;
-    if let Some(j) = read_journal(&s.home)?.filter(|j| !j.state.ended()) {
+    if let Some((j, by_hand)) = read_journal(&s.home)?.filter(|(j, _)| !j.state.ended()) {
         let same = want.is_some_and(|w| j.sha.starts_with(w));
-        let mut old = Deploy { s, notifier, j };
-        old.log(&format!(
-            "a deploy of {} stopped while {}",
-            short(&old.j.sha),
-            old.j.state.as_str()
-        ));
+        let mut old = Deploy::new(s, notifier, j, by_hand);
+        old.log_stopped();
         match old.j.state {
+            _ if by_hand => old.finish_by_hand().await?,
             State::Switching | State::Checking => old.go_live().await?,
             State::RollingBack => old.roll_back().await?,
             // Nothing that runs was touched: give it up and start afresh.
@@ -420,7 +448,7 @@ pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -
         versions: String::new(),
         migrates: false,
     };
-    let mut d = Deploy { s, notifier, j };
+    let mut d = Deploy::new(s, notifier, j, false);
     match d.prepare().await {
         Ok(()) => d.go_live().await?,
         Err(e) => d.give_up(&format!("{e:#}"), true).await?,
@@ -496,7 +524,36 @@ async fn resolve(s: &Settings, want: Option<&str>) -> Result<String> {
     git(&src, &["rev-parse", "--verify", "--end-of-options", &rev])
 }
 
-impl Deploy<'_> {
+impl<'a> Deploy<'a> {
+    pub(crate) fn new(
+        s: &'a Settings,
+        notifier: &'a dyn Notifier,
+        j: Journal,
+        by_hand: bool,
+    ) -> Deploy<'a> {
+        Deploy {
+            s,
+            notifier,
+            j,
+            by_hand,
+            spare: None,
+        }
+    }
+
+    /// Say that this one died, before it is finished or ended.
+    pub(crate) fn log_stopped(&self) {
+        let what = if self.by_hand {
+            "an install"
+        } else {
+            "a deploy"
+        };
+        self.log(&format!(
+            "{what} of {} stopped while {}",
+            short(&self.j.sha),
+            self.j.state.as_str()
+        ));
+    }
+
     fn log_path(&self) -> PathBuf {
         self.s.home.join(format!("deploys/{}.log", self.j.id))
     }
@@ -508,7 +565,7 @@ impl Deploy<'_> {
             .open(self.log_path())?)
     }
 
-    fn log(&self, line: &str) {
+    pub(crate) fn log(&self, line: &str) {
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() % 86400);
@@ -525,40 +582,40 @@ impl Deploy<'_> {
         let _ = writeln!(std::io::stdout(), "{line}");
     }
 
-    async fn pool(&self) -> Result<PgPool> {
+    pub(crate) async fn pool(&self) -> Result<PgPool> {
         b42_store::connect_with(self.options()).await
     }
 
-    fn options(&self) -> PgConnectOptions {
+    pub(crate) fn options(&self) -> PgConnectOptions {
         self.s.database.clone()
     }
 
-    fn database(&self) -> String {
+    pub(crate) fn database(&self) -> String {
         let o = &self.s.database;
         o.get_database().unwrap_or(o.get_username()).to_owned()
     }
 
     /// The live instance.
-    fn target(&self) -> Target {
+    pub(crate) fn target(&self) -> Target {
         Target {
-            home: self.s.home.clone(),
-            env: Environment::Deploy(self.s.env.clone()),
-            database: self.options(),
-            container: self.s.container.clone(),
             dump: self.j.dump.clone(),
             log: self.log_path(),
-            deadline: None,
+            ..target_of(self.s)
         }
     }
 
     /// Write the journal (atomically) and mirror it into `deploys`, as far as the database is
     /// there.
-    async fn save(&mut self, state: State) -> Result<()> {
+    pub(crate) async fn save(&mut self, state: State) -> Result<()> {
         self.j.state = state;
         let path = journal_path(&self.s.home);
         let new = path.with_extension("new");
         let mut file = std::fs::File::create(&new)?;
-        file.write_all(&serde_json::to_vec_pretty(&self.j)?)?;
+        let stored = Stored {
+            journal: &self.j,
+            by_hand: self.by_hand,
+        };
+        file.write_all(&serde_json::to_vec_pretty(&stored)?)?;
         file.sync_all()?;
         std::fs::rename(new, path)?;
         self.log(&format!("{}: {}", state.as_str(), short(&self.j.sha)));
@@ -686,7 +743,7 @@ impl Deploy<'_> {
         }
     }
 
-    async fn dump(&mut self, db: &str) -> Result<()> {
+    pub(crate) async fn dump(&mut self, db: &str) -> Result<()> {
         let dir = self.s.home.join("backups");
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}-{}.dump", self.j.id, short(&self.j.prev)));
@@ -699,13 +756,13 @@ impl Deploy<'_> {
     }
 
     /// Stop the daemon and its herdr with the old build's `b42`, and wait until it is gone.
-    async fn stop(&self) -> Result<()> {
+    pub(crate) async fn stop(&self) -> Result<()> {
         let old = release::dir(&self.s.home, &self.j.prev);
         self.target().stop(&old).await
     }
 
     /// Start what `current` points at and wait for a heartbeat of `sha`.
-    async fn start(&self, sha: &str) -> Result<()> {
+    pub(crate) async fn start(&self, sha: &str) -> Result<()> {
         let live = self.target();
         let since = live.now().await?;
         live.start(&release::current(&self.s.home)).await?;
@@ -714,30 +771,51 @@ impl Deploy<'_> {
     }
 
     /// Switch to the new build and check it; go back when it is not healthy. Safe to repeat.
-    async fn go_live(&mut self) -> Result<()> {
-        let healthy = async {
-            // A run that died after the check left a healthy new build: leave it running. It
-            // is healthy when it beats now, not when it did before.
-            if release::current_sha(&self.s.home).as_ref() == Some(&self.j.sha) {
-                let limit = self.s.health_limit.min(PASS_EVERY * 3);
-                let live = self.target();
-                let since = live.now().await?;
-                let beat = live.await_beat(&self.j.sha, &since, limit, self.s.poll);
-                if beat.await.is_ok() {
-                    return anyhow::Ok(());
-                }
-            }
-            self.save(State::Switching).await?;
-            self.stop().await?;
-            release::switch(&self.s.home, &self.j.sha)?;
-            self.save(State::Checking).await?;
-            self.start(&self.j.sha.clone()).await
+    pub(crate) async fn go_live(&mut self) -> Result<()> {
+        // A run that died after the check left a healthy new build: leave it running.
+        let switched = release::current_sha(&self.s.home).as_ref() == Some(&self.j.sha);
+        let healthy = if switched && self.beats_now().await? {
+            Ok(())
+        } else {
+            self.switch_over().await
         };
-        match healthy.await {
+        self.finish(healthy).await
+    }
+
+    /// Whether the new build beats now, not only did before.
+    pub(crate) async fn beats_now(&self) -> Result<bool> {
+        let limit = self.s.health_limit.min(PASS_EVERY * 3);
+        let live = self.target();
+        let since = live.now().await?;
+        let beat = live.await_beat(&self.j.sha, &since, limit, self.s.poll);
+        Ok(beat.await.is_ok())
+    }
+
+    /// Stop, move `current` to the new build, start it and wait for its heartbeat.
+    pub(crate) async fn switch_over(&mut self) -> Result<()> {
+        self.save(State::Switching).await?;
+        self.stop().await?;
+        release::switch(&self.s.home, &self.j.sha)?;
+        self.save(State::Checking).await?;
+        self.start(&self.j.sha.clone()).await
+    }
+
+    /// Releases to keep: `shas` and the spare one, each once.
+    fn kept<'b>(&'b self, shas: &[&'b str]) -> Vec<&'b str> {
+        let mut keep: Vec<&str> = shas.to_vec();
+        keep.extend(self.spare.as_deref());
+        keep.sort_unstable();
+        keep.dedup();
+        keep
+    }
+
+    /// Done when the new build is healthy, else back to the old one.
+    pub(crate) async fn finish(&mut self, healthy: Result<()>) -> Result<()> {
+        match healthy {
             Ok(()) => {
                 hold::lift(&self.pool().await?).await?;
                 self.save(State::Done).await?;
-                release::prune(&self.s.home, &[&self.j.sha, &self.j.prev])?;
+                release::prune(&self.s.home, &self.kept(&[&self.j.sha, &self.j.prev]))?;
                 if let Err(e) = prune_dumps(&self.s.home.join("backups")) {
                     self.log(&format!("old dumps were not removed: {e:#}"));
                 }
@@ -755,7 +833,7 @@ impl Deploy<'_> {
 
     /// Back to the old build, and to the dump if a migration ran. Safe to repeat; while the old
     /// build does not come up the state and the hold stay.
-    async fn roll_back(&mut self) -> Result<()> {
+    pub(crate) async fn roll_back(&mut self) -> Result<()> {
         self.save(State::RollingBack).await?;
         let back = async {
             self.stop().await?;
@@ -785,7 +863,7 @@ impl Deploy<'_> {
         hold::lift(&self.pool().await?).await?;
         self.raise(&self.j.reason.clone()).await;
         self.save(State::RolledBack).await?;
-        release::prune(&self.s.home, &[&self.j.prev])?;
+        release::prune(&self.s.home, &self.kept(&[&self.j.prev]))?;
         Ok(())
     }
 
@@ -796,12 +874,15 @@ impl Deploy<'_> {
         let db = self.database();
         let (restore, failed) = (format!("{db}_restore"), format!("{db}_failed"));
         let live = self.target();
+        // The admin connection is to `template1`, and no database can be created from that while
+        // somebody is connected to it: none stays open while the backup restores.
         let mut admin = live.connect_admin().await?;
         let exists: bool =
             sqlx::query_scalar("select exists (select 1 from pg_database where datname = $1)")
                 .bind(&db)
                 .fetch_one(&mut admin)
                 .await?;
+        admin.close().await?;
         if exists {
             let now = versions(&self.options()).await;
             if now.is_ok_and(|v| v == self.j.versions) {
@@ -810,6 +891,9 @@ impl Deploy<'_> {
             self.log("a migration ran: restoring the backup");
             live.restore(&restore).await?;
             live.drop_database(&failed).await?;
+        }
+        let mut admin = live.connect_admin().await?;
+        if exists {
             sqlx::query(
                 "select pg_terminate_backend(pid) from pg_stat_activity \
                  where datname = $1 and pid <> pg_backend_pid()",
@@ -829,7 +913,7 @@ impl Deploy<'_> {
     }
 
     /// Give up before the switch: nothing that runs was touched.
-    async fn give_up(&mut self, reason: &str, tell: bool) -> Result<()> {
+    pub(crate) async fn give_up(&mut self, reason: &str, tell: bool) -> Result<()> {
         self.j.reason = reason.to_owned();
         self.log(&format!("given up: {reason}"));
         let trial = format!("{}_try", self.database());
@@ -844,8 +928,9 @@ impl Deploy<'_> {
     }
 
     /// The Inbox exception of a deploy that did not end well. Best effort, once.
-    async fn raise(&self, reason: &str) {
-        let title = format!("Deploy of {} failed", short(&self.j.sha));
+    pub(crate) async fn raise(&self, reason: &str) {
+        let what = if self.by_hand { "Install" } else { "Deploy" };
+        let title = format!("{what} of {} failed", short(&self.j.sha));
         let item = NewItem {
             kind: "exception".into(),
             subject: "deploy".into(),
@@ -893,7 +978,7 @@ fn prune_dumps(dir: &Path) -> Result<()> {
 }
 
 /// The migrations a database has, as one string.
-async fn versions(options: &PgConnectOptions) -> Result<String> {
+pub(crate) async fn versions(options: &PgConnectOptions) -> Result<String> {
     let mut c = PgConnection::connect_with(options).await?;
     sqlx::query_scalar(
         "select coalesce(string_agg(version::text, ',' order by version), '') \
