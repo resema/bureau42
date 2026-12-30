@@ -101,6 +101,37 @@ pub fn fix(
     (p, pack)
 }
 
+/// Prompt and pack of the Fix step that merges the default branch into the bug branch
+/// (`playbooks/fix.md`, section `merge`). `failure` is why it is needed.
+pub fn merge(
+    issue: &Issue,
+    policy: &Policy,
+    default_branch: &str,
+    failure: &str,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = issue_block(issue);
+    let out = tail(failure);
+    let n = issue.number.to_string();
+    let p = playbook::render(
+        playbook::section(playbook::FIX, "merge").expect("fix playbook"),
+        &[
+            ("issue", &block),
+            ("test", &policy.test_command),
+            ("failure", &out),
+            ("n", &n),
+            ("default_branch", default_branch),
+            ("handoff", handoff),
+        ],
+    )
+    .expect("fix playbook renders");
+    let pack = vec![
+        ("issue.md".to_string(), block),
+        ("failure.txt".to_string(), out),
+    ];
+    (p, pack)
+}
+
 /// What the fix prompt adds after a send-back (SYS-62): the owner's note, and, when it asks for
 /// a test, what of the rule against changing test files it lifts.
 pub fn send_back(note: &str, repro_files: &[String]) -> String {

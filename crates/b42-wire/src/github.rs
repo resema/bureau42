@@ -7,11 +7,12 @@ use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::policy::Policy;
 use b42_bug::ports::*;
 use b42_bug::prompts::tail;
-use b42_gh::limit::git_output_async;
+use b42_gh::limit::{git_output, git_output_async};
 use b42_inbox::Notifier;
 use b42_queue::gh::{not_started, parse_check_runs, parse_pr, restart_ci};
 use b42_queue::{CheckStatus, PrState};
 use b42_runner::trusted::Trusted;
+use b42_runner::workspace;
 use base64::Engine;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -98,6 +99,38 @@ pub fn push_args(url: &str, branch: &str, force: bool) -> Vec<String> {
     a.push(url.into());
     a.push(format!("HEAD:refs/heads/{branch}"));
     a
+}
+
+/// The files a merge of `branch` and `base` leaves in conflict, tried in a clone of our own.
+fn conflicting_files(url: &str, base: &str, branch: &str) -> Result<Vec<String>> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("repo");
+    workspace::prepare(url, base, &dir)?;
+    let head = workspace::fetch_merge_head(url, &dir, branch)?;
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(&dir).args([
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+        "HEAD",
+        &head,
+    ]);
+    let out = git_output(&mut cmd, "merge-tree", None)?;
+    // 0: a clean merge; 1: conflicts, listed after the tree's id.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        bail!(
+            "git merge-tree failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .skip(1)
+        .filter(|f| !f.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -595,6 +628,12 @@ impl CodeHost for GitHub {
         Ok(out)
     }
 
+    async fn conflict_files(&self, repo: &RepoRef, branch: &str) -> Result<Vec<String>> {
+        let url = format!("{}/{}.git", self.git_base, repo.github);
+        let (base, branch) = (repo.default_branch.clone(), branch.to_owned());
+        tokio::task::spawn_blocking(move || conflicting_files(&url, &base, &branch)).await?
+    }
+
     async fn push_branch(
         &self,
         repo: &RepoRef,
@@ -908,5 +947,33 @@ mod tests {
             ]
         );
         pool.close().await;
+    }
+
+    #[test]
+    fn bug205_the_files_in_conflict_are_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            workspace::git(dir, &all).unwrap();
+        };
+        let commit = |file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            git(&["add", file]);
+            git(&["commit", "-q", "-m", file]);
+        };
+        git(&["init", "-q", "-b", "main"]);
+        commit("a.txt", "base\n");
+        git(&["checkout", "-q", "-b", "bug/1"]);
+        commit("a.txt", "bug\n");
+        commit("b.txt", "new\n");
+        git(&["checkout", "-q", "-b", "bug/2", "main"]);
+        commit("c.txt", "new\n");
+        git(&["checkout", "-q", "main"]);
+        commit("a.txt", "main\n");
+        let url = format!("file://{}", dir.display());
+        assert_eq!(conflicting_files(&url, "main", "bug/1").unwrap(), ["a.txt"]);
+        assert!(conflicting_files(&url, "main", "bug/2").unwrap().is_empty());
     }
 }
