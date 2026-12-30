@@ -14,6 +14,9 @@ code. The third ran `question_lane.rs` again: 11 passed, 1 failed. In a
 scratch clone with only that expectation changed to `Some(String::new())`,
 all 12 passed.
 
+A fourth attempt ran `question_lane.rs` again on 2026-12-30: 11 passed, and
+the same one failed at line 693. It changed no code.
+
 The owner's note asks to store the handoff and the questions in one
 transaction, or nothing. `accept` in `lane.rs` already does that. The empty
 string after a refused save is not a stored handoff: it is the column's
@@ -31,7 +34,8 @@ default, there since the bug was recorded.
 Checks of the first attempt, with `-p` for `b42-bug` and the crates that
 depend on it: 1036 tests passed, the one above failed.
 `cargo clippy --all-targets -- -D warnings` for the same crates and
-`cargo fmt --all --check` passed. Not rerun since: no code changed.
+`cargo fmt --all --check` passed. Of these, only `question_lane.rs` is
+reported as rerun since: no code changed.
 
 ## Assumptions
 
@@ -48,7 +52,8 @@ depend on it: 1036 tests passed, the one above failed.
 - Note answered for the owner (delegated, 2026-12-30): the real failure is
   line 693 of `question_lane.rs` in CI run 52737460789; "store the handoff and
   the questions in one transaction, or store nothing". The code already does
-  so (see State), so the note led to no code change.
+  so (see State), so the note led to no code change. It does not say whether
+  the test or the column may change, so the question below is still open.
 
 ## Next
 
