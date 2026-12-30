@@ -25,10 +25,11 @@ impl MainState for Main {
         Ok(self.head.lock().unwrap().clone())
     }
 
-    async fn titles(&self, _: &RepoRef, _: &str, head: &str) -> anyhow::Result<Vec<String>> {
-        // `behind` is a commit the running one already has.
+    async fn titles(&self, _: &RepoRef, base: &str, head: &str) -> anyhow::Result<Vec<String>> {
+        // `behind` is a commit the running one already has; so is `aaaaaaaaaa` for `bbbbbbbbbb`.
         Ok(match head {
             "behind" => vec![],
+            "aaaaaaaaaa" if base == "bbbbbbbbbb" => vec![],
             _ => vec![format!("#7 fix: in {head}")],
         })
     }
@@ -118,4 +119,90 @@ async fn sys66_one_item_offers_a_green_main_and_only_approve_deploys() {
     main.set("dddddddddd", true);
     offers.pass().await.unwrap();
     assert!(open().await.is_empty());
+}
+
+/// The offers not marked started.
+async fn waiting(db: &TestDb) -> Vec<String> {
+    sqlx::query_scalar("select sha from deploy_offers where not started order by 1")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+}
+
+/// Bug #275: the running build moved past the offered commit before the offer was started.
+#[tokio::test]
+async fn sys66_an_approved_offer_the_running_build_contains_is_not_deployed() {
+    let db = TestDb::migrated().await;
+    db.repo("bureau42", "o/bureau42").await;
+    let main = Main {
+        head: Mutex::new(("aaaaaaaaaa".into(), true)),
+    };
+    let started = Mutex::new(Vec::<String>::new());
+    let start = |sha: &str| -> anyhow::Result<()> {
+        started.lock().unwrap().push(sha.into());
+        Ok(())
+    };
+    let before = Offers {
+        pool: &db.pool,
+        host: &main,
+        notifier: &Quiet,
+        repo: "o/bureau42",
+        running: "running",
+        start: &start,
+    };
+    before.pass().await.unwrap();
+    let item = store::list(&db.pool, false).await.unwrap()[0].id;
+    store::answer(&db.pool, item, "approve", None)
+        .await
+        .unwrap();
+
+    // `bbbbbbbbbb` was deployed by hand; its daemon finds the approved offer.
+    main.set("bbbbbbbbbb", true);
+    let after = Offers {
+        running: "bbbbbbbbbb",
+        ..before
+    };
+    after.pass().await.unwrap();
+
+    assert_eq!(*started.lock().unwrap(), Vec::<String>::new());
+    assert!(waiting(&db).await.is_empty());
+}
+
+/// Bug #275: of several approved offers only the newest is deployed.
+#[tokio::test]
+async fn sys66_of_several_approved_offers_only_the_newest_is_deployed() {
+    let db = TestDb::migrated().await;
+    db.repo("bureau42", "o/bureau42").await;
+    let main = Main {
+        head: Mutex::new(("running".into(), true)),
+    };
+    for sha in ["aaaaaaaaaa", "bbbbbbbbbb"] {
+        sqlx::query(
+            "with i as (insert into inbox_items (kind, subject, title, body, options, answer) \
+             values ('deploy', 'bureau42', $1, '', '{approve,later}', 'approve') returning id) \
+             insert into deploy_offers (inbox_item_id, sha) select id, $1 from i",
+        )
+        .bind(sha)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let started = Mutex::new(Vec::<String>::new());
+    let start = |sha: &str| -> anyhow::Result<()> {
+        started.lock().unwrap().push(sha.into());
+        Ok(())
+    };
+    let offers = Offers {
+        pool: &db.pool,
+        host: &main,
+        notifier: &Quiet,
+        repo: "o/bureau42",
+        running: "running",
+        start: &start,
+    };
+
+    offers.pass().await.unwrap();
+
+    assert_eq!(*started.lock().unwrap(), ["bbbbbbbbbb"]);
+    assert!(waiting(&db).await.is_empty());
 }
