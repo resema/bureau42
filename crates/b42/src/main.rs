@@ -396,6 +396,14 @@ impl b42_board::plan::Shared for PlanSelection {
     fn select(&mut self, feature: i64) -> anyhow::Result<()> {
         block(b42_board::db::save_selected(&self.0, feature))
     }
+
+    fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
+        block(b42_board::db::load_window(&self.0))
+    }
+
+    fn set_window(&mut self, link: Option<&str>, open: Option<&str>) -> anyhow::Result<()> {
+        block(b42_board::db::save_window(&self.0, link, open))
+    }
 }
 
 /// The planning keys of the Plan tab: the same functions the commands call.
