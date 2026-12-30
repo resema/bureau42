@@ -7,7 +7,7 @@ The code was already on the branch when this attempt started (an earlier
 attempt ran longer than 1200 s); this attempt checked it and changed only
 this handoff.
 
-- Migration `0045_questions.sql`: table `questions`.
+- Migration `0047_questions.sql`: table `questions`.
 - `b42-bug/src/question.rs`: `parse` and `record`. `b42-inbox` is now a normal
   dependency of `b42-bug`.
 - The Inbox store refuses `answer` on a `question` item without a note.
