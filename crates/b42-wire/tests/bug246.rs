@@ -13,8 +13,7 @@ use b42_wire::github::GitHub;
 use common::*;
 use std::sync::Arc;
 
-const OPEN: &str =
-    r#"{"number": 7, "node_id": "I_7", "title": "wrong total", "body": "The total is wrong.", "state": "open",
+const OPEN: &str = r#"{"number": 7, "node_id": "I_7", "title": "wrong total", "body": "The total is wrong.", "state": "open",
  "user": {"login": "o"}, "author_association": "OWNER"}"#;
 
 struct World {
