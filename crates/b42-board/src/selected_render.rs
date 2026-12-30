@@ -1,8 +1,9 @@
 //! Draws the pane `plan-selected`: the feature selected on the roadmap.
 
-use crate::plan::{PlanApp, column_name};
-use crate::plan_render::{SOFT, prompt_line};
+use crate::plan::{PlanApp, clean, column_name};
+use crate::plan_render::{SOFT, link_spans, prompt_line};
 use crate::render::{BLUE, DIM, TEXT, YELLOW, buffer_text, clip, put};
+use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::Column;
 use ratatui::{
     buffer::Buffer,
@@ -52,8 +53,20 @@ impl Widget for Screen<'_> {
         } else {
             put(buf, area, 0, Line::styled(" no feature yet", dim), None);
         }
-        // The actions, from the fourth line, above the status line and the hint.
-        for (row, line) in (3..area.height.saturating_sub(2)).zip(action_lines(app, room)) {
+        if app.selected().is_some() {
+            let listed = app.listed();
+            for (row, label, kind) in [(2, "stakeholder", "StR-"), (3, "system", "SYS-")] {
+                let of_kind: Vec<&Requirement> = listed
+                    .iter()
+                    .copied()
+                    .filter(|r| r.id.starts_with(kind))
+                    .collect();
+                let line = requirement_line(label, &of_kind, app.focused_link(), room);
+                put(buf, area, row, line, None);
+            }
+        }
+        // The actions, from the sixth line, above the status line and the hint.
+        for (row, line) in (5..area.height.saturating_sub(2)).zip(action_lines(app, room)) {
             put(buf, area, row, line, None);
         }
         if area.height > 2 {
@@ -73,6 +86,56 @@ impl Widget for Screen<'_> {
             put(buf, area, area.height.saturating_sub(2), line, None);
         }
     }
+}
+
+/// The label and the links of one kind of requirement on one line. When not all fit, it starts
+/// late enough to show the link in focus and ends in `…`.
+fn requirement_line(
+    label: &str,
+    requirements: &[&Requirement],
+    focus: Option<&str>,
+    room: usize,
+) -> Line<'static> {
+    let dim = Style::default().fg(DIM);
+    let mut spans = vec![Span::styled(format!(" {label:<13}"), dim)];
+    if requirements.is_empty() {
+        spans.push(Span::styled("none yet", dim));
+        return Line::from(spans);
+    }
+    // Two cells stay free for each `…`.
+    let room = room.saturating_sub(17);
+    let widths: Vec<usize> = requirements
+        .iter()
+        .map(|r| Span::raw(format!("{} {}", r.id, clean(&r.title))).width())
+        .collect();
+    let mut first = requirements
+        .iter()
+        .position(|r| Some(r.id.as_str()) == focus)
+        .unwrap_or(0);
+    let mut used = widths[first];
+    while first > 0 && used + 2 + widths[first - 1] <= room {
+        first -= 1;
+        used += 2 + widths[first];
+    }
+    if first > 0 {
+        spans.push(Span::styled("… ", dim));
+    }
+    let mut left = room;
+    for (i, r) in requirements.iter().enumerate().skip(first) {
+        if i > first {
+            if widths[i] + 2 > left {
+                spans.push(Span::styled(" …", dim));
+                break;
+            }
+            spans.push(Span::raw("  "));
+            left -= 2;
+        }
+        let title = clip(&clean(&r.title), left.saturating_sub(r.id.len() + 1));
+        let focused = focus == Some(r.id.as_str());
+        spans.extend(link_spans(&r.id, &format!(" {title}"), focused));
+        left = left.saturating_sub(widths[i]);
+    }
+    Line::from(spans)
 }
 
 /// The actions of the selected feature, as many on a line as fit; a dim one does nothing.

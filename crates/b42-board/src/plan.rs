@@ -6,7 +6,10 @@
 
 use crate::model::Key;
 use b42_feature::names;
+use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::Column;
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 /// The columns, from left to right.
@@ -30,6 +33,19 @@ pub fn column_name(column: Column) -> &'static str {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PlanView {
     pub milestones: Vec<MilestoneNode>,
+    /// The requirements the features fulfil and those linked from them, by the repository's
+    /// name and the requirement's id.
+    pub requirements: BTreeMap<(String, String), Requirement>,
+}
+
+/// The name of the feature's repository.
+pub(crate) fn repo_name(feature: &Feature) -> &str {
+    feature.reference.rsplit_once(' ').map_or("", |(r, _)| r)
+}
+
+/// Untrusted text without its control characters.
+pub(crate) fn clean(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 impl PlanView {
@@ -40,9 +56,8 @@ impl PlanView {
 
     /// `F20`; with the repository (`demo F20`) once the roadmap holds more than one.
     pub fn short(&self, feature: &Feature) -> String {
-        let repo = |f: &Feature| f.reference.rsplit_once(' ').map(|(r, _)| r.to_owned());
-        let mine = repo(feature);
-        if self.features().all(|f| repo(f) == mine) {
+        let mine = repo_name(feature);
+        if self.features().all(|f| repo_name(f) == mine) {
             format!("F{}", feature.issue)
         } else {
             feature.reference.clone()
@@ -99,6 +114,8 @@ pub struct Feature {
     /// The first line of the issue body.
     pub about: String,
     pub stories: Vec<Story>,
+    /// The ids of the requirements it fulfils: StR, then SYS, by number.
+    pub requirements: Vec<String>,
 }
 
 /// One story of the feature's plan.
@@ -127,6 +144,14 @@ pub trait Shared {
     fn selected(&mut self) -> anyhow::Result<Option<i64>>;
     /// Store the selected feature.
     fn select(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// The stored link in focus and the open window (`plan_view.link` and `open_window`).
+    fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
+        Ok((None, None))
+    }
+    /// Store the link in focus and the open window.
+    fn set_window(&mut self, _link: Option<&str>, _open: Option<&str>) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 /// What the planning keys write through (arc42 05 "One rule for both ways in"): one method per
@@ -232,6 +257,14 @@ pub struct PlanApp {
     refusal: Option<String>,
     /// A write went through and the data is not loaded again yet.
     written: bool,
+    /// The id of the requirement link in focus.
+    link: Option<String>,
+    /// The id of the requirement whose window is open.
+    open: Option<String>,
+    /// The lines the window is scrolled down; drawing it limits this to its length.
+    pub(crate) scroll: Cell<usize>,
+    /// The link in focus moved and the window has not scrolled to it yet.
+    pub(crate) reveal: Cell<bool>,
 }
 
 impl PlanApp {
@@ -466,12 +499,105 @@ impl PlanApp {
         column.get(i.checked_add_signed(step)?).map(|p| p.feature)
     }
 
+    /// The requirement `id` of the selected feature's repository.
+    fn requirement(&self, id: &str) -> Option<&Requirement> {
+        let (_, feature) = self.selected()?;
+        let key = (repo_name(feature).to_owned(), id.to_owned());
+        self.view.requirements.get(&key)
+    }
+
+    /// The requirements among `ids` that there is a copy of.
+    fn known(&self, ids: &[String]) -> Vec<&Requirement> {
+        ids.iter().filter_map(|id| self.requirement(id)).collect()
+    }
+
+    /// The requirements the selected feature fulfils.
+    pub fn listed(&self) -> Vec<&Requirement> {
+        self.selected()
+            .map_or_else(Vec::new, |(_, f)| self.known(&f.requirements))
+    }
+
+    /// The requirement whose window is open.
+    pub fn open_requirement(&self) -> Option<&Requirement> {
+        self.requirement(self.open.as_deref()?)
+    }
+
+    /// The linked requirements of `requirement`, as its window shows them.
+    pub fn linked(&self, requirement: &Requirement) -> Vec<&Requirement> {
+        self.known(&requirement.links)
+    }
+
+    /// The id of the link in focus.
+    pub fn focused_link(&self) -> Option<&str> {
+        self.link.as_deref()
+    }
+
+    /// What `tab` goes through: the open window's links, else the selected feature's.
+    fn links(&self) -> Vec<String> {
+        let shown = match self.open_requirement() {
+            Some(open) => self.linked(open),
+            None => self.listed(),
+        };
+        shown.into_iter().map(|r| r.id.clone()).collect()
+    }
+
+    /// Take a link in focus and an open window, from a key or from the other pane.
+    fn take_window(&mut self, link: Option<String>, open: Option<String>) {
+        if open != self.open {
+            self.scroll.set(0);
+        }
+        self.link = link;
+        self.open = open;
+        self.reveal.set(true);
+    }
+
+    /// Take them from a key and share them.
+    fn show(&mut self, link: Option<String>, open: Option<String>) {
+        self.take_window(link, open);
+        if let Some(shared) = self.shared.as_mut() {
+            if let Err(e) = shared.set_window(self.link.as_deref(), self.open.as_deref()) {
+                self.message = Some(format!("window not shared: {e:#}"));
+            }
+            self.read_at = Some(Instant::now());
+        }
+    }
+
+    /// `tab`, `enter`, and while a window is open `esc` and the movement keys; `true` when the
+    /// key was one of these.
+    fn window_key(&mut self, key: Key) -> bool {
+        let open = self.open_requirement().is_some();
+        match key {
+            Key::Tab => {
+                let links = self.links();
+                let at = links.iter().position(|l| Some(l) == self.link.as_ref());
+                let next = at.map_or(0, |i| i + 1);
+                if let Some(to) = links.get(next).or(links.first()) {
+                    self.show(Some(to.clone()), self.open.clone());
+                }
+            }
+            Key::Enter => {
+                if let Some(link) = self.link.clone().filter(|l| self.links().contains(l)) {
+                    self.show(None, Some(link));
+                }
+            }
+            Key::Esc if open => self.show(None, None),
+            Key::Down if open => self.scroll.set(self.scroll.get().saturating_add(1)),
+            Key::Up if open => self.scroll.set(self.scroll.get().saturating_sub(1)),
+            Key::Char('h' | 'l') if open => {}
+            _ => return false,
+        }
+        true
+    }
+
     /// `true` to quit.
     pub fn key(&mut self, key: Key) -> bool {
         self.message = None;
         self.refusal = None;
         if self.asking() {
             self.answer(key);
+            return false;
+        }
+        if self.window_key(key) {
             return false;
         }
         if matches!(key, Key::Quit | Key::Esc) {
@@ -499,17 +625,29 @@ impl PlanApp {
                 }
                 self.read_at = Some(Instant::now());
             }
+            // The links were the other feature's.
+            if self.link.is_some() || self.open.is_some() {
+                self.show(None, None);
+            }
         }
         false
     }
 
-    /// Read the shared selection; `true` when it changed.
+    /// Read what the panes share; `true` when the selection changed.
     fn read(&mut self) -> bool {
         let Some(shared) = self.shared.as_mut() else {
             return false;
         };
         self.read_at = Some(Instant::now());
-        match shared.selected() {
+        let selected = shared.selected();
+        match shared.window() {
+            Ok((link, open)) if (&link, &open) != (&self.link, &self.open) => {
+                self.take_window(link, open);
+            }
+            Ok(_) => {}
+            Err(e) => self.message = Some(format!("window not read: {e:#}")),
+        }
+        match selected {
             Ok(Some(id)) if self.selected != Some(id) => {
                 self.selected = Some(id);
                 true
