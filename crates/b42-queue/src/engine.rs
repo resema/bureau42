@@ -373,7 +373,7 @@ async fn process<F: QueueForge>(
     let github = &repo.github;
     let mut head_changes = 0;
     let mut renumberings = 0;
-    loop {
+    'entry: loop {
         set_state(pool, id, "updating", "").await?;
         let info = forge.pr(github, pr).await?;
         match &info.state {
@@ -387,14 +387,14 @@ async fn process<F: QueueForge>(
                 "the pull request's head is in another repository".into(),
             ));
         }
-        // The owner said no: nothing is touched, and a dropped pull request is closed.
+        // The answer was no: nothing is touched, and a dropped pull request is closed.
         match protect::refusal(pool, id).await? {
-            Some(protect::Refusal::SentBack(note)) => {
-                return Ok(Outcome::Failed(format!("sent back by the owner: {note}")));
+            Some(protect::Refusal::SentBack { by, note }) => {
+                return Ok(Outcome::Failed(format!("sent back by {by}: {note}")));
             }
-            Some(protect::Refusal::Dropped) => {
+            Some(protect::Refusal::Dropped { by }) => {
                 forge.close(github, pr).await?;
-                return Ok(Outcome::Failed("dropped by the owner".into()));
+                return Ok(Outcome::Failed(format!("dropped by {by}")));
             }
             None => {}
         }
@@ -476,7 +476,7 @@ async fn process<F: QueueForge>(
                         )));
                     }
                     let approved = match &protected {
-                        Some(p) => protect::approved(pool, repo.id, pr, &p.fingerprint).await?,
+                        Some(p) => protect::approved(pool, repo.id, pr, p).await?,
                         None => false,
                     };
                     let done =
@@ -555,6 +555,13 @@ async fn process<F: QueueForge>(
                     break;
                 }
                 CheckStatus::Failure(names) => {
+                    // A newer push cancels the run of the old head (#329): start over with
+                    // the new one. Before `not_started`: such a job may have run no step.
+                    if forge.only_cancelled(github, &head).await?
+                        && forge.pr(github, pr).await?.head_sha != head
+                    {
+                        continue 'entry;
+                    }
                     if let Some(n) = forge.not_started(github, &head).await? {
                         no_ci(pool, forge, repo, &head, &n).await?;
                         let detail = format!("CI does not run: {}", n.reason);
@@ -577,7 +584,7 @@ async fn process<F: QueueForge>(
         }
 
         if let Some(p) = protected
-            && !protect::approved(pool, repo.id, pr, &p.fingerprint).await?
+            && !protect::approved(pool, repo.id, pr, &p).await?
         {
             let (subject, title) =
                 protect::ask(pool, repo.id, &repo.name, github, id, pr, &info, &p).await?;

@@ -2,10 +2,14 @@
 
 mod common;
 
-use b42_board::cost::Outcome;
+use b42_board::cost::{CostApp, Outcome};
+use b42_board::cost_render::frame_text;
 use b42_board::db::{load_cost, load_cost_line, load_db};
 use b42_board::dbpane::Level;
 use common::TestDb;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 async fn seed(db: &TestDb) {
     db.exec("insert into repos (name, github) values ('demo', 'o/demo')")
@@ -219,6 +223,8 @@ async fn sys45_the_cost_pane_of_an_empty_database_is_empty_not_an_error() {
 
 #[tokio::test]
 async fn sys45_the_cost_line_has_today_the_window_and_the_runs_in_flight() {
+    // No settings file: the month's budget is $10 and the day has none.
+    let _config = Config::take();
     let db = TestDb::migrated().await;
     seed(&db).await;
     feature_run(
@@ -256,7 +262,12 @@ async fn sys45_the_cost_line_has_today_the_window_and_the_runs_in_flight() {
         "{line}"
     );
     assert!(line.contains(" · runs wait at 85 %   "), "{line}");
-    assert!(line.ends_with("running now 0.07 pu   4 data ›"), "{line}");
+    assert!(
+        line.ends_with(
+            "running now 0.07 pu   codex month $0.00 of $10.00 · today $0.00   4 data ›"
+        ),
+        "{line}"
+    );
     db.drop().await;
 }
 
@@ -473,5 +484,364 @@ async fn real_usage_the_cost_line_and_pane_use_a_valid_reading_and_show_none_whe
         .unwrap();
     let line = load_cost_line(&db.pool).await.unwrap();
     assert!(line.contains("plan window 42 % (claude)"), "{line}");
+    db.drop().await;
+}
+
+// #190, story cost-limits: the cost pane and the cost line show both limits.
+
+/// One settings file per test program; the tests that write it take turns.
+static SETTINGS_TURN: Mutex<()> = Mutex::new(());
+
+struct Config {
+    file: PathBuf,
+    _turn: MutexGuard<'static, ()>,
+}
+
+impl Config {
+    /// Wait for the turn; there is no file yet.
+    fn take() -> Config {
+        let turn = SETTINGS_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("b42-board-cost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        let _ = std::fs::remove_file(&file);
+        // Only the test that has the turn writes it; the file is the same every time.
+        unsafe { std::env::set_var(b42_store::settings::FILE_ENV, &file) };
+        b42_store::settings::enable_file(file.clone());
+        Config { file, _turn: turn }
+    }
+
+    fn write(&self, text: &str) {
+        std::fs::write(&self.file, text).unwrap();
+    }
+}
+
+/// Start of today or of this month in the host's zone, as SQL.
+fn start_of(unit: &str) -> String {
+    let zone = b42_store::heartbeat::local_zone().replace('\'', "");
+    format!("(date_trunc('{unit}', now() at time zone '{zone}') at time zone '{zone}')")
+}
+
+/// A minute ago, and never before today.
+fn today() -> String {
+    format!(
+        "greatest(now() - interval '1 minute', {} + interval '1 second')",
+        start_of("day")
+    )
+}
+
+/// A Codex run of feature `issue` that started at the SQL time `started`; its run id.
+async fn codex_run(
+    db: &TestDb,
+    issue: i32,
+    step: &str,
+    status: &str,
+    cost: f64,
+    estimated: bool,
+    started: &str,
+) -> i64 {
+    static HASH: AtomicU32 = AtomicU32::new(0);
+    let hash = HASH.fetch_add(1, Ordering::Relaxed);
+    sqlx::query_scalar(&format!(
+        "insert into step_runs (feature_id, step, input_hash, status, agent, model, cost_usd, \
+                cost_estimated, started_at) \
+         select id, '{step}', 'codex-{hash}', '{status}', 'codex', 'gpt-test.1', {cost}, \
+                {estimated}, {started} \
+         from features where issue_number = {issue} returning id::bigint"
+    ))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+/// What the cost line says between the runs in flight and `4 data ›`.
+fn codex_part(line: &str) -> String {
+    let part = line
+        .split_once("running now ")
+        .and_then(|(_, rest)| rest.split_once(" pu"))
+        .and_then(|(_, rest)| rest.strip_suffix("4 data ›"));
+    match part {
+        Some(part) => part.trim().to_owned(),
+        None => panic!("not a cost line: {line}"),
+    }
+}
+
+async fn pane(db: &TestDb) -> String {
+    let app = CostApp::new(load_cost(&db.pool).await.unwrap());
+    frame_text(&app, 120, 60)
+}
+
+/// The pane shows `want` beside Claude's window: in the part of the plan window.
+fn assert_beside_the_window(pane: &str, want: &str) {
+    let window = pane
+        .split_once("plan window · 5 h")
+        .and_then(|(_, rest)| rest.split_once("today by kind"))
+        .map(|(window, _)| window)
+        .unwrap_or_else(|| panic!("no plan window:\n{pane}"));
+    assert!(window.contains(want), "{want}\n{pane}");
+}
+
+/// The row of run `id` in the list of containers.
+fn run_row(pane: &str, id: i64) -> &str {
+    let name = format!("run {id} ");
+    pane.lines()
+        .find(|l| l.contains(&name))
+        .unwrap_or_else(|| panic!("no row of run {id}:\n{pane}"))
+}
+
+/// Both the line and the pane show `want` as the Codex part.
+async fn assert_both_show(db: &TestDb, want: &str) {
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert_eq!(codex_part(&line), want, "{line}");
+    assert_beside_the_window(&pane(db).await, want);
+}
+
+#[tokio::test]
+async fn sys127_both_limits_show_claudes_window_and_the_codex_spend_against_its_budgets() {
+    let config = Config::take();
+    config.write("codex_daily_budget_usd = 5\n");
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    b42_testdb::seed_usage_reading(&db.pool, 23.0).await;
+    feature_run(
+        &db,
+        30,
+        "cut",
+        "a",
+        "succeeded",
+        None,
+        Some(0.5),
+        "1 minute",
+    )
+    .await;
+    codex_run(&db, 30, "shape", "succeeded", 1.0, false, &today()).await;
+    // A run that reported no tokens is spend at its estimate.
+    codex_run(&db, 30, "design", "failed", 0.25, true, &today()).await;
+    // Earlier in this month: two days ago, or today in the first days of a month.
+    let earlier = format!(
+        "greatest({} - interval '2 days', {} + interval '1 second')",
+        start_of("day"),
+        start_of("month")
+    );
+    codex_run(&db, 30, "check", "succeeded", 2.0, false, &earlier).await;
+    // Last month is no spend, and a run in flight is not spend yet.
+    let last_month = format!("{} - interval '1 day'", start_of("month"));
+    codex_run(&db, 30, "cut", "succeeded", 7.0, false, &last_month).await;
+    codex_run(&db, 31, "shape", "running", 4.0, true, &today()).await;
+    let first_of_month: bool = sqlx::query_scalar(&format!(
+        "select {} = {}",
+        start_of("day"),
+        start_of("month")
+    ))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let day = if first_of_month { "3.25" } else { "1.25" };
+    let want = format!("codex month $3.25 of $10.00 · today ${day} of $5.00");
+
+    assert_both_show(&db, &want).await;
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(
+        line.contains("plan window 23 % (claude) · frees "),
+        "{line}"
+    );
+    assert!(line.contains(" · runs wait at 85 %   "), "{line}");
+    let pane = pane(&db).await;
+    assert_beside_the_window(&pane, "23% used");
+    assert!(!pane.contains("(runs wait)"), "{pane}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_without_a_daily_budget_the_day_shows_its_spend_alone() {
+    let config = Config::take();
+    config.write("codex_monthly_budget_usd = 20.5\n");
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    codex_run(&db, 30, "shape", "succeeded", 1.25, false, &today()).await;
+
+    assert_both_show(&db, "codex month $1.25 of $20.50 · today $1.25").await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_a_used_up_day_is_marked_and_the_month_is_not() {
+    let config = Config::take();
+    config.write("codex_daily_budget_usd = 1\n");
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    b42_testdb::seed_usage_reading(&db.pool, 23.0).await;
+    codex_run(&db, 30, "shape", "succeeded", 1.25, false, &today()).await;
+
+    assert_both_show(
+        &db,
+        "codex month $1.25 of $10.00 · today $1.25 of $1.00 (runs wait)",
+    )
+    .await;
+    // Claude has room: its window is not marked.
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(line.contains(" · runs wait at 85 %   "), "{line}");
+    assert!(!pane(&db).await.contains("new runs wait"));
+
+    // A budget of 0 is used up before anything was spent.
+    config.write("codex_daily_budget_usd = 0\n");
+    db.exec("delete from step_runs").await.unwrap();
+    assert_both_show(
+        &db,
+        "codex month $0.00 of $10.00 · today $0.00 of $0.00 (runs wait)",
+    )
+    .await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_a_used_up_month_is_marked_and_the_day_is_not() {
+    let config = Config::take();
+    config.write("codex_monthly_budget_usd = 1\ncodex_daily_budget_usd = 5\n");
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    codex_run(&db, 30, "shape", "succeeded", 1.25, false, &today()).await;
+
+    assert_both_show(
+        &db,
+        "codex month $1.25 of $1.00 (runs wait) · today $1.25 of $5.00",
+    )
+    .await;
+
+    // Spend that reaches the budget uses it up.
+    config.write("codex_monthly_budget_usd = 1.25\ncodex_daily_budget_usd = 5\n");
+    assert_both_show(
+        &db,
+        "codex month $1.25 of $1.25 (runs wait) · today $1.25 of $5.00",
+    )
+    .await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_a_full_claude_window_is_marked_and_codex_with_room_is_not() {
+    let _config = Config::take();
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    b42_testdb::seed_usage_reading(&db.pool, 92.0).await;
+    codex_run(&db, 30, "shape", "succeeded", 1.25, false, &today()).await;
+
+    assert_both_show(&db, "codex month $1.25 of $10.00 · today $1.25").await;
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(
+        line.contains("plan window 92 % (claude) · runs wait, free "),
+        "{line}"
+    );
+    let pane = pane(&db).await;
+    assert_beside_the_window(&pane, "new runs wait (SYS-38)");
+    assert!(!pane.contains("(runs wait)"), "{pane}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_the_pane_shows_a_codex_run_and_a_claude_run_going_on_together() {
+    let _config = Config::take();
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    feature_run(&db, 31, "shape", "a", "running", None, None, "5 seconds").await;
+    let claude: i64 = sqlx::query_scalar("select id::bigint from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let codex = codex_run(&db, 30, "design", "running", 1.5, true, &today()).await;
+
+    let pane = pane(&db).await;
+    let row = run_row(&pane, codex);
+    assert!(row.contains("codex") && !row.contains("claude"), "{pane}");
+    assert!(row.contains("running") && row.contains("~$1.50"), "{pane}");
+    let row = run_row(&pane, claude);
+    assert!(row.contains("claude") && !row.contains("codex"), "{pane}");
+    assert!(row.contains("running") && !row.contains('$'), "{pane}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_the_pane_names_each_runs_cli_and_marks_estimated_codex_dollars() {
+    let _config = Config::take();
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    feature_run(
+        &db,
+        30,
+        "cut",
+        "a",
+        "succeeded",
+        None,
+        Some(0.5),
+        "1 minute",
+    )
+    .await;
+    let claude: i64 = sqlx::query_scalar("select id::bigint from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let priced = codex_run(&db, 30, "shape", "succeeded", 0.42, false, &today()).await;
+    let killed = codex_run(&db, 31, "design", "failed", 0.25, true, &today()).await;
+
+    let pane = pane(&db).await;
+    let row = run_row(&pane, priced);
+    assert!(row.contains("codex") && row.contains("$0.42"), "{pane}");
+    assert!(!row.contains('~'), "{pane}");
+    let row = run_row(&pane, killed);
+    assert!(row.contains("codex") && row.contains("~$0.25"), "{pane}");
+    let row = run_row(&pane, claude);
+    assert!(row.contains("claude") && row.contains("$2.00"), "{pane}");
+    assert!(!row.contains("codex") && !row.contains('~'), "{pane}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys127_codex_dollars_are_not_added_to_pu_or_the_200_dollar_budget() {
+    let config = Config::take();
+    config.write("codex_monthly_budget_usd = 100\n");
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    feature_run(
+        &db,
+        30,
+        "cut",
+        "a",
+        "succeeded",
+        None,
+        Some(0.5),
+        "1 minute",
+    )
+    .await;
+    feature_run(
+        &db,
+        30,
+        "shape",
+        "b",
+        "running",
+        None,
+        Some(0.07),
+        "5 seconds",
+    )
+    .await;
+    codex_run(&db, 30, "design", "succeeded", 30.0, false, &today()).await;
+    codex_run(&db, 31, "shape", "running", 9.0, true, &today()).await;
+
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(line.starts_with("cost  today 0.57 pu · $2.28   "), "{line}");
+    assert!(line.contains("running now 0.07 pu   "), "{line}");
+    assert_eq!(
+        codex_part(&line),
+        "codex month $30.00 of $100.00 · today $30.00"
+    );
+
+    let v = load_cost(&db.pool).await.unwrap();
+    for pu in [v.today_pu, v.month_pu, v.all_pu] {
+        assert!((pu - 0.57).abs() < 1e-9, "{pu}");
+    }
+    assert!((v.running_pu - 0.07).abs() < 1e-9, "{}", v.running_pu);
+    let pane = frame_text(&CostApp::new(v), 120, 60);
+    assert!(pane.contains("$2.28"), "{pane}");
+    assert!(pane.contains("of $200 · 1.1 %"), "{pane}");
+    assert_beside_the_window(&pane, "codex month $30.00 of $100.00 · today $30.00");
     db.drop().await;
 }

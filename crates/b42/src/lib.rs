@@ -5,6 +5,7 @@ pub mod deploy;
 pub mod feature;
 pub mod forge;
 pub mod git;
+pub mod install;
 pub mod milestone_report;
 pub mod observer;
 pub mod pause;
