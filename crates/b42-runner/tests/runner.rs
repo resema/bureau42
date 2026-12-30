@@ -577,3 +577,144 @@ async fn sys64_a_deploy_holds_new_steps() {
     );
     assert_eq!((rt.starts(), run_count(&db).await), (0, 0));
 }
+
+/// An adapter that is not Claude's: Claude's in all but its id.
+struct OtherAgent;
+
+impl b42_agent::AgentCli for OtherAgent {
+    fn id(&self) -> b42_agent::AgentId {
+        b42_agent::AgentId("other-cli")
+    }
+
+    fn capabilities(&self) -> b42_agent::Capabilities {
+        ClaudeAgent.capabilities()
+    }
+
+    fn launch(
+        &self,
+        req: &b42_agent::StepRequest,
+        mode: b42_agent::RunMode,
+    ) -> anyhow::Result<b42_agent::Launch> {
+        ClaudeAgent.launch(req, mode)
+    }
+
+    fn credential(&self) -> b42_agent::CredentialSpec {
+        ClaudeAgent.credential()
+    }
+
+    fn decoder(&self) -> Box<dyn b42_agent::EventDecoder> {
+        ClaudeAgent.decoder()
+    }
+
+    fn transcript(
+        &self,
+        home: &std::path::Path,
+        session: &b42_agent::SessionRef,
+    ) -> Option<std::path::PathBuf> {
+        ClaudeAgent.transcript(home, session)
+    }
+
+    fn plan_reading_file(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn permission_prompt(&self, request: &str) -> b42_agent::PermissionPrompt {
+        ClaudeAgent.permission_prompt(request)
+    }
+
+    fn render_line(&self, line: &str) -> Vec<String> {
+        ClaudeAgent.render_line(line)
+    }
+}
+
+#[tokio::test]
+async fn run_cli_a_run_has_its_cli_while_it_is_running() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let mut rt = FakeRuntime::with_lines(vec![]);
+    rt.hang = true;
+    let mut spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    spec.wall_timeout = Duration::from_secs(3);
+    let req = request(&url, runs.path(), spec);
+    let token = FakeToken(TOKEN.into());
+    let run = run_step(&db.pool, &rt, &token, &OtherAgent, &req);
+    let look = async {
+        for _ in 0..1000 {
+            if rt.starts() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(rt.starts(), 1, "the container never started");
+        sqlx::query_as::<_, (String, String)>("select status, agent from step_runs")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+    };
+    let (o, seen) = tokio::join!(run, look);
+    assert_eq!(seen, ("running".to_owned(), "other-cli".to_owned()));
+    // The end of the run keeps it.
+    let agent: String = sqlx::query_scalar("select agent from step_runs where id = $1")
+        .bind(o.unwrap().run_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(agent, "other-cli");
+}
+
+#[tokio::test]
+async fn run_cli_a_claude_run_records_claude_and_no_cost() {
+    let db = test_db().await;
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    let spec = StepSpec::new(Step::Reproduce, db.bug_id, "p");
+    let o = run_step(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
+        &request(&url, runs.path(), spec),
+    )
+    .await
+    .unwrap();
+    let row: (String, bool) =
+        sqlx::query_as("select agent, cost_usd is null from step_runs where id = $1")
+            .bind(o.run_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, ("claude".to_owned(), true));
+}
+
+/// Acceptance demo of #190: Codex runs take nothing from Claude's window.
+#[tokio::test]
+async fn run_cli_codex_runs_take_nothing_from_claudes_window() {
+    let db = test_db_unread().await;
+    // Just under the limit of 85 %: one more run in flight would hold the next one.
+    b42_testdb::seed_usage_reading(&db.pool, 84.0).await;
+    sqlx::query(
+        "insert into step_runs (bug_id, step, input_hash, status, agent) \
+         values ($1, 'reproduce', 'codex', 'running', 'codex')",
+    )
+    .bind(db.bug_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (_r, url, _) = remote();
+    let runs = tempfile::tempdir().unwrap();
+    let rt = FakeRuntime::with_lines(fixture_lines());
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    let o = run_step_with_window(
+        &db.pool,
+        &rt,
+        &FakeToken(TOKEN.into()),
+        &ClaudeAgent,
+        &request(&url, runs.path(), spec),
+        35.0,
+    )
+    .await
+    .unwrap();
+    assert_eq!((o.status.as_str(), rt.starts()), ("succeeded", 1));
+}

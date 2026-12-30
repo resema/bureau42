@@ -7,6 +7,7 @@
 //! `deploys` table mirrors it.
 
 use crate::release;
+use crate::target::{self, Environment, Target};
 use anyhow::{Context, Result, anyhow, bail};
 use b42_inbox::store::{self as inbox, NewItem};
 use b42_inbox::{HerdrNotifier, Notifier};
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use b42_store::settings::{CARGO_ENV, CONTAINER_ENV, SELF_REPO_ENV};
 pub const DEFAULT_CONTAINER: &str = "bureau42-v2-db-1";
 /// Set on the process that does the work, in a session of its own.
-const WORKER_ENV: &str = "B42_DEPLOY_WORKER";
+pub(crate) const WORKER_ENV: &str = "B42_DEPLOY_WORKER";
 /// How many dumps `backups` keeps after a deploy that went live.
 const KEEP_DUMPS: usize = 10;
 
@@ -233,7 +234,7 @@ fn read_journal(home: &Path) -> Result<Option<Journal>> {
     }
 }
 
-fn short(sha: &str) -> &str {
+pub(crate) fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
 
@@ -308,9 +309,10 @@ pub async fn abandon(s: &Settings) -> Result<()> {
     d.j.reason
         .push_str("; the rollback's start failed; ended with `b42 deploy --abandon`");
     d.save(State::RolledBack).await?;
-    let since = d.now().await?;
+    let live = d.target();
+    let since = live.now().await?;
     let limit = s.health_limit.min(PASS_EVERY * 3);
-    let daemon = match d.await_beat(&d.j.prev, &since, limit).await {
+    let daemon = match live.await_beat(&d.j.prev, &since, limit, s.poll).await {
         Ok(()) => "its daemon beats",
         Err(_) => "no heartbeat of its daemon is seen: start it with `b42 up`",
     };
@@ -484,19 +486,17 @@ impl Deploy<'_> {
         o.get_database().unwrap_or(o.get_username()).to_owned()
     }
 
-    /// A release's `b42`, as this deploy would start it.
-    fn b42(&self, at: PathBuf) -> Command {
-        let mut c = Command::new(at.join("b42"));
-        // `up` hands its environment to the daemon, whose deploys must start afresh.
-        c.env_remove(WORKER_ENV)
-            .env("B42_HOME", &self.s.home)
-            .envs(self.s.env.iter().map(|(k, v)| (k, v)));
-        c
-    }
-
-    /// A connection that is not to bureau42's database, to create and rename databases.
-    async fn admin(&self) -> Result<PgConnection> {
-        Ok(PgConnection::connect_with(&self.options().database("template1")).await?)
+    /// The live instance.
+    fn target(&self) -> Target {
+        Target {
+            home: self.s.home.clone(),
+            env: Environment::Deploy(self.s.env.clone()),
+            database: self.options(),
+            container: self.s.container.clone(),
+            dump: self.j.dump.clone(),
+            log: self.log_path(),
+            deadline: None,
+        }
     }
 
     /// Write the journal (atomically) and mirror it into `deploys`, as far as the database is
@@ -535,24 +535,14 @@ impl Deploy<'_> {
     }
 
     /// Run a program, its output into the log.
-    fn run(&self, cmd: &mut Command) -> Result<()> {
-        // Not `{cmd:?}`: that shows the environment.
-        let name = program(cmd);
-        let log = self.log_file()?;
-        let status = cmd
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .status()
-            .with_context(|| format!("cannot run {name}"))?;
-        anyhow::ensure!(status.success(), "{} failed: {status}", program(cmd));
-        Ok(())
+    async fn run(&self, cmd: &mut Command) -> Result<()> {
+        target::run(cmd, self.log_file()?, None).await
     }
 
     /// Everything before the switch. An error here leaves what runs untouched.
     async fn prepare(&mut self) -> Result<()> {
         self.save(State::Building).await?;
-        self.build()?;
+        self.build().await?;
         self.save(State::Waiting).await?;
         hold::set(&self.pool().await?, &self.j.sha).await?;
         self.wait_idle().await?;
@@ -560,22 +550,23 @@ impl Deploy<'_> {
         let db = self.database();
         let trial = format!("{db}_try");
         self.dump(&db).await?;
-        self.restore_into(&trial).await?;
+        self.target().restore(&trial).await?;
         self.save(State::Trial).await?;
         let copy = self.options().database(&trial);
         self.j.versions = versions(&copy).await?;
-        self.run(self.b42(release::dir(&self.s.home, &self.j.sha)).args([
-            "migrate",
-            "--database",
-            &trial,
-        ]))
-        .context("the migrations fail on a copy of the database")?;
+        self.target()
+            .b42(
+                &release::dir(&self.s.home, &self.j.sha),
+                &["migrate", "--database", &trial],
+            )
+            .await
+            .context("the migrations fail on a copy of the database")?;
         self.j.migrates = versions(&copy).await? != self.j.versions;
-        self.drop_database(&trial).await?;
+        self.target().drop_database(&trial).await?;
         Ok(())
     }
 
-    fn build(&self) -> Result<()> {
+    async fn build(&self) -> Result<()> {
         let (home, sha) = (&self.s.home, &self.j.sha);
         if release::installed(home, sha) {
             return Ok(());
@@ -585,7 +576,8 @@ impl Deploy<'_> {
             &["checkout", "--quiet", "--force", "--detach", sha.as_str()][..],
             &["clean", "--quiet", "-fdx"],
         ] {
-            self.run(Command::new("git").args(args).current_dir(&src))?;
+            self.run(Command::new("git").args(args).current_dir(&src))
+                .await?;
         }
         let mut cargo = Command::new(&self.s.cargo);
         cargo
@@ -600,7 +592,7 @@ impl Deploy<'_> {
             let path = std::env::var("PATH").unwrap_or_default();
             cargo.env("PATH", format!("{}:{path}", bin.display()));
         }
-        self.run(&mut cargo).context("the build failed")?;
+        self.run(&mut cargo).await.context("the build failed")?;
         release::install(home, sha, &target.join("release"))
     }
 
@@ -642,124 +634,31 @@ impl Deploy<'_> {
         }
     }
 
-    fn docker(&self, program: &str) -> Command {
-        let mut c = Command::new("docker");
-        c.args(["exec", "-i", &self.s.container, program, "-U"])
-            .arg(self.s.database.get_username());
-        c
-    }
-
     async fn dump(&mut self, db: &str) -> Result<()> {
         let dir = self.s.home.join("backups");
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}-{}.dump", self.j.id, short(&self.j.prev)));
-        let out = self
-            .docker("pg_dump")
-            .args(["-Fc", db])
-            .stdin(Stdio::null())
-            .stdout(std::fs::File::create(&path)?)
-            .stderr(self.log_file()?)
-            .status()
-            .context("cannot run docker")?;
-        anyhow::ensure!(out.success(), "pg_dump failed: {out}");
+        let mut live = self.target();
+        live.dump = path.clone();
+        live.dump(db).await?;
         self.log(&format!("backup: {}", path.display()));
         self.j.dump = path;
         Ok(())
     }
 
-    /// A new database `name` with the dump in it: also the check that the dump restores.
-    async fn restore_into(&self, name: &str) -> Result<()> {
-        self.drop_database(name).await?;
-        let mut admin = self.admin().await?;
-        sqlx::query(&format!("create database \"{name}\" template template0"))
-            .execute(&mut admin)
-            .await?;
-        let log = self.log_file()?;
-        let status = self
-            .docker("pg_restore")
-            .args(["--exit-on-error", "-d", name])
-            .stdin(std::fs::File::open(&self.j.dump)?)
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .status()
-            .context("cannot run docker")?;
-        anyhow::ensure!(status.success(), "the backup does not restore: {status}");
-        Ok(())
-    }
-
-    async fn drop_database(&self, name: &str) -> Result<()> {
-        sqlx::query(&format!("drop database if exists \"{name}\" with (force)"))
-            .execute(&mut self.admin().await?)
-            .await?;
-        Ok(())
-    }
-
     /// Stop the daemon and its herdr with the old build's `b42`, and wait until it is gone.
     async fn stop(&self) -> Result<()> {
-        self.run(
-            self.b42(release::dir(&self.s.home, &self.j.prev))
-                .arg("down"),
-        )?;
-        let lock = std::fs::File::create(self.s.home.join("daemon.lock"))?;
-        let start = Instant::now();
-        while lock.try_lock().is_err() {
-            anyhow::ensure!(
-                start.elapsed() < Duration::from_secs(60),
-                "the daemon did not stop"
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        lock.unlock()?;
-        Ok(())
-    }
-
-    /// The database's time, as text.
-    async fn now(&self) -> Result<String> {
-        Ok(sqlx::query_scalar("select clock_timestamp()::text")
-            .fetch_one(&mut self.admin().await?)
-            .await?)
+        let old = release::dir(&self.s.home, &self.j.prev);
+        self.target().stop(&old).await
     }
 
     /// Start what `current` points at and wait for a heartbeat of `sha`.
     async fn start(&self, sha: &str) -> Result<()> {
-        let since = self.now().await?;
-        self.run(self.b42(release::current(&self.s.home)).arg("up"))?;
-        self.await_beat(sha, &since, self.s.health_limit).await
-    }
-
-    /// Wait up to `limit` for a heartbeat of `sha` written after `since`.
-    async fn await_beat(&self, sha: &str, since: &str, limit: Duration) -> Result<()> {
-        let start = Instant::now();
-        loop {
-            if self.beats(sha, since).await {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                start.elapsed() < limit,
-                "no heartbeat of {} within {} s",
-                short(sha),
-                limit.as_secs()
-            );
-            tokio::time::sleep(self.s.poll).await;
-        }
-    }
-
-    /// Whether the daemon of `sha` wrote a heartbeat after `since`. A database that does not
-    /// answer, or has no such column yet, is a no.
-    async fn beats(&self, sha: &str, since: &str) -> bool {
-        let found = async {
-            let mut c = PgConnection::connect_with(&self.options()).await?;
-            let found: bool = sqlx::query_scalar(
-                "select exists (select 1 from daemon_heartbeat \
-                 where sha = $1 and at > $2::timestamptz)",
-            )
-            .bind(sha)
-            .bind(since)
-            .fetch_one(&mut c)
-            .await?;
-            anyhow::Ok(found)
-        };
-        found.await.unwrap_or(false)
+        let live = self.target();
+        let since = live.now().await?;
+        live.start(&release::current(&self.s.home)).await?;
+        live.await_beat(sha, &since, self.s.health_limit, self.s.poll)
+            .await
     }
 
     /// Switch to the new build and check it; go back when it is not healthy. Safe to repeat.
@@ -769,8 +668,10 @@ impl Deploy<'_> {
             // is healthy when it beats now, not when it did before.
             if release::current_sha(&self.s.home).as_ref() == Some(&self.j.sha) {
                 let limit = self.s.health_limit.min(PASS_EVERY * 3);
-                let since = self.now().await?;
-                if self.await_beat(&self.j.sha, &since, limit).await.is_ok() {
+                let live = self.target();
+                let since = live.now().await?;
+                let beat = live.await_beat(&self.j.sha, &since, limit, self.s.poll);
+                if beat.await.is_ok() {
                     return anyhow::Ok(());
                 }
             }
@@ -842,7 +743,8 @@ impl Deploy<'_> {
     async fn restore_live(&mut self) -> Result<()> {
         let db = self.database();
         let (restore, failed) = (format!("{db}_restore"), format!("{db}_failed"));
-        let mut admin = self.admin().await?;
+        let live = self.target();
+        let mut admin = live.connect_admin().await?;
         let exists: bool =
             sqlx::query_scalar("select exists (select 1 from pg_database where datname = $1)")
                 .bind(&db)
@@ -854,8 +756,8 @@ impl Deploy<'_> {
                 return Ok(());
             }
             self.log("a migration ran: restoring the backup");
-            self.restore_into(&restore).await?;
-            self.drop_database(&failed).await?;
+            live.restore(&restore).await?;
+            live.drop_database(&failed).await?;
             sqlx::query(
                 "select pg_terminate_backend(pid) from pg_stat_activity \
                  where datname = $1 and pid <> pg_backend_pid()",
@@ -879,7 +781,7 @@ impl Deploy<'_> {
         self.j.reason = reason.to_owned();
         self.log(&format!("given up: {reason}"));
         let trial = format!("{}_try", self.database());
-        if let Err(e) = self.drop_database(&trial).await {
+        if let Err(e) = self.target().drop_database(&trial).await {
             self.log(&format!("{trial} was not dropped: {e:#}"));
         }
         hold::lift(&self.pool().await?).await?;
@@ -936,18 +838,6 @@ fn prune_dumps(dir: &Path) -> Result<()> {
         std::fs::remove_file(old)?;
     }
     Ok(())
-}
-
-fn program(cmd: &Command) -> String {
-    let name = Path::new(cmd.get_program())
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    match cmd.get_args().next() {
-        Some(a) => format!("{name} {}", a.to_string_lossy()),
-        None => name,
-    }
 }
 
 /// The migrations a database has, as one string.
