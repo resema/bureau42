@@ -1,9 +1,13 @@
 mod common;
 
+use async_trait::async_trait;
+use b42_bug::ports::{Issue, RepoRef};
 use b42_feature::fakes::FakeForge;
+use b42_feature::ports::FeatureForge;
 use b42_feature::state::State;
 use b42_feature::{intake, intake_all, store};
 use common::TestDb;
+use std::sync::Mutex;
 
 async fn world() -> (TestDb, FakeForge, i64) {
     let db = TestDb::migrated().await;
@@ -74,6 +78,42 @@ async fn sys16_intake_all_covers_every_registered_repo() {
     // The fake answers the same for both repos: one feature per repo.
     assert_eq!(intake_all(&db.pool, &forge).await.unwrap(), 2);
     assert_eq!(intake_all(&db.pool, &forge).await.unwrap(), 0);
+    db.drop().await;
+}
+
+/// One open `feature` issue whose text can be edited between passes.
+struct EditableForge(Mutex<Issue>);
+
+#[async_trait]
+impl FeatureForge for EditableForge {
+    async fn open_features(&self, _repo: &RepoRef) -> anyhow::Result<Vec<Issue>> {
+        Ok(vec![self.0.lock().unwrap().clone()])
+    }
+}
+
+#[tokio::test]
+async fn bug260_an_edit_of_an_idea_issue_updates_title_and_body() {
+    let (db, _, repo) = world().await;
+    let forge = EditableForge(Mutex::new(Issue {
+        number: 257,
+        title: "Old title".into(),
+        body: "old body".into(),
+    }));
+    intake(&db.pool, &forge, repo).await.unwrap();
+    {
+        let mut issue = forge.0.lock().unwrap();
+        issue.title = "New title".into();
+        issue.body = "new body".into();
+    }
+    // An edit is not a new feature.
+    assert_eq!(intake(&db.pool, &forge, repo).await.unwrap(), 0);
+    let fs = store::list(&db.pool).await.unwrap();
+    assert_eq!(fs.len(), 1);
+    assert_eq!(fs[0].state().unwrap(), State::Idea);
+    assert_eq!(
+        (fs[0].title.as_str(), fs[0].body.as_str()),
+        ("New title", "new body")
+    );
     db.drop().await;
 }
 
