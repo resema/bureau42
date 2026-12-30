@@ -428,3 +428,25 @@ daemon log was redrawn after the last runs export, so only the pixels of the
 renamed words were patched into the committed image. Measured: board 5.90 to
 5.93 % (ratchet 6), runs 14.23 % (15), data 11.28 % (12), plan 3.03 % (4),
 feature 13.25 % (14). No ratchet changed.
+
+## The plan tab is the roadmap (F149)
+
+The tab is now the drawing `PlanRoadmap.dc.html`: `roadmap` above,
+`plan-selected` and `plan-chat` below.
+
+`ASSUMPTION`: the reference `plan-tab.png` is not rendered from the drawing,
+because the agent image has no browser. It is `plan-roadmap.png` (1422 x 942)
+scaled 2x (nearest neighbour) and cropped to 2840 x 1880 from its top left
+corner. Its text runs a little narrower than in the other references, so the
+cells drift apart from left to right.
+
+`ASSUMPTION`: the plan bound is reset openly from 4 to 40. Measured: 35.43 %
+(tab bar 40.4, rail 7.4, roadmap 31.4, plan-selected 49.9, plan-chat 44.6).
+What the drawing shows and the panes do not have yet:
+
+- the requirements and the key buttons of `selected`, and the words on clicks
+  in its hint line;
+- the edges of the cards and the spacing by half rows.
+
+Render the reference from the drawing and lower the bound when a browser is at
+hand.

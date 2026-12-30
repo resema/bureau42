@@ -9,6 +9,7 @@ use b42_herdr::layout::{self, Migration, Opts};
 use b42_herdr::panes::{self, Pane};
 use common::*;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 fn opts() -> Opts {
     Opts {
@@ -38,6 +39,7 @@ fn pane(id: &str, label: Option<&str>, tab: &str) -> Pane {
         id: id.into(),
         label: label.map(Into::into),
         tab_id: Some(tab.into()),
+        restore_error: None,
     }
 }
 
@@ -207,7 +209,8 @@ fn sys33_up_on_a_workspace_without_a_board_builds_it_around_the_old_pane_then_cl
             "steps",
             "chat",
             "prs",
-            "plan",
+            "roadmap",
+            "plan-selected",
             "plan-chat",
             "cost",
             "db"
@@ -369,6 +372,8 @@ fn sys46_the_commands_of_the_strip() {
         ("-sh", true),
         ("/bin/zsh", false),
         ("vim x", false),
+        ("/bin/sh -l", true),
+        ("/bin/sh deploy.sh", false),
     ] {
         let argv: Vec<String> = argv.split(' ').map(Into::into).collect();
         assert_eq!(panes::is_plain_shell(&argv), plain, "{argv:?}");
@@ -780,6 +785,197 @@ fn sys33_up_restarts_the_daemon_in_its_pane_when_a_herdr_restart_left_a_plain_sh
     assert!(!f.calls()[before..].iter().any(|c| c.contains("pane run")));
 }
 
+/// Bug #196: right after herdr starts, `pane process-info` fails. That is no answer, so it is not
+/// "the daemon runs": `up` asks again, sees the plain shell and starts the daemon.
+#[test]
+fn sys33_bug196_up_starts_the_daemon_when_herdr_cannot_say_at_first_after_a_restart() {
+    let root = tmp("s33-bug196");
+    let mut rows = board_rows();
+    rows.push(("w2:p7", Some("prs"), "w2:t1"));
+    rows.push(("w2:p20", Some("daemon"), "w2:t2"));
+    rows.push(("w2:p19", Some("runs"), "w2:t2"));
+    rows.push(("w2:p21", Some("cli"), "w2:t2"));
+    let mut f = fake(&root, WORKSPACES, &panes_json(&rows), true);
+    std::fs::write(root.join("tabs.json"), TABS_ALL).unwrap();
+    proc(&root, "w2:p20", "/bin/sh");
+    // The first two questions about the daemon pane fail, the later ones are answered.
+    let restarting = root.join("herdr-restarting");
+    std::fs::write(
+        &restarting,
+        format!(
+            r#"#!/bin/sh
+if [ "$1 $2 $4" = "pane process-info w2:p20" ]; then
+  n=$(cat "{root}/asked" 2>/dev/null || echo 0); echo $((n+1)) > "{root}/asked"
+  if [ "$n" -lt 2 ]; then echo "not ready" >&2; exit 1; fi
+fi
+exec "{root}/herdr" "$@"
+"#,
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&restarting, std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.herdr = f.herdr.with_bin(restarting);
+    let mut r = UpReport::default();
+    up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap();
+    let t = tail(&f);
+    assert!(
+        t.contains(&"pane run w2:p20 '/bin/b42d'".to_owned()),
+        "{t:?}"
+    );
+    assert!(r.daemon_started);
+}
+
+/// A workspace as herdr restores it: the board, and the strip of the `runs` tab.
+fn restored(name: &str) -> (Fake, PathBuf) {
+    let root = tmp(name);
+    let mut rows = board_rows();
+    rows.push(("w2:p7", Some("prs"), "w2:t1"));
+    rows.push(("w2:p20", Some("daemon"), "w2:t2"));
+    rows.push(("w2:p19", Some("runs"), "w2:t2"));
+    rows.push(("w2:p21", Some("cli"), "w2:t2"));
+    let mut f = fake(&root, WORKSPACES, &panes_json(&rows), true);
+    f.herdr = f.herdr.with_asks(3, Duration::from_millis(10));
+    std::fs::write(root.join("tabs.json"), TABS_ALL).unwrap();
+    (f, root)
+}
+
+/// Bug #196: for minutes after a restart, herdr lists the restored panes but answers
+/// `pane_not_found` for every call on them. `up` fails and says so, and types nothing.
+#[test]
+fn sys33_bug196_up_fails_naming_the_cause_when_herdr_never_answers_for_a_restored_pane() {
+    let (mut f, root) = restored("s33-bug196-lasting");
+    let broken = root.join("herdr-broken");
+    std::fs::write(
+        &broken,
+        format!(
+            r#"#!/bin/sh
+case "$1 $2" in
+  "pane process-info"|"pane read") echo "pane_not_found: pane $4 not found" >&2; exit 1 ;;
+esac
+exec "{root}/herdr" "$@"
+"#,
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.herdr = f.herdr.with_bin(broken);
+    let mut r = UpReport::default();
+    let e = up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap_err();
+    let e = format!("{e:#}");
+    for part in ["w2:p20", "pane_not_found", "not started", "'/bin/b42d'"] {
+        assert!(e.contains(part), "{part}: {e}");
+    }
+    assert!(!r.daemon_started);
+    let t = tail(&f);
+    assert!(!t.iter().any(|c| c.starts_with("pane run")), "{t:?}");
+}
+
+/// Bug #196: the old `b42d` pane that herdr cannot answer for is no silent success either.
+#[test]
+fn sys33_bug196_up_fails_when_herdr_never_answers_for_the_old_daemon_pane() {
+    let (mut f, root) = up_world("s33-bug196-old", true);
+    f.herdr = f.herdr.with_asks(3, Duration::from_millis(10));
+    std::fs::remove_file(root.join("proc-w2:p4.json")).unwrap();
+    let mut r = UpReport::default();
+    let e = up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap_err();
+    assert!(format!("{e:#}").contains("w2:p4"), "{e:#}");
+    let t = tail(&f);
+    assert!(!t.iter().any(|c| c.contains("'/bin/b42d'")), "{t:?}");
+}
+
+/// Bug #196: the daemon pane held an idle Claude Code session. Nothing is typed into a pane that
+/// runs something other than a plain shell, also when a shell is one of its processes.
+#[test]
+fn sys33_bug196_up_never_types_the_daemon_command_into_a_pane_that_is_not_a_plain_shell() {
+    for (name, procs) in [
+        ("claude", &[&["claude"][..]][..]),
+        (
+            "claude-tool",
+            &[&["claude"][..], &["/bin/sh", "-c", "sleep 1"]],
+        ),
+        ("script", &[&["/bin/sh", "deploy.sh"]]),
+        ("vim", &[&["vim", "notes"]]),
+    ] {
+        let (f, root) = restored(&format!("s33-bug196-{name}"));
+        let procs: Vec<String> = procs
+            .iter()
+            .map(|argv| format!(r#"{{"argv":{argv:?}}}"#))
+            .collect();
+        std::fs::write(
+            root.join("proc-w2:p20.json"),
+            format!(
+                r#"{{"result":{{"process_info":{{"foreground_processes":[{}]}}}}}}"#,
+                procs.join(",")
+            ),
+        )
+        .unwrap();
+        let mut r = UpReport::default();
+        let e = up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap_err();
+        assert!(format!("{e:#}").contains("w2:p20"), "{name}: {e:#}");
+        assert!(!r.daemon_started);
+        let t = tail(&f);
+        assert!(
+            !t.iter().any(|c| c.starts_with("pane run")),
+            "{name}: {t:?}"
+        );
+    }
+}
+
+/// Bug #196: the same for every other pane that `b42` starts again.
+#[test]
+fn sys33_bug196_no_restored_pane_is_typed_into_while_it_runs_something_else() {
+    let (f, root) = restored("s33-bug196-others");
+    let rows = [
+        ("w2:p1", "vim notes"),
+        ("w2:p5", "claude"),
+        ("w2:p2", "vim chat"),
+        ("w2:p3", "less log"),
+        ("w2:p7", "top"),
+        ("w2:p6", "claude"),
+        ("w2:p19", "vim hint"),
+        ("w2:p21", "claude"),
+    ];
+    for (pane, c) in rows {
+        proc(&root, pane, c);
+    }
+    layout::ensure_in(&f.herdr, "w2", &opts()).unwrap();
+    let t = tail(&f);
+    let typed: Vec<&String> = t
+        .iter()
+        .filter(|c| {
+            rows.iter()
+                .any(|(p, _)| c.starts_with(&format!("pane run {p} ")))
+        })
+        .collect();
+    assert!(typed.is_empty(), "{typed:?}");
+}
+
+/// Bug #196: the same for a run pane.
+#[test]
+fn sys29_bug196_a_run_pane_that_runs_something_else_is_not_typed_into() {
+    let root = tmp("s29-bug196-run");
+    let f = fake(
+        &root,
+        WORKSPACES,
+        &panes_json(&[("w2:p20", Some("run-5"), "w2:t2")]),
+        true,
+    );
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    proc(&root, "w2:p20", "claude");
+    let done = panes::ensure_run_panes(&f.herdr, &[5], &[], Path::new("/bin/b42")).unwrap();
+    assert!(done.is_empty(), "{done:?}");
+    let t = tail(&f);
+    assert!(!t.iter().any(|c| c.starts_with("pane run")), "{t:?}");
+    // At its shell again, it gets the follower.
+    proc(&root, "w2:p20", "/bin/sh");
+    let done = panes::ensure_run_panes(&f.herdr, &[5], &[], Path::new("/bin/b42")).unwrap();
+    assert_eq!(done, [5]);
+}
+
 #[test]
 fn sys46_up_moves_a_running_daemon_to_the_strip_without_typing_it_again() {
     let root = tmp("s46-up-old-runs-tab");
@@ -947,4 +1143,48 @@ fn sys46_from_the_fourth_run_the_largest_run_pane_splits_downwards() {
         ),
         ["pane split w2:p32 --direction down --no-focus"]
     );
+}
+
+/// Bug #242: herdr lists a pane whose saved directory is gone with a `restore_error` and never
+/// gives it a terminal. `up` says that at once, without asking again.
+#[test]
+fn bug242_up_fails_at_once_naming_the_restore_error_of_the_daemon_pane() {
+    let (mut f, root) = restored("bug242-restore-error");
+    let listed = std::fs::read_to_string(root.join("panes.json")).unwrap();
+    let why = "Saved directory is unavailable. Restore the directory and restart this session.";
+    let with_error = listed.replace(
+        r#""pane_id":"w2:p20","#,
+        &format!(r#""pane_id":"w2:p20","restore_error":"{why}","#),
+    );
+    assert_ne!(with_error, listed);
+    std::fs::write(root.join("panes.json"), with_error).unwrap();
+    let broken = root.join("herdr-broken");
+    std::fs::write(
+        &broken,
+        format!(
+            r#"#!/bin/sh
+if [ "$1 $2 $4" = "pane process-info w2:p20" ]; then
+  echo x >> "{root}/asked"; echo "pane_not_found: pane $4 not found" >&2; exit 1
+fi
+exec "{root}/herdr" "$@"
+"#,
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+    f.herdr = f.herdr.with_bin(broken);
+    let mut r = UpReport::default();
+    let e = up_in(&f.herdr, "w2", &up_opts(), "'/bin/b42d'", &mut r).unwrap_err();
+    let e = format!("{e:#}");
+    for part in ["w2:p20", why, "will not start that pane", "not started"] {
+        assert!(e.contains(part), "{part}: {e}");
+    }
+    assert!(!e.contains("#196"), "{e}");
+    let asked = std::fs::read_to_string(root.join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
+    assert!(!r.daemon_started);
+    let t = tail(&f);
+    assert!(!t.iter().any(|c| c.starts_with("pane run")), "{t:?}");
 }

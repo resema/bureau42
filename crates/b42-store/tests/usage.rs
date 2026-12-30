@@ -284,6 +284,42 @@ async fn sys38_runs_in_flight_and_the_new_one_count_at_their_expected_usage() {
     db.drop().await;
 }
 
+/// #204: the readings rose from 4 % to 35 % while the runs used 10.85 pu, so the window holds
+/// 35 pu. A `test` (p75 1.0 pu) beside a `build` in flight (p75 1.2 pu) fits under 85 %.
+#[tokio::test]
+async fn issue204_a_test_run_starts_at_35_percent_of_a_window_measured_as_35_pu() {
+    let db = with_a_bug().await;
+    let now = db_now(&db).await;
+    for (age_min, pct) in [(70, 4.0), (0, 35.0)] {
+        let r = reading(now - age_min * 60, Some((pct, now + 3600)), None);
+        record_reading(&db.pool, None, &r).await.unwrap();
+    }
+    let history = [("build", 1.2, 4), ("test", 1.0, 5), ("fix", 1.05, 1)];
+    for (step, pu, runs) in history {
+        for i in 0..runs {
+            sqlx::query(
+                "insert into step_runs \
+                     (bug_id, step, input_hash, status, plan_usage, started_at, ended_at) \
+                 select id, $1, $2, 'succeeded', $3, now() - interval '60 minutes', \
+                        now() - interval '10 minutes' from bugs",
+            )
+            .bind(step)
+            .bind(format!("{step}{i}"))
+            .bind(pu)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        }
+    }
+    in_flight(&db, "build", "running", 1).await;
+
+    // The window size the daemon runs with.
+    let window_pu = b42_store::usage::window_pu_from_env().unwrap();
+    let g = guard(&db, window_pu, "test").await;
+    assert!(!g.held(), "{g:?}");
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn sys38_a_run_that_stayed_running_too_long_holds_nothing() {
     let db = with_a_bug().await;

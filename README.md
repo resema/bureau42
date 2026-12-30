@@ -68,6 +68,35 @@ ln -s releases/$sha ~/.local/share/bureau42/current
 ~/.local/share/bureau42/current/b42 up
 ```
 
+When the new build is unhealthy and the old build does not start again either,
+the deploy stays in `rolling_back` and holds new work. Fix the cause and run
+`b42 deploy <sha>` again to retry the rollback. When the old build runs by other
+means (or you will start it later with `b42 up`), end the deploy instead:
+
+```sh
+b42 deploy --abandon
+```
+
+It lifts the hold, marks the deploy `rolled_back` and keeps the backup. It
+refuses, and changes nothing, unless the deploy is rolling back, `current` is the
+old release and the database has the migrations of the backup. The `b42` you run
+must be new enough to know the flag: after a rollback, `current/b42` is the old
+one.
+
+What the deploy needs can be stored in the settings file (below), so that it
+does not depend on the shell. An environment variable wins over the file:
+
+```toml
+[deploy]
+self_repo = "owner/bureau42"              # B42_SELF_REPO
+cargo = "/Users/me/.cargo/bin/cargo"      # B42_CARGO; an absolute path
+container = "bureau42-v2-db-1"            # B42_DB_CONTAINER
+```
+
+A build older than the `[deploy]` table takes a file that has it as invalid, so
+do not roll back past it with the table in place. The daemon's offer to deploy a
+green `main` uses the same repository; it reads it when it starts.
+
 Settings of this host are in `~/.config/bureau42/config.toml` (or the file named
 in `B42_CONFIG`). A change counts from the next pass on, without a restart:
 

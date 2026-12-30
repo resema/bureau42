@@ -4,13 +4,15 @@
 use crate::stuck::{self, Kind, Look, Stuck};
 use anyhow::Result;
 use b42_inbox::{HerdrNotifier, Notifier};
+use b42_store::heartbeat::seconds_from_env;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 use std::io::Write;
 use std::time::Duration;
 use tokio::time::{Instant, MissedTickBehavior};
 
-/// The time to the first pass, and from one pass to the next.
+/// The time to the first pass, and from one pass to the next; `$B42_OBSERVER_EVERY_S`
+/// overrides it.
 const EVERY: Duration = Duration::from_secs(60);
 
 /// Start the observer beside the caller; it runs until the process ends.
@@ -31,7 +33,8 @@ pub fn start() -> Result<()> {
 async fn watch() {
     let notifier = HerdrNotifier::from_env();
     let mut memory = Memory::default();
-    let mut timer = tokio::time::interval_at(Instant::now() + EVERY, EVERY);
+    let every = seconds_from_env("B42_OBSERVER_EVERY_S", EVERY);
+    let mut timer = tokio::time::interval_at(Instant::now() + every, every);
     // After the host slept, one pass and not all the missed ones.
     timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -196,4 +199,12 @@ async fn raise(conn: &mut PgConnection, look: &Look, notifier: &dyn Notifier) ->
         notifier.notify(&title, &thing.line);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sys77_the_observer_looks_once_a_minute() {
+        assert_eq!(super::EVERY, std::time::Duration::from_secs(60));
+    }
 }

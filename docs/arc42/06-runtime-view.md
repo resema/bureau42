@@ -9,6 +9,18 @@ This file so far holds only the scenarios of F141 (ADR-0023), F149
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0054 to ADR-0056).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059).
+
+This file so far holds only the scenarios of F141 (ADR-0023), F149
+(ADR-0029, ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209
+(ADR-0065).
+
+It also holds the scenarios of feature #234 (ADR-0073), at the end.
+
 It also holds those of feature #230 (ADR-0068 to ADR-0070), at the end.
 
 ## `b42 stuck`
@@ -126,6 +138,73 @@ pass.
 
 `n` and `i` ask for their text in the pane where the key was pressed. While
 it asks, that pane takes every key.
+
+## A deploy with its rehearsal
+
+The journal goes `building`, `rehearsing`, `waiting`, then as in ADR-0022.
+Before `building` ends nothing is new. A rehearsal left by an earlier run is
+removed before anything else (SYS-136).
+
+| Step | What happens |
+| --- | --- |
+| `database` | folder; new container, random password; wait for TCP |
+| `dump` | `pg_dump` of live in the live container, into `live.dump` |
+| `restore` | into a database with the live database's name |
+| `empty` | truncate every table but `_sqlx_migrations` |
+| `start old` | `current` at the old build; `b42 up`; its heartbeat |
+| `stop old` | the old build's `b42 down`; the daemon lock is free |
+| `start new` | switch; `b42 up` migrates; the new build's heartbeat |
+| `stop new` | the old build's `b42 down`, as a rollback does |
+| `start old again` | switch; restore and empty if migrated; heartbeat |
+| `remove` | stop herdr; remove container, folder and dump |
+
+```text
+deploy        live instance        rehearsal instance      container
+  | build           | runs              |                      |
+  |-- run container ------------------------------------------>|
+  |-- pg_dump ----->|                   |                      |
+  |-- restore, empty ----------------------------------------->|
+  |-- up, down, up, down, up ---------->|--- heartbeats ------>|
+  |-- remove --------------------------->x                     x
+  | hold, wait, back up, try, switch (SYS-64)
+```
+
+Each step writes one line to the deploy log. Each heartbeat has the deploy's 2
+minutes. All steps together have 10 minutes, of which the last is kept for
+`remove` (`ASSUMPTION`).
+
+## A rehearsal fails
+
+1. The step ends with an error, or its command is killed at the deadline.
+2. The last lines of the rehearsal's `daemon.log` and herdr `server.log` go
+   into the deploy log.
+3. `remove` runs. It has its own time even when the deadline has passed.
+4. The deploy gives up: `failed`, no hold was set, the live daemon never
+   stopped.
+5. The Inbox exception names the step and the reason, then the command
+   `<B42_HOME>/releases/<running sha>/b42 install <new sha>` and that it skips
+   the rehearsal, then the last log lines. `B42_HOME=…` precedes the command
+   when the home is not the default.
+
+A failed `remove` also fails the rehearsal (`ASSUMPTION`). The folder stays, so
+the next deploy or install tries again, and the item names what is left.
+
+## A deploy dies during the rehearsal
+
+The journal says `rehearsing`. The next run stops the rehearsal's herdr,
+removes its container and folder, gives the old deploy up and starts afresh.
+Until then the second instance keeps running; it can do nothing.
+
+## `b42 install <sha>`
+
+1. Lock, check that the release is there, remove a rehearsal left over.
+2. End an unfinished deploy (ADR-0059).
+3. Set the hold. Write the journal. Stop the daemon and its herdr.
+4. Dump, restore into `<db>_try`, drop it. On failure start the old release,
+   lift the hold, end as `failed`.
+5. Record the dump in the journal, then switch `current`.
+6. `b42 up`, await the heartbeat for 2 minutes. With it: lift the hold, `done`.
+7. Without it: roll back as a deploy does, raise the exception, exit 1.
 
 ## `b42 up` with an older Plan tab
 
@@ -339,6 +418,200 @@ The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
 `done` (its test is green already) or `exception`, or the tick failed for
 another reason than a wait, as with an unreadable `bureau42.toml`. The bug
 lane deletes the choice and the daemon log says which bug and why.
+
+## A step run starts on its CLI (F190)
+
+The lane or scheduler routes the step by `[agent]`, as before. The runner then:
+
+1. Stops if a deploy holds new steps (SYS-64).
+2. Judges the limit of the step's CLI, before anything is cloned:
+   - Claude: reads the plan usage if due, then asks the plan window;
+   - Codex: asks the budget. Claude's window, its readability and a hit usage
+     limit are not looked at.
+3. Takes the run mode: interactive only if `B42_RUN_MODE` says so, the CLI can
+   do it and no other decision makes the step headless, else headless
+   (ADR-0054, amending ADR-0009; ADR-0056). So `decide` (ADR-0036, on the
+   default branch) stays headless on Claude too.
+4. In one transaction, under the one admission lock: judges the limit again,
+   reads the deploy hold and inserts the run with its `agent`. A Codex run is
+   inserted with the expected spend as `cost_usd`, marked estimated.
+5. Runs the container. At the end of a Codex run that reported tokens, it
+   replaces `cost_usd` with the tokens times the price read in step 4 and
+   clears the mark. Otherwise the expected spend stays.
+
+A refusal records nothing and changes no state of the work. The lane treats it
+as a wait, logs the reason, and a later pass asks again. A missing price is
+such a wait.
+
+## Claude's window is full, Codex has room
+
+```text
+pass         lane or scheduler        runner                  Postgres
+ | bug fix ------>|-- fix (claude) ------>|-- window full ------->|
+ |                |<-- waits -------------|                       |
+ | next bug ----->|-- reproduce (codex) ->|-- budget has room --->|
+ |                |                       |-- insert, run ------->|
+```
+
+The bug sweep goes on to the next bug after a wait. A lane still runs one agent
+step at a time, so a running step there delays the next one of either CLI.
+
+## The scheduler starts stories
+
+For each story whose next tick starts a run (`ready`: Test; `building` without
+a green commit: Build; `queued` with input: Resolve):
+
+1. Ask the gate for that step. If it gives a reason, take no slot and log the
+   reason once per pass and reason.
+2. Else count the slots. A `building` story counts for nothing only if it has
+   no green commit (`green_sha` empty), no run going on and a Build the gate
+   holds. Other `testing` and `building` stories count as before, also one with
+   a green commit that waits for CI.
+3. With a slot under `story_cap`, start the run.
+
+So more than `story_cap` stories can be begun. No more than `story_cap` story
+runs go on at once, both CLIs together, because every run takes a slot
+(ADR-0055, amending ADR-0013; ADR-0056).
+
+The gate reads no plan usage itself; it judges by the recorded reading. The
+daemon's usage loop keeps that current: every 30 seconds it reads when a
+reading is due, whether or not any run starts (ADR-0013, amendment of
+2026-12-26). So a Claude story held for an expired reading is judged anew on a
+pass after the next successful read.
+
+## The feature lane under a full limit
+
+A Shape run held by either limit undoes the claim and claims nothing more in
+this lane run, as under "The lane takes the next feature". A feature already in
+`now` that waits for a later step counts against the feature cap.
+
+## `b42 adopt` (#209)
+
+1. Pick the repository: `--repo`, else the only registered one. Refuse one that
+   is not registered.
+2. Read the issue in one answer. Refuse a closed issue, a pull request, one
+   that cannot be read, and one whose changes cannot be read completely.
+   Nothing is written; the exit code is not zero.
+3. Write in one transaction (arc42 5).
+4. Print the title and body as stored, control characters made visible. Say if
+   the issue has neither `bug` nor `feature`, and if recorded work keeps its
+   older text because it was taken for a step.
+
+The command records no bug or feature itself. The daemon's next pass does, so
+an adopted feature is an `idea` in `later` like any other (SYS-82).
+
+## Intake of an issue (#209)
+
+For each open issue with the label, in the intake of both lanes. The monitor
+and Accept list open `bug` issues without these steps: an issue that is not
+accepted is still open for them.
+
+1. Read the issue and its adoption, if any.
+2. With no adoption: accepted if the owner wrote it and nobody else changed its
+   title or body. This check is new with this feature; PR #207 is not on the
+   default branch (ADR-0065).
+3. With an adoption: accepted if nobody but the owner changed it after
+   `changed_at`, and either the owner did or title and body equal the stored
+   ones.
+4. Accepted: record the text just checked, unless the issue is recorded
+   already. Close an item still open that says it is left alone, and clear the
+   "told" mark.
+5. Not accepted: record nothing, and tell the owner once. The item names the
+   issue and `b42 adopt <issue>` (SYS-156), with `--repo` if more than one
+   repository is registered.
+
+Step 4 also closes an item that a pass raised while the command ran.
+
+An issue that is recorded already and then edited by someone else takes step 5
+too. Its feature or bug keeps the stored title and body and goes on with them,
+started or not; the item says so. Only `b42 adopt` replaces the copy, and only
+while no step has taken the text (ADR-0065).
+
+## The bug lane takes a text (#209)
+
+1. A tick of a `recorded` bug gets to the reproduce step.
+2. In one statement it sets `text_taken_at`, if empty, and reads title and body
+   back. The prompt is built from what it read.
+3. An adoption committed before that statement is in the prompt. One that comes
+   after finds the mark and leaves the copy alone.
+4. The run fails with an error and the bug has no row in `step_runs` (a held
+   plan window, a failed clone): the lane clears the mark.
+5. A failed reproduce that goes back to `recorded` keeps the mark, so the rerun
+   works on the same text.
+
+## A change after the adoption (#209)
+
+```text
+owner        b42 adopt      Postgres         b42d            author
+ |--------------->|-- row ------>|                             |
+ |                |              |            GitHub <-- edits body
+ |                |              |<-- row ------|              |
+ |                |              |   changed after the row: no |
+ |<------------------- item: "b42 adopt <issue>" --|           |
+ |--------------->|-- new row -->|<-- row ------|              |
+ |                |              |<-- record ---|              |
+```
+
+## Pause, what runs finishes, resume (#234)
+
+All of this is `ASSUMPTION`.
+
+```text
+owner      b42 / board      Postgres          lanes, queue       run
+ | pause -------->|-- lock, row -->|                 |              |
+ |                |                |<-- reserve -----|              |
+ |                |                |-- wait: paused->|              |
+ |                |                |<------------- result ----------|
+ |                |                |<-- claim entry -|              |
+ |                |                |-- no ---------->|              |
+ | resume ------->|-- end row ---->|                 |              |
+ |                |                |<-- next pass ---|              |
+ |                |                |-- run, claim -->|              |
+```
+
+1. `b42 pause` writes the row under the plan window's lock. A run recorded or
+   an entry claimed before that is in flight and finishes; an entry in flight
+   finishes with its merge.
+2. The lane of a finished run goes on with what needs no agent: it saves,
+   pushes, opens the pull request and queues it. The entry stays `queued`.
+3. A refused run leaves no run row, no failure, no used retry and no Inbox
+   item. The feature lane gives a claimed feature its place back, as under any
+   wait.
+4. `b42 step run` prints the reason and exits 3, as for other refusals.
+5. After `resume` nothing is sent to anyone: each lane, the scheduler and the
+   queue start the work on their next pass, within their other rules.
+6. A daemon that restarts during a pause puts an unmerged entry in flight back
+   to `queued` (SYS-14), where it waits.
+
+## A deploy during a pause (#234)
+
+A deploy sets, waits under and lifts its own hold as before. It does not read
+the pause, and the new daemon finds it in the migrated database. A deploy offer
+is raised and approved as without a pause.
+
+A rollback that restores the backup (all `ASSUMPTION`):
+
+1. Restore the backup into `<db>_restore`, as before.
+2. Rename the live database to `<db>_failed`.
+3. Copy `pauses` from `<db>_failed` into `<db>_restore`, the sequence of `id`
+   included.
+4. Rename `<db>_restore` to the live name.
+
+A run that died between 2 and 4 finds no live database: it does 3 again, which
+replaces the rows, and then 4. A table missing on either side is skipped (the
+rollback of the first deploy of this feature). A failed copy fails the
+rollback, which keeps the hold and says so, as other rollback errors do.
+Without a restore the live database, and the pause in it, stay.
+
+## `b42 stuck` during a pause (#234)
+
+The look leaves out a queue entry that is `queued` and waits for no open item.
+After a resume, the 30 minutes of such an entry count from the later of its
+`updated_at` and the last `resumed_at` (`ASSUMPTION`). Entries in flight,
+entries waiting for an item, runs, items and the daemon are judged as before.
+The look still runs no migration: it asks whether `pauses` exists, and reads
+without a pause if not. The observer closes the item of an entry that the look
+no longer lists, as for any thing that cleared.
 
 ## A step runs on the routed CLI (#230)
 

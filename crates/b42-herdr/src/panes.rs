@@ -134,6 +134,8 @@ pub struct Pane {
     pub id: String,
     pub label: Option<String>,
     pub tab_id: Option<String>,
+    /// Why herdr could not restore the pane; it then never gets a terminal (bug #242).
+    pub restore_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +207,7 @@ pub fn parse_panes(json: &str) -> Result<Vec<Pane>> {
                 id: p["pane_id"].as_str()?.to_owned(),
                 label: p["label"].as_str().map(str::to_owned),
                 tab_id: p["tab_id"].as_str().map(str::to_owned),
+                restore_error: p["restore_error"].as_str().map(str::to_owned),
             })
         })
         .collect())
@@ -358,7 +361,7 @@ pub fn ensure_run_panes_for(
         if let Some(p) = panes
             .iter()
             .find(|p| p.label.as_deref() == Some(label.as_str()))
-            && !pane_runs(h, &p.id, |argv| {
+            && needs_start(h, &p.id, |argv| {
                 if interactive.contains(run) {
                     is_attach(argv, *run)
                 } else {
@@ -447,6 +450,7 @@ pub fn ensure_run_panes_for(
                 id,
                 label: Some(label),
                 tab_id: Some(tab.clone()),
+                restore_error: None,
             }),
         }
     }
@@ -711,7 +715,7 @@ pub fn restart_strip(h: &Herdr, panes: &[Pane], o: &StripOpts) -> Result<Vec<&'s
         let Some(p) = panes.iter().find(|p| p.label.as_deref() == Some(label)) else {
             continue;
         };
-        if is_plain_shell_pane(h, &p.id) {
+        if needs_start(h, &p.id, |_| false) {
             h.run(&["pane", "run", &p.id, &cmd])?;
             done.push(label);
         }
@@ -719,19 +723,13 @@ pub fn restart_strip(h: &Herdr, panes: &[Pane], o: &StripOpts) -> Result<Vec<&'s
     Ok(done)
 }
 
-/// The process is herdr's default shell, a plain non-login `sh` at its prompt.
+/// The process is herdr's default shell, a plain non-login `sh` at its prompt: not a script and
+/// not `sh -c`.
 pub fn is_plain_shell(argv: &[String]) -> bool {
     argv.first()
         .and_then(|a| Path::new(a).file_name())
         .is_some_and(|f| f.to_string_lossy().trim_start_matches('-') == "sh")
-}
-
-/// True when a foreground process of `pane` is a plain shell. When herdr cannot say, false:
-/// better nothing typed than a command typed into the owner's program.
-fn is_plain_shell_pane(h: &Herdr, pane: &str) -> bool {
-    h.run(&["pane", "process-info", "--pane", pane])
-        .and_then(|out| parse_foreground(&out))
-        .is_ok_and(|procs| procs.iter().any(|argv| is_plain_shell(argv)))
+        && argv[1..].iter().all(|a| a == "-i" || a == "-l")
 }
 
 /// The width and height of each pane in a `pane layout` answer.
@@ -785,7 +783,8 @@ fn biggest_run_pane(h: &Herdr, run_panes: &[&Pane], score: fn(u64, u64) -> u64) 
     Some(best.map_or_else(|| last.id.clone(), |(id, _)| id))
 }
 
-/// The argv of each foreground process of a `pane process-info` answer.
+/// The foreground processes of a `pane process-info` answer, each as words: `argv` when herdr
+/// gives it, else `cmdline` split at spaces.
 pub fn parse_foreground(json: &str) -> Result<Vec<Vec<String>>> {
     let v: Value = serde_json::from_str(json).context("pane process-info is not JSON")?;
     let procs = v["result"]["process_info"]["foreground_processes"]
@@ -794,28 +793,109 @@ pub fn parse_foreground(json: &str) -> Result<Vec<Vec<String>>> {
     Ok(procs
         .iter()
         .map(|p| {
-            p["argv"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|s| s.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default()
+            if let Some(a) = p["argv"].as_array() {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            } else {
+                p["cmdline"]
+                    .as_str()
+                    .map(|c| c.split_whitespace().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }
         })
         .collect())
 }
 
-/// True when a foreground process of `pane` matches. When herdr cannot say,
-/// true: better no restart than a second daemon.
-pub fn pane_runs(h: &Herdr, pane: &str, matches: impl Fn(&[String]) -> bool) -> bool {
-    match h
-        .run(&["pane", "process-info", "--pane", pane])
+fn foreground(h: &Herdr, pane: &str) -> Result<Vec<Vec<String>>> {
+    h.run(&["pane", "process-info", "--pane", pane])
         .and_then(|out| parse_foreground(&out))
-    {
-        Ok(procs) => procs.iter().any(|argv| matches(argv)),
-        Err(_) => true,
+}
+
+/// Every foreground process is a plain shell: the pane waits at its prompt. A program that runs
+/// a shell of its own (Claude Code's tool calls) is not that.
+fn all_plain_shells(procs: &[Vec<String>]) -> bool {
+    !procs.is_empty() && procs.iter().all(|argv| is_plain_shell(argv))
+}
+
+/// True when `b42` may type into `pane` to start what `runs` recognises: it does not run that,
+/// and it is at a plain shell. When herdr cannot say, false: better nothing typed than a command
+/// typed into the owner's program.
+pub fn needs_start(h: &Herdr, pane: &str, runs: impl Fn(&[String]) -> bool) -> bool {
+    foreground(h, pane)
+        .is_ok_and(|procs| !procs.iter().any(|argv| runs(argv)) && all_plain_shells(&procs))
+}
+
+/// What a pane that should run the daemon holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Holds {
+    Daemon,
+    PlainShell,
+    /// Something else, as the command lines of its processes.
+    Other(String),
+}
+
+/// herdr lists the pane with this `restore_error`, so it never gets a terminal (bug #242).
+#[derive(Debug)]
+pub struct Unrestored {
+    pane: String,
+    why: String,
+}
+
+impl std::fmt::Display for Unrestored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Unrestored { pane, why } = self;
+        write!(
+            f,
+            "herdr could not restore pane {pane}: {why} herdr will not start that pane until \
+             herdr is restarted with the directory present"
+        )
     }
+}
+
+impl std::error::Error for Unrestored {}
+
+/// Ask herdr what `pane` holds, again for a short while unless it is the daemon or a plain shell
+/// (right after it starts, herdr cannot say). An error: it still cannot. Herdr can list restored
+/// panes and yet answer `pane_not_found` for every call on them, for minutes (bug #196). A pane
+/// herdr lists with a `restore_error` never answers: that fails at once (bug #242).
+pub fn holds(h: &Herdr, pane: &str) -> Result<Holds> {
+    let (times, pause) = h.asks;
+    let mut asked = 1;
+    loop {
+        let answer = foreground(h, pane).map(|procs| {
+            if procs.iter().any(|argv| is_daemon(argv)) {
+                Holds::Daemon
+            } else if all_plain_shells(&procs) {
+                Holds::PlainShell
+            } else {
+                let lines: Vec<String> = procs.iter().map(|argv| argv.join(" ")).collect();
+                Holds::Other(lines.join(", "))
+            }
+        });
+        if answer.is_err()
+            && asked == 1
+            && let Some(why) = restore_error(h, pane)
+        {
+            let pane = pane.to_owned();
+            return Err(Unrestored { pane, why }.into());
+        }
+        if matches!(answer, Ok(Holds::Daemon | Holds::PlainShell)) || asked >= times {
+            return answer.with_context(|| {
+                format!(
+                    "herdr lists pane {pane} but cannot say what runs in it, after {times} tries"
+                )
+            });
+        }
+        asked += 1;
+        std::thread::sleep(pause);
+    }
+}
+
+/// The `restore_error` herdr lists `pane` with; `None` also when herdr cannot say.
+fn restore_error(h: &Herdr, pane: &str) -> Option<String> {
+    let panes = parse_panes(&h.run(&["pane", "list"]).ok()?).ok()?;
+    panes.into_iter().find(|p| p.id == pane)?.restore_error
 }
 
 fn program_is(argv: &[String], name: &str) -> bool {

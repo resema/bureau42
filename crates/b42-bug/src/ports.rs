@@ -102,6 +102,11 @@ pub enum QueueState {
     Dropped,
 }
 
+/// The detail the merge queue gives when GitHub cannot update the branch (`b42-queue`,
+/// engine.rs). ASSUMPTION: this text is the whole contract; the queue has no separate failure
+/// code.
+pub const QUEUE_CONFLICT: &str = "conflict with main";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueEntryState {
     pub state: QueueState,
@@ -273,6 +278,11 @@ pub trait CodeHost: Send + Sync {
     async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>>;
     /// The merge commit when the pull request is merged.
     async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>>;
+    /// The files a merge of the default branch into `branch` leaves in conflict. A host that
+    /// cannot tell names none.
+    async fn conflict_files(&self, _repo: &RepoRef, _branch: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
     /// CI of the default branch at `sha`.
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
     /// Ask for the failed CI runs of `sha` to run again. A host that cannot does nothing.
@@ -321,4 +331,8 @@ pub trait Inbox: Send + Sync {
     ) -> Result<i64>;
     /// The owner's answer, if given.
     async fn answer(&self, item: i64) -> Result<Option<String>>;
+    /// Show the toast of an item that is already inserted (SYS-11).
+    async fn toast(&self, _item: i64) -> Result<()> {
+        Ok(())
+    }
 }

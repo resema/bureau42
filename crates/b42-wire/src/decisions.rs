@@ -10,6 +10,7 @@ use crate::gh::{Gh, GhError, enc};
 use anyhow::{Context, Result, anyhow};
 use b42_inbox::Notifier;
 use b42_inbox::decision::{self, Question, RewriteError};
+use b42_queue::gh::from_fork;
 use base64::Engine;
 use serde_json::Value;
 use sqlx::{PgPool, Row};
@@ -135,6 +136,8 @@ impl DecisionSync {
                     .as_array()
                     .is_some_and(|l| l.iter().any(|l| l["name"] == LABEL))
             })
+            // A fork's branch name means nothing here: it may be `main` (#183).
+            .filter(|p| !from_fork(p, github))
             .filter_map(|p| {
                 Some(Pr {
                     number: p["number"].as_i64()? as i32,
@@ -403,6 +406,11 @@ impl DecisionSync {
             .map_err(api_err)?;
         if v["state"] != "open" {
             anyhow::bail!("the PR is not open any more");
+        }
+        // An item raised before #183 was fixed: its answer is committed nowhere.
+        if from_fork(&v, github) {
+            eprintln!("b42d: decisions: {github}: PR #{pr} is from a fork, {q_id} not committed");
+            return Ok(());
         }
         let branch = v["head"]["ref"].as_str().context("PR without head ref")?;
         let (text, sha) = self

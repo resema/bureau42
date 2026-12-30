@@ -1,0 +1,273 @@
+# Stories of feature #234: pause and resume (ADR-0073).
+
+[[story]]
+id = "record"
+n = 1
+builds = ["SYS-170", "SYS-172", "SYS-173"]
+title = "The pause record, and b42 pause and b42 resume"
+after = []
+paths = [
+    "crates/b42-store/migrations/*pause*.sql",
+    "crates/b42-store/src/pause.rs",
+    "crates/b42-store/src/lib.rs",
+    "crates/b42-store/tests/schema.rs",
+    "crates/b42-store/tests/pause.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/src/pause.rs",
+    "crates/b42/tests/pause_cli.rs",
+]
+changes_tests = [
+    "crates/b42-store/tests/schema.rs::sys12_migrations_create_all_tables",
+]
+spec = """
+arc42 05 "Pause and resume": table `pauses` (next free migration number, at
+most one open row) and `b42_store::pause` with `current`, `pause` (under
+`hold::lock`) and `resume`. Commands `b42 pause [--note "<why>"]` and
+`b42 resume`, via `cli`, with the host's login name (`unknown` if none).
+`carry_over` belongs to the deploy story.
+`pause.rs` also gives, for every reader, the shown time (`YYYY-MM-DD HH:MM`,
+host's time zone), the reason (`no note` without one) and the text `bureau42 is
+paused since <time>: <note>` (arc42 08 "How it is shown").
+Done when tests show: who, when and why are kept; a second pause keeps who and
+since, and replaces the note only if one is given; the note is trimmed, loses
+control characters, empty is null; resume keeps the ended row with who, when
+and from where; resume while not paused says so and exits 0; a hold set or
+lifted leaves the pause, and resume leaves a hold.
+"""
+
+[[story]]
+id = "runs"
+n = 2
+builds = ["SYS-171"]
+title = "No agent step run starts while paused"
+after = ["record"]
+paths = [
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/error.rs",
+    "crates/b42-runner/tests/pause.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/tests/pause_wait.rs",
+]
+spec = """
+`run_step` refuses with `RunnerError::Paused` beside the deploy hold, before
+cloning and again in the reservation transaction. The text is `bureau42 is
+paused since <time>: <note>` (`no note` without one). agent.rs maps it to the
+wait `PlanWindowHeld`. Log lines in daemon.rs and features.rs print the wait's
+text and do not name the plan window.
+Done when tests with the real `run_step` and a fake runtime show: no run row
+and nothing cloned while paused; the refusal is a `RunnerError`, so
+`b42 step run` exits 3; a run in flight finishes; after resume the same request runs; a run
+that failed before the pause is rerun after resume and does not end as
+`SameInput`.
+"""
+
+[[story]]
+id = "scheduler"
+n = 3
+builds = ["SYS-171"]
+title = "The story scheduler gives no slot while paused"
+after = ["record"]
+paths = [
+    "crates/b42-feature/src/sched.rs",
+    "crates/b42-feature/tests/pause_sched.rs",
+]
+spec = """
+`Slots::take` in sched.rs asks `pause::current` beside `hold::held`. A wait
+that reaches a story or Accept tick prints its own text, not "waits for the
+plan window".
+Done when tests show: a ready story does not start while paused and keeps its
+state, with no exception; a story run in flight finishes and is saved; after
+resume the ready story starts on the next pass.
+"""
+
+[[story]]
+id = "queue"
+n = 4
+builds = ["SYS-171", "SYS-172"]
+title = "The merge queue starts no entry while paused"
+after = ["record"]
+paths = [
+    "crates/b42-queue/src/engine.rs",
+    "crates/b42-queue/tests/pause.rs",
+]
+spec = """
+`claim` in engine.rs puts nothing in flight while a pause is open, asked under
+`hold::lock` beside the deploy hold.
+Done when tests show: a queued entry stays `queued` while paused; an entry
+already in flight finishes with its merge and the next stays `queued`; an
+entry that recovery puts back to `queued` waits; after resume it is merged.
+"""
+
+[[story]]
+id = "status-line"
+n = 5
+builds = ["SYS-175"]
+title = "b42 status --line shows the pause"
+after = ["record"]
+paths = [
+    "crates/b42/src/status.rs",
+    "crates/b42/tests/status_pause.rs",
+]
+spec = """
+After the daemon part the line says `paused since <YYYY-MM-DD HH:MM>: <note>`
+in the host's time zone, `no note` without one, the note cut at 40
+characters.
+Done when tests show the line while paused, with a long note and without one,
+and the old line without a pause.
+"""
+
+[[story]]
+id = "stuck"
+n = 6
+builds = ["SYS-176"]
+title = "A queue entry held by the pause is not stuck"
+after = ["record"]
+paths = [
+    "crates/b42/src/stuck.rs",
+    "crates/b42/tests/stuck_pause.rs",
+]
+spec = """
+arc42 06 "`b42 stuck` during a pause": the look leaves out a `queued` entry
+that waits for no open item. After a resume its 30 minutes count from the later
+of `updated_at` and the last `resumed_at`. The look still runs no migration and
+reads as without a pause when `pauses` does not exist.
+Done when tests show: such an entry is not listed while paused nor right after
+resume, and is 30 minutes later; entries in flight or waiting for an item, runs,
+items and the daemon are judged as before; the observer closes the item of an
+entry the look no longer lists.
+"""
+
+[[story]]
+id = "inbox-cli"
+n = 7
+builds = ["SYS-175"]
+title = "b42 inbox list, batch and tui show the pause above the items"
+after = ["record"]
+paths = [
+    "crates/b42-inbox/src/cli.rs",
+    "crates/b42-inbox/src/render.rs",
+    "crates/b42-inbox/src/tui.rs",
+    "crates/b42-inbox/tests/pause.rs",
+]
+spec = """
+A line above the items with since when and why (arc42 08 "How it is shown") in
+`inbox list`, `batch` and the pane of `inbox tui`, also with no item. It is no
+item and not counted; `list --json` is unchanged. Keep existing signatures that
+tests use.
+Done when tests show the line in each of the three while paused, none without a
+pause, and the same JSON either way.
+"""
+
+[[story]]
+id = "board-shown"
+n = 8
+builds = ["SYS-175"]
+title = "The board and its inbox pane show the pause"
+after = ["record"]
+paths = [
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/src/model.rs",
+    "crates/b42-board/src/render.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42-board/src/demo.rs",
+    "crates/b42-board/src/inbox.rs",
+    "crates/b42-board/src/inbox_render.rs",
+    "crates/b42-board/tests/pause.rs",
+    "crates/b42/src/main.rs",
+]
+spec = """
+`b42 board` shows a line under the tabs, above the other banners, with since
+when and why. The pane of `b42 inbox` shows the line above its items; it is not
+an item and not in `need you`. Both follow the 2 s refresh. `--demo` screens
+and the look test stay as they are. Keep existing signatures that tests use.
+Done when tests on a `TestSchema` render both while paused, with the line, and
+after resume, without it.
+"""
+
+[[story]]
+id = "board-key"
+n = 9
+builds = ["SYS-170", "SYS-172", "SYS-173"]
+title = "Pause and resume from the board with the key p"
+after = ["board-shown"]
+paths = [
+    "crates/b42-board/src/model.rs",
+    "crates/b42-board/src/render.rs",
+    "crates/b42-board/src/tui.rs",
+    "crates/b42-board/src/db.rs",
+    "crates/b42-board/tests/pause_key.rs",
+    "crates/b42/src/main.rs",
+]
+spec = """
+`p` on the board opens one prompt line: to pause, with a note to type; to
+resume, a confirmation. `enter` does it, `esc` leaves everything as it is.
+While the line is open, letters and digits are text (`q`, `j`, `k` too). It
+calls the same `pause` and `resume` as the commands, with via `board`, through
+a writer that main.rs gives the pane; a failure shows on the board. Without a
+writer (`--demo`) nothing is stored.
+Done when tests drive the keys and read `pauses`: pause with a note, the board
+says paused with it; resume ends it; `esc` changes nothing.
+"""
+
+[[story]]
+id = "deploy"
+n = 10
+builds = ["SYS-174"]
+title = "A deploy keeps the pause, a rollback with a restore too"
+after = ["record"]
+paths = [
+    "crates/b42-store/src/pause.rs",
+    "crates/b42-store/tests/pause_carry.rs",
+    "crates/b42/src/deploy.rs",
+    "crates/b42/tests/deploy.rs",
+]
+spec = """
+`pause::carry_over(from, to)` replaces the pauses of `to` with those of `from`,
+in the columns `to` has, the id sequence included. `restore_live` calls it
+after the live database is renamed to `<db>_failed` and before the restored one
+takes its name (arc42 06 "A deploy during a pause"). A table missing on either
+side is skipped; a failed copy fails the rollback and keeps the hold; a run
+that died between the renames copies again. Deploy code writes the pause in no
+other place.
+Done when tests show: a deploy that goes live keeps who, since and note; a
+rollback with a restore keeps them, and a pause made after the backup; lifting
+the hold leaves the pause.
+"""
+
+[[story]]
+id = "demo"
+n = 11
+builds = ["SYS-171", "SYS-172"]
+title = "The acceptance demo runs through the wired daemon"
+after = [
+    "runs",
+    "scheduler",
+    "queue",
+    "status-line",
+    "stuck",
+    "inbox-cli",
+    "board-key",
+    "deploy",
+]
+paths = [
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-wire/src/features.rs",
+    "crates/b42-wire/src/queue.rs",
+    "crates/b42-wire/tests/pause_demo.rs",
+]
+spec = """
+Run the scenarios of the acceptance demo of feature.md through the daemon's
+loops with fake GitHub and runtime, pausing and resuming with
+`b42_store::pause` as the command and the board do: a running step finishes
+while a ready story and a queued pull request with green CI do not start; after
+resume the story's step starts and the pull request is merged. The pause and the
+held story survive what a deploy does to the hold (set, then lift). Fix in the
+listed files what keeps a scenario from passing. `b42-wire` depends on neither
+`b42` nor `b42-board`: the status line, the board's line and `p`, and a real
+deploy are proven by the tests of their own stories. Do not write
+crates/b42-acceptance/tests/f234.rs: the Accept step does.
+Done when these tests pass.
+"""

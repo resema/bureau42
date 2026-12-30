@@ -73,6 +73,12 @@ pub struct Bug {
     pub detail: String,
     /// The commit the reproduce branch started from.
     pub base_sha: Option<String>,
+    /// The note of the last send-back (SYS-62), for every later fix run.
+    pub owner_note: Option<String>,
+    /// Test files the fix created for that note: it may change them again.
+    pub owner_new_tests: Vec<String>,
+    /// A fix since that note added lines to a test file.
+    pub owner_test_added: bool,
 }
 
 impl Bug {
@@ -88,7 +94,8 @@ impl Bug {
 const SELECT: &str = "select b.id, b.repo_id, r.name as repo_name, b.issue_number, b.title, b.body, \
     b.state, b.branch, b.red_sha, b.green_sha, b.red_ci_url, b.green_ci_url, b.pr_number, \
     b.queue_entry_id, b.inbox_item_id, b.merge_sha, b.retries, b.queue_retries, b.input, \
-    b.resume_state, b.failing_tests, b.repro_files, b.repro_tests, b.detail, b.base_sha \
+    b.resume_state, b.failing_tests, b.repro_files, b.repro_tests, b.detail, b.base_sha, \
+    b.owner_note, b.owner_new_tests, b.owner_test_added \
     from bugs b join repos r on r.id = b.repo_id";
 
 pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Bug>> {
@@ -138,7 +145,8 @@ pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
         "update bugs set state=$2, branch=$3, red_sha=$4, green_sha=$5, red_ci_url=$6, \
          green_ci_url=$7, pr_number=$8, queue_entry_id=$9, inbox_item_id=$10, merge_sha=$11, \
          retries=$12, queue_retries=$13, input=$14, resume_state=$15, failing_tests=$16, \
-         repro_files=$17, repro_tests=$18, detail=$19, base_sha=$20, updated_at=now() where id=$1",
+         repro_files=$17, repro_tests=$18, detail=$19, base_sha=$20, owner_note=$21, \
+         owner_new_tests=$22, owner_test_added=$23, updated_at=now() where id=$1",
     )
     .bind(b.id)
     .bind(&b.state)
@@ -160,6 +168,9 @@ pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
     .bind(&b.repro_tests)
     .bind(&b.detail)
     .bind(&b.base_sha)
+    .bind(&b.owner_note)
+    .bind(&b.owner_new_tests)
+    .bind(b.owner_test_added)
     .execute(pool)
     .await
     .context("cannot save bug")?;
