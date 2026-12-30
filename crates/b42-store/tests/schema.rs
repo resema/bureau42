@@ -32,6 +32,7 @@ async fn sys12_migrations_create_all_tables() {
             "auto_left",
             "auto_mode",
             "auto_undos",
+            "bug_first",
             "bugs",
             "daemon_heartbeat",
             "decision_items",
@@ -481,6 +482,44 @@ async fn f141_stuck_things_has_one_row_per_key_that_refers_to_an_inbox_item() {
         .is_err(),
         "inbox_item_id refers to inbox_items"
     );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f184_an_item_of_kind_refused_with_the_one_option_ok_can_be_inserted() {
+    let db = TestDb::migrated().await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('refused', 'demo example.com', 't', '{ok}')",
+    )
+    .await
+    .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f184_the_kind_check_adds_refused_keeps_the_others_and_refuses_unknown() {
+    let db = TestDb::migrated().await;
+    let ins = |kind: &str| {
+        format!(
+            "insert into inbox_items (kind, subject, title, options) \
+             values ('{kind}', 's', 't', '{{ok}}')"
+        )
+    };
+    for kind in [
+        "intent",
+        "cut",
+        "question",
+        "exception",
+        "decision",
+        "permission",
+        "deploy",
+        "stuck",
+        "refused",
+    ] {
+        db.exec(&ins(kind)).await.unwrap();
+    }
+    assert!(db.exec(&ins("bogus")).await.is_err());
     db.drop().await;
 }
 

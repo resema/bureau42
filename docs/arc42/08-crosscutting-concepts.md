@@ -18,6 +18,8 @@ ADR-0030) and F199 (ADR-0058, ADR-0059).
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
 
+It also holds the concepts of feature #234 (ADR-0073), at the end.
+
 ## What is stuck
 
 One place (`stuck.rs`) holds the rules and the limits as constants. A limit is
@@ -304,12 +306,14 @@ the owner: they are never run or used in a path or a command.
 
 ## Holds on new runs
 
-A new run can be held by a deploy (SYS-64), the plan window or a hit usage
-limit (SYS-38), and a bug put first (ADR-0043). All are judged where the run is
-recorded, under one lock, and all reach a lane as the same wait. A lane
-therefore never treats a hold as a failure and needs no rule of its own for a
-new one. Runs in flight, the merge queue and steps without an agent run are not
-held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
+A new run can be held by a pause (ADR-0073), a deploy (SYS-64), the plan
+window or a hit usage limit (SYS-38), and a bug put first (ADR-0043). All are
+judged where the run is recorded, under one lock, and all reach a lane as the
+same wait. A lane therefore never treats a hold as a failure and needs no rule
+of its own for a new one. Runs in flight and steps without an agent run are not
+held. The merge queue starts no entry under a pause or a deploy's hold; the
+other holds do not stop it. A manual `b42 step run` is a run like any other
+(`ASSUMPTION`).
 
 ## A bug put first
 
@@ -470,3 +474,70 @@ All of this is `ASSUMPTION`.
   open and opens no second issue; Accept does not report it as dropped.
 - A recorded issue that someone else then edits is tested too: the stored copy
   stays, the work goes on, and there is one item over two passes.
+
+## A pause (#234)
+
+All of this is `ASSUMPTION`.
+
+### What it holds
+
+- New agent runs, through `run_step`, and new queue entries, through the
+  queue's claim. Whatever later starts an agent run goes through `run_step` and
+  is held with no rule of its own.
+- A deciding run of auto mode refused by a pause is treated as one refused by
+  the usage guard: no `auto_left` row, so a later pass asks again. The pass and
+  its live port are not on this branch, so this is a change to the stories
+  `pass` and `decide-run` of #179, whose `pass` story names only the usage guard
+  and the usage limit: the port hands the refusal (`RunnerError::Paused`) to the
+  pass as the same wait, and a test shows that it leaves no `auto_left` row. If
+  they are merged before #234 is built, #234 needs one more story, after `runs`,
+  that does this.
+- A bug put first keeps its choice. "What it waits for" (arc42 05) names the
+  pause before the deploy's hold.
+- The wait reaches a lane as `PlanWindowHeld` with the text `bureau42 is paused
+  since <time>: <note>`. A log line about such a wait prints that text and does
+  not name the plan window.
+
+### Who may
+
+The pause changes only through `b42 pause`, `b42 resume` and the board's key.
+No step, lane or pass of the daemon calls these functions. A step container can
+reach the live database's port but gets no password for it (SYS-67). The network
+limit of SYS-100 (ADR-0038) is not built yet, so against a step "only the owner"
+rests on that password. Nothing stops a process on the host that runs as the
+owner, the plan chat included; it is not told these commands. A pause and a
+resume are no touch in the reports.
+
+### How it is shown
+
+Times are `YYYY-MM-DD HH:MM` in the host's time zone. Without a note the reason
+reads `no note`. Without a pause every screen and line is as before, the
+`--demo` data too.
+
+| Where | Shows |
+| --- | --- |
+| `b42 status --line` | `paused since <time>: <note>` after the daemon |
+| Board | a line under the tabs, above the other banners |
+| `inbox list`, `batch`, both panes | a line above the items |
+| `inbox list --json` | unchanged |
+
+The status line cuts the note at 40 characters; the panes cut it to their
+width. The line is no item and does not count in `need you`.
+
+### The board's key
+
+`p` opens one line: when not paused, the note, with `enter` to pause; when
+paused, a question, with `enter` to resume. `esc` cancels and does not quit.
+While the line is open it takes every key. The board writes through a function
+that `b42` hands in, as the inbox pane does, and shows an error in the pane.
+
+## Tests of a pause (#234)
+
+- `pause.rs`, the queue's claim and the scheduler are tested on a `TestSchema`;
+  the runner's refusal with the real `run_step` and a fake container runtime,
+  as a fake `StepRunner` passes by the reservation.
+- A queue test pauses while an entry is in flight: it merges, the next one
+  stays `queued`.
+- A deploy test pauses, rolls back with a restore and reads the same pause, and
+  a pause made after the backup.
+- No test reaches the live database.
