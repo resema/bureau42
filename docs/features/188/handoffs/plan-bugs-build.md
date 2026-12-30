@@ -20,9 +20,13 @@
 - Checked after that CI run: in a temporary copy of the test file, with only
   the milestone renamed to `first goal`, all seven tests pass. The copy is
   deleted and the committed test is unchanged.
+- Retry of 2026-12-30: the red CI shows this same test, at
+  `plan_bugs.rs:175`, with two lines that contain `alpha`. Reproduced
+  locally. The CI excerpt names no other failed test.
 - Local run of `b42-store`, `b42` and the crates that depend on them: 1479
-  tests, 1478 passed, 4 skipped. The one failure is the test above. No code
-  changed since the last attempt, only this handoff.
+  tests run, 1478 passed, 1 failed (the test above), 4 skipped. No code
+  changed in the retry, only this handoff.
+- The rename check above is from the earlier attempt and was not repeated.
 
 ## Assumptions
 
@@ -45,7 +49,8 @@
 
 ## Owner answers
 
-none
+- Note from Claude on the owner's behalf (delegation to 02:30 CET): "one
+  retry; read the red CI first."
 
 ## Next
 
