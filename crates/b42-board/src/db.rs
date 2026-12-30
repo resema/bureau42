@@ -7,7 +7,7 @@ use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{Feature, MilestoneNode, PlanView, Story};
+use crate::plan::{Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use b42_feature::requirements::Requirement;
@@ -65,7 +65,9 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     let features = sqlx::query(
         "select f.id, f.milestone_id, r.name || ' F' || f.issue_number as reference, \
                 f.issue_number, f.title, f.state, f.body, f.next_rank, \
-                f.started_at is not null as started, \
+                f.started_at is not null as started, f.inbox_item_id, \
+                (select i.answer is null from inbox_items i \
+                 where i.id = f.inbox_item_id) as item_open, \
                 (select left(to_char(max(a.accepted_at), 'Dy'), 2) \
                         || to_char(max(a.accepted_at), ' FMDD Mon') \
                  from accepts a where a.feature_id = f.id) as accepted_on \
@@ -98,6 +100,8 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         state: "open".into(),
         features: Vec::new(),
     };
+    // Read once, and only when a card waits for a Check run.
+    let mut held: Option<Option<String>> = None;
     // The place in `next` is one order over all rows and repositories.
     let mut ranked: Vec<(i64, i64)> = Vec::new();
     for f in &features {
@@ -133,6 +137,23 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
                 state: s.try_get("state")?,
             });
         }
+        let waits = match (column, state.as_str()) {
+            (Column::Now, "shaped" | "cut" | "exception") => {
+                let item: Option<i64> = f.try_get("inbox_item_id")?;
+                match (item, f.try_get::<Option<bool>, _>("item_open")?) {
+                    (Some(item), Some(true)) => Some(Waiting::Owner(item)),
+                    (Some(_), Some(false)) => Some(Waiting::Answered),
+                    _ if state == "exception" => None,
+                    _ => {
+                        if held.is_none() {
+                            held = Some(run_hold(pool).await?);
+                        }
+                        Some(check_wait(pool, id, held.clone().flatten()).await?)
+                    }
+                }
+            }
+            _ => None,
+        };
         let feature = Feature {
             id,
             issue: f.try_get("issue_number")?,
@@ -150,6 +171,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
                 .to_owned(),
             stories,
             requirements: fulfilled.remove(&id).unwrap_or_default(),
+            waits,
         };
         let milestone: Option<i64> = f.try_get("milestone_id")?;
         match nodes
@@ -167,6 +189,55 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         milestones: nodes,
         requirements,
     })
+}
+
+/// What the Check step of a feature without an Inbox item is doing, from its latest run.
+async fn check_wait(pool: &PgPool, feature: i64, held: Option<String>) -> anyhow::Result<Waiting> {
+    let run: Option<(String, Option<String>)> = sqlx::query_as(
+        "select status, exit_reason from step_runs \
+         where feature_id = $1 and step = 'check' order by id desc limit 1",
+    )
+    .bind(feature)
+    .fetch_optional(pool)
+    .await?;
+    let (status, reason) = run.unwrap_or_default();
+    let running = status == "running";
+    let failed = (status == "failed").then(|| match reason.as_deref() {
+        Some("budget") => "over budget".to_owned(),
+        Some("timeout") => "timed out".to_owned(),
+        Some(other) => other.replace('-', " "),
+        None => "no reason recorded".to_owned(),
+    });
+    Ok(Waiting::Check {
+        running,
+        failed,
+        held: held.filter(|_| !running),
+    })
+}
+
+/// Why a new Check run would not start now, as the run's own guard judges it; `None` when it
+/// would, or when there is no reading recent enough to say.
+async fn run_hold(pool: &PgPool) -> anyhow::Result<Option<String>> {
+    let mut tx = pool.begin().await?;
+    let guard = usage::guard(&mut tx, usage::window_pu_from_env()?, "check").await?;
+    // Nothing is started: give the plan window lock back at once.
+    tx.rollback().await?;
+    let window = &guard.window;
+    let frees = window
+        .frees_at
+        .as_ref()
+        .map_or_else(String::new, |at| format!(" · frees {at}"));
+    if window.usage_limit.is_some() {
+        return Ok(Some(format!("usage limit hit{frees}")));
+    }
+    Ok(window.claude_pct.filter(|_| guard.held()).map(|used| {
+        let expected = if guard.reserved > 0.0 {
+            format!(" + {:.0} %", guard.reserved * 100.0)
+        } else {
+            String::new()
+        };
+        format!("plan window {used:.0} %{expected}{frees}")
+    }))
 }
 
 /// The selected feature of `plan_view`, if one is stored.

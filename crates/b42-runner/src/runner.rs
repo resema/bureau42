@@ -153,7 +153,11 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
 }
 
 fn refused(g: usage::Guard) -> anyhow::Error {
-    if let Some(hold) = g.window.usage_limit {
+    let week = g.window.week_hold();
+    // #233: the seven day window is named also beside a hit usage limit: it may end later.
+    if week.is_none()
+        && let Some(hold) = g.window.usage_limit
+    {
         return RunnerError::UsageLimit(hold).into();
     }
     RunnerError::UsageGuard {
@@ -165,6 +169,7 @@ fn refused(g: usage::Guard) -> anyhow::Error {
         reserved: g.reserved,
         limit: g.window.limit,
         frees_at: g.window.frees_at,
+        week,
     }
     .into()
 }
@@ -319,8 +324,9 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         }
     };
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
-        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, story_id) \
-         values ($1, $2, $3, 'running', $4, $5, $6) returning id"
+        "insert into step_runs \
+             ({owner_col}, step, input_hash, status, model, session_id, story_id, agent) \
+         values ($1, $2, $3, 'running', $4, $5, $6, $7) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -328,6 +334,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     .bind(&spec.model)
     .bind(&session_id)
     .bind(&spec.story_id)
+    .bind(agent.id().0)
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {

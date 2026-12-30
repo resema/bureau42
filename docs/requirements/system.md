@@ -321,6 +321,11 @@ the cap across passes and features. (Owner, 2026-12-25.)
 WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
 a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
 
+This holds for the 5-hour and the seven-day window: either one stops new runs,
+and THE SYSTEM SHALL say which window holds and when it frees. (Issue #233.)
+ASSUMPTION: one limit applies to both windows, and what is expected of runs in
+flight is counted against the 5-hour window only.
+
 WHILE runs are in flight, THE SYSTEM SHALL start a run only if the usage, the
 usage expected of the runs in flight and that of the new run together stay
 under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
