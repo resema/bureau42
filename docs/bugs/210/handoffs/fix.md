@@ -24,7 +24,8 @@ Not fixed:
 
 The later fix runs changed no product code, only this handoff. The latest run
 of `cargo nextest run -p b42-wire --profile ci --no-fail-fast` (2026-12-30):
-70 run, 68 passed, 2 failed (the two above).
+70 run, 68 passed, 2 failed (the two above). I did not run the tests of `b42d`
+or `b42-acceptance`, as no code changed.
 
 Why the two issue tests are left failing:
 
