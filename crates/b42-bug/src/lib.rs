@@ -2,6 +2,7 @@
 //! proof, merge, close. Everything outside the lane sits behind the traits in
 //! [`ports`]; [`fakes`] implements them for tests.
 
+pub mod ci_outage;
 pub mod fakes;
 pub mod handoff;
 pub mod junit;
@@ -10,6 +11,7 @@ pub mod playbook;
 pub mod policy;
 pub mod ports;
 pub mod prompts;
+pub mod question;
 pub mod store;
 pub mod stubs;
 pub mod testid;

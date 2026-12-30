@@ -24,7 +24,9 @@ pub fn query() -> UsageQuery {
     UsageQuery { command, parse }
 }
 
-/// Read the command's stdout. Anything but a session line in the known form is an error.
+/// Read the command's stdout. With a week line in the known form and no session line, nothing
+/// of the 5 hour window is used yet: 0 %, with no reset time (#208). Anything else but a
+/// session line in the known form is an error.
 pub fn parse(stdout: &str) -> Result<PlanUsage> {
     let v: Value = serde_json::from_str(stdout).context("`claude /usage` gave no JSON")?;
     anyhow::ensure!(
@@ -36,12 +38,24 @@ pub fn parse(stdout: &str) -> Result<PlanUsage> {
         .and_then(Value::as_str)
         .context("`claude /usage` gave no result")?;
     let window = |label: &str| text.lines().find_map(|l| l.strip_prefix(label)).map(line);
+    let seven_day = window(WEEK).flatten();
+    // A session line in another form is not an unused window.
+    let unused = seven_day.is_some()
+        && !text
+            .lines()
+            .any(|l| l.trim_start().starts_with("Current session"));
     let five_hour = window(SESSION)
         .flatten()
+        .or_else(|| {
+            unused.then(|| UsageWindow {
+                pct: 0.0,
+                resets: ResetTime::unnamed(),
+            })
+        })
         .context("`claude /usage` has no current session in the known form")?;
     Ok(PlanUsage {
         five_hour,
-        seven_day: window(WEEK).flatten(),
+        seven_day,
     })
 }
 

@@ -5,7 +5,7 @@ plan; agents shape, design, build and ship it, and a daemon schedules, merges
 and reports.
 
 This is the second version. The first, with its 11-desk rail, is archived
-read-only as [resema/bureau42-v1](https://github.com/resema/bureau42-v1).
+read-only in a private repository.
 
 ## Status
 
@@ -68,6 +68,35 @@ ln -s releases/$sha ~/.local/share/bureau42/current
 ~/.local/share/bureau42/current/b42 up
 ```
 
+When the new build is unhealthy and the old build does not start again either,
+the deploy stays in `rolling_back` and holds new work. Fix the cause and run
+`b42 deploy <sha>` again to retry the rollback. When the old build runs by other
+means (or you will start it later with `b42 up`), end the deploy instead:
+
+```sh
+b42 deploy --abandon
+```
+
+It lifts the hold, marks the deploy `rolled_back` and keeps the backup. It
+refuses, and changes nothing, unless the deploy is rolling back, `current` is the
+old release and the database has the migrations of the backup. The `b42` you run
+must be new enough to know the flag: after a rollback, `current/b42` is the old
+one.
+
+What the deploy needs can be stored in the settings file (below), so that it
+does not depend on the shell. An environment variable wins over the file:
+
+```toml
+[deploy]
+self_repo = "owner/bureau42"              # B42_SELF_REPO
+cargo = "/Users/me/.cargo/bin/cargo"      # B42_CARGO; an absolute path
+container = "bureau42-v2-db-1"            # B42_DB_CONTAINER
+```
+
+A build older than the `[deploy]` table takes a file that has it as invalid, so
+do not roll back past it with the table in place. The daemon's offer to deploy a
+green `main` uses the same repository; it reads it when it starts.
+
 Settings of this host are in `~/.config/bureau42/config.toml` (or the file named
 in `B42_CONFIG`). A change counts from the next pass on, without a restart:
 
@@ -75,6 +104,15 @@ in `B42_CONFIG`). A change counts from the next pass on, without a restart:
 # From how many percent of the 5 h plan window on new runs wait. Default 85.
 # At 100 the window is used up; runs may then end at Claude's own limit.
 usage_limit_percent = 85
+```
+
+The same file says which agent runs which step. Without the table, every step
+runs on Claude. The daemon reads it when it starts, so restart it after a change
+(`b42 down`, `b42 up`):
+
+```toml
+[agent.steps.test]
+agent = "codex"
 ```
 
 | Variable | Default | Meaning |

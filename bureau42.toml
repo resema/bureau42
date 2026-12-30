@@ -14,7 +14,7 @@ allow = [
     "Bash(env * cargo nextest run *)",
     "Bash(env * cargo test *)",
 ]
-story_cap = 2
+story_cap = 4
 # A story's Test step may add empty stubs, so that a test of new code compiles (SYS-68).
 stubs = "todo!()"
 # Put into the prompt of every step (SYS-69).

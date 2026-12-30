@@ -1,6 +1,7 @@
 //! The observer inside `b42 supervise` (SYS-77, ADR-0023): the built binary with a fake `b42d`,
 //! a fake `herdr`, a fake `security` and a private test schema. It never reaches a live
-//! database. The observer looks once a minute, so these tests take one to two minutes each.
+//! database. The observer's minute is [`EVERY`] here (`$B42_OBSERVER_EVERY_S`); a unit test
+//! holds the production default.
 
 mod common;
 
@@ -12,8 +13,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// The time from one pass of the observer to the next.
+const EVERY: Duration = Duration::from_secs(3);
 /// Enough for one more pass of the observer, with room for a slow host.
-const PASS: Duration = Duration::from_secs(90);
+const PASS: Duration = Duration::from_secs(15);
 /// What "at once" means: far below `STOP_GRACE` and the pauses of the hanging fakes.
 const AT_ONCE: Duration = Duration::from_secs(5);
 
@@ -72,6 +75,7 @@ fn command(home: &Path, url: Option<&str>) -> Command {
         .env("PATH", format!("{}:{path}", home.join("bin").display()))
         .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
         .env("B42_DB_PORT", "1")
+        .env("B42_OBSERVER_EVERY_S", EVERY.as_secs().to_string())
         .stdin(Stdio::null());
     match url {
         Some(url) => command.env("B42_DATABASE_URL", url),
@@ -300,14 +304,14 @@ async fn scenario_the_observer_shows_that_it_is_alive() {
 
     let first = pane.wait_lines(SIGN, 1, PASS).await[0];
     assert!(
-        first >= Duration::from_secs(58),
-        "the first pass is after one minute, not after {first:?}"
+        first >= EVERY,
+        "the first pass is after one interval, not after {first:?}"
     );
     let signs = pane.wait_lines(SIGN, 2, PASS).await;
     let between = signs[1] - signs[0];
     assert!(
-        between >= Duration::from_secs(55) && between <= Duration::from_secs(75),
-        "one pass a minute, not after {between:?}"
+        between >= EVERY - Duration::from_secs(1) && between <= 2 * EVERY - Duration::from_secs(1),
+        "one pass an interval, not after {between:?}"
     );
     for (_, line) in pane.lines(SIGN) {
         assert!(line.contains("stuck: 0"), "{line:?}");
@@ -383,7 +387,8 @@ async fn scenario_a_waiting_question_raises_no_second_item() {
     db.beating().await;
     db.exec(
         "insert into inbox_items (kind, subject, title, options, created_at) \
-         values ('question', 'demo#99', 't', '{ok}', now() - interval '9 minutes')",
+         values ('question', 'demo#99', 't', '{ok}', \
+                 now() - interval '10 minutes' + interval '3 seconds')",
     )
     .await;
     let home = home(STAYS);

@@ -196,6 +196,8 @@ pub struct FakeState {
     pub merge_head: String,
     /// What `pr_files` reports for every pull request.
     pub pr_files: Vec<String>,
+    /// What `conflict_files` reports for every branch.
+    pub conflict_files: Vec<String>,
     pub runs: Vec<StepRequest>,
     /// When set, every run is refused as the plan window is held (SYS-38), with this message.
     pub hold_runs: Option<String>,
@@ -270,6 +272,7 @@ impl Default for Fake {
                 pr_head: "base0".into(),
                 merge_head: "main0".into(),
                 pr_files: vec![],
+                conflict_files: vec![],
                 runs: vec![],
                 hold_runs: None,
                 ci_for_pushes: VecDeque::new(),
@@ -370,6 +373,10 @@ impl CodeHost for Fake {
         Ok(self.with(|s| s.pr_files.clone()))
     }
 
+    async fn conflict_files(&self, _repo: &RepoRef, _branch: &str) -> Result<Vec<String>> {
+        Ok(self.with(|s| s.conflict_files.clone()))
+    }
+
     async fn push_branch(
         &self,
         _repo: &RepoRef,
@@ -420,6 +427,12 @@ impl CodeHost for Fake {
             }
             let failed = match s.main_ci_at.get(sha).or_else(|| s.ci.get(sha)) {
                 Some(CiStatus::Pending) => return Report::Pending,
+                Some(CiStatus::NotStarted { url, reason }) => {
+                    return Report::NotStarted {
+                        url: url.clone(),
+                        reason: reason.clone(),
+                    };
+                }
                 Some(CiStatus::Failure { failed, .. }) => failed.clone(),
                 _ => Vec::new(),
             };

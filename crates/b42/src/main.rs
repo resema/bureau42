@@ -70,8 +70,15 @@ enum Command {
         #[command(subcommand)]
         command: Option<DbCommand>,
     },
-    /// The plan pane: features and their stories, by milestone (reads Postgres)
+    /// The roadmap pane: a row per milestone, the columns done, now, next and later (reads
+    /// Postgres; stores only the selection)
     Plan {
+        /// Show fake data, no database
+        #[arg(long)]
+        demo: bool,
+    },
+    /// The pane of the feature selected on the roadmap
+    PlanSelected {
         /// Show fake data, no database
         #[arg(long)]
         demo: bool,
@@ -179,6 +186,9 @@ struct FeatureArgs {
     /// repository, if several have a feature <n>)
     #[arg(long)]
     repo: Option<String>,
+    /// With `<text>`: record the feature at once and put it into this milestone (`1` or `M1`)
+    #[arg(long, value_parser = names::parse_milestone)]
+    milestone: Option<i64>,
     /// With `<n>`: show the spec of the stories being built, not the rail
     #[arg(long)]
     spec: bool,
@@ -375,30 +385,95 @@ fn block_answer(
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
-/// The Plan tab's writes: the same calls as `b42 milestone add`, `move` and `new`.
-struct MilestoneWriter(sqlx::PgPool);
+/// The selection both panes of the Plan tab share: the row of `plan_view`.
+struct PlanSelection(sqlx::PgPool);
 
-impl b42_board::plan::Writer for MilestoneWriter {
-    fn put_in_milestone(
+impl b42_board::plan::Shared for PlanSelection {
+    fn selected(&mut self) -> anyhow::Result<Option<i64>> {
+        block(b42_board::db::load_selected(&self.0))
+    }
+
+    fn select(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_board::db::save_selected(&self.0, feature))
+    }
+
+    fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
+        block(b42_board::db::load_window(&self.0))
+    }
+
+    fn set_window(&mut self, link: Option<&str>, open: Option<&str>) -> anyhow::Result<()> {
+        block(b42_board::db::save_window(&self.0, link, open))
+    }
+}
+
+/// The planning keys of the Plan tab: the same functions the commands call.
+struct PlanWriter(sqlx::PgPool);
+
+impl b42_board::plan::Writer for PlanWriter {
+    fn earlier(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::earlier(&self.0, feature))
+    }
+
+    fn later(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::later(&self.0, feature))
+    }
+
+    fn park(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::park(&self.0, feature))
+    }
+
+    fn release(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::roadmap::release(&self.0, feature))
+    }
+
+    fn add(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::milestone::add(&self.0, milestone, feature))
+    }
+
+    fn move_to(&mut self, milestone: i64, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::milestone::move_to(&self.0, milestone, feature))
+    }
+
+    fn remove(&mut self, feature: i64) -> anyhow::Result<()> {
+        block(b42_feature::milestone::remove(&self.0, feature))
+    }
+
+    fn new_milestone(&mut self, name: &str, demo: &str) -> anyhow::Result<()> {
+        block(b42_feature::milestone::create(&self.0, name, demo))?;
+        Ok(())
+    }
+
+    fn new_idea(
         &mut self,
-        feature: i64,
-        milestone: i64,
-        has_milestone: bool,
+        feature: Option<i64>,
+        milestone: Option<i64>,
+        text: &str,
     ) -> anyhow::Result<()> {
         block(async {
-            if has_milestone {
-                b42_feature::milestone::move_to(&self.0, milestone, feature).await
-            } else {
-                b42_feature::milestone::add(&self.0, milestone, feature).await
-            }
+            let repo = b42_board::plan::idea_repo(&self.0, feature).await?;
+            let milestone = milestone.map(|m| (&self.0, m));
+            b42::feature::new_idea(&GhCli, &repo, text, milestone).await?;
+            Ok(())
         })
     }
+}
 
-    fn new_milestone(&mut self, name: &str, demo: &str, features: &[i64]) -> anyhow::Result<i64> {
-        block(b42_feature::milestone::create_with(
-            &self.0, name, demo, features,
-        ))
+/// `b42 plan` and `b42 plan-selected`: the same data and keys, drawn by `wrap`'s pane.
+async fn plan_pane<P>(demo: bool, wrap: fn(b42_board::plan::PlanApp) -> P) -> anyhow::Result<i32>
+where
+    P: b42_board::tui::Pane<Data = b42_board::PlanView>,
+{
+    if demo {
+        let app = b42_board::plan::PlanApp::new(b42_board::demo::plan());
+        b42_board::tui::run(wrap(app), || Ok(b42_board::demo::plan()))?;
+    } else {
+        let pool = b42_store::connect_from_env().await?;
+        let app = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
+            .with_shared(Box::new(PlanSelection(pool.clone())))
+            .with_writer(Box::new(PlanWriter(pool.clone())));
+        b42_board::tui::run(wrap(app), || block(b42_board::db::load_plan(&pool)))?;
     }
+    Ok(0)
 }
 
 /// `b42 cost --line`: the cost line of the runs tab. Like `b42 status --line` it never fails:
@@ -533,18 +608,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
-        Command::Plan { demo } => {
-            if demo {
-                let pane = b42_board::plan::PlanApp::new(b42_board::demo::plan());
-                b42_board::tui::run(pane, || Ok(b42_board::demo::plan()))?;
-            } else {
-                let pool = b42_store::connect_from_env().await?;
-                let pane = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
-                    .with_writer(Box::new(MilestoneWriter(pool.clone())));
-                b42_board::tui::run(pane, || block(b42_board::db::load_plan(&pool)))?;
-            }
-            Ok(0)
-        }
+        Command::Plan { demo } => plan_pane(demo, |app| app).await,
+        Command::PlanSelected { demo } => plan_pane(demo, b42_board::tui::SelectedPane).await,
         Command::Status { line: _ } => {
             println!("{}", b42::status::line().await);
             Ok(0)
@@ -908,12 +973,20 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
         (Some(FeatureCommand::Release(f)), _) => plan_feature(Plan::Release, f).await,
         // `b42 feature 4`: the rail of feature 4 (G3 B4). A text of only digits is no idea.
         (None, Some(text)) if names::parse_feature(&text).is_ok() => {
+            if args.milestone.is_some() {
+                return b42::refuse("--milestone goes with the text of a new idea");
+            }
             let n = names::parse_feature(&text).map_err(anyhow::Error::msg)?;
             feature_pane(n, args.repo.as_deref(), args.spec, args.demo).await
         }
         (None, Some(text)) => {
             let repo = resolve_repo(args.repo).await?;
-            let issue = b42::feature::open(&GhCli, &repo, &text)?;
+            let pool = match args.milestone {
+                Some(m) => Some((b42_store::connect_from_env().await?, m)),
+                None => None,
+            };
+            let milestone = pool.as_ref().map(|(pool, m)| (pool, *m));
+            let issue = b42::feature::new_idea(&GhCli, &repo, &text, milestone).await?;
             println!("feature: F{} {}", issue.number, issue.url);
             Ok(0)
         }

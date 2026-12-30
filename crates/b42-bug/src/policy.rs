@@ -26,6 +26,11 @@ pub const DEFAULT_ACCEPTANCE: &str = "tests/acceptance/<n>/";
 /// confirmed this. `story_cap` in `bureau42.toml` overrides it.
 pub const DEFAULT_STORY_CAP: usize = 3;
 
+/// ASSUMPTION (ADR-0030): at most 2 features are in `now` per repository before
+/// the lane claims no further one; the owner has not confirmed this.
+/// `feature_cap` in `bureau42.toml` overrides it.
+pub const DEFAULT_FEATURE_CAP: usize = 2;
+
 pub const DEFAULT_CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Deserialize, Default)]
@@ -38,6 +43,7 @@ struct RawConfig {
     /// Minutes.
     ci_timeout_minutes: Option<u64>,
     story_cap: Option<usize>,
+    feature_cap: Option<usize>,
     image: Option<String>,
     allow: Option<Vec<String>>,
     acceptance: Option<String>,
@@ -55,6 +61,8 @@ pub struct Policy {
     pub ci_timeout: Duration,
     /// SYS-37: most stories in `testing` or `building` at once per repository.
     pub story_cap: usize,
+    /// The lane claims from `next` while fewer features are in `now`.
+    pub feature_cap: usize,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
     /// The agent image of the repository's runs; `None`: the runner's own.
@@ -100,6 +108,11 @@ impl Policy {
         anyhow::ensure!(
             story_cap >= 1,
             "story_cap in bureau42.toml must be at least 1"
+        );
+        let feature_cap = raw.feature_cap.unwrap_or(DEFAULT_FEATURE_CAP);
+        anyhow::ensure!(
+            feature_cap >= 1,
+            "feature_cap in bureau42.toml must be at least 1"
         );
         let never = raw.never.unwrap_or_default();
         let ask = raw.ask.unwrap_or_default();
@@ -148,6 +161,7 @@ impl Policy {
                 .ci_timeout_minutes
                 .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
             story_cap,
+            feature_cap,
             tests: globs(&test_paths, false)?,
             never_set: globs(&never, true)?,
             ask_set: globs(&ask, true)?,
@@ -316,6 +330,13 @@ pub fn check_story_test_commit(
     Ok(RedCommit { files, stubs })
 }
 
+/// Does a send-back note ask for a test? ASSUMPTION: it does when it has the word `test` or
+/// `tests`; the owner has not confirmed this.
+pub fn asks_for_test(note: &str) -> bool {
+    note.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("test") || w.eq_ignore_ascii_case("tests"))
+}
+
 /// The red acceptance test an issue body's hidden marker names
 /// (`<!-- b42:acceptance feature=<n> test=<path>::<name> -->`, written by
 /// `b42_feature::accept::bug_marker`).
@@ -441,10 +462,27 @@ pub enum FixVerdict {
 /// `never` path, any file the reproduce commit touched, or any file under the
 /// test paths (the prompt says "without changing any test file").
 pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]) -> FixVerdict {
+    check_fix_allowing(policy, commits, repro_files, &[])
+}
+
+/// [`check_fix`] after a send-back that asks for a test: the test files in `allowed` may be
+/// changed too, never one of `repro_files`.
+pub fn check_fix_allowing(
+    policy: &Policy,
+    commits: &[CommitInfo],
+    repro_files: &[String],
+    allowed: &[String],
+) -> FixVerdict {
     if commits.is_empty() {
         return FixVerdict::Reject("The fix step produced no commit.".into());
     }
-    let files: Vec<&String> = commits.iter().flat_map(|c| &c.files).collect();
+    // A renamed path is only in `removed`, not in `files`.
+    let mut files: Vec<&String> = commits
+        .iter()
+        .flat_map(|c| c.files.iter().chain(c.removed.keys()))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
     let never: Vec<_> = files.iter().filter(|f| policy.is_never_path(f)).collect();
     if !never.is_empty() {
         return FixVerdict::Never(format!(
@@ -458,7 +496,7 @@ pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]
     }
     let tests: Vec<_> = files
         .iter()
-        .filter(|f| repro_files.contains(f) || policy.is_test_path(f))
+        .filter(|f| repro_files.contains(f) || (policy.is_test_path(f) && !allowed.contains(f)))
         .collect();
     if !tests.is_empty() {
         return FixVerdict::Reject(format!(
@@ -473,10 +511,125 @@ pub fn check_fix(policy: &Policy, commits: &[CommitInfo], repro_files: &[String]
     FixVerdict::Accept
 }
 
+/// A line a conflict leaves in a file. ASSUMPTION: a line that is exactly
+/// seven `=` counts too, so a Markdown heading underline of exactly seven
+/// `=` is rejected; that is the price of catching a half-cleaned conflict.
+pub fn is_marker(line: &str) -> bool {
+    line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>") || line == "======="
+}
+
+/// What the Fix step committed to bring the default branch into a bug branch that the merge
+/// queue found in conflict (bug #205): exactly one merge commit on top of `base_sha` whose
+/// second parent is `merge_head`, without conflict markers. The files of a merge commit are
+/// against its second parent, so they are the pull request's whole change: no `never` path,
+/// no test file but the reproduce commit's, and each of those still there. The handoffs are
+/// not in `commits` (strip them first).
+pub fn check_merge(
+    policy: &Policy,
+    base_sha: &str,
+    merge_head: Option<&str>,
+    commits: &[CommitInfo],
+    repro_files: &[String],
+) -> FixVerdict {
+    let reject = |why: &str| FixVerdict::Reject(why.to_owned());
+    let Some(merge_head) = merge_head else {
+        return reject("The runner did not make the default branch available.");
+    };
+    let [c] = commits else {
+        return reject(
+            "Leave exactly one new commit: the merge commit, with origin/<default branch> as its \
+             second parent.",
+        );
+    };
+    if c.parents != [base_sha, merge_head] {
+        return reject(
+            "The commit is not a merge of the default branch's head into the bug branch. Use \
+             `git merge origin/<default branch>` on the bug branch.",
+        );
+    }
+    let marked: Vec<&str> = c
+        .added
+        .iter()
+        .filter(|(_, lines)| lines.iter().any(|l| is_marker(l)))
+        .map(|(f, _)| f.as_str())
+        .collect();
+    if !marked.is_empty() {
+        return FixVerdict::Reject(format!(
+            "Conflict markers are left in: {}. Resolve them.",
+            marked.join(", ")
+        ));
+    }
+    let never: Vec<&str> = c
+        .files
+        .iter()
+        .map(String::as_str)
+        .filter(|f| policy.is_never_path(f))
+        .collect();
+    if !never.is_empty() {
+        return FixVerdict::Never(format!(
+            "The merged branch changes paths that are never to change: {}.",
+            never.join(", ")
+        ));
+    }
+    let tests: Vec<&str> = c
+        .files
+        .iter()
+        .filter(|f| policy.is_test_path(f) && !repro_files.contains(f))
+        .map(String::as_str)
+        .collect();
+    if !tests.is_empty() {
+        return FixVerdict::Reject(format!(
+            "The merged branch differs from the default branch in test files the bug did not \
+             add: {}.",
+            tests.join(", ")
+        ));
+    }
+    let lost: Vec<&str> = repro_files
+        .iter()
+        .filter(|f| !c.files.contains(f))
+        .map(String::as_str)
+        .collect();
+    if !lost.is_empty() {
+        return FixVerdict::Reject(format!(
+            "The merge lost the bug's test in: {}. Keep both sides' tests.",
+            lost.join(", ")
+        ));
+    }
+    FixVerdict::Accept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn bug205_a_merge_of_main_keeps_the_tests_and_leaves_no_marker() {
+        let p = Policy::from_toml(Some("never = [\"bureau42.toml\"]")).unwrap();
+        let repro = vec!["tests/t.py".to_string()];
+        let merge = |files: &[(&str, &[&str])]| {
+            let mut c = commit(files);
+            c.parents = vec!["bug1".into(), "main1".into()];
+            vec![c]
+        };
+        let check = |c: &[CommitInfo]| check_merge(&p, "bug1", Some("main1"), c, &repro);
+        let test = ("tests/t.py", &["x"][..]);
+        let src = ("src/a.py", &["y"][..]);
+        assert_eq!(check(&merge(&[test, src])), FixVerdict::Accept);
+        for bad in [
+            merge(&[test, ("src/a.py", &["<<<<<<< HEAD"])]),
+            merge(&[test, ("tests/other.py", &["x"])]),
+            merge(&[src]),
+            vec![commit(&[test, src])],
+            vec![],
+        ] {
+            assert!(matches!(check(&bad), FixVerdict::Reject(_)), "{bad:?}");
+        }
+        assert!(matches!(
+            check(&merge(&[test, ("bureau42.toml", &["x"])])),
+            FixVerdict::Never(_)
+        ));
+    }
 
     /// A release is built on a file system that ignores case and Unicode normal form.
     #[test]

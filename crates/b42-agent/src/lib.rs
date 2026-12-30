@@ -254,6 +254,24 @@ pub struct ResetTime {
     pub zone: String,
 }
 
+impl ResetTime {
+    /// No reset time: a window nothing is used of yet names none.
+    pub fn unnamed() -> ResetTime {
+        ResetTime {
+            month: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            zone: String::new(),
+        }
+    }
+
+    /// Whether the CLI named a time.
+    pub fn is_named(&self) -> bool {
+        self.month != 0
+    }
+}
+
 /// One agent CLI. Object safe: no generics, no `async fn`; the runner owns the async loop and
 /// calls this with plain data.
 pub trait AgentCli: Send + Sync {
@@ -267,6 +285,22 @@ pub trait AgentCli: Send + Sync {
     /// The argv and home files for one step. An adapter without `interactive` refuses
     /// [`RunMode::Interactive`].
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch>;
+
+    /// The restricted command of the deciding run (ADR-0035 point 6). An adapter that has
+    /// none refuses.
+    fn restricted_launch(&self, _req: &StepRequest) -> Result<Launch> {
+        anyhow::bail!(
+            "{} has no restricted command for the deciding run",
+            self.id()
+        )
+    }
+
+    /// Whether the first output line of a [`AgentCli::restricted_launch`] run shows that the
+    /// CLI kept the restriction: no other tool, and the mode that asks. An adapter that cannot
+    /// tell says no.
+    fn restricted_start_ok(&self, _first_line: &str) -> bool {
+        false
+    }
 
     fn credential(&self) -> CredentialSpec;
 

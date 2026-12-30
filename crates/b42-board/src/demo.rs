@@ -8,7 +8,10 @@ use crate::model::*;
 use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
+use b42_feature::requirements::{Requirement, RequirementStory, Status};
+use b42_feature::roadmap::Column;
 use b42_store::usage::PlanWindow;
+use std::collections::BTreeMap;
 
 pub fn board() -> BoardView {
     let run = |reference: &str, step: &str, id: i64, secs: u64, cost: f64, note: &str| Running {
@@ -176,33 +179,106 @@ pub fn steps() -> steps::StepsView {
     )
 }
 
-/// The plan tab: two milestones and the features without one. One planned feature has four stories,
-/// the others are earlier on the way (no stories yet) or accepted.
+/// The requirements of the drawing's F20, with the stories that build each.
+fn vat_requirements() -> BTreeMap<(String, String), Requirement> {
+    let states = ["shipped", "building", "ready", "waiting"];
+    let requirement = |id: &str, title: &str, text: &str, links: &[&str], built: &[i32]| {
+        let shipped = built.iter().filter(|&&n| n == 1).count();
+        let file = if id.starts_with("StR") {
+            "docs/requirements/stakeholder.md"
+        } else {
+            "docs/requirements/system.md"
+        };
+        let found = Requirement {
+            id: id.into(),
+            title: title.into(),
+            text: text.into(),
+            links: links.iter().map(|&l| l.into()).collect(),
+            stories: built
+                .iter()
+                .map(|&n| RequirementStory {
+                    feature: 20,
+                    n,
+                    slug: format!("S{n}"),
+                    state: states[(n - 1) as usize].into(),
+                })
+                .collect(),
+            feature: Some(20),
+            file: file.into(),
+            status: if shipped == built.len() {
+                Status::Fulfilled
+            } else {
+                Status::NotYet {
+                    shipped,
+                    stories: built.len(),
+                }
+            },
+        };
+        (("demo".to_owned(), id.to_owned()), found)
+    };
+    BTreeMap::from([
+        requirement(
+            "StR-2",
+            "See the VAT per rate",
+            "The accountant sees on the invoice how much VAT each rate adds, without a calculator.",
+            &["SYS-20", "SYS-21", "SYS-22"],
+            &[1, 2, 3, 4],
+        ),
+        requirement(
+            "SYS-20",
+            "Amount per rate",
+            "THE SYSTEM SHALL compute the VAT amount of each rate on the invoice.",
+            &["StR-2"],
+            &[1],
+        ),
+        requirement(
+            "SYS-21",
+            "One line per rate",
+            "WHEN an invoice has more than one VAT rate, THE SYSTEM SHALL print one line per rate \
+             with its amount.",
+            &["StR-2"],
+            &[2, 4],
+        ),
+        requirement(
+            "SYS-22",
+            "Rounding per line",
+            "THE SYSTEM SHALL round each VAT line to the cent, not only the total.",
+            &["StR-2"],
+            &[3],
+        ),
+    ])
+}
+
+/// The plan tab, with the data of the drawing `PlanRoadmap.dc.html`: two milestones and the
+/// features without one.
 pub fn plan() -> PlanView {
-    let story = |n: i32, id: &str, title: &str, after: &[&str], paths: usize, state: &str| Story {
-        id: id.into(),
+    let story = |n: i32, title: &str, state: &str| Story {
+        id: format!("S{n}"),
         n,
         title: title.into(),
-        after: after.iter().map(|s| s.to_string()).collect(),
-        paths,
+        after: vec![],
+        paths: 1,
         state: state.into(),
     };
-    let feature = |r: &str, title: &str, state: &str, stories: Vec<Story>| Feature {
-        id: r
-            .rsplit('F')
-            .next()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0),
-        issue: r
-            .rsplit('F')
-            .next()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0),
-        reference: r.into(),
+    let feature = |issue: i32, title: &str, state: &str, column: Column, about: &str| Feature {
+        id: issue.into(),
+        issue,
+        reference: format!("demo F{issue}"),
         title: title.into(),
         state: state.into(),
-        stories,
+        column,
+        place: None,
+        accepted_on: None,
+        about: about.into(),
+        stories: vec![],
+        requirements: vec![],
     };
+    let next = |place: i64, issue: i32, title: &str, about: &str| Feature {
+        place: Some(place),
+        ..feature(issue, title, "idea", Column::Next, about)
+    };
+    let parked =
+        |issue: i32, title: &str, about: &str| feature(issue, title, "idea", Column::Later, about);
     let milestone =
         |id: Option<i64>, name: &str, demo: &str, features: Vec<Feature>| MilestoneNode {
             id,
@@ -211,69 +287,86 @@ pub fn plan() -> PlanView {
             state: "open".into(),
             features,
         };
-    let planned = feature(
-        "demo F20",
-        "VAT lines on the invoice",
-        "planned",
-        vec![
-            story(
-                1,
-                "S1",
-                "VAT amount per rate in the model",
-                &[],
-                2,
-                "shipped",
-            ),
-            story(
-                2,
-                "S2",
-                "invoice prints one line per rate",
-                &["S1"],
-                2,
-                "building",
-            ),
-            story(
-                3,
-                "S3",
-                "rounding per line, not per total",
-                &["S1"],
-                1,
-                "ready",
-            ),
-            story(
-                4,
-                "S4",
-                "demo: 7.7 % and 2.5 % on one invoice",
-                &["S2", "S3"],
-                1,
-                "waiting",
-            ),
+    let total = Feature {
+        accepted_on: Some("We 23 Dec".into()),
+        stories: vec![story(1, "sum of the lines", "shipped")],
+        ..feature(
+            12,
+            "invoice total",
+            "accepted",
+            Column::Done,
+            "The invoice adds up its lines.",
+        )
+    };
+    let vat = Feature {
+        requirements: ["StR-2", "SYS-20", "SYS-21", "SYS-22"]
+            .map(String::from)
+            .into(),
+        stories: vec![
+            story(1, "VAT amount per rate", "shipped"),
+            story(2, "one line per rate", "building"),
+            story(3, "rounding per line", "ready"),
+            story(4, "demo: two rates on one invoice", "waiting"),
         ],
+        ..feature(
+            20,
+            "VAT lines on the invoice",
+            "building",
+            Column::Now,
+            "One line per VAT rate, with its amount.",
+        )
+    };
+    let wrapping = feature(
+        21,
+        "gift wrapping",
+        "shaped",
+        Column::Now,
+        "Gift wrapping at checkout for a fixed fee.",
     );
     PlanView {
+        requirements: vat_requirements(),
         milestones: vec![
             milestone(
                 Some(1),
                 "VAT on the invoice",
-                "an invoice shows VAT per rate",
+                "An invoice shows the VAT per rate.",
                 vec![
-                    planned,
-                    feature("demo F12", "invoice total", "accepted", vec![]),
+                    total,
+                    vat,
+                    next(
+                        1,
+                        24,
+                        "VAT inside a gross price",
+                        "Split a gross price into net and VAT.",
+                    ),
                 ],
             ),
             milestone(
                 Some(2),
                 "gift orders",
-                "a gift order is wrapped and priced",
-                vec![feature("demo F21", "gift wrapping", "shaped", vec![])],
+                "A customer can send an order as a gift.",
+                vec![
+                    wrapping,
+                    next(3, 23, "gift message", "A short text printed on a card."),
+                    parked(
+                        26,
+                        "gift receipt without prices",
+                        "A receipt the receiver may see.",
+                    ),
+                ],
             ),
             milestone(
                 None,
                 "no milestone",
                 "",
                 vec![
-                    feature("demo F23", "VAT inside gross", "idea", vec![]),
-                    feature("demo F25", "discount percentage", "idea", vec![]),
+                    next(
+                        2,
+                        25,
+                        "discount percentage",
+                        "Show how many percent a discount is.",
+                    ),
+                    parked(27, "export to CSV", "All invoices of a month as one file."),
                 ],
             ),
         ],

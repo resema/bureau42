@@ -11,7 +11,7 @@ Read the context files in /context first (the issue, the intent, the requirement
 
 Do not change code, requirements (`docs/requirements/`) or the feature's design document.
 
-Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). The step fails when the file is missing or lacks a section.
+Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). Mark each question the owner must decide as a list item in `## Next` that starts with `QUESTION:`; other notes are not asked. The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Design #{n}: {title}`. If the feature needs no arc42 change and no new decision, change no file and make one commit that holds only the handoff file, with the message `Design #{n}: no arc42 change` and a body that says in two or three sentences why. Do not push.
 <!-- section: retry -->

@@ -1,5 +1,6 @@
-//! Which agent CLI runs which step: the `[agent]` table of the file `$B42_CONFIG` (Q4 A of the design,
-//! `docs/design/codex-cli-adapter.md` §4) and the one place that maps a name to an adapter.
+//! Which agent CLI runs which step: the `[agent]` table of the host's settings file (Q4 A of the
+//! design, `docs/design/codex-cli-adapter.md` §4) and the one place that maps a name to an
+//! adapter.
 //!
 //! ```toml
 //! [agent]
@@ -11,10 +12,13 @@
 //! effort = "medium"
 //! ```
 //!
-//! These are the daemon's own settings, for every repository: only `$B42_CONFIG` names them
-//! (G5), never a `bureau42.toml` found in the working directory, which is a repository's policy.
-//! ASSUMPTION: the key names are the design's (also `ASSUMPTION` there). Other keys of the file
-//! are ignored here.
+//! These are the daemon's own settings, for every repository: they are in the file
+//! `$B42_CONFIG` names, else in `~/.config/bureau42/config.toml`, the same file as
+//! `b42_store::settings` reads (#189). A `bureau42.toml` found in the working directory, which is
+//! a repository's policy, is never read (G5).
+//! ASSUMPTION: the key names are the design's (also `ASSUMPTION` there). An unknown key in
+//! `[agent]` is an error. Other keys at the top of the file are ignored here; the settings
+//! refuse the ones that nobody knows.
 
 use anyhow::{Context, Result, bail};
 use b42_agent::AgentCli;
@@ -34,7 +38,7 @@ struct File {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentTable {
     pub default: String,
     pub steps: BTreeMap<String, StepChoice>,
@@ -51,6 +55,7 @@ impl Default for AgentTable {
 
 /// One step's override; each part is optional.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StepChoice {
     pub agent: Option<String>,
     pub model: Option<String>,
@@ -61,13 +66,13 @@ impl AgentTable {
     /// The `[agent]` table of a config text; no table means the defaults.
     pub fn parse(text: &str) -> Result<AgentTable> {
         Ok(toml::from_str::<File>(text)
-            .context("the config is not valid TOML")?
+            .context("the config is not valid")?
             .agent)
     }
 
-    /// The file `$B42_CONFIG` names; unset means the defaults (Claude).
+    /// The table of the settings file (see [`config_file`]); no file means the defaults (Claude).
     pub fn load() -> Result<AgentTable> {
-        AgentTable::load_from(std::env::var_os(CONFIG_ENV).map(PathBuf::from))
+        AgentTable::load_from(config_file())
     }
 
     fn load_from(path: Option<PathBuf>) -> Result<AgentTable> {
@@ -78,6 +83,18 @@ impl AgentTable {
             .with_context(|| format!("cannot read {}", path.display()))?;
         AgentTable::parse(&text).with_context(|| format!("in {}", path.display()))
     }
+}
+
+/// The file `$B42_CONFIG` names, else `~/.config/bureau42/config.toml` if it is there. A named
+/// file that is missing stays in, so that reading it fails. The same rule for the path as in
+/// `b42_store::settings::enable`: change both together.
+fn config_file() -> Option<PathBuf> {
+    let set = |v: &str| std::env::var_os(v).filter(|p| !p.is_empty());
+    set(CONFIG_ENV).map(PathBuf::from).or_else(|| {
+        set("HOME")
+            .map(|h| PathBuf::from(h).join(".config/bureau42/config.toml"))
+            .filter(|p| !matches!(p.try_exists(), Ok(false)))
+    })
 }
 
 /// An adapter and the model and effort a step gets from it when the config names none (`None`:
@@ -126,22 +143,25 @@ impl Registry {
     /// An unknown agent or step name is an error here, at start, not at run.
     pub fn from_table(table: AgentTable) -> Result<Registry> {
         let mut agents = BTreeMap::new();
-        let names = std::iter::once(&table.default)
+        // Claude is always built: `decide` runs on it whatever the table says.
+        let claude = DEFAULT_AGENT.to_owned();
+        let names = [&claude, &table.default]
+            .into_iter()
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
         for name in names {
             let Some((a, _)) = adapter(name) else {
-                bail!("unknown agent {name:?} in $B42_CONFIG (known: claude, codex)");
+                bail!("unknown agent {name:?} in the config file (known: claude, codex)");
             };
             agents.insert(name.clone(), a);
         }
         for step in table.steps.keys() {
             step.parse::<Step>()
-                .map_err(|e| anyhow::anyhow!("[agent.steps.{step}] in $B42_CONFIG: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("[agent.steps.{step}] in the config file: {e}"))?;
         }
         Ok(Registry { table, agents })
     }
 
-    /// The registry of `$B42_CONFIG` (see [`AgentTable::load`]).
+    /// The registry of the settings file (see [`AgentTable::load`]).
     pub fn from_env() -> Result<Registry> {
         Registry::from_table(AgentTable::load()?)
     }
@@ -155,10 +175,17 @@ impl Registry {
         self.agents[&self.table.default].clone()
     }
 
-    /// The agent, model and effort for a step (`Step::as_str`).
+    /// The agent, model and effort for a step (`Step::as_str`). `decide` is always Claude's
+    /// (ADR-0035 point 6): a model or effort meant for another agent is dropped with it.
     pub fn route(&self, step: &str) -> Route {
-        let choice = self.table.steps.get(step).cloned().unwrap_or_default();
-        let name = choice.agent.as_deref().unwrap_or(&self.table.default);
+        let mut choice = self.table.steps.get(step).cloned().unwrap_or_default();
+        let mut name = choice.agent.as_deref().unwrap_or(&self.table.default);
+        if step == Step::Decide.as_str() {
+            if name != DEFAULT_AGENT {
+                choice = StepChoice::default();
+            }
+            name = DEFAULT_AGENT;
+        }
         let defaults = adapter(name).and_then(|(_, d)| d);
         Route {
             agent: self.agents[name].clone(),
@@ -218,6 +245,20 @@ mod tests {
     }
 
     #[test]
+    fn decide_cannot_be_routed_away_from_claude() {
+        for text in [
+            "[agent]\ndefault = \"codex\"\n",
+            "[agent.steps.decide]\nagent = \"codex\"\nmodel = \"gpt-x\"\neffort = \"high\"\n",
+        ] {
+            let route = reg(text).route("decide");
+            assert_eq!(route.agent.id().0, "claude", "{text}");
+            assert_eq!((route.model, route.effort), (None, None), "{text}");
+        }
+        let route = reg("[agent.steps.decide]\nmodel = \"claude-opus-5-5\"\n").route("decide");
+        assert_eq!(route.model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
     fn only_named_adapters_are_built() {
         let names: Vec<_> = reg("").agents().map(|(n, _)| n.to_owned()).collect();
         assert_eq!(names, ["claude"]);
@@ -229,6 +270,17 @@ mod tests {
         assert!(bad("[agent]\ndefault = \"gemini\"\n"));
         assert!(bad("[agent.steps.fix]\nagent = \"gemini\"\n"));
         assert!(bad("[agent.steps.nonsense]\nagent = \"codex\"\n"));
+    }
+
+    #[test]
+    fn an_unknown_key_in_the_agent_table_is_an_error_that_names_it() {
+        for text in [
+            "[agent]\ndefualt = \"codex\"\n",
+            "[agent.steps.test]\nagnet = \"codex\"\n",
+        ] {
+            let e = format!("{:#}", AgentTable::parse(text).unwrap_err());
+            assert!(e.contains("defualt") || e.contains("agnet"), "{e}");
+        }
     }
 
     #[test]

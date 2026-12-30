@@ -45,6 +45,19 @@ impl GhCli {
     }
 }
 
+/// Whether the head of the pull request `v` of `repo` is in another repository (#183).
+/// GitHub sends `head.repo` with every pull request, null once the fork is deleted.
+pub fn from_fork(v: &Value, repo: &str) -> bool {
+    let Some(head) = v["head"].get("repo") else {
+        return false;
+    };
+    // The base's own name, where it is there: it follows a rename of the repository.
+    let base = v["base"]["repo"]["full_name"].as_str().unwrap_or(repo);
+    !head["full_name"]
+        .as_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case(base))
+}
+
 pub fn parse_pr(v: &Value) -> Result<PrInfo> {
     let head_sha = v["head"]["sha"]
         .as_str()
@@ -75,6 +88,8 @@ pub fn parse_pr(v: &Value) -> Result<PrInfo> {
         body: text(&v["body"]),
         base,
         mergeable: v["mergeable"].as_bool(),
+        // No name to fall back on: a head that the base does not match is another's.
+        fork: from_fork(v, ""),
     })
 }
 
@@ -113,6 +128,85 @@ pub fn parse_check_runs(v: &Value, required: &[String]) -> CheckStatus {
     } else {
         CheckStatus::Success
     }
+}
+
+/// Whether every failed check of the check-runs answer `v` is an Actions job that failed
+/// without running a single step (#182): a job that runs has steps, also when the code does not
+/// compile. The reason is GitHub's failure annotation. A check that is no Actions job (404)
+/// counts as started.
+pub async fn not_started(gh: &Gh, repo: &str, v: &Value) -> Result<Option<NotStarted>> {
+    let mut url = None;
+    let mut reasons: Vec<String> = Vec::new();
+    for r in v["check_runs"].as_array().into_iter().flatten() {
+        let conclusion = r["conclusion"].as_str();
+        if r["status"] != "completed"
+            || matches!(conclusion, Some("success" | "neutral" | "skipped"))
+        {
+            continue;
+        }
+        let Some(id) = r["id"].as_i64() else {
+            return Ok(None);
+        };
+        if conclusion != Some("failure") {
+            return Ok(None);
+        }
+        let Some(job) = gh
+            .api_opt(&format!("repos/{repo}/actions/jobs/{id}"))
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !job["steps"].as_array().is_some_and(Vec::is_empty) {
+            return Ok(None);
+        }
+        let notes = gh
+            .api_opt(&format!(
+                "repos/{repo}/check-runs/{id}/annotations?per_page=100"
+            ))
+            .await?
+            .unwrap_or_default();
+        for note in notes.as_array().into_iter().flatten() {
+            let message = note["message"].as_str().unwrap_or_default().trim();
+            if note["annotation_level"] == "failure"
+                && !message.is_empty()
+                && !reasons.iter().any(|x| x == message)
+            {
+                reasons.push(message.to_owned());
+            }
+        }
+        url.get_or_insert_with(|| r["html_url"].as_str().unwrap_or_default().to_owned());
+    }
+    Ok(url.map(|url| NotStarted {
+        url,
+        reason: if reasons.is_empty() {
+            "GitHub gives no reason.".to_owned()
+        } else {
+            reasons.join(" ")
+        },
+    }))
+}
+
+/// Run the failed jobs of the finished workflow runs of `sha` again. A run GitHub refuses is
+/// only logged: the next try or the owner gets it.
+pub async fn restart_ci(gh: &Gh, repo: &str, sha: &str) -> Result<()> {
+    let v = gh
+        .api(
+            "GET",
+            &format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=20"),
+            &[],
+        )
+        .await?;
+    for run in v["workflow_runs"].as_array().into_iter().flatten() {
+        if run["conclusion"] != "failure" {
+            continue;
+        }
+        let id = run["id"].as_i64().context("workflow run without id")?;
+        let path = format!("repos/{repo}/actions/runs/{id}/rerun-failed-jobs");
+        if let Err(e) = gh.api("POST", &path, &[]).await {
+            eprintln!("b42: cannot run CI of {sha} again: {e}");
+        }
+    }
+    Ok(())
 }
 
 /// The files of a compare answer, which lists at most [`COMPARE_FILES`].
@@ -247,6 +341,21 @@ impl QueueForge for GhCli {
             )
             .await?;
         Ok(parse_check_runs(&v, required))
+    }
+
+    async fn not_started(&self, repo: &str, sha: &str) -> Result<Option<NotStarted>> {
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{repo}/commits/{sha}/check-runs"),
+                &[("per_page", "100")],
+            )
+            .await?;
+        not_started(&self.gh, repo, &v).await
+    }
+
+    async fn restart_ci(&self, repo: &str, sha: &str) -> Result<()> {
+        restart_ci(&self.gh, repo, sha).await
     }
 
     async fn read_file(&self, repo: &str, git_ref: &str, path: &str) -> Result<Option<String>> {
