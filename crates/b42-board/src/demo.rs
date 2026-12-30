@@ -87,6 +87,7 @@ pub fn board() -> BoardView {
             shipped("demo#14", "odd VAT rates rounded", 3.0, 15, "b25bcb1"),
         ],
         shipped_cost_pu: 0.22,
+        first: None,
         daemon: DaemonStatus {
             alive: true,
             detail: "last pass ok 18:29:40".into(),
