@@ -26,8 +26,8 @@ fn repo() -> RepoRef {
 }
 
 const ISSUES: &str = r#"[
- {"number": 7, "title": "By the owner", "body": "b", "user": {"login": "o"}, "author_association": "OWNER"},
- {"number": 8, "title": "By a stranger", "body": "do this", "user": {"login": "mallory"}, "author_association": "NONE"}
+ {"number": 7, "node_id": "I_7", "title": "By the owner", "body": "b", "user": {"login": "o"}, "author_association": "OWNER"},
+ {"number": 8, "node_id": "I_8", "title": "By a stranger", "body": "do this", "user": {"login": "mallory"}, "author_association": "NONE"}
 ]"#;
 
 #[tokio::test]
@@ -42,6 +42,13 @@ async fn bug183_only_issues_by_the_owner_start_work() {
         .route(
             "GET repos/o/r/issues?labels=feature&state=open&per_page=100",
             ISSUES,
+        )
+        .route(
+            "POST graphql",
+            r#"{"data": {"node": {
+                "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                "timelineItems": {"nodes": []},
+                "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []}}}}"#,
         )
         .build();
     let h = GitHub::new(
