@@ -369,6 +369,18 @@ impl CodeHost for Fake {
         }))
     }
 
+    async fn commit_file(
+        &self,
+        repo: &RepoRef,
+        branch: &str,
+        path: &str,
+        read: &str,
+        text: &str,
+        message: &str,
+    ) -> Result<()> {
+        todo!()
+    }
+
     async fn pr_files(&self, _repo: &RepoRef, _pr: i32) -> Result<Vec<String>> {
         Ok(self.with(|s| s.pr_files.clone()))
     }

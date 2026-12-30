@@ -584,6 +584,18 @@ impl CodeHost for GitHub {
         Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
     }
 
+    async fn commit_file(
+        &self,
+        repo: &RepoRef,
+        branch: &str,
+        path: &str,
+        read: &str,
+        text: &str,
+        message: &str,
+    ) -> Result<()> {
+        todo!()
+    }
+
     async fn list_dir(&self, repo: &RepoRef, git_ref: &str, dir: &str) -> Result<Vec<String>> {
         let p = format!(
             "repos/{}/contents/{}?ref={}",

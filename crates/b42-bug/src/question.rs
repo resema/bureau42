@@ -211,6 +211,31 @@ fn title(question: &str) -> String {
     }
 }
 
+/// What [`gate`] found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gate {
+    /// A question of the work is open, or its answer is not yet written.
+    pub held: bool,
+    /// This call wrote answers, so a pull request description is out of date.
+    pub wrote: bool,
+}
+
+/// Write the answered handoffs of `work`, then say whether it is held.
+pub async fn gate(
+    pool: &sqlx::PgPool,
+    code: &dyn crate::ports::CodeHost,
+    repo: &crate::ports::RepoRef,
+    work: &Work,
+) -> Result<Gate> {
+    todo!()
+}
+
+/// The written questions and answers of `work`; for a story or an acceptance also those of
+/// the feature itself.
+pub async fn answers(pool: &sqlx::PgPool, work: &Work) -> Result<Option<String>> {
+    todo!()
+}
+
 /// All the owner needs to answer (SYS-30). The question comes first, so a cut body keeps it.
 fn body(question: &str, step: &str, asker: &Asker<'_>, handoff: &str) -> String {
     let text = |name| {
