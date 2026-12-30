@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "__typename": "Issue",
+        "title": "Already dealt with",
+        "body": "Text.",
+        "state": "CLOSED",
+        "createdAt": "2026-12-01T08:00:00Z",
+        "author": { "login": "mallory" },
+        "labels": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [{ "name": "bug" }]
+        },
+        "userContentEdits": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        },
+        "timelineItems": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        }
+      }
+    }
+  }
+}
