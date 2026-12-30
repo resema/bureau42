@@ -171,6 +171,14 @@ pub trait Shared {
     fn set_window(&mut self, _link: Option<&str>, _open: Option<&str>) -> anyhow::Result<()> {
         Ok(())
     }
+    /// The id of the selected bug (`plan_view.bug_id`), if one is stored.
+    fn selected_bug(&mut self) -> anyhow::Result<Option<i64>> {
+        todo!()
+    }
+    /// Store the selected bug instead of the selected feature.
+    fn select_bug(&mut self, _bug: i64) -> anyhow::Result<()> {
+        todo!()
+    }
 }
 
 /// What the planning keys write through (arc42 05 "One rule for both ways in"): one method per

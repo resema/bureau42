@@ -286,6 +286,16 @@ pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The selected bug of `plan_view`, if one is stored.
+pub async fn load_selected_bug(_pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    todo!()
+}
+
+/// Store the selected bug in the one row of `plan_view`, instead of a feature.
+pub async fn save_selected_bug(_pool: &PgPool, _bug: i64) -> anyhow::Result<()> {
+    todo!()
+}
+
 /// The link in focus and the open window of `plan_view`.
 pub async fn load_window(pool: &PgPool) -> anyhow::Result<(Option<String>, Option<String>)> {
     let row = sqlx::query_as("select link, open_window from plan_view")
