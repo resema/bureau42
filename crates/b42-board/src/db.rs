@@ -7,12 +7,13 @@ use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{Feature, MilestoneNode, PlanView, Story};
+use crate::plan::{self, Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
+use b42_store::first::{self, Wait};
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashMap};
@@ -25,7 +26,32 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_today: shipped_today(pool).await?,
         shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
+        first: first_line(pool).await?,
     })
+}
+
+/// `first: demo#2, waits for …`: the chosen bug and what it waits for, without control
+/// characters; `None` without a choice.
+async fn first_line(pool: &PgPool) -> anyhow::Result<Option<String>> {
+    let Some(chosen) = first::read(pool).await? else {
+        return Ok(None);
+    };
+    let wait = first::waits_for(pool, usage::window_pu_from_env()?).await?;
+    let wait = match wait {
+        None => String::new(),
+        Some(Wait::PlanWindow { frees_at: Some(at) }) => {
+            format!(", waits for the plan window (frees {at})")
+        }
+        // Shorter than the words of first.rs, so a 40 column pane still shows why.
+        Some(Wait::UsageUnreadable { why }) => format!(", pu cannot be read: {why}"),
+        // These two name a thing; the words of every other wait are a clause of their own.
+        Some(wait @ (Wait::Ci | Wait::OtherBug)) => format!(", waits for {wait}"),
+        Some(wait) => format!(", {wait}"),
+    };
+    Ok(Some(plan::clean(&format!(
+        "first: {}#{}{wait}",
+        chosen.repo, chosen.issue
+    ))))
 }
 
 /// The open inbox items with their bodies, in the Inbox order.
