@@ -6,7 +6,8 @@ use crate::forge::{Diff, PrInfo};
 use crate::migrations;
 use anyhow::Result;
 use b42_bug::policy::Policy;
-use b42_inbox::store::{SEND_BACK, cut_body};
+use b42_inbox::diff_fingerprint;
+use b42_inbox::store::{SEND_BACK, answered_by, cut_body};
 use sqlx::PgPool;
 use std::collections::BTreeSet;
 
@@ -22,6 +23,9 @@ pub(crate) struct Protected {
     /// Their content at the head: an approval holds only as long as this is the same, so a
     /// head that moved without touching them needs no second one.
     pub fingerprint: String,
+    /// The whole diff: bureau42's approval holds only as long as this is the same
+    /// (ADR-0035 point 7). `None` for a cut diff, which no such approval covers.
+    whole: Option<String>,
 }
 
 /// `Err`: the diff touches a `never` path, which wins over `ask`. `added` are the migrations
@@ -58,6 +62,7 @@ pub(crate) fn judge(
         return Ok(Some(Protected {
             paths: vec!["(too many files to list: any of them may be protected)".into()],
             fingerprint: format!("head {head}"),
+            whole: None,
         }));
     }
     let mut hit: Vec<(&str, &str)> = changed
@@ -74,7 +79,22 @@ pub(crate) fn judge(
     Ok((!hit.is_empty()).then(|| Protected {
         paths: hit.iter().map(|c| c.0.to_owned()).collect(),
         fingerprint: content.concat(),
+        whole: Some(whole(diff)),
     }))
+}
+
+/// The fingerprint of every file the diff changes.
+fn whole(diff: &Diff) -> String {
+    let files: Vec<(&str, Option<&str>)> = diff
+        .files
+        .iter()
+        .flat_map(|f| {
+            let old = f.previous.as_deref().map(|p| (p, None));
+            old.into_iter()
+                .chain([(f.path.as_str(), f.blob.as_deref())])
+        })
+        .collect();
+    diff_fingerprint(&files)
 }
 
 /// The owner's approval of `old` holds for `new`: the queue itself made the one from the
@@ -95,40 +115,55 @@ pub(crate) async fn carry(pool: &PgPool, repo: i64, pr: i32, old: &str, new: &st
     Ok(())
 }
 
-/// Did the owner approve this content of this pull request, on this entry or an earlier one?
-pub(crate) async fn approved(pool: &PgPool, repo: i64, pr: i32, fingerprint: &str) -> Result<bool> {
+/// Is this content of this pull request approved, on this entry or an earlier one? The
+/// owner's approval, or a decision they kept, is judged by the protected files. bureau42's
+/// own also needs the whole diff to be the one in its record; an undone one never counts.
+pub(crate) async fn approved(pool: &PgPool, repo: i64, pr: i32, p: &Protected) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "select exists (select 1 from queue_entries e join inbox_items i on i.id = e.ask_item_id
-         where e.repo_id = $1 and e.pr_number = $2 and e.ask_fingerprint = $3 and i.answer = $4)",
+         where e.repo_id = $1 and e.pr_number = $2 and e.ask_fingerprint = $3 and i.answer = $4
+           and (i.answered_by = 'owner' or exists (
+             select 1 from auto_decisions d where d.item_id = i.id
+               and (d.review = 'kept' or (d.review is null and d.fingerprint = $5)))))",
     )
     .bind(repo)
     .bind(pr)
-    .bind(fingerprint)
+    .bind(&p.fingerprint)
     .bind(APPROVE)
+    .bind(&p.whole)
     .fetch_one(pool)
     .await?)
 }
 
+/// A refusal, with the words for who refused.
 pub(crate) enum Refusal {
-    SentBack(String),
-    Dropped,
+    SentBack { by: String, note: String },
+    Dropped { by: String },
 }
 
 pub(crate) async fn refusal(pool: &PgPool, entry: i64) -> Result<Option<Refusal>> {
-    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "select i.answer, i.note from queue_entries e
+    let row: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
+        "select i.id, i.answer, i.note from queue_entries e
          join inbox_items i on i.id = e.ask_item_id where e.id = $1",
     )
     .bind(entry)
     .fetch_optional(pool)
     .await?;
-    Ok(match row {
-        Some((Some(a), note)) if a == SEND_BACK => {
-            Some(Refusal::SentBack(note.unwrap_or_default()))
+    let Some((item, Some(answer), note)) = row else {
+        return Ok(None);
+    };
+    if answer != SEND_BACK && answer != DROP {
+        return Ok(None);
+    }
+    let by = answered_by(pool, item).await?.words;
+    Ok(Some(if answer == DROP {
+        Refusal::Dropped { by }
+    } else {
+        Refusal::SentBack {
+            by,
+            note: note.unwrap_or_default(),
         }
-        Some((Some(a), _)) if a == DROP => Some(Refusal::Dropped),
-        _ => None,
-    })
+    }))
 }
 
 /// Close the open item of an entry that no longer waits.

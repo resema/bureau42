@@ -384,14 +384,14 @@ async fn process<F: QueueForge>(
                 "the pull request's head is in another repository".into(),
             ));
         }
-        // The owner said no: nothing is touched, and a dropped pull request is closed.
+        // The answer was no: nothing is touched, and a dropped pull request is closed.
         match protect::refusal(pool, id).await? {
-            Some(protect::Refusal::SentBack(note)) => {
-                return Ok(Outcome::Failed(format!("sent back by the owner: {note}")));
+            Some(protect::Refusal::SentBack { by, note }) => {
+                return Ok(Outcome::Failed(format!("sent back by {by}: {note}")));
             }
-            Some(protect::Refusal::Dropped) => {
+            Some(protect::Refusal::Dropped { by }) => {
                 forge.close(github, pr).await?;
-                return Ok(Outcome::Failed("dropped by the owner".into()));
+                return Ok(Outcome::Failed(format!("dropped by {by}")));
             }
             None => {}
         }
@@ -473,7 +473,7 @@ async fn process<F: QueueForge>(
                         )));
                     }
                     let approved = match &protected {
-                        Some(p) => protect::approved(pool, repo.id, pr, &p.fingerprint).await?,
+                        Some(p) => protect::approved(pool, repo.id, pr, p).await?,
                         None => false,
                     };
                     let done =
@@ -581,7 +581,7 @@ async fn process<F: QueueForge>(
         }
 
         if let Some(p) = protected
-            && !protect::approved(pool, repo.id, pr, &p.fingerprint).await?
+            && !protect::approved(pool, repo.id, pr, &p).await?
         {
             let (subject, title) =
                 protect::ask(pool, repo.id, &repo.name, github, id, pr, &info, &p).await?;

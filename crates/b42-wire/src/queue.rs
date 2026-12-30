@@ -57,22 +57,32 @@ impl Queue for DbQueue {
     }
 
     async fn entry(&self, id: i64) -> Result<QueueEntryState> {
-        let (state, detail, answer, note): (String, String, Option<String>, Option<String>) =
-            sqlx::query_as(
-                "select e.state, e.detail, i.answer, i.note from queue_entries e
-                 left join inbox_items i on i.id = e.ask_item_id where e.id = $1",
-            )
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?
-            .with_context(|| format!("no queue entry {id}"))?;
+        type Row = (String, String, Option<i64>, Option<String>, Option<String>);
+        let (state, detail, item, answer, note): Row = sqlx::query_as(
+            "select e.state, e.detail, i.id, i.answer, i.note from queue_entries e
+             left join inbox_items i on i.id = e.ask_item_id where e.id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?
+        .with_context(|| format!("no queue entry {id}"))?;
         let state = parse_state(&state)?;
-        // A failed entry whose item the owner refused is their word, not a failure.
+        // A failed entry whose item was refused is that refusal, not a failure.
         Ok(match (state, answer.as_deref()) {
-            (QueueState::Failed, Some("send back")) => QueueEntryState {
-                state: QueueState::SentBack,
-                detail: note.unwrap_or_default(),
-            },
+            (QueueState::Failed, Some("send back")) => {
+                let mut detail = note.unwrap_or_default();
+                // The owner's note stands alone; bureau42's is named as its own (F179).
+                if let Some(item) = item {
+                    let by = b42_inbox::store::answered_by(&self.pool, item).await?;
+                    if by.unconfirmed {
+                        detail = format!("{}: {detail}", by.words);
+                    }
+                }
+                QueueEntryState {
+                    state: QueueState::SentBack,
+                    detail,
+                }
+            }
             (QueueState::Failed, Some("drop")) => QueueEntryState {
                 state: QueueState::Dropped,
                 detail,
