@@ -1,7 +1,8 @@
 //! Inbox rows in Postgres.
 
+use crate::author::{Answered, answered};
 use serde::Serialize;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{Connection, PgConnection, PgPool, Row};
 
 pub const KINDS: [&str; 7] = [
     "intent",
@@ -19,7 +20,12 @@ const ORDER: &str = "order by case kind when 'intent' then 0 when 'cut' then 1 \
 
 const COLUMNS: &str = "id, kind, subject, title, body, options, answer, note, \
     to_char(answered_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as answered_at, \
-    to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at";
+    to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at, \
+    answered_by, \
+    (select d.number from auto_decisions d where d.item_id = inbox_items.id \
+     order by d.number desc limit 1) as decision, \
+    (select d.review from auto_decisions d where d.item_id = inbox_items.id \
+     order by d.number desc limit 1) as review";
 
 /// The most bytes of an item's body. A body holds all the owner needs to decide (SYS-30),
 /// so it can be long; beyond this it is cut.
@@ -51,6 +57,16 @@ pub struct Item {
     pub note: Option<String>,
     pub answered_at: Option<String>,
     pub created_at: String,
+    /// Who answered, in the words of [`crate::author_words`]; `None` while open. JSON holds
+    /// it only for bureau42: without it an answer is the owner's.
+    #[serde(skip_serializing_if = "owner_or_open")]
+    pub author: Option<String>,
+}
+
+fn owner_or_open(author: &Option<String>) -> bool {
+    author
+        .as_ref()
+        .is_none_or(|a| *a == crate::author_words(crate::Author::Owner))
 }
 
 #[derive(Debug, Clone)]
@@ -113,7 +129,30 @@ fn item_from(row: &sqlx::postgres::PgRow) -> Result<Item, sqlx::Error> {
         note: row.try_get("note")?,
         answered_at: row.try_get("answered_at")?,
         created_at: row.try_get("created_at")?,
+        author: match row.try_get::<Option<String>, _>("answer")? {
+            Some(_) => Some(answered_from(row)?.words),
+            None => None,
+        },
     })
+}
+
+fn answered_from(row: &sqlx::postgres::PgRow) -> Result<Answered, sqlx::Error> {
+    let by: String = row.try_get("answered_by")?;
+    let review: Option<String> = row.try_get("review")?;
+    Ok(answered(&by, row.try_get("decision")?, review.as_deref()))
+}
+
+/// Who answered item `id`.
+pub async fn answered_by(pool: &PgPool, id: i64) -> Result<Answered, sqlx::Error> {
+    let row = sqlx::query(
+        "select i.answered_by, d.number as decision, d.review from inbox_items i \
+         left join auto_decisions d on d.item_id = i.id where i.id = $1 \
+         order by d.number desc limit 1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    answered_from(&row)
 }
 
 pub async fn add(pool: &PgPool, item: &NewItem) -> Result<i64, sqlx::Error> {
@@ -174,12 +213,12 @@ pub async fn supersede(
 /// `approve` also approves the newest offer of the repository (ASSUMPTION: newer code holds
 /// all of the older one); `later` leaves the newest offer open.
 async fn answer_superseded(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     old: i64,
     option: &str,
     note: Option<&str>,
 ) -> Result<(), AnswerError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = conn.begin().await?;
     // A pass that replaces the newest offer right now is waited for, and its successor read.
     let (newest, answer) = loop {
         let newest: i64 = sqlx::query_scalar(
@@ -241,6 +280,17 @@ pub async fn answer(
     option: &str,
     note: Option<&str>,
 ) -> Result<(), AnswerError> {
+    let mut conn = pool.acquire().await?;
+    answer_as(&mut conn, "owner", id, option, note).await
+}
+
+async fn answer_as(
+    conn: &mut PgConnection,
+    by: &str,
+    id: i64,
+    option: &str,
+    note: Option<&str>,
+) -> Result<(), AnswerError> {
     let note = note.map(str::trim).filter(|n| !n.is_empty());
     if option == SEND_BACK && note.is_none() {
         return Err(AnswerError::NoteRequired);
@@ -253,20 +303,21 @@ pub async fn answer(
         .bind(id)
         .bind(QUESTION)
         .bind(ANSWER)
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await?;
         if asks {
             return Err(AnswerError::NoteRequired);
         }
     }
     let won = sqlx::query(
-        "update inbox_items set answer = $2, note = $3, answered_at = now() \
+        "update inbox_items set answer = $2, note = $3, answered_at = now(), answered_by = $4 \
          where id = $1 and answer is null and $2 = any (options)",
     )
     .bind(id)
     .bind(option)
     .bind(note)
-    .execute(pool)
+    .bind(by)
+    .execute(&mut *conn)
     .await?
     .rows_affected();
     if won == 1 {
@@ -274,7 +325,7 @@ pub async fn answer(
     }
     let row = sqlx::query("select kind, options, answer from inbox_items where id = $1")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await?;
     let Some(row) = row else {
         return Err(AnswerError::UnknownId);
@@ -288,14 +339,16 @@ pub async fn answer(
         && let Some(exact) = options.iter().find(|o| o.eq_ignore_ascii_case(option))
         && exact != option
     {
-        return Box::pin(self::answer(pool, id, exact, note)).await;
+        return Box::pin(answer_as(conn, by, id, exact, note)).await;
     }
-    if kind == "deploy"
+    // Only the owner's late answer is carried over; for bureau42 the first answer stands.
+    if by == "owner"
+        && kind == "deploy"
         && answer.as_deref() == Some(SUPERSEDED)
         && option != SUPERSEDED
         && options.iter().any(|o| o == option)
     {
-        return answer_superseded(pool, id, option, note).await;
+        return answer_superseded(conn, id, option, note).await;
     }
     if !options.iter().any(|o| o == option) {
         Err(AnswerError::InvalidOption)
@@ -304,6 +357,18 @@ pub async fn answer(
     } else {
         Err(AnswerError::Db("answer was not stored".into()))
     }
+}
+
+/// Answer an item as bureau42, under the rules of [`answer`]: the first answer
+/// wins (SYS-10). Takes a connection, so that the caller can write its record in
+/// the same transaction.
+pub async fn answer_as_bureau42(
+    conn: &mut PgConnection,
+    id: i64,
+    option: &str,
+    note: Option<&str>,
+) -> Result<(), AnswerError> {
+    answer_as(conn, "bureau42", id, option, note).await
 }
 
 #[cfg(test)]

@@ -38,6 +38,8 @@ const USE_W: usize = 12;
 const KIND_FIXED: usize = KIND_W + 1 + 1 + 5 + 1 + USE_W + 1 + 7 + 1 + 8 + 1 + 9;
 /// The widths of a run row's columns: time, run, step, tokens, pu, $, %, wall, result.
 const RUN_COLS: [usize; 9] = [6, 7, 8, 7, 6, 7, 9, 6, 10];
+/// Width of the CLI column, drawn after the step when the runs name their CLI (#190).
+const CLI_W: usize = 6;
 
 fn dim() -> Style {
     Style::default().fg(DIM)
@@ -215,10 +217,16 @@ fn extra_line(k: &ExtraKind, w: usize) -> Line<'static> {
     ])
 }
 
+/// Width of the `$` column: one wider with the CLI, for a Codex run's `~$100.00`.
+fn usd_w(cli: bool) -> usize {
+    RUN_COLS[5] + usize::from(cli)
+}
+
 /// What a run row takes besides the task: the mark, the columns and their gaps.
-fn run_fixed(w: usize) -> usize {
+fn run_fixed(w: usize, cli: bool) -> usize {
     let cols = if w < COMPACT { 7 } else { RUN_COLS.len() };
-    1 + RUN_COLS[..cols].iter().map(|c| c + 1).sum::<usize>() + 1
+    let cli_cols = if cli { CLI_W + 1 + 1 } else { 0 };
+    1 + RUN_COLS[..cols].iter().map(|c| c + 1).sum::<usize>() + 1 + cli_cols
 }
 
 /// How the run ended, as words; a long one goes on a second line.
@@ -227,14 +235,19 @@ fn result_words(r: &RunRow) -> Vec<String> {
 }
 
 /// The row of a run, and the lines under it that the long result needs.
-fn run_lines(r: &RunRow, selected: bool, w: usize) -> Vec<Line<'static>> {
-    let task_w = w.saturating_sub(run_fixed(w));
+fn run_lines(r: &RunRow, selected: bool, w: usize, cli: bool) -> Vec<Line<'static>> {
+    let task_w = w.saturating_sub(run_fixed(w, cli));
     let none = || "–".to_owned();
     let tok = r.tokens.map_or_else(none, fmt_tokens);
-    let (pu, usd, pct) = match r.pu {
+    let (pu, mut usd, pct) = match r.pu {
         Some(pu) => (fmt_pu(pu), fmt_usd(pu), fmt_pct(pu)),
         None => (none(), none(), none()),
     };
+    // A Codex run's own dollars: no pu, no share of the $200 budget.
+    if let Some(cost) = r.cost_usd {
+        let about = if r.cost_estimated { "~" } else { "" };
+        usd = format!("{about}${cost:.2}");
+    }
     let wall = r.wall_s.map_or_else(none, fmt_wall);
     let c = RUN_COLS;
     let words = result_words(r);
@@ -246,11 +259,17 @@ fn run_lines(r: &RunRow, selected: bool, w: usize) -> Vec<Line<'static>> {
             fg(TEXT),
         ),
         Span::styled(format!("{} ", left(&r.step, c[2])), fg(TEXT)),
+    ];
+    if cli {
+        let name = r.cli.as_deref().unwrap_or_default();
+        spans.push(Span::styled(format!("{} ", left(name, CLI_W)), fg(TEXT)));
+    }
+    spans.extend([
         Span::styled(format!("{} ", left(&r.task, task_w.max(1))), dim()),
         Span::styled(format!("{} ", right(&tok, c[3])), dim()),
         Span::styled(format!("{} ", right(&pu, c[4])), fg(TEXT)),
-        Span::styled(format!("{} ", right(&usd, c[5])), fg(TEXT)),
-    ];
+        Span::styled(format!("{} ", right(&usd, usd_w(cli))), fg(TEXT)),
+    ]);
     if w >= COMPACT {
         spans.push(Span::styled(format!("{} ", right(&pct, c[6])), dim()));
         spans.push(Span::styled(format!("{} ", right(&wall, c[7])), dim()));
@@ -443,6 +462,12 @@ impl Widget for Screen<'_> {
                 &mut y,
             );
         }
+        if let Some(codex) = &v.codex {
+            let st = if codex.full() { bold(RED) } else { fg(TEXT) };
+            for l in wrap(&codex.text(), w) {
+                row(Line::styled(l, st), None, &mut y);
+            }
+        }
         y += 1;
 
         // Today by kind.
@@ -483,6 +508,12 @@ impl Widget for Screen<'_> {
             &mut y,
         );
         let c = RUN_COLS;
+        let cli = v.runs.iter().any(|r| r.cli.is_some());
+        let cli_head = if cli {
+            format!("{} ", left("cli", CLI_W))
+        } else {
+            String::new()
+        };
         let extra = if w >= COMPACT {
             format!("{} {} ", right("% budget", c[6]), right("wall", c[7]))
         } else {
@@ -491,14 +522,15 @@ impl Widget for Screen<'_> {
         row(
             Line::styled(
                 format!(
-                    " {} {} {} {} {} {} {} {}{}",
+                    " {} {} {} {}{} {} {} {} {}{}",
                     left("time", c[0]),
                     left("run", c[1]),
                     left("step", c[2]),
-                    left("task", w.saturating_sub(run_fixed(w)).max(1)),
+                    cli_head,
+                    left("task", w.saturating_sub(run_fixed(w, cli)).max(1)),
                     right("tokens", c[3]),
                     right("pu", c[4]),
-                    right("$", c[5]),
+                    right("$", usd_w(cli)),
                     extra,
                     left("result", c[8])
                 ),
@@ -517,7 +549,7 @@ impl Widget for Screen<'_> {
         let top = app.selected.saturating_sub(room - 1);
         for (i, r) in v.runs.iter().enumerate().skip(top).take(room) {
             let sel = i == app.selected;
-            for (k, line) in run_lines(r, sel, w).into_iter().enumerate() {
+            for (k, line) in run_lines(r, sel, w, cli).into_iter().enumerate() {
                 if (y as usize) < list_end.max(top_rows + 1) {
                     row(line, (sel && k == 0).then_some(SELECTED), &mut y);
                 }
