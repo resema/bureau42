@@ -77,7 +77,7 @@ impl World {
             db.exec("insert into repos (name, github) values ('demo', 'o/demo')")
                 .await
                 .unwrap();
-            db.exec("insert into milestones (name, demo) values ('alpha goal', 'it works')")
+            db.exec("insert into milestones (name, demo) values ('first goal', 'it works')")
                 .await
                 .unwrap();
             db.exec(
@@ -222,7 +222,7 @@ fn plan_bugs_the_list_shows_every_bug_that_is_not_done_or_dropped() {
     let text = roadmap(&world.pane());
     let list = heading(&text);
     assert!(
-        line_of(&text, "alpha goal") < list && line_of(&text, "F31") < list,
+        line_of(&text, "first goal") < list && line_of(&text, "F31") < list,
         "the list is below the milestone rows:\n{text}"
     );
     for (issue, title, state, _, _) in open {
