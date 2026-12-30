@@ -4,7 +4,12 @@
 
 **#210 is only partly fixed. Do not close it, and CI stays red.**
 
-Fixed, in `crates/b42-wire/src/decisions.rs`:
+**This checkout has no author or edit check.** `open_issues` in
+`crates/b42-wire/src/github.rs` takes every open issue labelled `bug` or
+`feature`, whoever wrote it. `SECURITY.md` says bureau42 will act only on the
+owner's issues.
+
+Fixed by the first fix run, in `crates/b42-wire/src/decisions.rs`:
 
 - Decision sync reads every page of open pull requests.
 - An answer is not committed when the PR's head repository is `null`
@@ -17,23 +22,25 @@ Not fixed:
 - Title edits by others are not checked.
 - The queue (`crates/b42-queue/src/gh.rs`) has no fork check.
 
-Test run (`cargo nextest run --workspace --profile ci --no-fail-fast`):
-1149 passed, 2 failed (the two above), 1 skipped. `cargo fmt --check` and
-clippy on `b42-wire` pass.
+The second fix run changed no product code, only this handoff. Its run of
+`cargo nextest run --workspace --profile ci --no-fail-fast`: 1151 run, 1149
+passed, 2 failed (the two above), 1 skipped.
 
 Why the two issue tests are left failing:
 
-- They contradict existing tests. `sys1_open_bugs_lists_issues_not_pull_requests`
-  and `sys16_open_features_*` in `forge.rs` expect issues with neither `user`
-  nor `node_id` to be taken. The new tests expect an issue lacking either one
-  to be dropped. Only a rule written around the fixtures satisfies both.
-- This branch has no author or edit check to repair. Those are #183 work in
-  PR #207, which is not in this checkout.
+- They contradict existing tests if a missing field means "not the owner's".
+  `sys1_open_bugs_lists_issues_not_pull_requests` and
+  `sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests` in
+  `forge.rs` expect issues with neither `user` nor `node_id` to be taken. The
+  new tests expect an issue lacking either one to be dropped.
+- A rule such as "drop only when exactly one of the two is missing" would pass
+  all of them, but an issue lacking both would still be taken. That is the
+  fail-open defect, so I did not write it.
+- The checks to repair are #183 work in PR #207, which is not in this checkout.
 
 The fork guard does not fully fail closed: an answer with no `repo` key at all
-is still accepted. `u10_an_answer_is_committed_*` and
-`u10_a_failed_commit_is_reported_and_retried` leave the key out and expect a
-commit.
+is still accepted. The `u10_*` tests in `decisions.rs` leave the key out and
+expect a commit.
 
 ## Assumptions
 
@@ -51,11 +58,16 @@ none
 
 ## Next
 
-- Bring PR #207 into this branch, or base the fix on its head.
-- Then make the author and edit checks fail closed, and add the title check
-  and the queue fork check.
-- The owner needs to allow test changes: add `user`, `node_id` and
-  `author_association` to the issues in `forge.rs`, and `head.repo` to the PRs
-  in `decisions.rs`. After that the guard can require `head.repo`.
+- QUESTION: May the next run change existing tests? The issues in `forge.rs`
+  need `user`, `node_id` and `author_association`, and the PRs in
+  `decisions.rs` need `head.repo`. Without this the two failing tests cannot
+  pass honestly, and another run will end the same way.
+- QUESTION: Should PR #207 be brought into this branch first (recommended)? The
+  other choice is to build the checks of #183 anew here, which would likely
+  conflict with #207.
+- After both, make the author and edit checks fail closed, require
+  `head.repo`, and add the title check and the queue fork check.
 - Still untested: the refusal of a head in another, existing repository, and a
   failing edits query.
+- The CI log given to this run holds database messages and runner cleanup, not
+  the test failures. The results above are from the local run.
