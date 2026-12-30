@@ -4,7 +4,7 @@
 
 - The rule is built in `crates/b42-bug/src/adoption.rs`.
 - The store functions are built in `crates/b42-store/src/adoptions.rs`.
-- New migration `0051_adoptions.sql`: table `adoptions`,
+- New migration `0052_adoptions.sql`: table `adoptions`,
   `bugs.text_taken_at` and `inbox_items.told_forgotten`.
 - PR #207's item is used: kind `exception`, subject `issue #<n>`. A newly
   raised item has the options `ok` and `adopted`. Closing adds `adopted` to
