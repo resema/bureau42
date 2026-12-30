@@ -5,7 +5,7 @@
 - `b42 deploy` goes `building`, `rehearsing`, `waiting`, then as before. All of
   it is in `crates/b42/src/deploy.rs`; `rehearsal.rs`, `target.rs` and
   `install.rs` are unchanged.
-- Migration `0055_deploy_rehearsing.sql` lets `deploys.state` take
+- Migration `0056_deploy_rehearsing.sql` lets `deploys.state` take
   `rehearsing`.
 - A leftover rehearsal is removed right after the deploy lock is taken.
 - A failed or impossible rehearsal ends the deploy as `failed`, with no hold,
