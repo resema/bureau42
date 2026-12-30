@@ -275,7 +275,8 @@ fn run_lines(r: &RunRow, selected: bool, w: usize) -> Vec<Line<'static>> {
 /// The window bar: used share in cells, the guard's mark at the limit.
 fn bar(v: &CostView, width: usize) -> Line<'static> {
     let share = v.window.claude_pct.map_or(0.0, |pct| pct / 100.0);
-    let colour = if v.window.held() { RED } else { GREEN };
+    let held = v.window.five_hour_full() || v.window.usage_limit.is_some();
+    let colour = if held { RED } else { GREEN };
     let used = (share.clamp(0.0, 1.0) * width as f64).round() as usize;
     let mark = ((v.window.limit * width as f64).round() as usize).min(width.saturating_sub(1));
     Line::from(
@@ -346,7 +347,8 @@ impl Widget for Screen<'_> {
         // The plan window.
         let win = &v.window;
         let known = win.claude_pct.is_some();
-        let colour = if win.held() {
+        let week = win.week_hold();
+        let colour = if win.five_hour_full() || win.usage_limit.is_some() {
             RED
         } else if !known {
             YELLOW
@@ -356,7 +358,7 @@ impl Widget for Screen<'_> {
         let used = match win.claude_pct {
             Some(pct) => format!(
                 "{pct:.0}% used{}",
-                win.frees_at
+                win.five_hour_frees_at
                     .as_deref()
                     .map(|t| format!(" · resets {t}"))
                     .unwrap_or_default()
@@ -380,13 +382,19 @@ impl Widget for Screen<'_> {
                 row(Line::styled(l, bold(RED)), None, &mut y);
             }
         }
+        if let Some(week) = &week {
+            let note = format!("new runs wait (SYS-38): {week} · free {}", week.frees_at);
+            for l in wrap(&note, w) {
+                row(Line::styled(l, bold(RED)), None, &mut y);
+            }
+        }
         if let (false, Some(why)) = (known, &win.unread) {
             let note = format!("new runs wait (SYS-38) · the usage cannot be read: {why}");
             for l in wrap(&note, w) {
                 row(Line::styled(l, bold(RED)), None, &mut y);
             }
-        } else if win.usage_limit.is_some() {
-            // Said above: none of the notes below holds while the usage limit does.
+        } else if win.usage_limit.is_some() || week.is_some() {
+            // Said above: none of the notes below holds while one of these does.
         } else if !known {
             let note = "No current reading of the plan usage; it is read before the next run.";
             for l in wrap(note, w) {
@@ -422,12 +430,14 @@ impl Widget for Screen<'_> {
                 Line::styled(
                     clip(
                         &format!(
-                            "7 days {:.0} % used · frees {} · no guard on it",
-                            seven.pct, seven.frees_at
+                            "7 days {:.0} % used · frees {} · runs wait at {:.0} %",
+                            seven.pct,
+                            seven.frees_at,
+                            win.limit * 100.0
                         ),
                         w,
                     ),
-                    dim(),
+                    if week.is_some() { fg(RED) } else { dim() },
                 ),
                 None,
                 &mut y,
@@ -765,7 +775,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("7 days 11 % used · frees Mon 09:00 · no guard on it"),
+            text.contains("7 days 11 % used · frees Mon 09:00 · runs wait at 85 %"),
             "{text}"
         );
     }
