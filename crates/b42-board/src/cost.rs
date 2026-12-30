@@ -11,6 +11,9 @@
 //! The plan window comes from [`b42_store::usage::PlanWindow`], the same figures the usage
 //! guard (SYS-38) uses.
 //!
+//! Codex runs cost dollars, not pu (#190): [`Codex`] holds their spend and budgets, and none of
+//! it is added to the figures above.
+//!
 //! `ASSUMPTION`: CI minutes and the cost of sessions outside bureau42 (the orchestrator, the
 //! board chat) are not recorded yet; their rows say so. The merge queue costs no tokens itself.
 
@@ -119,6 +122,38 @@ impl Outcome {
     }
 }
 
+/// The Codex spend of this month and of today against the budgets (#190), in dollars.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Codex {
+    pub month_usd: f64,
+    pub day_usd: f64,
+    pub month_budget_usd: f64,
+    /// `None`: no daily budget is set.
+    pub day_budget_usd: Option<f64>,
+}
+
+impl Codex {
+    /// Whether the spend used up a budget, so that new Codex runs wait.
+    pub fn full(&self) -> bool {
+        self.month_usd >= self.month_budget_usd
+            || self.day_budget_usd.is_some_and(|b| self.day_usd >= b)
+    }
+
+    /// `codex month $1.25 of $10.00 · today $1.25 of $1.00 (runs wait)`.
+    pub fn text(&self) -> String {
+        let part = |spend: f64, budget: Option<f64>| match budget {
+            Some(b) if spend >= b => format!("${spend:.2} of ${b:.2} (runs wait)"),
+            Some(b) => format!("${spend:.2} of ${b:.2}"),
+            None => format!("${spend:.2}"),
+        };
+        format!(
+            "codex month {} · today {}",
+            part(self.month_usd, Some(self.month_budget_usd)),
+            part(self.day_usd, self.day_budget_usd)
+        )
+    }
+}
+
 /// A step run as the database holds it, with the owner it belongs to.
 #[derive(Debug, Clone)]
 pub struct RunInput {
@@ -142,6 +177,12 @@ pub struct RunInput {
     /// The handoff of the run's feature or bug when this run is the newest of the step that
     /// wrote it; empty otherwise.
     pub handoff: String,
+    /// The CLI it ran on, `claude` or `codex`; `None` in the `--demo` data.
+    pub cli: Option<String>,
+    /// A Codex run's dollars; `None` for a Claude run.
+    pub cost_usd: Option<f64>,
+    /// Whether `cost_usd` is an estimate.
+    pub cost_estimated: bool,
 }
 
 /// One step kind's runs of today.
@@ -190,6 +231,8 @@ pub struct CostInput {
     /// Plan usage of the runs in flight.
     pub running_pu: f64,
     pub window: PlanWindow,
+    /// `None` in the `--demo` data: nothing of Codex is drawn then.
+    pub codex: Option<Codex>,
     pub kinds: Vec<KindInput>,
     pub ci: Option<CiToday>,
     pub extra_kinds: Vec<ExtraKind>,
@@ -220,6 +263,9 @@ pub struct RunRow {
     pub model: Option<String>,
     pub has_transcript: bool,
     pub handoff: String,
+    pub cli: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub cost_estimated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,6 +279,7 @@ pub struct CostView {
     pub per_feature: Option<(f64, i64)>,
     pub running_pu: f64,
     pub window: PlanWindow,
+    pub codex: Option<Codex>,
     pub kinds: Vec<KindRow>,
     pub ci: Option<CiToday>,
     pub extra_kinds: Vec<ExtraKind>,
@@ -251,6 +298,7 @@ impl Default for CostView {
             planned_features: 0,
             running_pu: 0.0,
             window: PlanWindow::unread(0.0, b42_store::usage::DEFAULT_WINDOW_PU),
+            codex: None,
             ci: None,
             extra_kinds: vec![],
             kinds: vec![],
@@ -328,6 +376,9 @@ pub fn build(i: CostInput) -> CostView {
                 model: r.model,
                 has_transcript: r.has_transcript,
                 handoff: r.handoff,
+                cli: r.cli,
+                cost_usd: r.cost_usd,
+                cost_estimated: r.cost_estimated,
             }
         })
         .collect();
@@ -341,6 +392,7 @@ pub fn build(i: CostInput) -> CostView {
             .then(|| (i.planned_pu / i.planned_features as f64, i.planned_features)),
         running_pu: i.running_pu,
         window: i.window,
+        codex: i.codex,
         kinds,
         ci: i.ci,
         extra_kinds: i.extra_kinds,
@@ -352,12 +404,27 @@ impl CostView {
     /// The one line of the runs tab: `cost  today 0.95 pu · $3.80   plan window 38 % · runs
     /// wait at 85 %   running now 0.07 pu   4 data ›`. CI is left out until it is recorded.
     pub fn line(&self) -> String {
-        line(self.today_pu, self.running_pu, &self.window)
+        line_with_codex(
+            self.today_pu,
+            self.running_pu,
+            &self.window,
+            self.codex.as_ref(),
+        )
     }
 }
 
-/// See [`CostView::line`]; the loader of `b42 cost --line` has only these three figures.
+/// [`line`] without a Codex part.
 pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
+    line_with_codex(today_pu, running_pu, w, None)
+}
+
+/// See [`CostView::line`]; the loader of `b42 cost --line` has only these four figures.
+pub fn line_with_codex(
+    today_pu: f64,
+    running_pu: f64,
+    w: &PlanWindow,
+    codex: Option<&Codex>,
+) -> String {
     let pct = format!("{:.0} % ({})", w.share() * 100.0, w.source.label());
     let win = if let Some(week) = w.week_hold() {
         // #233: named before the other holds, it usually ends last.
@@ -401,8 +468,9 @@ pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
             .map_or(String::new(), |t| format!(" · frees {t}"));
         format!("{pct}{frees} · runs wait at {:.0} %", w.limit * 100.0)
     };
+    let codex = codex.map_or(String::new(), |c| format!("   {}", c.text()));
     format!(
-        "cost  today {today_pu:.2} pu · ${:.2}   plan window {win}   running now {running_pu:.2} pu   4 data ›",
+        "cost  today {today_pu:.2} pu · ${:.2}   plan window {win}   running now {running_pu:.2} pu{codex}   4 data ›",
         usd(today_pu)
     )
 }
@@ -485,6 +553,9 @@ mod tests {
             model: Some("claude-sonnet-5-5".into()),
             has_transcript: true,
             handoff: String::new(),
+            cli: None,
+            cost_usd: None,
+            cost_estimated: false,
         }
     }
 
