@@ -21,6 +21,7 @@
 //! `step_runs` columns hold tokens used, not a limit).
 
 use crate::model::Key;
+use b42_store::connections::Connections;
 use b42_store::heartbeat;
 
 /// A feature in one of these states is over; it need not change.
@@ -80,6 +81,8 @@ pub struct DbInput {
     /// Reserved ID blocks: kind and number of blocks.
     pub id_blocks: Vec<(String, i64)>,
     pub tables: Vec<TableRow>,
+    /// The server's connections and who holds them.
+    pub connections: Connections,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -91,6 +94,7 @@ pub struct DbView {
     pub heartbeat_age: Option<f64>,
     pub watch: Vec<Watch>,
     pub tables: Vec<TableRow>,
+    pub connections: Connections,
 }
 
 /// `2 s`, `14 m`, `3 h`, `2 d`.
@@ -250,6 +254,7 @@ pub fn build(i: DbInput) -> DbView {
         heartbeat_age: i.heartbeat_age,
         watch,
         tables: i.tables,
+        connections: i.connections,
     }
 }
 
