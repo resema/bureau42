@@ -243,8 +243,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         return Err(e);
     }
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
-        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, story_id) \
-         values ($1, $2, $3, 'running', $4, $5, $6) returning id"
+        "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, story_id, \
+         agent) values ($1, $2, $3, 'running', $4, $5, $6, $7) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -252,6 +252,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     .bind(&spec.model)
     .bind(&session_id)
     .bind(&spec.story_id)
+    .bind(agent.id().0)
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {

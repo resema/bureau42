@@ -6,6 +6,7 @@ use b42_agent::AgentCli;
 use sqlx::PgPool;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A whole transcript as readable text.
@@ -77,12 +78,26 @@ pub async fn follow<W: Write>(
     }
 }
 
-/// `b42 step follow <run-id>`.
-pub async fn run(agent: &dyn AgentCli, run_id: i64) -> Result<i32> {
+/// The agent `step_runs` recorded for a run; `None` for a run from before it was recorded.
+async fn recorded_agent(pool: &PgPool, run_id: i64) -> Result<Option<String>> {
+    sqlx::query_scalar("select agent from step_runs where id = $1")
+        .bind(run_id)
+        .fetch_optional(pool)
+        .await?
+        .with_context(|| format!("no step run {run_id}"))
+}
+
+/// `b42 step follow <run-id>`. `adapter` gives the adapter of the run's recorded agent; the
+/// runner knows no CLI itself.
+pub async fn run(
+    adapter: impl FnOnce(Option<&str>) -> Result<Arc<dyn AgentCli>>,
+    run_id: i64,
+) -> Result<i32> {
     let pool = b42_store::connect_from_env().await?;
+    let agent = adapter(recorded_agent(&pool, run_id).await?.as_deref())?;
     let runs_dir = crate::runner::default_runs_dir();
     follow(
-        agent,
+        agent.as_ref(),
         &pool,
         run_id,
         &runs_dir,

@@ -117,6 +117,16 @@ fn adapter(name: &str) -> Option<Adapter> {
     }
 }
 
+/// The adapter of the agent a run recorded (`step_runs.agent`), whatever the table names now.
+/// ASSUMPTION: a run without a record (from before #229) is read as the default agent's,
+/// Claude's, as every run was until then.
+pub fn recorded_agent(recorded: Option<&str>) -> Result<Arc<dyn AgentCli>> {
+    let name = recorded.unwrap_or(DEFAULT_AGENT);
+    let (agent, _) =
+        adapter(name).with_context(|| format!("no adapter for the run's agent {name:?}"))?;
+    Ok(agent)
+}
+
 /// The adapter that reads the plan usage for the daemon: the plan window is the Claude
 /// account's, whatever the steps run on.
 pub fn plan_agent() -> Arc<dyn AgentCli> {
@@ -232,6 +242,15 @@ mod tests {
         let route = r.route("fix");
         assert_eq!(route.agent.id().0, "claude");
         assert_eq!(route.model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn a_recorded_agent_gets_its_own_adapter() {
+        let id = |r| recorded_agent(r).map(|a| a.id().0);
+        assert_eq!(id(Some("codex")).unwrap(), "codex");
+        assert_eq!(id(Some("claude")).unwrap(), "claude");
+        assert_eq!(id(None).unwrap(), "claude");
+        assert!(id(Some("gemini")).is_err());
     }
 
     #[test]
