@@ -321,6 +321,11 @@ the cap across passes and features. (Owner, 2026-12-25.)
 WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
 a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
 
+This holds for the 5-hour and the seven-day window: either one stops new runs,
+and THE SYSTEM SHALL say which window holds and when it frees. (Issue #233.)
+ASSUMPTION: one limit applies to both windows, and what is expected of runs in
+flight is counted against the 5-hour window only.
+
 WHILE runs are in flight, THE SYSTEM SHALL start a run only if the usage, the
 usage expected of the runs in flight and that of the new run together stay
 under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
@@ -699,6 +704,11 @@ stubs. THE SYSTEM SHALL reject a Build step that leaves more `todo!()` or
 a Test commit and no test is reported as failed, THE SYSTEM SHALL tell the step
 to add a stub. The reproduce step of a bug gets no stubs. (G5 Q3 A; ADR-0012.)
 
+ASSUMPTION (bug #268): the Test step may also add the manifest of a new crate,
+`crates/<name>/Cargo.toml`: `[package]`, `name = "<name>"` and the keys
+`version`, `edition`, `license` and `publish` with `.workspace = true`, with no
+dependencies and nothing else.
+
 ASSUMPTION: the daemon reads the added lines only, not where they land, and no
 Rust beyond this list; a new variant of an enum that is matched exhaustively
 cannot be stubbed.
@@ -747,7 +757,13 @@ SYSTEM SHALL report that step as stuck since it started. (StR-1.)
 WHEN `b42 stuck` finds a pull request that has been in the merge queue for 30
 minutes without a change, THE SYSTEM SHALL report it as stuck since its last
 change. (StR-1. `ASSUMPTION`: the states `queued`, `updating` and `checking`,
-and the entry's `updated_at`.)
+and the entry's `updated_at`.) THE SYSTEM SHALL NOT report a `queued` entry
+while an entry of the same repository that was added before it is `updating` or
+`checking`, nor, while a queue run holds the repository, while any of its
+entries is. WHILE a queue run holds the repository, THE SYSTEM SHALL report an
+entry in `checking` only after 60 minutes without a change. (Bug #202.
+`ASSUMPTION`: the 60 minutes, and that the run's lock shows it is waiting for
+CI.)
 
 ### SYS-75 An unreadable database is not "nothing is stuck"
 
@@ -1395,3 +1411,80 @@ WHILE bureau42 is paused, THE SYSTEM SHALL NOT report a queue entry that only
 waits for the resume as stuck, neither in `b42 stuck` nor in the observer, and
 SHALL count its time under SYS-74 from the resume. (StR-102. `ASSUMPTION`: the
 whole entry.)
+
+## Feature 230: add an agent CLI in one place
+
+From [the feature](../features/230/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. Once it does, SYS-166 narrows
+SYS-15, SYS-38 and SYS-45 for a CLI without usage readings, SYS-165 narrows
+SYS-44, SYS-169 replaces the named vendor APIs of SYS-101, and SYS-164 amends
+[ADR-0009](../arc42/09-decisions/ADR-0009-run-panes-are-interactive.md) for a
+CLI without interactive mode (`ASSUMPTION`).
+
+### SYS-160 The places a new CLI touches
+
+THE SYSTEM SHALL let an agent CLI be added by changing only its own adapter
+crate, one arm of the registry, one install step in the agent image, one entry
+in the host's settings file and its credential in the Keychain item the adapter
+names, as `docs/how-to/add-an-agent-cli.md` describes with a template adapter
+crate. (StR-91. `ASSUMPTION`: the template compiles and is tested.)
+
+### SYS-161 A run is read by its own adapter
+
+WHEN THE SYSTEM reads, shows or meters a step run, THE SYSTEM SHALL use the
+adapter of the agent recorded for that run, also after the settings route the
+step elsewhere. (StR-92.)
+
+### SYS-162 No CLI's facts outside its adapter
+
+THE SYSTEM SHALL take the plan limits, the cost figures and the pane titles of
+a run from the adapter of its agent or make them the same for every agent, and
+SHALL run every agent in its container as one neutral user. (StR-92.
+`ASSUMPTION`: the neutral user `agent`.)
+
+### SYS-163 CI fails on a named adapter
+
+WHEN shipped code or a dependency outside the registry and the adapter crates
+names an adapter crate, THE SYSTEM SHALL fail CI of bureau42's repository and
+name the file and the crate. (StR-92. `ASSUMPTION`: tests and dev-dependencies
+are not checked.)
+
+### SYS-164 A CLI without interactive mode
+
+WHEN a step would run interactively and its adapter has no interactive mode,
+THE SYSTEM SHALL run it headless and follow its output in its run pane. (StR-92.
+`ASSUMPTION`: the whole entry.)
+
+### SYS-165 A CLI without permission prompts
+
+WHERE an adapter has no permission prompts, THE SYSTEM SHALL run its CLI with
+every tool allowed inside the step's container and raise no permission item for
+it. (StR-92. `ASSUMPTION`: the whole entry.)
+
+### SYS-166 A CLI without usage readings
+
+WHERE an adapter has no usage readings, THE SYSTEM SHALL start its runs with no
+plan window, count them in no other agent's window, record no plan usage for
+them (not zero), estimate no usage, pu or dollars, leave them out of the pu,
+dollar and budget figures and say so in the cost pane. (StR-92. `ASSUMPTION`:
+the whole entry; a limit the CLI reports when hit still makes its runs wait.)
+
+### SYS-167 A CLI that chooses its own session id
+
+WHERE an adapter cannot take a session id from THE SYSTEM, THE SYSTEM SHALL
+record the id the CLI reports, or none, and SHALL find the run's pane and
+transcript without one chosen in advance. (StR-92. `ASSUMPTION`: the whole
+entry.)
+
+### SYS-168 One contract for every adapter
+
+THE SYSTEM SHALL test every adapter in the workspace against the same contract,
+a recorded stream and the fallback of each capability it lacks included.
+(StR-91, StR-92. `ASSUMPTION`: the fallbacks are part of the contract.)
+
+### SYS-169 A new CLI stays inside the step's limits
+
+THE SYSTEM SHALL take from a step's adapter the hosts its CLI needs and the
+forms of its login, and SHALL apply them to the allowed list of that step's
+container and to the scan of its pushes, as SYS-101 and SYS-103 require.
+(StR-31, StR-32, StR-91. `ASSUMPTION`: the whole entry.)

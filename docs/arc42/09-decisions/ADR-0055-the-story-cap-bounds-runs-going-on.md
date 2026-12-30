@@ -32,6 +32,10 @@ All of this is `ASSUMPTION`.
 3. Every other story counts as before. A deploy's hold and the rest of
    ADR-0013 stand, also that the cap holds across passes and features.
 
+Bug #258 (2026-12-30) widens decision 2 (`ASSUMPTION` until the owner merges
+the fix): a `building` story with no green commit and no run going on does not
+count, whatever it waits for: a retry, the owner, the plan window or a limit.
+
 ## Options considered
 
 | Option | Means |

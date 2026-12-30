@@ -283,6 +283,19 @@ pub trait CodeHost: Send + Sync {
     async fn conflict_files(&self, _repo: &RepoRef, _branch: &str) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
+    /// Commit `text` as the file `path` on `branch`, only if the file there is still `read`.
+    /// A host that cannot returns an error.
+    async fn commit_file(
+        &self,
+        _repo: &RepoRef,
+        _branch: &str,
+        _path: &str,
+        _read: &str,
+        _text: &str,
+        _message: &str,
+    ) -> Result<()> {
+        anyhow::bail!("this code host cannot commit a file")
+    }
     /// CI of the default branch at `sha`.
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;
     /// Ask for the failed CI runs of `sha` to run again. A host that cannot does nothing.
@@ -331,4 +344,8 @@ pub trait Inbox: Send + Sync {
     ) -> Result<i64>;
     /// The owner's answer, if given.
     async fn answer(&self, item: i64) -> Result<Option<String>>;
+    /// Show the toast of an item that is already inserted (SYS-11).
+    async fn toast(&self, _item: i64) -> Result<()> {
+        Ok(())
+    }
 }
