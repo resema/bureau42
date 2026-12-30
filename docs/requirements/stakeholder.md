@@ -124,3 +124,14 @@ time, and nobody else can. (Issue #209.)
 
 bureau42 does not act on text in an issue that someone else wrote or changed
 unless the owner adopted that text. (Issue #209; `ASSUMPTION`: the wording.)
+
+### StR-101 Stop new work at once
+
+The owner stops bureau42 from starting new work at once, without a deploy and
+without editing the database, lets what runs finish, and starts it again when
+they choose. (Owner, 2026-12-28, issue #234.)
+
+### StR-102 See that bureau42 is paused
+
+The owner sees that bureau42 is paused, since when and why, on the board, in the
+status line and in the Inbox. (Issue #234.)
