@@ -26,6 +26,12 @@ const PGDATA: &str = "/var/lib/postgresql/data";
 const LOGIN_LIMIT: Duration = Duration::from_secs(60);
 /// `remove` has a time of its own.
 const REMOVE_LIMIT: Duration = Duration::from_secs(120);
+/// How long the look for what a failed `remove` left may take.
+const LIST_LIMIT: Duration = Duration::from_secs(10);
+/// How often a heartbeat is looked for.
+const POLL: Duration = Duration::from_millis(500);
+/// How many lines of each log a failure keeps.
+const LAST_LINES: usize = 20;
 
 /// One rehearsal of the deploy `id`, of the builds `old` and `new`.
 pub struct Rehearsal {
@@ -242,8 +248,168 @@ pub struct Failure {
 impl Rehearsal {
     /// Every step of arc42 06, `remove` after every end. `log` takes the lines of the log.
     pub async fn run(&self, limits: Limits, log: &(dyn Fn(&str) + Sync)) -> Result<(), Failure> {
-        todo!()
+        // The steps end where the time kept for `remove` begins.
+        let until = Instant::now() + limits.all.saturating_sub(limits.remove);
+        let mut step = "database";
+        let passed = self
+            .ending_at(until)
+            .steps(limits.heartbeat, &mut step, log)
+            .await;
+
+        // Read before `remove` takes the files.
+        let last_lines = last_lines(&self.live.home.join(FOLDER));
+        let mut failure = passed.err().map(|e| Failure {
+            step,
+            reason: format!("{e:#}"),
+            last_lines: last_lines.clone(),
+        });
+        if let Some(f) = &failure {
+            log(&format!("rehearsal: {}: failed: {}", f.step, f.reason));
+            log(&f.last_lines);
+        }
+
+        match remove_within(&self.live, limits.remove).await {
+            Ok(()) => log("rehearsal: remove: passed"),
+            Err(e) => {
+                let reason = format!("{e:#}; left: {}", left(&self.live).await);
+                log(&format!("rehearsal: remove: failed: {reason}"));
+                match &mut failure {
+                    // The step that failed first stays the one that is told.
+                    Some(f) => f.reason = format!("{}; remove failed: {reason}", f.reason),
+                    None => {
+                        log(&last_lines);
+                        failure = Some(Failure {
+                            step: "remove",
+                            reason,
+                            last_lines,
+                        });
+                    }
+                }
+            }
+        }
+        failure.map_or(Ok(()), Err)
     }
+
+    /// This rehearsal with `until` as the deadline of its steps, or the live target's if that
+    /// is sooner.
+    fn ending_at(&self, until: Instant) -> Rehearsal {
+        let mut live = self.live.clone();
+        live.deadline = Some(live.deadline.map_or(until, |at| at.min(until)));
+        Rehearsal::new(
+            live,
+            self.id,
+            &self.old,
+            &self.new,
+            self.herdr.clone(),
+            self.added.clone(),
+        )
+    }
+
+    /// The steps before `remove`; `step` is the one that runs.
+    async fn steps(
+        &self,
+        heartbeat: Duration,
+        step: &mut &'static str,
+        log: &(dyn Fn(&str) + Sync),
+    ) -> Result<()> {
+        let mut next = |name: &'static str| {
+            log(&format!("rehearsal: {step}: passed"));
+            *step = name;
+        };
+        let second = self.database().await?;
+        next("dump");
+        self.dump(&second).await?;
+        next("restore");
+        self.restore(&second).await?;
+        next("empty");
+        self.empty(&second).await?;
+        // Both stops are the old build's, as in a rollback.
+        let old = release::dir(&second.home, &self.old);
+        next("start old");
+        start(&second, &self.old, heartbeat).await?;
+        next("stop old");
+        second.stop(&old).await?;
+        next("start new");
+        let before = migrations(&second).await?;
+        start(&second, &self.new, heartbeat).await?;
+        next("stop new");
+        second.stop(&old).await?;
+        next("start old again");
+        if migrations(&second).await? != before {
+            self.restore(&second).await?;
+            self.empty(&second).await?;
+        }
+        start(&second, &self.old, heartbeat).await?;
+        // The last one has no next step to report it.
+        next("remove");
+        Ok(())
+    }
+}
+
+/// Point `current` of `second` at `sha`, `b42 up`, and wait for its heartbeat.
+async fn start(second: &Target, sha: &str, heartbeat: Duration) -> Result<()> {
+    release::switch(&second.home, sha)?;
+    let since = second.now().await?;
+    second.start(&release::current(&second.home)).await?;
+    second.await_beat(sha, &since, heartbeat, POLL).await
+}
+
+/// The migrations the database of `second` has, as one string.
+async fn migrations(second: &Target) -> Result<String> {
+    second
+        .bounded(async {
+            let mut c = sqlx::PgConnection::connect_with(&second.database).await?;
+            Ok(sqlx::query_scalar(
+                "select coalesce(string_agg(version::text, ',' order by version), '') \
+                 from _sqlx_migrations",
+            )
+            .fetch_one(&mut c)
+            .await?)
+        })
+        .await
+}
+
+/// The last lines of the logs of the rehearsal in `folder`.
+fn last_lines(folder: &Path) -> String {
+    let tail = |name: &str| {
+        // A link in place of the folder does not lead to the rehearsal's logs.
+        let text = if folder.is_symlink() {
+            Vec::new()
+        } else {
+            std::fs::read(folder.join(name)).unwrap_or_default()
+        };
+        let text = String::from_utf8_lossy(&text);
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(LAST_LINES)..].join("\n")
+    };
+    format!(
+        "daemon.log:\n{}\nherdr server.log:\n{}",
+        tail("daemon.log"),
+        tail("herdr/server.log")
+    )
+}
+
+/// What a failed `remove` left of the rehearsal: its containers and its folder.
+async fn left(live: &Target) -> String {
+    let label = format!("label={LABEL}={}", live.home.display());
+    let mut list = Command::new("docker");
+    list.args(["ps", "-a", "--filter", &label, "--format", "{{.Names}}"]);
+    let found = async {
+        let deadline = Some(Instant::now() + LIST_LIMIT);
+        target::output(&mut list, live.log_file()?, deadline).await
+    };
+    let mut left: Vec<String> = match found.await {
+        Ok(names) => names
+            .split_whitespace()
+            .map(|name| format!("container {name}"))
+            .collect(),
+        Err(_) => vec![format!("containers unknown (look for {label})")],
+    };
+    let folder = live.home.join(FOLDER);
+    if folder.exists() || folder.is_symlink() {
+        left.push(folder.display().to_string());
+    }
+    left.join(", ")
 }
 
 /// An error when the home, herdr directory or database of `second` are the live ones.
@@ -265,13 +431,18 @@ pub fn check_apart(live: &Target, second: &Target) -> Result<()> {
 
 /// Step `remove`: what is there of the rehearsal of the live instance's home.
 pub async fn remove(live: &Target) -> Result<()> {
+    remove_within(live, REMOVE_LIMIT).await
+}
+
+/// [`remove`] with `limit` as its time.
+async fn remove_within(live: &Target, limit: Duration) -> Result<()> {
     let folder = live.home.join(FOLDER);
     // No password is known here, and nothing that only stops needs the database.
     let nowhere = "postgres://postgres@127.0.0.1:1/none";
     let mut second = live.clone();
     second.home = folder.clone();
     second.env = Environment::Only(fixed_environment(&folder, nowhere));
-    second.deadline = Some(Instant::now() + REMOVE_LIMIT);
+    second.deadline = Some(Instant::now() + limit);
     if let Some(dir) = second.log.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -310,7 +481,13 @@ async fn stop(live: &Target, second: &Target) -> Result<()> {
     if current.join("b42").is_file() {
         // A release that cannot stop must not keep the leftover: herdr is stopped below, and
         // the daemon lock says whether that was enough.
-        if let Err(e) = second.b42(&current, &["down"]).await {
+        // Half the time at most: one that hangs leaves time for herdr and the container.
+        let mut down = second.clone();
+        down.deadline = second.deadline.map(|at| {
+            let now = Instant::now();
+            now + at.saturating_duration_since(now) / 2
+        });
+        if let Err(e) = down.b42(&current, &["down"]).await {
             use std::io::Write;
             writeln!(second.log_file()?, "rehearsal: b42 down: {e:#}")?;
         }
