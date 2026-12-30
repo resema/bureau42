@@ -28,6 +28,7 @@ async fn sys12_migrations_create_all_tables() {
         names,
         [
             "accepts",
+            "adoptions",
             "auto_decisions",
             "auto_left",
             "auto_mode",
