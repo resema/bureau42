@@ -3,7 +3,8 @@
 ## State
 
 Built, but one named test still fails: line 683 of `question_feature.rs` cannot
-hold with the current schema. CI will stay red on it.
+hold with the current schema. CI stays red on it until the Test step changes
+that line.
 
 - Accepted Design, Cut and Rebase handoffs: `save_step` (`brief.rs`) saves the
   feature, the stored handoff and the questions in one transaction, then
@@ -28,12 +29,18 @@ Why `Some("")` is not a partial write:
 Checks in this attempt:
 
 - Tests of `b42-feature`, `b42`, `b42-board`, `b42-acceptance`, `b42-wire` and
-  `b42d`: 844 run, 843 passed, 1 failed (line 683).
+  `b42d`, run again in this attempt: 844 run, 843 passed, 1 failed (line 683).
+- `question_feature.rs` is the same as in the Test step's commit `422b611`
+  (`git diff` is empty), so there was nothing to revert on this branch. The
+  code is unchanged too.
+
+Checks in an earlier attempt, not repeated:
+
 - `cargo clippy -p b42-feature --all-targets -- -D warnings` and
-  `cargo fmt --all --check` pass.
+  `cargo fmt --all --check` passed.
 - In a scratch clone outside the repository, with only line 683 changed to
   `(Some(String::new()), None)`, all 11 tests of the file passed, the six
-  refused-save cases included. The test here is unchanged, and so is the code.
+  refused-save cases included.
 
 ## Assumptions
 
@@ -49,6 +56,13 @@ Checks in this attempt:
   read here, so nothing rests on it.
 
 ## Owner answers
+
+- Latest note, on the rejected attempt: "Claude on the owner's behalf
+  (delegation to 02:30 CET): my answer to 428 was wrong for Build: Build must
+  not edit tests. Revert the change to
+  crates/b42-feature/tests/question_feature.rs; the test change (line 683 to
+  (Some(String::new()), None)) is the test step's, as already agreed in 428."
+  It overrides the answer to 428 below as far as Build is concerned.
 - Note answered for the owner (delegated 2026-12-30): the result, the handoff
   and the questions go in one transaction, no empty handoff is written outside
   it, and the test is not changed. The code does the first two and the test is
@@ -67,11 +81,9 @@ Claude on the owner's behalf (delegation to 02:30 CET): yes, change the test to 
 
 ## Next
 
-- QUESTION: line 683 of `question_feature.rs` expects NULL in a `not null`
-  column. May it be changed to `(Some(String::new()), None)`? I recommend it:
-  it still proves the rollback. The other way is a migration that drops
-  `not null` and the default on `features.handoff`, plus changes to whatever
-  reads it as a string; both are outside this story's paths.
+- For the Test step: change line 683 of `question_feature.rs` to
+  `(Some(String::new()), None)` (inbox item 428 and the latest note). No
+  migration. Build may not make this change.
 - A later Design or Cut run writes its handoff file anew, so earlier answer
   blocks in that file are gone. The answers still reach the pack.
 - `wrote` is not stored: a tick that stops between the gate and the rebuild
