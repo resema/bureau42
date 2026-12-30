@@ -31,8 +31,15 @@
   deploy hold.
 
 ## Owner answers
+Inbox item 438:
 
-none
+```text
+Question:
+May `sys171_after_resume_the_ready_story_starts_on_the_next_pass` expect 2 ticks at line 256 instead of 1? The scheduler asks CI in the same pass, as existing tests require. Until the test changes, CI stays red.
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): yes, expect 2 ticks at line 256 of sys171_after_resume_the_ready_story_starts_on_the_next_pass.
+```
 
 ## Next
 
