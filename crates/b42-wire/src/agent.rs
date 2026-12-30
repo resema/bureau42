@@ -301,8 +301,10 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     // SYS-64: a deploy's hold waits the same way.
                     // #159: so does a hit usage limit.
                     // F188: and a bug put first.
+                    // SYS-120: and a budget with no room.
                     Some(
                         RunnerError::UsageGuard { .. }
+                        | RunnerError::Budget(_)
                         | RunnerError::Held { .. }
                         | RunnerError::BugFirst { .. }
                         | RunnerError::UsageLimit(_),
