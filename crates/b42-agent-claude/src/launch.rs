@@ -28,6 +28,67 @@ pub fn claude_command(prompt: &str, model: &str, effort: &str) -> Vec<String> {
     c
 }
 
+/// The only tools the deciding run has (ADR-0035 point 6).
+const DECIDE_TOOLS: &[&str] = &["Read", "Glob", "Grep", "Write"];
+
+/// The command of the deciding run (ADR-0035 point 6): print mode, permission mode
+/// `default`, so a call that would ask is refused; no repository settings; the one file it may
+/// write is its proposal.
+pub fn claude_decide_command(prompt: &str, model: &str, effort: &str) -> Vec<String> {
+    let mut c: Vec<String> = ["claude", "-p"].map(String::from).into();
+    c.push(prompt.to_owned());
+    for a in [
+        "--model",
+        model,
+        "--effort",
+        effort,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "default",
+        "--strict-mcp-config",
+        // The run's home holds no settings.
+        "--setting-sources",
+        "user",
+        "--add-dir",
+        "/context",
+        "--tools",
+    ] {
+        c.push(a.to_owned());
+    }
+    c.extend(DECIDE_TOOLS.iter().map(|t| (*t).to_owned()));
+    for a in [
+        "--allowedTools",
+        "Edit(//work/.b42/decide.json)",
+        "--disallowedTools",
+        "Bash",
+        "Agent",
+        "WebFetch",
+        "WebSearch",
+        "NotebookEdit",
+    ] {
+        c.push(a.to_owned());
+    }
+    c
+}
+
+/// Whether `line` is the CLI's init line of a run with no tool beyond [`DECIDE_TOOLS`] in
+/// permission mode `default`.
+pub fn is_decide_init_line(line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return false;
+    };
+    v["type"] == "system"
+        && v["subtype"] == "init"
+        && v["permissionMode"] == "default"
+        && v["tools"].as_array().is_some_and(|tools| {
+            tools
+                .iter()
+                .all(|t| t.as_str().is_some_and(|t| DECIDE_TOOLS.contains(&t)))
+        })
+}
+
 /// What an interactive step may do without asking: edits (`acceptEdits`) and these tools.
 /// Anything else asks in the run pane, where herdr shows the run as blocked and the owner
 /// can answer. Owner's choice 2026-12-24, in place of `--dangerously-skip-permissions`, whose
