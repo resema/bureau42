@@ -153,7 +153,11 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
 }
 
 fn refused(g: usage::Guard) -> anyhow::Error {
-    if let Some(hold) = g.window.usage_limit {
+    let week = g.window.week_hold();
+    // #233: the seven day window is named also beside a hit usage limit: it may end later.
+    if week.is_none()
+        && let Some(hold) = g.window.usage_limit
+    {
         return RunnerError::UsageLimit(hold).into();
     }
     RunnerError::UsageGuard {
@@ -165,6 +169,7 @@ fn refused(g: usage::Guard) -> anyhow::Error {
         reserved: g.reserved,
         limit: g.window.limit,
         frees_at: g.window.frees_at,
+        week,
     }
     .into()
 }
