@@ -9,7 +9,7 @@ pub mod selfcontained;
 pub mod store;
 pub mod tui;
 
-pub use author::{Author, author_words, diff_fingerprint};
+pub use author::{Answered, Author, answered, author_words, diff_fingerprint};
 pub use notify::{HerdrNotifier, Notifier};
 pub use selfcontained::assert_self_contained;
 pub use store::{AnswerError, Item, NewItem};

@@ -8,8 +8,8 @@
 
 use crate::gh::{Gh, GhError, enc};
 use anyhow::{Context, Result, anyhow};
-use b42_inbox::Notifier;
 use b42_inbox::decision::{self, Question, RewriteError};
+use b42_inbox::{Answered, Notifier};
 use b42_queue::gh::from_fork;
 use base64::Engine;
 use serde_json::Value;
@@ -25,8 +25,12 @@ pub fn subject(pr: i32) -> String {
 }
 
 /// The commit message of an answer.
-pub fn commit_message(q_id: &str, letter: &str) -> String {
-    format!("{q_id} {letter} decided by the owner")
+pub fn commit_message(q_id: &str, letter: &str, author: &Answered) -> String {
+    if author.unconfirmed {
+        format!("{q_id} {letter} decided by bureau42 in auto mode (ASSUMPTION)")
+    } else {
+        format!("{q_id} {letter} decided by {}", author.words)
+    }
 }
 
 /// The body of an item: the question's context, then every option with its full meaning,
@@ -369,9 +373,19 @@ impl DecisionSync {
                 let answer: String = r.try_get("answer")?;
                 let note: Option<String> = r.try_get("note")?;
                 let day: String = r.try_get("day")?;
-                self.commit_one(github, pr, &path, &q_id, &answer, note.as_deref(), &day)
-                    .await
-                    .with_context(|| format!("PR #{pr} {q_id}"))?;
+                let by = b42_inbox::store::answered_by(&self.pool, item).await?;
+                self.commit_one(
+                    github,
+                    pr,
+                    &path,
+                    &q_id,
+                    &answer,
+                    note.as_deref(),
+                    &day,
+                    &by,
+                )
+                .await
+                .with_context(|| format!("PR #{pr} {q_id}"))?;
                 sqlx::query(
                     "update decision_items set committed_at = now() where inbox_item_id = $1",
                 )
@@ -398,6 +412,7 @@ impl DecisionSync {
         answer: &str,
         note: Option<&str>,
         day: &str,
+        by: &Answered,
     ) -> Result<()> {
         let v: Value = self
             .gh
@@ -417,14 +432,15 @@ impl DecisionSync {
             .read(github, path, branch)
             .await?
             .with_context(|| format!("{path} is not on {branch}"))?;
-        let new = match decision::decide(&text, q_id, answer, note, day) {
+        let unconfirmed = by.unconfirmed.then_some(by.words.as_str());
+        let new = match decision::decide_as(&text, q_id, answer, note, day, unconfirmed) {
             Ok(t) => t,
             // Decided on GitHub in the meantime: nothing to commit.
             Err(RewriteError::AlreadyDecided(_)) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         let content = base64::engine::general_purpose::STANDARD.encode(new);
-        let message = commit_message(q_id, answer);
+        let message = commit_message(q_id, answer, by);
         self.gh
             .api(
                 "PUT",
