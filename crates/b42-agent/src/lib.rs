@@ -286,6 +286,12 @@ pub trait AgentCli: Send + Sync {
     /// [`RunMode::Interactive`].
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch>;
 
+    /// The restricted command of the deciding run (ADR-0035 point 6). An adapter that has
+    /// none refuses.
+    fn restricted_launch(&self, req: &StepRequest) -> Result<Launch> {
+        todo!()
+    }
+
     fn credential(&self) -> CredentialSpec;
 
     /// A fresh decoder for one run.

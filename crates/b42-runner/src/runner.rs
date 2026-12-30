@@ -59,6 +59,14 @@ pub struct StepOutcome {
     pub agent_stderr: String,
 }
 
+impl StepOutcome {
+    /// The proposal of a `decide` run, `.b42/decide.json` as the run left it; `None` when
+    /// the run's checks refuse it (ADR-0035 point 6).
+    pub fn proposal(&self) -> Option<&str> {
+        todo!()
+    }
+}
+
 /// The default runs dir: `$B42_RUNS_DIR` or `~/.local/share/bureau42/runs`.
 pub fn default_runs_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("B42_RUNS_DIR") {
