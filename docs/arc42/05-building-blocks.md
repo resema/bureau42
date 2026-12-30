@@ -219,8 +219,9 @@ A record holds period, item, case, thing, a copy of what was asked, answer,
 why, undo, critical, the judged head and diff fingerprint, the run, the time
 and whether it was kept or undone.
 
-The record copies the text, because an item can be deleted (a superseded
-`deploy` offer). Limits are counted from `auto_decisions` per period and thing.
+The record copies the text, because an item can be deleted (`b42 demo reset`).
+A replaced `deploy` offer is not deleted: it is answered `superseded` (#300).
+Limits are counted from `auto_decisions` per period and thing.
 Switching on while on keeps the period and moves its end.
 
 ## Limit and scan (#184)
