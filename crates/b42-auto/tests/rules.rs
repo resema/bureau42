@@ -327,13 +327,23 @@ fn f179_a_protected_path_merge_of_a_file_of_sys94_waits() {
 
 #[test]
 fn f179_a_protected_path_merge_of_other_files_in_the_own_repository_is_not_held() {
-    // The demo: a bug fix over `crates/b42-queue/**` is answered.
+    // Owner, 2026-12-30 (Inbox 420, 431): every glob of `ask` waits for the owner, so a change
+    // of the merge queue, auto mode's own rules or run isolation is held; only files outside
+    // `ask` are answered.
+    for path in [
+        "crates/b42-queue/src/engine.rs",
+        "crates/b42-auto/src/rules.rs",
+        "crates/b42-runner/src/trusted.rs",
+        "crates/b42-agent-claude/src/launch.rs",
+    ] {
+        assert!(
+            own(Case::ProtectedPath, &[modified(path)]).contains(&Rule::ProtectedFile),
+            "{path}"
+        );
+    }
     let files = [
-        modified("crates/b42-queue/src/engine.rs"),
-        modified("crates/b42-auto/src/rules.rs"),
-        modified("crates/b42-runner/src/trusted.rs"),
-        modified("crates/b42-agent-claude/src/launch.rs"),
-        file("crates/b42-queue/tests/bug.rs", Change::Added),
+        modified("crates/b42-board/src/plan.rs"),
+        file("crates/b42-board/tests/bug.rs", Change::Added),
         modified("README.md"),
     ];
     assert_eq!(own(Case::ProtectedPath, &files), set(&[]));
@@ -428,36 +438,9 @@ fn f179_a_retry_or_a_permission_is_held_by_no_file_rule() {
 
 // The lists and bureau42.toml's `ask` (arc42 08).
 
-/// In `ask`, so the owner approves them, but auto mode may approve them in the owner's place; or
-/// covered here by a wider glob (the four files of `b42-store`).
-const ONLY_IN_ASK: &[&str] = &[
-    "crates/b42-agent-claude/src/launch.rs",
-    "crates/b42-agent-claude/src/permission.rs",
-    "crates/b42-auto/**",
-    "crates/b42-bug/src/handoff.rs",
-    "crates/b42-bug/src/junit.rs",
-    "crates/b42-bug/src/lane.rs",
-    "crates/b42-bug/src/policy.rs",
-    "crates/b42-bug/src/stubs.rs",
-    "crates/b42-bug/src/testid.rs",
-    "crates/b42-confined/**",
-    "crates/b42-feature/src/accept.rs",
-    "crates/b42-feature/src/rebase.rs",
-    "crates/b42-feature/src/story.rs",
-    "crates/b42-inbox/src/store.rs",
-    "crates/b42-queue/**",
-    "crates/b42-runner/src/permission.rs",
-    "crates/b42-runner/src/runtime.rs",
-    "crates/b42-runner/src/trusted.rs",
-    "crates/b42-runner/src/workspace.rs",
-    "crates/b42-store/src/database.rs",
-    "crates/b42-store/src/hold.rs",
-    "crates/b42-store/src/keychain.rs",
-    "crates/b42-store/src/rotate.rs",
-    "crates/b42-wire/src/agent.rs",
-    "crates/b42-wire/src/github.rs",
-    "crates/b42-wire/src/queue.rs",
-];
+/// In `ask` and not in the rules: none. Owner, 2026-12-30 (Inbox 420): auto mode approves no
+/// change to a file of `ask`.
+const ONLY_IN_ASK: &[&str] = &[];
 
 /// Waits in auto mode, though not every change of it asks the owner otherwise.
 const ONLY_IN_RULES: &[&str] = &[
