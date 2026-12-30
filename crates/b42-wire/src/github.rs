@@ -67,7 +67,8 @@ fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 impl GitHub {
-    /// Open issues (not pull requests) with `label`.
+    /// Open issues (not pull requests) with `label` that the owner of the
+    /// repository wrote. A missing field means "not the owner's" (#210).
     async fn open_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Issue>> {
         let v = self
             .api(
@@ -79,11 +80,20 @@ impl GitHub {
                 &[],
             )
             .await?;
+        let owner = repo.github.split('/').next().unwrap_or_default();
         Ok(v.as_array()
             .into_iter()
             .flatten()
             // The issues API lists pull requests too.
             .filter(|i| i.get("pull_request").is_none())
+            .filter(|i| {
+                i["user"]["login"]
+                    .as_str()
+                    .is_some_and(|l| l.eq_ignore_ascii_case(owner))
+                    // GitHub's id of the issue; without it the answer is not
+                    // complete enough to trust.
+                    && i["node_id"].as_str().is_some()
+            })
             .filter_map(|i| {
                 Some(Issue {
                     number: i32::try_from(i["number"].as_i64()?).ok()?,
