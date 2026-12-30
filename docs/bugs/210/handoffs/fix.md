@@ -22,17 +22,19 @@ Not fixed:
 - Title edits by others are not checked.
 - The queue (`crates/b42-queue/src/gh.rs`) has no fork check.
 
-The second fix run changed no product code, only this handoff. Its run of
-`cargo nextest run --workspace --profile ci --no-fail-fast`: 1151 run, 1149
-passed, 2 failed (the two above), 1 skipped.
+The second and third fix runs changed no product code, only this handoff. The
+third run of `cargo nextest run --workspace --profile ci --no-fail-fast`:
+1151 run, 1149 passed, 2 failed (the two above), 1 skipped. It took 655
+seconds.
 
 Why the two issue tests are left failing:
 
-- They contradict existing tests if a missing field means "not the owner's".
-  `sys1_open_bugs_lists_issues_not_pull_requests` and
+- They contradict existing tests. `sys1_open_bugs_lists_issues_not_pull_requests`
+  and
   `sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests` in
-  `forge.rs` expect issues with neither `user` nor `node_id` to be taken. The
-  new tests expect an issue lacking either one to be dropped.
+  `crates/b42-wire/tests/forge.rs` expect issues with neither `user` nor
+  `node_id` to be taken. The new tests expect an issue lacking either one to be
+  dropped.
 - A rule such as "drop only when exactly one of the two is missing" would pass
   all of them, but an issue lacking both would still be taken. That is the
   fail-open defect, so I did not write it.
@@ -69,5 +71,5 @@ none
   `head.repo`, and add the title check and the queue fork check.
 - Still untested: the refusal of a head in another, existing repository, and a
   failing edits query.
-- The CI log given to this run holds database messages and runner cleanup, not
-  the test failures. The results above are from the local run.
+- The CI log given to the fix runs holds database messages and runner cleanup,
+  not the test failures. The results above are from the local run.
