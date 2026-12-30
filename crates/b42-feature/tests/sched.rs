@@ -33,6 +33,8 @@ struct FakeStepper {
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// The first tick of these stories panics.
     panics: Mutex<HashSet<String>>,
+    /// Every tick of these stories fails, as a run that fails or times out.
+    fails: Mutex<HashSet<String>>,
 }
 
 impl FakeStepper {
@@ -65,6 +67,9 @@ impl StoryStepper for FakeStepper {
         let gate = self.gates.lock().unwrap().get(story_id).cloned();
         if let Some(gate) = gate {
             gate.acquire().await?.forget();
+        }
+        if self.fails.lock().unwrap().contains(story_id) {
+            anyhow::bail!("the run of story {story_id} failed");
         }
         if self.refuse {
             return Err(PlanWindowHeld("window held".into()).into());
@@ -175,6 +180,7 @@ async fn world(stories: &[(&str, &[&str])], refuse: bool) -> World {
         read_after_run: Mutex::default(),
         gates: Mutex::default(),
         panics: Mutex::default(),
+        fails: Mutex::default(),
     });
     let sched = Scheduler::new(
         db.pool.clone(),
@@ -690,6 +696,38 @@ async fn sys37_a_task_that_panics_gives_its_story_back() {
     assert_eq!(st(&w.states().await, "a"), "ready");
     w.pass().await;
     assert_eq!(st(&w.states().await, "a"), "testing");
+    w.db.drop().await;
+}
+
+/// #258: a `building` story whose runs keep failing has no run going on between two of them.
+/// Its feature comes after the other one, so a pass asks for c's slot while a has no run.
+#[tokio::test]
+async fn issue258_a_story_that_keeps_failing_holds_no_slot_between_its_runs() {
+    let w = world(&[("b", &[]), ("c", &[])], false).await;
+    w.fake.with(|s| s.config = Some("story_cap = 2\n".into()));
+    w.add_feature(&["a"]).await;
+    w.set("a", "building").await;
+    w.stepper.fails.lock().unwrap().insert("a".into());
+    // c is not to be started yet.
+    w.set("c", "dropped").await;
+    // b's run goes on throughout: it has one of the two slots.
+    let b = w.stepper.gate("b");
+    // a fails in a loop.
+    for n in 1..=3 {
+        w.start_pass().await;
+        w.ticked("a", n).await;
+        // Time for the failed run's task to end.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    w.ticked("b", 1).await;
+    w.set("c", "ready").await;
+    w.start_pass().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let s = w.states().await;
+    assert_eq!(st(&s, "a"), "building");
+    assert_eq!(st(&s, "c"), "testing", "the second slot is free for c");
+    b.add_permits(10);
+    w.sched.idle().await;
     w.db.drop().await;
 }
 
