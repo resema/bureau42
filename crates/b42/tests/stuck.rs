@@ -2,6 +2,8 @@
 //! `b42::stuck::look`, one private schema per test.
 
 use b42::stuck::{Kind, Look};
+use b42_queue::fake::{FakeForge, FakePr};
+use b42_queue::{CheckStatus, RunOpts, run_repo};
 use b42_testdb::TestSchema;
 use sqlx::PgPool;
 use std::os::unix::fs::PermissionsExt;
@@ -542,6 +544,56 @@ async fn sys74_a_queue_entry_is_stuck_after_30_minutes_without_a_change() {
         look.stuck.iter().all(|s| s.kind == Kind::Queue && !s.waits),
         "{look:?}"
     );
+    e.drop().await;
+}
+
+#[tokio::test]
+async fn sys74_bug202_an_entry_behind_another_is_not_stuck_on_its_own() {
+    let e = Env::alive().await;
+    e.things().await;
+    // An `updating` that never ends, and an entry that waits behind it.
+    let front = e.entry(1, "updating", "5 hours").await;
+    e.entry(2, "queued", "5 hours").await;
+    assert_eq!(keys(&e.look().await), [format!("queue {front}")]);
+    e.drop().await;
+}
+
+#[tokio::test]
+async fn sys74_bug202_a_slow_ci_run_is_not_stuck() {
+    let e = Env::alive().await;
+    e.things().await;
+    let front = e.entry(1, "queued", "0 seconds").await;
+    e.entry(2, "queued", "0 seconds").await;
+    // The CI run of the front entry never ends while the test looks.
+    let mut pr = FakePr::new("h1");
+    pr.checks = [CheckStatus::Pending].into();
+    let forge = FakeForge::with([(1, pr)]);
+    let opts = RunOpts {
+        poll: Duration::from_millis(10),
+        timeout: Duration::from_secs(60 * 60),
+    };
+    let after_31_minutes = async {
+        let state = format!("select state from queue_entries where id = {front}");
+        let start = Instant::now();
+        loop {
+            let now: String = sqlx::query_scalar(&state).fetch_one(&e.pool).await.unwrap();
+            if now == "checking" {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{now}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        e.exec("update queue_entries set updated_at = now() - interval '31 minutes'")
+            .await;
+        // The queue goes on looking at the checks.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        e.look().await
+    };
+    let look = tokio::select! {
+        ended = run_repo(&e.pool, &forge, "demo", &opts) => panic!("the run ended: {ended:?}"),
+        look = after_31_minutes => look,
+    };
+    assert!(look.stuck.is_empty(), "{:?}", look.stuck);
     e.drop().await;
 }
 
