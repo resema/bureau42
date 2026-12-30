@@ -11,11 +11,13 @@
 //! - `ready` stories are started alongside them, oldest first, under the cap (`story_cap` in
 //!   `bureau42.toml`, default 3, ASSUMPTION);
 //! - before each step that starts a run (Test, Build, Resolve) the cap and the plan window are
-//!   read again (SYS-38). A slot is a story that is `testing` or `building` in the repository,
-//!   or one with a run going on (so Resolve on a `queued` story takes one); no more runs than
-//!   the cap go on at once, across passes and features. With no slot or a held window nothing
-//!   changes and a later pass asks again. The runner asks the window once more, counting the
-//!   runs in flight (`b42_store::usage::guard`);
+//!   read again (SYS-38). A slot is held by a story with a run going on (so Resolve on a
+//!   `queued` story takes one) or one whose CI is waited for: `testing`, or `building` with a
+//!   green commit. A story that waits for its Build, for a retry, for the owner or for the plan
+//!   window holds none (#258). No more runs than the cap go on at once, across passes and
+//!   features. With no slot or a held window nothing changes and a later pass asks again. The
+//!   runner asks the window once more, counting the runs in flight
+//!   (`b42_store::usage::guard`);
 //! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
 //!   feature is `built` (SYS-41);
 //! - when a story is `dropped` and no other story can move on, one Inbox item asks the owner
@@ -752,20 +754,17 @@ impl Slots {
                 .filter_map(|((f, s), _)| Some((*f, s.clone()?)))
                 .unzip()
         };
-        // A `building` story has its slot by its state; only the runs going on limit it (an
-        // owner's `retry` can leave more stories in these states than the cap).
+        // Without a run, a story holds a slot only while its CI is waited for (#258). One that
+        // waits for its Build (also a retry of it) holds none.
         let others: i64 = sqlx::query_scalar(
             "select count(*) from stories s join features f on f.id = s.feature_id \
-             where f.repo_id = $1 and s.state in ('testing', 'building') \
-             and (s.feature_id, s.story_id) not in (select * from unnest($2::bigint[], $3::text[])) \
-             and not exists (select 1 from stories me where me.feature_id = $4 \
-             and me.story_id = $5 and me.state = 'building')",
+             where f.repo_id = $1 \
+             and (s.state = 'testing' or (s.state = 'building' and s.green_sha is not null)) \
+             and (s.feature_id, s.story_id) not in (select * from unnest($2::bigint[], $3::text[]))",
         )
         .bind(self.repo_id)
         .bind(&features)
         .bind(&stories)
-        .bind(claim.job.0)
-        .bind(&claim.job.1)
         .fetch_one(&self.pool)
         .await?;
         if others as usize + stories.len() >= self.cap {
