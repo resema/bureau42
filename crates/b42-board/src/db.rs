@@ -354,29 +354,40 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     })
 }
 
+/// SQL that tells whether a question whose `column` of `questions` is `id` is still open
+/// (SYS-141). A question of a story or acceptance names its feature in `feature_id`.
+fn open_question(column: &str, id: &str) -> String {
+    format!(
+        "exists (select 1 from questions k join inbox_items i on i.id = k.inbox_item_id \
+         where k.{column} = {id} and i.answer is null)"
+    )
+}
+
 /// Both lanes, as of now.
 pub async fn load_steps(pool: &PgPool) -> anyhow::Result<StepsView> {
-    let features = sqlx::query(
+    let features = sqlx::query(&format!(
         "select r.name || ' F' || f.issue_number as reference, f.state, f.resume_state, \
                 exists (select 1 from step_runs s where s.feature_id = f.id \
                         and s.step = 'shape' and s.status = 'running') as shape_running, \
-                exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
-                        and i.answer is null) as needs_you \
+                (exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
+                         and i.answer is null) or {question}) as needs_you \
          from features f join repos r on r.id = f.repo_id \
          order by f.issue_number",
-    )
+        question = open_question("feature_id", "f.id")
+    ))
     .fetch_all(pool)
     .await?;
-    let bugs = sqlx::query(
+    let bugs = sqlx::query(&format!(
         "select r.name || '#' || b.issue_number as reference, b.state, b.resume_state, \
                 exists (select 1 from step_runs s where s.bug_id = b.id \
                         and s.step = 'fix' and s.status = 'running') as fix_running, \
-                exists (select 1 from inbox_items i where i.id = b.inbox_item_id \
-                        and i.answer is null) as needs_you \
+                (exists (select 1 from inbox_items i where i.id = b.inbox_item_id \
+                         and i.answer is null) or {question}) as needs_you \
          from bugs b join repos r on r.id = b.repo_id \
          where b.state <> 'done' or b.updated_at >= date_trunc('day', now()) \
          order by b.issue_number",
-    )
+        question = open_question("bug_id", "b.id")
+    ))
     .fetch_all(pool)
     .await?;
     let features: Vec<FeatureRow> = features
@@ -858,15 +869,17 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
     )
     .fetch_all(pool)
     .await?;
-    let stuck: Vec<(String, String, f64)> = sqlx::query_as(
+    let stuck: Vec<(String, String, f64)> = sqlx::query_as(&format!(
         "select r.name || ' F' || f.issue_number, f.state, \
                 extract(epoch from now() - f.updated_at)::float8 \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> all ($1) and f.updated_at < now() - interval '1 hour' \
                and not exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
                                and i.answer is null) \
+               and not {question} \
          order by f.updated_at",
-    )
+        question = open_question("feature_id", "f.id")
+    ))
     .bind(
         dbpane::FINAL_FEATURE_STATES
             .iter()
