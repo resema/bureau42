@@ -2,16 +2,20 @@
 //! a card per feature with its stories. Layout and colours follow the drawing
 //! `PlanRoadmap.dc.html`.
 
-use crate::plan::{COLUMNS, Feature, MilestoneNode, PlanApp, PlanView, column_name};
+use crate::plan::{
+    COLUMNS, Feature, MilestoneNode, PlanApp, PlanView, clean, column_name, repo_name,
+};
 use crate::render::{
     BLUE, DIM, GREEN, PURPLE, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, counted,
 };
+use b42_feature::requirements::{Requirement, Status};
 use b42_feature::roadmap::Column;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
-    widgets::Widget,
+    text::{Line, Span},
+    widgets::{Block, Clear, Widget},
 };
 
 /// The widths of the columns (milestone, done, now, next, later), in shares.
@@ -284,6 +288,9 @@ impl Widget for Screen<'_> {
                 fg(DIM),
             );
         }
+        if let Some(requirement) = app.open_requirement() {
+            window(app, requirement, area, buf);
+        }
         let width = usize::from(area.width).saturating_sub(1);
         let status = match app.question() {
             Some((question, typed)) => Some(prompt_line(question, typed, width)),
@@ -298,6 +305,241 @@ impl Widget for Screen<'_> {
                 fg(YELLOW),
             );
         }
+    }
+}
+
+/// A requirement link: the id in its kind's colour, `rest` after it, underlined; the one in
+/// focus is lit.
+pub(crate) fn link_spans(id: &str, rest: &str, focused: bool) -> [Span<'static>; 2] {
+    let color = if id.starts_with("StR") { PURPLE } else { BLUE };
+    let mut style = Style::default().add_modifier(Modifier::UNDERLINED);
+    if focused {
+        style = style.bg(SELECTED).add_modifier(Modifier::BOLD);
+    }
+    [
+        Span::styled(id.to_owned(), style.fg(color)),
+        Span::styled(rest.to_owned(), style.fg(TEXT)),
+    ]
+}
+
+/// The columns `text` takes.
+fn cells(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// All of `text` in lines of at most `width`, broken between words; a longer word is broken
+/// where the line ends.
+fn fold(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in clean_words(text) {
+        let line = lines.last_mut().expect("never empty");
+        if !line.is_empty() {
+            if cells(line) + 1 + cells(&word) <= width {
+                line.push(' ');
+                line.push_str(&word);
+                continue;
+            }
+            lines.push(String::new());
+        }
+        for c in word.chars() {
+            let line = lines.last_mut().expect("never empty");
+            if !line.is_empty() && cells(line) + cells(c.encode_utf8(&mut [0; 4])) > width {
+                lines.push(c.to_string());
+            } else {
+                line.push(c);
+            }
+        }
+    }
+    lines
+}
+
+/// The words of untrusted text, without control characters.
+fn clean_words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split_whitespace()
+        .map(clean)
+        .filter(|word| !word.is_empty())
+}
+
+/// The paragraphs, list items and table rows of a requirement's text; an empty one stands for a
+/// blank line. The lines of one paragraph are joined, to be wrapped anew.
+fn blocks(text: &str) -> Vec<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let starts = ["- ", "* ", "|"].iter().any(|s| line.starts_with(s))
+            || (number.len() < line.len() && number.starts_with(". "));
+        match blocks.last_mut() {
+            Some(last) if !starts && !line.is_empty() && !last.is_empty() => {
+                last.push(' ');
+                last.push_str(line);
+            }
+            _ => blocks.push(line.to_owned()),
+        }
+    }
+    blocks
+}
+
+/// What the window of a requirement shows.
+struct Window {
+    /// The first line of the id and title, which does not scroll away.
+    head: Line<'static>,
+    body: Vec<Line<'static>>,
+    /// The lines of the link in focus, in `body`.
+    focus: Option<(usize, usize)>,
+}
+
+fn window_lines(app: &PlanApp, r: &Requirement, width: usize) -> Window {
+    let mut body = Vec::new();
+    let mut focus = None;
+    let plain = |body: &mut Vec<Line<'static>>, text: &str, style: Style| {
+        body.extend(
+            fold(text, width)
+                .into_iter()
+                .map(|l| Line::styled(l, style)),
+        );
+    };
+    let bold = fg(TEXT).add_modifier(Modifier::BOLD);
+    // `esc close` stands at the right of the first line.
+    let title = fold(
+        &format!("{} {}", r.id, r.title),
+        width.saturating_sub(11).max(1),
+    );
+    let mut title = title.into_iter();
+    let first = title.next().unwrap_or_default();
+    let color = if r.id.starts_with("StR") {
+        PURPLE
+    } else {
+        BLUE
+    };
+    let mut head = match first.strip_prefix(r.id.as_str()) {
+        Some(rest) => vec![
+            Span::styled(r.id.clone(), bold.fg(color)),
+            Span::styled(rest.to_owned(), bold),
+        ],
+        None => vec![Span::styled(first, bold)],
+    };
+    let used: usize = head.iter().map(Span::width).sum();
+    head.push(Span::raw(" ".repeat(width.saturating_sub(used + 9).max(1))));
+    head.push(Span::styled("esc", bold.fg(BLUE)));
+    head.push(Span::styled(" close", fg(TEXT)));
+    body.extend(title.map(|l| Line::styled(l, bold)));
+    let (status, color) = match r.status {
+        Status::Fulfilled => (r.status.to_string(), GREEN),
+        Status::NotYet { .. } => (format!("not yet fulfilled · {}", r.status), SOFT),
+        Status::Proposed | Status::NoStoryYet => (r.status.to_string(), YELLOW),
+    };
+    plain(&mut body, &status, fg(color));
+    body.push(Line::default());
+    for block in blocks(&r.text) {
+        plain(&mut body, &block, fg(TEXT));
+    }
+    let links = app.linked(r);
+    if !links.is_empty() {
+        body.push(Line::default());
+        let label = if r.id.starts_with("StR") {
+            "system requirements that serve it"
+        } else {
+            "serves the stakeholder requirement"
+        };
+        plain(&mut body, label, fg(DIM));
+        for link in links {
+            let focused = app.focused_link() == Some(link.id.as_str());
+            let start = body.len();
+            for (i, line) in fold(&format!("{} {}", link.id, link.title), width)
+                .into_iter()
+                .enumerate()
+            {
+                let (id, rest) = match line.strip_prefix(link.id.as_str()) {
+                    Some(rest) if i == 0 => (link.id.as_str(), rest),
+                    _ => ("", line.as_str()),
+                };
+                body.push(Line::from(link_spans(id, rest, focused).to_vec()));
+            }
+            if focused {
+                focus = Some((start, body.len() - 1));
+            }
+        }
+    }
+    body.push(Line::default());
+    plain(&mut body, "built by", fg(DIM));
+    // The feature of the roadmap with this number, in the selected one's repository.
+    let repo = app.selected().map_or("", |(_, f)| repo_name(f));
+    let feature = |issue: i32| {
+        app.view
+            .features()
+            .find(|f| f.issue == issue && repo_name(f) == repo)
+    };
+    for s in &r.stories {
+        let story = feature(s.feature).and_then(|f| f.stories.iter().find(|t| t.id == s.slug));
+        let (n, title) = story.map_or((s.n, s.slug.as_str()), |t| (t.n, t.title.as_str()));
+        let (mark, color) = story_mark(&s.state);
+        let text = format!("{mark} F{}.{n} {title} · {}", s.feature, s.state);
+        plain(&mut body, &text, fg(color));
+    }
+    if r.stories.is_empty() {
+        plain(&mut body, "· no story yet", fg(DIM));
+    }
+    body.push(Line::default());
+    let from = r.feature.map(|issue| match feature(issue) {
+        Some(f) => format!("from {} {} · ", app.view.short(f), f.title),
+        None => format!("from F{issue} · "),
+    });
+    let source = format!("{}{}", from.unwrap_or_default(), r.file);
+    plain(&mut body, &source, fg(DIM));
+    Window {
+        head: Line::from(head),
+        body,
+        focus,
+    }
+}
+
+/// The window of a requirement, in its frame over the middle of the dimmed roadmap.
+fn window(app: &PlanApp, requirement: &Requirement, area: Rect, buf: &mut Buffer) {
+    buf.set_style(area, Style::default().add_modifier(Modifier::DIM));
+    let width = (area.width.saturating_mul(92) / 100)
+        .max(area.width.min(40))
+        .min(100);
+    let side = if width >= 20 { 3 } else { 0 };
+    let text_width = width.saturating_sub(2 + 2 * side);
+    let content = window_lines(app, requirement, usize::from(text_width));
+    let most = (area.height.saturating_mul(9) / 10).max(area.height.min(8));
+    // The frame, a blank line above and below, the head and the body.
+    let wanted = u16::try_from(content.body.len()).map_or(u16::MAX, |n| n.saturating_add(5));
+    let height = wanted.min(most);
+    let frame = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    let kind = if requirement.id.starts_with("StR") {
+        " stakeholder requirement "
+    } else {
+        " system requirement "
+    };
+    Clear.render(frame, buf);
+    let block = Block::bordered()
+        .border_style(fg(BLUE))
+        .title(Span::styled(kind, fg(BLUE)));
+    let inner = block.inner(frame);
+    block.render(frame, buf);
+    let pad = u16::from(inner.height >= 6);
+    let x = inner.x + side;
+    let room = usize::from(inner.height.saturating_sub(2 * pad + 1));
+    if inner.height == 0 {
+        return;
+    }
+    buf.set_line(x, inner.y + pad, &content.head, text_width);
+    let last = content.body.len().saturating_sub(room);
+    let mut first = app.scroll.get().min(last);
+    if app.reveal.take()
+        && let Some((top, bottom)) = content.focus
+    {
+        first = first.max((bottom + 1).saturating_sub(room)).min(top);
+    }
+    app.scroll.set(first);
+    for (i, line) in content.body.iter().skip(first).take(room).enumerate() {
+        buf.set_line(x, inner.y + pad + 1 + i as u16, line, text_width);
     }
 }
 

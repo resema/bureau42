@@ -1,6 +1,6 @@
-//! Reads the two views from Postgres (SYS-28). The only write here is the
-//! selection of the Plan tab ([`save_selected`]). The state-to-step mapping
-//! lives in [`crate::steps`].
+//! Reads the two views from Postgres (SYS-28). The only writes here are the
+//! selection and the window of the Plan tab ([`save_selected`],
+//! [`save_window`]). The state-to-step mapping lives in [`crate::steps`].
 
 use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
@@ -10,10 +10,12 @@ use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
 use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
+use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
+use std::collections::{BTreeMap, HashMap};
 
 /// The panel's data, as of now.
 pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
@@ -78,6 +80,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     )
     .fetch_all(pool)
     .await?;
+    let (mut fulfilled, requirements) = requirements(pool).await?;
     let mut nodes: Vec<MilestoneNode> = Vec::new();
     for g in &milestones {
         nodes.push(MilestoneNode {
@@ -146,6 +149,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
                 .unwrap_or_default()
                 .to_owned(),
             stories,
+            requirements: fulfilled.remove(&id).unwrap_or_default(),
         };
         let milestone: Option<i64> = f.try_get("milestone_id")?;
         match nodes
@@ -159,7 +163,10 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     if !no_milestone.features.is_empty() {
         nodes.push(no_milestone);
     }
-    Ok(PlanView { milestones: nodes })
+    Ok(PlanView {
+        milestones: nodes,
+        requirements,
+    })
 }
 
 /// The selected feature of `plan_view`, if one is stored.
@@ -184,7 +191,10 @@ pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
 
 /// The link in focus and the open window of `plan_view`.
 pub async fn load_window(pool: &PgPool) -> anyhow::Result<(Option<String>, Option<String>)> {
-    todo!()
+    let row = sqlx::query_as("select link, open_window from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.unwrap_or_default())
 }
 
 /// Store the link in focus and the open window in the one row of `plan_view`.
@@ -193,8 +203,56 @@ pub async fn save_window(
     link: Option<&str>,
     open: Option<&str>,
 ) -> anyhow::Result<()> {
-    todo!()
+    sqlx::query(
+        "insert into plan_view (id, link, open_window) values (1, $1, $2) \
+         on conflict (id) do update set link = excluded.link, open_window = excluded.open_window",
+    )
+    .bind(link)
+    .bind(open)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
+
+/// What each feature fulfils (by its row id, StR then SYS, by number), and the copy of those
+/// requirements and of every one linked from them.
+async fn requirements(pool: &PgPool) -> anyhow::Result<(FulfilledIds, Requirements)> {
+    let rows: Vec<(i64, i64, String, String)> = sqlx::query_as(
+        "select l.feature_id, f.repo_id, r.name, l.requirement_id \
+         from feature_requirements l join features f on f.id = l.feature_id \
+         join repos r on r.id = f.repo_id where f.state <> 'dropped' \
+         order by l.feature_id, split_part(l.requirement_id, '-', 1) <> 'StR', \
+                  split_part(l.requirement_id, '-', 2)::bigint",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut fulfilled = FulfilledIds::new();
+    let mut wanted = Vec::new();
+    for (feature, repo_id, repo, id) in rows {
+        fulfilled.entry(feature).or_default().push(id.clone());
+        wanted.push((repo_id, repo, id));
+    }
+    let mut copy = Requirements::new();
+    while let Some((repo_id, repo, id)) = wanted.pop() {
+        let key = (repo, id);
+        if copy.contains_key(&key) {
+            continue;
+        }
+        if let Some(found) = b42_feature::requirements::read(pool, repo_id, &key.1).await? {
+            wanted.extend(
+                found
+                    .links
+                    .iter()
+                    .map(|l| (repo_id, key.0.clone(), l.clone())),
+            );
+            copy.insert(key, found);
+        }
+    }
+    Ok((fulfilled, copy))
+}
+
+type FulfilledIds = HashMap<i64, Vec<String>>;
+type Requirements = BTreeMap<(String, String), Requirement>;
 
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
 /// several repositories hold one); its id.
