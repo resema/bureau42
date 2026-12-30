@@ -92,6 +92,19 @@ fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
         || renames.iter().any(|r| other(&r["createdAt"], &r["actor"])))
 }
 
+/// Whether the latest rename of an issue's title was `owner`'s, or there was none.
+/// A rename by an unknown actor is not the owner's.
+fn renamed_by_owner(v: &Value, owner: &str) -> Result<bool> {
+    let renames = v["data"]["repository"]["issue"]["timelineItems"]["nodes"]
+        .as_array()
+        .context("issue answer without its renames")?;
+    Ok(renames.last().is_none_or(|r| {
+        r["actor"]["login"]
+            .as_str()
+            .is_some_and(|l| l.eq_ignore_ascii_case(owner))
+    }))
+}
+
 /// `git push` with `gh` as credential helper, so no git config changes.
 pub fn push_args(url: &str, branch: &str, force: bool) -> Vec<String> {
     let mut a: Vec<String> = [
@@ -929,6 +942,35 @@ impl b42_feature::FeatureForge for GitHub {
     async fn open_features(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
         self.open_issues(repo, "feature").await
     }
+
+    async fn title_by_owner(&self, repo: &RepoRef, number: i32) -> Result<bool> {
+        let (owner, name) = repo
+            .github
+            .split_once('/')
+            .context("repository without an owner")?;
+        let query = format!(
+            "query($owner: String!, $name: String!) {{ \
+             repository(owner: $owner, name: $name) {{ issue(number: {number}) {{ \
+             timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) {{ \
+             nodes {{ ... on RenamedTitleEvent {{ actor {{ login }} }} }} }} }} }} }}"
+        );
+        let v = self
+            .api(
+                "POST",
+                "graphql",
+                &[("query", &query), ("owner", owner), ("name", name)],
+            )
+            .await?;
+        renamed_by_owner(&v, owner)
+    }
+
+    async fn notify(&self, title: &str, body: &str) {
+        let Some((_, notifier)) = &self.inbox else {
+            return;
+        };
+        let (n, title, body) = (notifier.clone(), title.to_owned(), body.to_owned());
+        let _ = tokio::task::spawn_blocking(move || n.notify(&title, &body)).await;
+    }
 }
 
 #[async_trait]
@@ -1000,6 +1042,20 @@ mod tests {
         let v = node(&[(before, "mallory")]);
         assert!(edited_by_others(&v, "feature", "o").unwrap());
         assert!(edited_by_others(&json!({"data": {"node": null}}), "bug", "o").is_err());
+    }
+
+    #[test]
+    fn bug260_only_the_owners_rename_is_taken_over() {
+        let by_owner = |nodes: Value| {
+            let v = json!({"data": {"repository": {"issue": {
+                "timelineItems": {"nodes": nodes}}}}});
+            renamed_by_owner(&v, "o").unwrap()
+        };
+        assert!(by_owner(json!([])));
+        assert!(by_owner(json!([{"actor": {"login": "O"}}])));
+        assert!(!by_owner(json!([{"actor": {"login": "mallory"}}])));
+        assert!(!by_owner(json!([{"actor": null}])));
+        assert!(renamed_by_owner(&json!({"data": null}), "o").is_err());
     }
 
     #[test]
