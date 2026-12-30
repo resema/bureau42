@@ -5,6 +5,8 @@
 //! The container is `$B42_TEST_DB_CONTAINER`, else compose's `test-db`; without it (a container
 //! without Docker) the tests say so and pass.
 
+mod common;
+
 use b42::deploy::{Journal, Settings, Source, State, abandon, deploy, journal_path};
 use b42::release;
 use b42_bug::fakes::{Fake, StepScript, commit};
@@ -375,6 +377,29 @@ async fn sys64_deploy_goes_live_or_goes_back() {
         .count();
     assert_eq!(releases, release::KEEP);
     w.done().await;
+}
+
+/// Bug #198: a deploy test that fails or is cut short never comes to `World::done`. Its fake
+/// daemon, started as `b42 up` does, must end all the same. It needs no database container.
+#[tokio::test]
+async fn bug198_a_deploy_test_that_ends_early_leaves_no_daemon() {
+    let container = container().unwrap_or_else(|| "none".into());
+    let w = World::new("left", container).await;
+    let sha = w.commit("old", "true", HEALTHY);
+    w.install_and_start(&sha);
+    let home = w.settings.home.clone();
+    assert!(!common::under(&home).is_empty(), "no daemon seen");
+    let (admin, db) = (w.admin.clone(), w.db.clone());
+    w.pool.close().await;
+
+    // All that runs when a test ends early: the world is dropped.
+    drop(w);
+
+    let mut c = PgConnection::connect_with(&admin).await.unwrap();
+    c.execute(format!("drop database if exists {db} with (force)").as_str())
+        .await
+        .unwrap();
+    common::assert_none_left(&home);
 }
 
 /// Bug #175: a Build step has ended and its commit is pushed, but the lane has not stored
