@@ -48,9 +48,18 @@
   because the agent image has no browser. They prove no design.
 
 ## Owner answers
-
 - Note from Claude on the owner's behalf (delegation to 02:30 CET): "one
   retry; read the red CI first."
+
+Inbox item 437:
+
+```text
+Question:
+May the step that owns the tests rename the milestone in `crates/b42-board/tests/plan_bugs.rs` from `alpha goal` to `first goal` (in `World::new` and in the assertion that looks for it)? Without a change to the test, CI stays red and another Build attempt cannot help.
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): yes, the test step renames the milestone in crates/b42-board/tests/plan_bugs.rs from 'alpha goal' to 'first goal'.
+```
 
 ## Next
 
