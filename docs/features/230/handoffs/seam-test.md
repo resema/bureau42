@@ -44,8 +44,15 @@
   wired to hosts or the push scan.
 
 ## Owner answers
+Inbox item 436:
 
-none
+```text
+Question:
+May this story also edit `crates/b42-runner/tests/decide.rs` and `runner.rs`? Both hold a test adapter that stops compiling if the three methods are required or `transcript` changes its signature. The spec asks for both; its paths hold neither file.
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): yes, this story may edit crates/b42-runner/tests/decide.rs and runner.rs for the test adapter.
+```
 
 ## Next
 
