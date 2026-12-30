@@ -268,9 +268,11 @@ pub fn check_test_commit(policy: &Policy, commits: &[CommitInfo]) -> Result<RedC
 }
 
 /// [`check_test_commit`] for the Test step of a story: where the policy allows stubs, the
-/// commit may also add them outside the test paths (SYS-68). It may only add lines there, in
-/// `.rs` files on no `never` path, and only what [`stubs::check_added`] takes. A protected
-/// (`ask`) path is left to the merge queue, which asks the owner anyway (ASSUMPTION).
+/// commit may also add them outside the test paths (SYS-68). It may only add lines there, on no
+/// `never` path: in `.rs` files only what [`stubs::check_added`] takes, and in
+/// `crates/<name>/Cargo.toml` only the whole minimal manifest of a new crate
+/// ([`is_new_crate_manifest`]). A protected (`ask`) path is left to the merge queue, which asks
+/// the owner anyway (ASSUMPTION).
 pub fn check_story_test_commit(
     policy: &Policy,
     commits: &[CommitInfo],
@@ -309,10 +311,18 @@ pub fn check_story_test_commit(
         if policy.is_never_path(f) {
             return reject(format!("{f} is a path that is never to change."));
         }
-        if !f.ends_with(".rs") {
-            return reject(format!("{f} is not a `.rs` file."));
-        }
         let added = c.added.get(f).map(Vec::as_slice).unwrap_or_default();
+        if is_new_crate_manifest(f, added) {
+            continue;
+        }
+        if !f.ends_with(".rs") {
+            return reject(format!(
+                "{f} is not a `.rs` file. The only exception is the manifest of a new crate, \
+                 `crates/<name>/Cargo.toml`, with `[package]`, `name = \"<name>\"` and the \
+                 `.workspace = true` keys {}, and nothing else.",
+                MANIFEST_KEYS.join(", ")
+            ));
+        }
         if added.is_empty() {
             return reject(format!("{f} gains no line."));
         }
@@ -330,7 +340,39 @@ pub fn check_story_test_commit(
     Ok(RedCommit { files, stubs })
 }
 
-/// Does a send-back note ask for a test? ASSUMPTION: it does when it has the word `test` or
+/// ASSUMPTION: "the workspace keys" of a new crate's manifest.
+const MANIFEST_KEYS: [&str; 4] = ["version", "edition", "license", "publish"];
+
+/// Whether `added` is the whole minimal manifest of the new crate at `path` (bug #268):
+/// `[package]`, its folder's name and workspace keys; no dependencies, no other table. The
+/// caller has refused removed lines. An existing member has a `[package]` already, so a commit
+/// that only adds lines cannot pass one off as new: a second `[package]` does not load.
+fn is_new_crate_manifest(path: &str, added: &[String]) -> bool {
+    let Some(name) = path
+        .strip_prefix("crates/")
+        .and_then(|p| p.strip_suffix("/Cargo.toml"))
+        .filter(|n| !n.contains('/'))
+    else {
+        return false;
+    };
+    let mut lines = added.iter().map(|l| l.trim()).filter(|l| !l.is_empty());
+    if lines.next() != Some("[package]") {
+        return false;
+    }
+    let name_line = format!("name = \"{name}\"");
+    let mut named = false;
+    let only_known = lines.all(|l| {
+        if l == name_line {
+            named = true;
+            return true;
+        }
+        l.strip_suffix(".workspace = true")
+            .is_some_and(|k| MANIFEST_KEYS.contains(&k))
+    });
+    named && only_known
+}
+
+/// Does a send-back note ask for a test?ASSUMPTION: it does when it has the word `test` or
 /// `tests`; the owner has not confirmed this.
 pub fn asks_for_test(note: &str) -> bool {
     note.split(|c: char| !c.is_alphanumeric())
@@ -751,6 +793,31 @@ mod tests {
         assert!(e.contains("Only add lines"), "{e}");
         assert!(check_story_test_commit(&p, &[commit(&[stub])]).is_err());
         assert!(Policy::from_toml(Some("stubs = \"panic!()\"")).is_err());
+    }
+
+    #[test]
+    fn bug268_only_the_minimal_manifest_of_a_crate_passes() {
+        let ok = ["[package]", "name = \"a\"", "", "edition.workspace = true"];
+        let check = |path: &str, lines: &[&str]| {
+            let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            is_new_crate_manifest(path, &lines)
+        };
+        assert!(check("crates/a/Cargo.toml", &ok));
+        for path in ["Cargo.toml", "crates/b/Cargo.toml", "crates/a/x/Cargo.toml"] {
+            assert!(!check(path, &ok), "{path}");
+        }
+        for extra in [
+            "[dependencies]",
+            "serde = \"1\"",
+            "build = \"x.rs\"",
+            "autotests.workspace = true",
+        ] {
+            let lines = [&ok[..], &[extra]].concat();
+            assert!(!check("crates/a/Cargo.toml", &lines), "{extra}");
+        }
+        assert!(!check("crates/a/Cargo.toml", &ok[1..]));
+        assert!(!check("crates/a/Cargo.toml", &["[package]"]));
+        assert!(!check("crates/a/Cargo.toml", &[]));
     }
 
     #[test]
