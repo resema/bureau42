@@ -2,7 +2,7 @@
 
 ## State
 
-- Migration `0051_pauses.sql` adds the table `pauses`. A unique index allows
+- Migration `0053_pauses.sql` adds the table `pauses`. A unique index allows
   one open row.
 - `b42_store::pause` has `current`, `pause` and `resume`. The last two run
   under `hold::lock`. `Pause` gives the shown time, `reason()` and `text()`.
