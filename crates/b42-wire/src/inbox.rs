@@ -17,6 +17,27 @@ impl DbInbox {
     pub fn new(pool: PgPool, notifier: Arc<dyn Notifier>) -> DbInbox {
         DbInbox { pool, notifier }
     }
+
+    async fn show(&self, subject: &str, title: &str) {
+        let (n, head, t) = (
+            self.notifier.clone(),
+            format!("{subject} needs you"),
+            title.to_owned(),
+        );
+        // The toast runs a process; keep it off the async threads.
+        let _ = tokio::task::spawn_blocking(move || n.notify(&head, &t)).await;
+    }
+
+    async fn show_item(&self, item: i64) -> Result<()> {
+        let (subject, title): (String, String) =
+            sqlx::query_as("select subject, title from inbox_items where id = $1")
+                .bind(item)
+                .fetch_optional(&self.pool)
+                .await?
+                .with_context(|| format!("no inbox item {item}"))?;
+        self.show(&subject, &title).await;
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -37,14 +58,12 @@ impl Inbox for DbInbox {
         };
         item.validate().map_err(anyhow::Error::msg)?;
         let id = store::add(&self.pool, &item).await?;
-        let (n, head, t) = (
-            self.notifier.clone(),
-            format!("{subject} needs you"),
-            title.to_owned(),
-        );
-        // The toast runs a process; keep it off the async threads.
-        let _ = tokio::task::spawn_blocking(move || n.notify(&head, &t)).await;
+        self.show(subject, title).await;
         Ok(id)
+    }
+
+    async fn toast(&self, item: i64) -> Result<()> {
+        self.show_item(item).await
     }
 
     async fn answer(&self, item: i64) -> Result<Option<String>> {
@@ -76,13 +95,12 @@ impl b42_feature::FeatureInbox for DbInbox {
         };
         item.validate().map_err(anyhow::Error::msg)?;
         let id = store::add(&self.pool, &item).await?;
-        let (n, head, t) = (
-            self.notifier.clone(),
-            format!("{subject} needs you"),
-            title.to_owned(),
-        );
-        let _ = tokio::task::spawn_blocking(move || n.notify(&head, &t)).await;
+        self.show(subject, title).await;
         Ok(id)
+    }
+
+    async fn toast(&self, item: i64) -> Result<()> {
+        self.show_item(item).await
     }
 
     async fn answer(&self, item: i64) -> Result<Option<b42_feature::Answer>> {

@@ -28,6 +28,8 @@ pub enum Wait {
     UsageUnknown,
     /// The plan window; `frees_at` only when the window alone is at the limit.
     PlanWindow { frees_at: Option<String> },
+    /// The seven day window is at its limit (#233).
+    WeekWindow(usage::WeekHold),
     /// CI, while the bug is `reproducing`.
     Ci,
     /// The running step of another bug of its repository.
@@ -50,6 +52,9 @@ impl std::fmt::Display for Wait {
             } => write!(f, "the plan window is at its limit, it resets at {at}"),
             Wait::PlanWindow { frees_at: None } => {
                 f.write_str("the plan window has no room beside the runs in flight")
+            }
+            Wait::WeekWindow(week) => {
+                write!(f, "{week}, new runs wait until {}", week.frees_at)
             }
             Wait::Ci => f.write_str("CI of the bug's test"),
             Wait::OtherBug => f.write_str("the running step of another bug of its repository"),
@@ -166,6 +171,12 @@ pub async fn waits_for(pool: &PgPool, window_pu: f64) -> Result<Option<Wait>> {
     if hold::held(pool).await?.is_some() {
         return Ok(Some(Wait::Deploy));
     }
+    // Before the hit limit, which may end earlier. A window that cannot be judged is said below.
+    if let Ok(window) = usage::plan_window(pool, window_pu).await
+        && let Some(week) = window.week_hold()
+    {
+        return Ok(Some(Wait::WeekWindow(week)));
+    }
     if let Some(limit) = usage::limit_hold(pool).await? {
         return Ok(Some(Wait::UsageLimit { until: limit.until }));
     }
@@ -191,8 +202,10 @@ pub async fn waits_for(pool: &PgPool, window_pu: f64) -> Result<Option<Wait>> {
     if guard.held() {
         let window = guard.window;
         let alone = window.held();
-        // A run may have hit the usage limit since it was asked above.
-        let wait = if let Some(limit) = window.usage_limit {
+        // The reading or the usage limit may have changed since they were asked above.
+        let wait = if let Some(week) = window.week_hold() {
+            Wait::WeekWindow(week)
+        } else if let Some(limit) = window.usage_limit {
             Wait::UsageLimit { until: limit.until }
         } else if window.claude_pct.is_none() {
             match window.unread {

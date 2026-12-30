@@ -341,4 +341,8 @@ pub trait Inbox: Send + Sync {
     ) -> Result<i64>;
     /// The owner's answer, if given.
     async fn answer(&self, item: i64) -> Result<Option<String>>;
+    /// Show the toast of an item that is already inserted (SYS-11).
+    async fn toast(&self, _item: i64) -> Result<()> {
+        Ok(())
+    }
 }
