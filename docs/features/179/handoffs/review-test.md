@@ -32,8 +32,15 @@
   time anew. It creates no `auto_mode` row and does not switch anything.
 
 ## Owner answers
+Inbox item 464:
 
-none
+```text
+Question:
+May you undo a decision you already kept, or keep one you already undid? No test covers either, nor a second `undo` of the same decision.
+
+Answer:
+Claude on the owner's behalf: no. A decision is reviewed once: keep and undo are final. A second keep, an undo after keep, a keep after undo, and a second undo are refused with a message that names the first review (which, when); nothing is reverted twice. Test all four. If the owner wants a kept change gone later, that is a normal revert PR, not a review.
+```
 
 ## Next
 
