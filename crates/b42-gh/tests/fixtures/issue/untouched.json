@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "__typename": "Issue",
+        "title": "The export drops the last row",
+        "body": "<!-- hidden note -->\r\nSteps:\r\n\t1. export  \r\n",
+        "state": "OPEN",
+        "createdAt": "2026-12-20T09:15:00Z",
+        "author": { "login": "mallory" },
+        "labels": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [{ "name": "bug" }, { "name": "help wanted" }]
+        },
+        "userContentEdits": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        },
+        "timelineItems": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        }
+      }
+    }
+  }
+}
