@@ -25,10 +25,10 @@ impl MainState for Main {
         Ok(self.head.lock().unwrap().clone())
     }
 
-    async fn titles(&self, _: &RepoRef, _: &str, head: &str) -> anyhow::Result<Vec<String>> {
-        // `behind` is a commit the running one already has.
-        Ok(match head {
-            "behind" => vec![],
+    async fn titles(&self, _: &RepoRef, base: &str, head: &str) -> anyhow::Result<Vec<String>> {
+        // `behind` is a commit the running one already has; `newer` has every commit.
+        Ok(match (base, head) {
+            (_, "behind") | ("newer", _) => vec![],
             _ => vec![format!("#7 fix: in {head}")],
         })
     }
@@ -118,4 +118,41 @@ async fn sys66_one_item_offers_a_green_main_and_only_approve_deploys() {
     main.set("dddddddddd", true);
     offers.pass().await.unwrap();
     assert!(open().await.is_empty());
+}
+
+/// #275: an offer approved while a newer build went live is not deployed: that would go back.
+#[tokio::test]
+async fn bug275_an_approved_offer_the_running_build_has_is_not_deployed() {
+    let db = TestDb::migrated().await;
+    db.repo("bureau42", "o/bureau42").await;
+    let main = Main {
+        head: Mutex::new(("aaaaaaaaaa".into(), true)),
+    };
+    let started = Mutex::new(Vec::<String>::new());
+    let start = |sha: &str| -> anyhow::Result<()> {
+        started.lock().unwrap().push(sha.into());
+        Ok(())
+    };
+    let old = Offers {
+        pool: &db.pool,
+        host: &main,
+        notifier: &Quiet,
+        repo: "o/bureau42",
+        running: "running",
+        start: &start,
+    };
+    old.pass().await.unwrap();
+    let items = store::list(&db.pool, false).await.unwrap();
+    store::answer(&db.pool, items[0].id, "approve", None)
+        .await
+        .unwrap();
+
+    // Meanwhile `newer` went live by `b42 deploy --main`; the new daemon sees the approval.
+    let new = Offers {
+        running: "newer",
+        ..old
+    };
+    new.pass().await.unwrap();
+    new.pass().await.unwrap();
+    assert!(started.lock().unwrap().is_empty());
 }
