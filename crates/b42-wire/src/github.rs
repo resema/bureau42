@@ -604,6 +604,13 @@ impl IssueForge for GitHub {
         .await?;
         Ok(())
     }
+
+    async fn issue_closed(&self, repo: &RepoRef, issue: i32) -> Result<bool> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        Ok(v["state"] == "closed")
+    }
 }
 
 #[async_trait]
