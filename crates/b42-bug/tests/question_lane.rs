@@ -690,7 +690,11 @@ async fn the_bug_its_handoff_and_the_questions_are_saved_together() {
     assert!(w.lane.tick(id).await.is_err());
     let bug = w.bug(id).await;
     assert_eq!((bug.state.as_str(), bug.red_sha), ("recorded", None));
-    assert_eq!(w.stored(id).await, (None, None));
+    assert_eq!(
+        w.stored(id).await,
+        (Some(String::new()), None),
+        "the column is not null, default empty"
+    );
     assert!(w.items().await.is_empty());
     assert!(w.toasts.lock().unwrap().is_empty());
     w.fake
