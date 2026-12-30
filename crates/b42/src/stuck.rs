@@ -2,6 +2,7 @@
 //! lines of `b42 stuck`. The observer uses the same look.
 
 use anyhow::{Context, Result};
+use b42_feature::sched::NEEDS_RUN;
 use b42_store::{heartbeat, refs};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
@@ -17,6 +18,8 @@ pub const ITEM_OPEN: Duration = Duration::from_secs(10 * 60);
 pub const STEP_RUNNING: Duration = Duration::from_secs(30 * 60);
 /// A queue entry is stuck after this long without a change.
 pub const QUEUE_STILL: Duration = Duration::from_secs(30 * 60);
+/// A story is stuck after waiting this long for a story slot (#259, ASSUMPTION: the limit).
+pub const SLOT_WAIT: Duration = Duration::from_secs(60 * 60);
 /// How long a look may take to read the database, the Keychain included.
 const BUDGET: Duration = Duration::from_secs(10);
 
@@ -27,13 +30,14 @@ pub enum Kind {
     Item,
     Step,
     Queue,
+    Story,
 }
 
 /// One stuck thing.
 #[derive(Debug, Clone)]
 pub struct Stuck {
     pub kind: Kind,
-    /// `daemon`, `item <id>`, `run <id>` or `queue <id>`.
+    /// `daemon`, `item <id>`, `run <id>`, `queue <id>` or `story <feature id>/<story id>`.
     pub key: String,
     /// The SYS-60 reference; `daemon` for the daemon.
     pub reference: String,
@@ -53,15 +57,15 @@ pub struct Look {
     pub at: String,
     /// The same time as a line shows it.
     pub at_shown: String,
-    /// Daemon, Inbox items, steps, queue entries, each oldest first.
+    /// Daemon, Inbox items, steps, queue entries, stories, each oldest first.
     pub stuck: Vec<Stuck>,
     /// Whether a deploy excuses the daemon.
     pub deploy_excuses: bool,
 }
 
-/// A row of a stuck item, step or queue entry: id, reference, what is the matter, the exact
-/// `since`, the shown `since`, whether it waits.
-type Row = (i64, String, String, String, String, bool);
+/// A row of a stuck item, step, queue entry or story: id, reference, what is the matter, the
+/// exact `since`, the shown `since`, whether it waits.
+type Row = (String, String, String, String, String, bool);
 
 /// The column of `column` as shown on a line, in the zone bound as `$2`.
 fn shown(column: &str) -> String {
@@ -91,6 +95,7 @@ async fn rows(
         Kind::Item => "item",
         Kind::Step => "run",
         Kind::Queue => "queue",
+        Kind::Story => "story",
     };
     Ok(rows
         .into_iter()
@@ -159,7 +164,7 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     }
 
     let items = format!(
-        "select i.id, {reference}, i.kind || ' item unanswered', i.created_at::text, {shown}, \
+        "select i.id::text, {reference},i.kind || ' item unanswered', i.created_at::text, {shown}, \
                 false \
          from inbox_items i \
          where i.answer is null and i.kind <> 'stuck' \
@@ -171,7 +176,7 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     stuck.extend(rows(&mut tx, Kind::Item, &items, ITEM_OPEN, &zone).await?);
 
     let steps = format!(
-        "select s.id, coalesce({reference}, 'run ' || s.id), s.step || ' step running', \
+        "select s.id::text, coalesce({reference}, 'run ' || s.id), s.step || ' step running', \
                 s.started_at::text, {shown}, \
                 exists(select 1 from inbox_items p where p.kind = 'permission' \
                        and p.answer is null and p.subject = 'run ' || s.id) \
@@ -184,7 +189,7 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     stuck.extend(rows(&mut tx, Kind::Step, &steps, STEP_RUNNING, &zone).await?);
 
     let entries = format!(
-        "select q.id, {reference}, q.state || ' in the merge queue, unchanged', \
+        "select q.id::text, {reference},q.state || ' in the merge queue, unchanged', \
                 q.updated_at::text, {shown}, \
                 exists(select 1 from inbox_items a where a.id = q.ask_item_id \
                        and a.answer is null) \
@@ -196,6 +201,20 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
         shown = shown("q.updated_at"),
     );
     stuck.extend(rows(&mut tx, Kind::Queue, &entries, QUEUE_STILL, &zone).await?);
+
+    let stories = format!(
+        "select s.feature_id || '/' || s.story_id, \
+                r.name || ' F' || f.issue_number || '.' || coalesce(s.n, s.position + 1), \
+                'story waiting for a slot', s.slot_wait_since::text, {shown}, false \
+         from stories s \
+         join features f on f.id = s.feature_id \
+         join repos r on r.id = f.repo_id \
+         where s.slot_wait_since <= now() - make_interval(secs => $1) \
+           and f.state in ('planned', 'building') and {NEEDS_RUN} \
+         order by s.slot_wait_since, s.feature_id, s.position",
+        shown = shown("s.slot_wait_since"),
+    );
+    stuck.extend(rows(&mut tx, Kind::Story, &stories, SLOT_WAIT, &zone).await?);
 
     tx.rollback().await?;
     Ok(Look {
