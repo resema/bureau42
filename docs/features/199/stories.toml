@@ -1,0 +1,160 @@
+[[story]]
+id = "target"
+n = 1
+builds = ["SYS-132", "SYS-135"]
+title = "One target carries stop, start, heartbeat, dump and restore"
+after = []
+paths = [
+    "crates/b42/src/target.rs",
+    "crates/b42/src/deploy.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/tests/target.rs",
+]
+spec = """
+Move what deploy.rs does to an instance into a public target in target.rs, as
+in arc42 05 "A target", and let the deploy use it for the live instance. Data:
+home, environment of the release's b42 (the deploy's, or empty plus a given
+list), database, container for pg_dump and pg_restore, path of the dump, log,
+and an optional deadline. Docker commands keep the deploy's own environment.
+With a deadline, every command is killed with its process group when it passes,
+and every database call ends by then. Without one, as today. Do not change the
+public fields of `Settings` or `Journal`, or what `deploy` does.
+Done when: the deploy tests pass, and tests of the target show that a release's
+b42 started with the empty base sees only the listed variables, and that a
+command that hangs, with a child of its own, is gone at the deadline.
+"""
+
+[[story]]
+id = "rehearsal-instance"
+n = 2
+builds = ["SYS-131", "SYS-133", "SYS-136"]
+title = "Make a second instance that cannot act, and remove it"
+after = ["target"]
+paths = [
+    "crates/b42/src/rehearsal.rs",
+    "crates/b42/src/target.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/tests/rehearsal.rs",
+]
+spec = """
+rehearsal.rs, as in arc42 05, 07, 08 and ADR-0058, steps `database`, `dump`,
+`restore`, `empty` and `remove`, each public so that tests and later code call
+them. The folder <home>/rehearsal (0700) with releases, a copy of the live
+herdr config, HOME, bin (refusing stand-ins for gh, git, docker, claude, codex
+and security, then a link to the given herdr), runs; the fixed environment
+list, built in one function, with added variables after it. Fail if home,
+herdr directory or database equal the live ones. Container
+b42-rehearsal-<deploy id>: the live container's image, tmpfs, a free port on
+127.0.0.1, a random password passed by environment name only, label
+b42.rehearsal=<home>. Dump (0600) with the live target, restore under the live
+database's name, truncate every table of every schema but _sqlx_migrations.
+Remove: stop its daemon and herdr, remove the containers with this label, the
+folder and the dump; also works on any part of a leftover.
+Done when: tests (skipped without Docker) show the above, that `b42test` and
+no password are refused from another container, that the password is in no
+file or log, that the live rows are as before, and that removing leaves no
+container with the label and no folder, and leaves another home's alone.
+"""
+
+[[story]]
+id = "rehearsal-run"
+n = 3
+builds = ["SYS-132", "SYS-133", "SYS-135", "SYS-136"]
+title = "Run the rehearsal: old, new and old again, within one deadline"
+after = ["rehearsal-instance"]
+paths = [
+    "crates/b42/src/rehearsal.rs",
+    "crates/b42/src/target.rs",
+    "crates/b42/tests/rehearsal.rs",
+    "crates/b42/tests/rehearsal_run.rs",
+]
+spec = """
+One public function that runs the whole rehearsal of arc42 06, given the live
+target, the running and the new commit (both built), the herdr to link, added
+variables, the limits (10 min in all, the last kept for `remove`; 2 min a
+heartbeat) and the log. Steps `database` to `empty`, then `start old`,
+`stop old`, `start new`, `stop new`, `start old again` (after a migration:
+restore the dump and empty it first), `remove`. Both stops use the old build's
+b42 and wait for the daemon lock to be free. One log line a step. It returns
+success or the step that failed, the reason and the last lines of the
+rehearsal's daemon.log and herdr server.log, which also go into the log.
+`remove` runs after every end and has its own time; a failed `remove` fails
+the rehearsal and names what is left. It touches nothing of the live instance
+but the dump's read.
+Done when: tests with fake releases show a good build, one with a migration, a
+build that starts no daemon (`start new`), an old build that starts only once
+(`start old again`), a step past the deadline, and each time nothing left.
+"""
+
+[[story]]
+id = "install"
+n = 4
+builds = ["SYS-137", "SYS-66"]
+title = "b42 install: a tested hand install of a built release"
+after = ["rehearsal-instance"]
+paths = [
+    "crates/b42/src/install.rs",
+    "crates/b42/src/deploy.rs",
+    "crates/b42/src/lib.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42/tests/install.rs",
+    "README.md",
+]
+spec = """
+`b42 install <sha>` as in ADR-0059 and arc42 06, a public function with
+Settings and the command, which runs in a session of its own. Under the deploy
+lock: the release is there, a leftover rehearsal is removed, an unfinished
+deploy is ended as ADR-0059's table says; then hold, journal, stop, back up
+and check the backup, switch `current`, `up`, 2 min for the heartbeat. A failed
+backup starts the old release and lifts the hold. No heartbeat: roll back as a
+deploy does, raise the exception, exit 1. It does not wait for running work.
+`b42 deploy` and `b42 install` each finish what an install that died left
+(ADR-0059 "Crash points"). The journal is marked `by_hand`, kept outside the
+public fields of `Journal` (ASSUMPTION), so that code which builds one still
+compiles. Nothing in bureau42 calls the command. README (Deploy) documents it.
+Done when: tests with fake releases show the demo's "A hand install of a bad
+build goes back" and "Going back after a migration loses no work", a good
+install with a backup taken after the stop, the running commit given, the
+refusal while the lock is held, the dead deploys and the crash points.
+"""
+
+[[story]]
+id = "deploy-rehearses"
+n = 5
+builds = ["SYS-130", "SYS-134", "SYS-136", "SYS-64"]
+title = "b42 deploy rehearses before the hold and stops on a failure"
+after = ["rehearsal-run", "install"]
+paths = [
+    "crates/b42/src/deploy.rs",
+    "crates/b42/src/rehearsal.rs",
+    "crates/b42/src/target.rs",
+    "crates/b42/src/install.rs",
+    "crates/b42-store/migrations/*rehears*.sql",
+    "crates/b42/tests/deploy.rs",
+    "crates/b42/tests/install.rs",
+    "crates/b42/tests/rehearsal_run.rs",
+    "README.md",
+]
+changes_tests = [
+    "crates/b42/tests/deploy.rs::sys64_deploy_goes_live_or_goes_back",
+    "crates/b42/tests/deploy.rs::sys64_bug175_a_deploy_waits_until_a_finished_step_is_saved",
+    "crates/b42/tests/deploy.rs::sys64_a_deploy_that_died_is_finished_or_undone",
+]
+spec = """
+The deploy goes building, rehearsing, waiting, then as before; the next free
+migration lets `deploys.state` take `rehearsing`. A leftover rehearsal is
+removed before anything else. A failed or impossible rehearsal ends the deploy
+as `failed`: no hold, the live daemon never stops, and the exception names the
+step, the reason, the command
+`<home>/releases/<running sha>/b42 install <new sha>` (with `B42_HOME=…` when
+the home is not the default), that it skips the rehearsal, and the last log
+lines. No option skips it. A deploy that died while rehearsing is given up and
+started afresh, also by `b42 install`. README (Deploy) tells of the rehearsal.
+The deploy tests' fake b42 and b42d must work in a rehearsal (arc42 08), and a
+bad build now ends `failed` there, not `rolled_back`; keep a rollback after the
+switch covered with a build that fails only on the live instance. The bug 175
+test still shows the wait; without Docker it may skip.
+Done when: every scenario of the acceptance demo of feature.md passes, with
+test instances only, and one test rehearses real builds with a real herdr
+where both are there, else says so and passes.
+"""

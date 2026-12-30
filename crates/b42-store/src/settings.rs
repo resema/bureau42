@@ -12,6 +12,13 @@ use std::sync::OnceLock;
 /// Environment variable with the path of the settings file.
 pub const FILE_ENV: &str = "B42_CONFIG";
 
+/// The repository (name or `owner/name`) that is bureau42's own; default none.
+pub const SELF_REPO_ENV: &str = "B42_SELF_REPO";
+/// The `cargo` that builds a release, when the daemon's `PATH` has none.
+pub const CARGO_ENV: &str = "B42_CARGO";
+/// The container of the database, for `pg_dump` and `pg_restore`.
+pub const CONTAINER_ENV: &str = "B42_DB_CONTAINER";
+
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Debug, Default, Deserialize)]
@@ -19,9 +26,42 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 struct Settings {
     /// From how many percent of the plan window on new runs wait (SYS-38).
     usage_limit_percent: Option<f64>,
+    /// Hosts that step containers may reach besides the built-in ones (SYS-101).
+    #[serde(default)]
+    allowed_hosts: Vec<String>,
     /// The `[agent]` table of the same file (#189). `b42-agents` reads and checks it.
     #[serde(rename = "agent")]
     _agent: Option<toml::Table>,
+    /// The `[deploy]` table (#243).
+    #[serde(default)]
+    deploy: DeploySettings,
+}
+
+/// What `b42 deploy` and the daemon's deploy offer take from the file when the environment
+/// variable is not set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeploySettings {
+    /// The registered repository that is bureau42 itself.
+    pub self_repo: Option<String>,
+    /// The `cargo` that builds a release.
+    pub cargo: Option<String>,
+    /// The container of the database.
+    pub container: Option<String>,
+}
+
+impl DeploySettings {
+    /// The rule of `b42 deploy` and of the deploy offer: an environment variable that is set
+    /// and not empty wins over the file.
+    pub fn with_env(self, var: impl Fn(&str) -> Option<String>) -> DeploySettings {
+        let set = |v: Option<String>| v.filter(|v| !v.is_empty());
+        let pick = |env, file| set(var(env)).or_else(|| set(file));
+        DeploySettings {
+            self_repo: pick(SELF_REPO_ENV, self.self_repo),
+            cargo: pick(CARGO_ENV, self.cargo),
+            container: pick(CONTAINER_ENV, self.container),
+        }
+    }
 }
 
 /// Read the settings from now on; `b42` and `b42d` call it when they start. `b42-agents` finds
@@ -44,15 +84,29 @@ pub fn enable_file(file: PathBuf) {
 /// The share of the plan window at which new runs wait, 0.01 to 1.0; `None`: not set. A file
 /// that is not valid is an error, not a silent default.
 pub fn usage_limit() -> Result<Option<f64>> {
+    read(usage_limit_in)
+}
+
+/// The `[deploy]` table; all `None`: not set.
+pub fn deploy() -> Result<DeploySettings> {
+    read(deploy_in)
+}
+
+/// What `parse` finds in the file; without a file, the default.
+fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
     let Some(file) = FILE.get() else {
-        return Ok(None);
+        return Ok(T::default());
     };
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
     };
-    usage_limit_in(&text).with_context(|| format!("invalid settings in {}", file.display()))
+    parse(&text).with_context(|| format!("invalid settings in {}", file.display()))
+}
+
+fn deploy_in(text: &str) -> Result<DeploySettings> {
+    Ok(toml::from_str::<Settings>(text)?.deploy)
 }
 
 fn usage_limit_in(text: &str) -> Result<Option<f64>> {
@@ -64,6 +118,40 @@ fn usage_limit_in(text: &str) -> Result<Option<f64>> {
         "usage_limit_percent must be from 1 to 100, got {pct}"
     );
     Ok(Some(pct / 100.0))
+}
+
+/// The owner's exact host names that step containers may reach besides the built-in ones; empty:
+/// no file or no entry. An invalid entry or file is an error.
+pub fn allowed_hosts() -> Result<Vec<String>> {
+    read(allowed_hosts_in)
+}
+
+fn allowed_hosts_in(text: &str) -> Result<Vec<String>> {
+    let hosts = toml::from_str::<Settings>(text)?.allowed_hosts;
+    for host in &hosts {
+        anyhow::ensure!(
+            is_host_name(host),
+            "allowed_hosts takes exact host names only (no wildcard, scheme, port, path or IP \
+             address), got {host:?}"
+        );
+    }
+    Ok(hosts)
+}
+
+/// Labels of 1 to 63 letters, digits and inner hyphens, 253 characters in all. A last label that
+/// is a number makes an IPv4 address in one of its spellings (`127.1`, `0x7f000001`).
+fn is_host_name(host: &str) -> bool {
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let number = |l: &str| match l.strip_prefix("0x").or_else(|| l.strip_prefix("0X")) {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => l.bytes().all(|b| b.is_ascii_digit()),
+    };
+    host.len() <= 253 && host.split('.').all(label) && !host.rsplit('.').next().is_some_and(number)
 }
 
 #[cfg(test)]
@@ -92,5 +180,52 @@ mod tests {
         ] {
             assert!(usage_limit_in(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn sys64_bug243_the_deploy_table_is_read_and_an_unknown_key_refused() {
+        assert_eq!(deploy_in("").unwrap(), DeploySettings::default());
+        let text = "usage_limit_percent = 95\n[deploy]\nself_repo = \"o/r\"\n\
+                    cargo = \"/opt/cargo\"\ncontainer = \"db\"";
+        assert_eq!(
+            deploy_in(text).unwrap(),
+            DeploySettings {
+                self_repo: Some("o/r".into()),
+                cargo: Some("/opt/cargo".into()),
+                container: Some("db".into()),
+            }
+        );
+        assert_eq!(usage_limit_in(text).unwrap(), Some(0.95));
+        for bad in [
+            "[deploy]\nrepo = \"o/r\"",
+            "[deploy]\ncargo = 1",
+            "deploy = \"o/r\"",
+        ] {
+            assert!(deploy_in(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sys64_bug243_the_environment_wins_over_the_settings_file() {
+        let file = DeploySettings {
+            self_repo: Some("file/repo".into()),
+            cargo: Some("/file/cargo".into()),
+            container: Some(String::new()),
+        };
+        let unset = DeploySettings {
+            container: None,
+            ..file.clone()
+        };
+        assert_eq!(file.clone().with_env(|_| None), unset);
+        assert_eq!(file.clone().with_env(|_| Some(String::new())), unset);
+        let env = |k: &str| (k != CARGO_ENV).then(|| format!("env-{k}"));
+        assert_eq!(
+            file.with_env(env),
+            DeploySettings {
+                self_repo: Some(format!("env-{SELF_REPO_ENV}")),
+                cargo: Some("/file/cargo".into()),
+                container: Some(format!("env-{CONTAINER_ENV}")),
+            }
+        );
     }
 }

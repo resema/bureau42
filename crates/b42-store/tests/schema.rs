@@ -28,6 +28,11 @@ async fn sys12_migrations_create_all_tables() {
         names,
         [
             "accepts",
+            "auto_decisions",
+            "auto_left",
+            "auto_mode",
+            "auto_undos",
+            "bug_first",
             "bugs",
             "daemon_heartbeat",
             "decision_items",
@@ -480,6 +485,44 @@ async fn f141_stuck_things_has_one_row_per_key_that_refers_to_an_inbox_item() {
     db.drop().await;
 }
 
+#[tokio::test]
+async fn f184_an_item_of_kind_refused_with_the_one_option_ok_can_be_inserted() {
+    let db = TestDb::migrated().await;
+    db.exec(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('refused', 'demo example.com', 't', '{ok}')",
+    )
+    .await
+    .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f184_the_kind_check_adds_refused_keeps_the_others_and_refuses_unknown() {
+    let db = TestDb::migrated().await;
+    let ins = |kind: &str| {
+        format!(
+            "insert into inbox_items (kind, subject, title, options) \
+             values ('{kind}', 's', 't', '{{ok}}')"
+        )
+    };
+    for kind in [
+        "intent",
+        "cut",
+        "question",
+        "exception",
+        "decision",
+        "permission",
+        "deploy",
+        "stuck",
+        "refused",
+    ] {
+        db.exec(&ins(kind)).await.unwrap();
+    }
+    assert!(db.exec(&ins("bogus")).await.is_err());
+    db.drop().await;
+}
+
 /// The last migration that exists before the one of F149.
 const BEFORE_ROADMAP: i64 = 41;
 
@@ -781,5 +824,273 @@ async fn f149_rows_of_a_feature_go_with_the_feature() {
         .await
         .unwrap();
     assert_eq!(left, [kept]);
+    db.drop().await;
+}
+
+/// An open `intent` item.
+async fn item(db: &TestDb) -> i64 {
+    sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, options) \
+         values ('intent', 'feature #1', 't', '{approve,send back}') returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+/// A run of step `decide`, which belongs to no bug and no feature.
+async fn decide_run(db: &TestDb) -> i64 {
+    sqlx::query_scalar(
+        "insert into step_runs (step, input_hash, status) \
+         values ('decide', 'h', 'succeeded') returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+/// A decision with every column set, about `item` and `run`; gives its number.
+async fn decision(db: &TestDb, item: i64, run: i64) -> i64 {
+    sqlx::query_scalar(
+        "insert into auto_decisions (period, item_id, item_case, thing, asked, answer, \
+         note, why, undo, critical, head, fingerprint, run_id, decided_at, review, \
+         unmark_asked) \
+         values (1, $1, 'intent', 'feature #1', 'Approve the intent?', 'approve', \
+         'a note', 'it fits', 'revert the merge', true, 'abc', 'def', $2, \
+         '2026-01-02 03:04:05+00', 'kept', true) \
+         returning number::bigint",
+    )
+    .bind(item)
+    .bind(run)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn f179_an_answer_is_the_owners_by_default_or_bureau42s() {
+    let db = TestDb::migrated().await;
+    let id = item(&db).await;
+    let author = || async {
+        sqlx::query_scalar::<_, String>("select answered_by from inbox_items where id = $1")
+            .bind(id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(author().await, "owner");
+    db.exec("update inbox_items set answer = 'approve', answered_by = 'bureau42'")
+        .await
+        .unwrap();
+    assert_eq!(author().await, "bureau42");
+    assert!(
+        db.exec("update inbox_items set answered_by = 'bogus'")
+            .await
+            .is_err()
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_a_decide_run_has_no_owner_and_every_other_step_needs_exactly_one() {
+    let db = with_bug().await;
+    feature(&db, 1, "idea").await;
+    // Accepted without a bug and without a feature, more than once.
+    decide_run(&db).await;
+    decide_run(&db).await;
+    let refused = |result: Result<(), sqlx::Error>, what: &str| {
+        let error = result.expect_err(what);
+        let code = error.as_database_error().and_then(|e| e.code());
+        assert_eq!(code.as_deref(), Some("23514"), "{what}: {error}");
+    };
+    for step in [
+        "reproduce",
+        "fix",
+        "shape",
+        "design",
+        "cut",
+        "rebase",
+        "check",
+        "test",
+        "build",
+        "resolve",
+        "accept",
+    ] {
+        let none = format!(
+            "insert into step_runs (step, input_hash, status) \
+             values ('{step}', 'none', 'running')"
+        );
+        refused(db.exec(&none).await, &format!("{step} without owner"));
+        let both = format!(
+            "insert into step_runs (bug_id, feature_id, step, input_hash, status) \
+             select b.id, f.id, '{step}', 'both', 'running' from bugs b, features f"
+        );
+        refused(db.exec(&both).await, &format!("{step} with two owners"));
+    }
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         select id, 'fix', 'h', 'running' from bugs",
+    )
+    .await
+    .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_auto_mode_is_one_row_of_period_times_and_list_opened() {
+    let db = TestDb::migrated().await;
+    let insert = "insert into auto_mode \
+                  (period, on_since, ends_at, switched_off_at, list_opened_at) \
+                  values (1, now(), now(), null, null)";
+    // The migration may have made the row already; there is never a second one.
+    let _ = db.exec(insert).await;
+    assert!(db.exec(insert).await.is_err(), "one row only");
+    db.exec(
+        "update auto_mode set period = 2, on_since = '2026-01-01 10:00+00', \
+         ends_at = '2026-01-01 18:00+00', switched_off_at = '2026-01-01 12:00+00', \
+         list_opened_at = '2026-01-01 13:00+00'",
+    )
+    .await
+    .unwrap();
+    let rows: Vec<(i64, bool, bool, bool, bool)> = sqlx::query_as(
+        "select period::bigint, on_since = '2026-01-01 10:00+00'::timestamptz, \
+         ends_at = '2026-01-01 18:00+00'::timestamptz, \
+         switched_off_at = '2026-01-01 12:00+00'::timestamptz, \
+         list_opened_at = '2026-01-01 13:00+00'::timestamptz from auto_mode",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [(2, true, true, true, true)]);
+    // On, never switched off, list never opened.
+    db.exec("update auto_mode set switched_off_at = null, list_opened_at = null")
+        .await
+        .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_a_decision_is_recorded_with_all_it_holds() {
+    let db = TestDb::migrated().await;
+    let id = item(&db).await;
+    let run = decide_run(&db).await;
+    let first = decision(&db, id, run).await;
+    let second = decision(&db, id, run).await;
+    assert!(second > first, "numbers rise: {first}, {second}");
+    let texts: Vec<String> = sqlx::query_scalar(
+        "select unnest(array[item_case, thing, asked, answer, note, why, undo, head, \
+         fingerprint, review]) from auto_decisions where number = $1",
+    )
+    .bind(first)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        texts,
+        [
+            "intent",
+            "feature #1",
+            "Approve the intent?",
+            "approve",
+            "a note",
+            "it fits",
+            "revert the merge",
+            "abc",
+            "def",
+            "kept",
+        ]
+    );
+    let rest: (i64, i64, i64, bool, bool, bool) = sqlx::query_as(
+        "select period::bigint, item_id::bigint, run_id::bigint, critical, \
+         decided_at = '2026-01-02 03:04:05+00'::timestamptz, unmark_asked \
+         from auto_decisions where number = $1",
+    )
+    .bind(first)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(rest, (1, id, run, true, true, true));
+    // Undone is the other outcome; neither is one too.
+    db.exec("update auto_decisions set review = 'undone'")
+        .await
+        .unwrap();
+    db.exec("update auto_decisions set review = null")
+        .await
+        .unwrap();
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_an_item_left_to_the_owner_is_stored_with_period_and_why() {
+    let db = TestDb::migrated().await;
+    let id = item(&db).await;
+    sqlx::query("insert into auto_left (item_id, period, why) values ($1, 3, 'adds a StR')")
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let row: (i64, i64, String) =
+        sqlx::query_as("select item_id::bigint, period::bigint, why from auto_left")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, (id, 3, "adds a StR".into()));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_an_undo_is_stored_with_state_revert_pr_and_failure() {
+    let db = TestDb::migrated().await;
+    let id = item(&db).await;
+    let run = decide_run(&db).await;
+    let number = decision(&db, id, run).await;
+    // A request: no revert pull request and no failure yet.
+    sqlx::query("insert into auto_undos (decision, state) values ($1, 'requested')")
+        .bind(number)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let open: (bool, bool) =
+        sqlx::query_as("select revert_pr is null, failure is null from auto_undos")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(open, (true, true));
+    db.exec("update auto_undos set revert_pr = 12, failure = 'conflict'")
+        .await
+        .unwrap();
+    let row: (i64, String, i64, String) = sqlx::query_as(
+        "select decision::bigint, state, revert_pr::bigint, failure from auto_undos",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(row, (number, "requested".into(), 12, "conflict".into()));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_a_record_stays_after_its_item_and_its_run_are_deleted() {
+    let db = TestDb::migrated().await;
+    let id = item(&db).await;
+    let run = decide_run(&db).await;
+    let number = decision(&db, id, run).await;
+    for (sql, key) in [
+        ("delete from inbox_items where id = $1", id),
+        ("delete from step_runs where id = $1", run),
+    ] {
+        let gone = sqlx::query(sql).bind(key).execute(&db.pool).await.unwrap();
+        assert_eq!(gone.rows_affected(), 1, "{sql}");
+        let left: Vec<(i64, String, String)> =
+            sqlx::query_as("select number::bigint, asked, answer from auto_decisions")
+                .fetch_all(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            left,
+            [(number, "Approve the intent?".into(), "approve".into())],
+            "{sql}"
+        );
+    }
     db.drop().await;
 }

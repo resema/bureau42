@@ -13,6 +13,21 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043). Earlier blocks are described in the ADRs. All
 names of new items below are `ASSUMPTION`.
 
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F190 (ADR-0054 to ADR-0056). Earlier blocks are described in the
+ADRs. All names of new items below are `ASSUMPTION`.
+
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030) and F199 (ADR-0058, ADR-0059). Earlier blocks are described in the
+ADRs. All names of new items below are `ASSUMPTION`.
+
+This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
+ADR-0030), feature #184 (ADR-0038, ADR-0039) and feature #209 (ADR-0065).
+Earlier blocks are described in the ADRs. All names of new items below are
+`ASSUMPTION`.
+
+It also holds the blocks of feature #234 (ADR-0073), at the end.
+
 ## Stuck look and observer
 
 ```text
@@ -361,25 +376,33 @@ now for reproduce.
 One function, used by the command's answer and the board, the first that
 applies (`ASSUMPTION`):
 
-1. a deploy's hold;
-2. a hit usage limit, with the time it ends;
-3. no current reading of the plan usage, for which `usage::guard` refuses every
+1. a pause (#234), in the words `bureau42 is paused since <time>: <note>`;
+2. a deploy's hold;
+3. a hit usage limit, with the time it ends;
+4. no current reading of the plan usage, for which `usage::guard` refuses every
    run: with a recorded read error, `the plan usage cannot be read: <why>`;
    without one, `the plan usage is not known yet` (the daemon reads it before it
    starts a run). Neither names a time;
-4. the plan window, as `usage::guard` judges the step: with the reset time when
+5. the plan window, as `usage::guard` judges the step: with the reset time when
    the window alone is at the limit; with no time when only the runs in flight
    leave no room;
-5. CI, while the bug is `reproducing`;
-6. the running step of another bug of its repository;
-7. nothing: it starts on the daemon's next pass.
+6. CI, while the bug is `reproducing`;
+7. the running step of another bug of its repository;
+8. nothing: it starts on the daemon's next pass.
 
 If the window cannot be judged at all, as with an invalid settings file, that
-error is the wait. The function never falls through to 7 on an error. It reads
+error is the wait. The function never falls through to 8 on an error. It reads
 nothing from Claude Code: the command answers at once, and the daemon's
 `run_step` reads the usage as for every run (SYS-38). So right after an idle
 time the answer can be "not known yet" although the next pass then starts the
 step.
+
+The pause in this list (`ASSUMPTION`) is built by whichever of the two features
+comes second. `first.rs` is not on this branch, so this is a change to the first
+story of #188 (`first-rule`), whose own list of waits does not name the pause:
+it asks `pause::current` first, and a test shows that wait. The board's line and
+`b42 bug start` take it from there. If `first.rs` is merged before #234 is
+built, #234 needs one more story, after `record`, that adds the same.
 
 ### Plan tab
 
@@ -397,3 +420,245 @@ its `plan_chat_command`; the command and the board need neither
 `b42 board` shows one line under its tabs while there is a choice:
 `first: demo#2, waits for the plan window (frees 12:40)`. Without a choice the
 screen is as before, and so are its `--demo` data (`ASSUMPTION`).
+
+## A limit per agent CLI (F190)
+
+```text
+b42-agent           Capabilities: adds `billed_per_token`
+b42-agent-claude    false
+b42-agent-codex     true
+b42-store
+  usage.rs          the plan window; counts Claude's runs only
+  budget.rs         new: the Codex budgets, prices, spend and cost
+  settings.rs       adds the budget keys and `codex_price`
+  migrations/       next free number: `agent`, `cost_usd`, `cost_estimated`
+b42-runner          picks the limit from the capabilities, the run mode from
+                    them and the step's own mode
+b42-feature         sched.rs asks a gate per story step
+b42-wire            implements the gate with the agent registry
+b42-board           both limits on the board, cost pane and cost line
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Plan window (`usage`) | judges a Claude run, as before | as before |
+| Budget (`budget`) | judges a Codex run, prices its tokens | nothing |
+| Runner | asks one of the two, records the run | `step_runs` |
+| Gate | says why a run of a step would wait now | nothing |
+| Scheduler | caps runs; leaves stories waiting to Build out | as before |
+| Panes and cost line | show window, spend and budgets | nothing |
+
+No new crate, dependency or process.
+
+### Interfaces (F190)
+
+The budget takes a database connection, the step and the model. It returns
+either the model's price and the expected spend, or why the run waits: no price
+for the model, the month's budget or the day's budget.
+
+The gate is a port of `b42-feature`: given a step, it returns nothing or the
+reason why a run of that step would wait now. `b42-wire` implements it: it
+looks up the step's CLI in the registry and asks that CLI's limit, the same
+judgment the runner makes, without recording a run. A scheduler without a gate
+of its own judges every step by Claude's window. The gate only reads what is
+recorded; the plan usage is kept current by the daemon's usage loop in `b42d`,
+as before.
+
+### Data (F190)
+
+| Column of `step_runs` | Meaning |
+| --- | --- |
+| `agent` | `claude` or `codex`; default `claude`, so old rows are Claude's |
+| `cost_usd` | dollars of a Codex run; null for a Claude run |
+| `cost_estimated` | true while `cost_usd` is the expected spend |
+
+Settings file of the host, read at each use:
+
+| Key | Meaning |
+| --- | --- |
+| `codex_monthly_budget_usd` | 0 or more; $10 without the key |
+| `codex_daily_budget_usd` | 0 or more; no daily limit without the key |
+| `codex_price."<model>"` | `input`, `cached_input`, `output`, $ per million |
+
+`ASSUMPTION`: a price entry needs all three. The settings file takes these keys
+and `[agent]` together, which needs #189.
+
+## Rehearsal and hand install (F199)
+
+```text
+b42 (crate)
+  target.rs     one instance: stop, start, heartbeat, dump, restore
+  deploy.rs     the journal and the order of a deploy
+  rehearsal.rs  makes the second instance, runs its steps, removes it
+  install.rs    the order of `b42 install`
+  main.rs       the command `install`
+b42-store       one migration: `deploys.state` also takes `rehearsing`
+```
+
+| Block | Does | Changes |
+| --- | --- | --- |
+| Target | what `deploy.rs` does to the live instance today | its target |
+| Deploy | build, rehearse, then as before | both instances |
+| Rehearsal | the steps of SYS-132 within one deadline | the rehearsal |
+| Install | hold, stop, back up, switch, check | the live instance |
+
+No new crate or dependency. `b42d` does not change.
+
+### A target
+
+What differs between the live instance and the rehearsal is data, not code:
+
+| Field | Live | Rehearsal |
+| --- | --- | --- |
+| home | `B42_HOME` | `<B42_HOME>/rehearsal` |
+| environment | the deploy's | empty plus a fixed list |
+| database | the live one | the rehearsal container's |
+| container for `pg_*` | `B42_DB_CONTAINER` | the rehearsal container |
+| deadline of a command | none, as today | the rehearsal's |
+
+The dump of live is taken with the live target and restored with the
+rehearsal's.
+
+### The rehearsal folder
+
+```text
+<B42_HOME>/rehearsal/        mode 0700; the second B42_HOME
+  releases/<sha>/  current   copies of both builds
+  herdr/herdr/config.toml    a copy of the live instance's config
+  user/                      HOME
+  bin/                       stand-ins and the link to herdr
+  runs/                      B42_RUNS_DIR
+  live.dump                  mode 0600
+```
+
+The fixed list is `HOME`, `PATH`, `SHELL=/bin/sh`, `USER`, `LOGNAME`, `TERM`,
+`LANG`, `TZ`, `TMPDIR`, `B42_HOME`, `B42_RUNS_DIR`, `B42_CONFIG` (a file that
+is not there), `B42_REPO_DIR` (the folder), `B42_DATABASE_URL`,
+`GH_CONFIG_DIR` (empty), `DOCKER_HOST` (leads nowhere) and `B42_USAGE_CLAUDE`
+(the stand-in). `herdr` also gets `XDG_CONFIG_HOME` as always.
+
+## Adopting an issue (#209)
+
+The author check of PR #207 is not on the default branch: intake takes every
+open issue with the label. This feature adds the check, the "left alone" Inbox
+item and what keeps that item told once (ADR-0065, `ASSUMPTION`).
+
+```text
+b42-gh        reads one issue: title, body, author, state, its changes
+b42-bug       adoption.rs: the rule, pure, no database and no GitHub
+b42-store     adoptions, `bugs.text_taken_at`, which issues the owner was
+              told about; one migration (next free)
+b42           `b42 adopt <issue> [--repo owner/name]`
+b42-bug       ports.rs: `intake_bugs` beside `open_bugs`; fakes.rs
+              lane.rs: intake uses it; reproduce takes the text
+b42-wire      github.rs: intake applies the rule, the listing does not
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Issue reader | one answer with the text and who changed it when | nothing |
+| Rule | accepted or not, from issue, owner and adoption | nothing |
+| `b42 adopt` | refuses or records, prints what it took | see below |
+| Intake filter | applies the rule, raises and closes the item | own items |
+| Bug lane | marks the text as taken before reproduce | the mark |
+
+The listing of open issues and intake are two calls (ADR-0065):
+
+| Call | Returns | Used by |
+| --- | --- | --- |
+| `IssueForge::open_bugs` | every open `bug` issue | monitor, Accept |
+| `IssueForge::intake_bugs` (new) | the accepted ones | bug lane intake |
+| `FeatureForge::open_features` | the accepted ones | feature intake |
+
+`intake_bugs` has no default body, so no adapter accepts all by omission. Only
+the two intake calls raise or close the "left alone" item. The author check is
+new and sits in intake, not in the listing that `open_bugs` uses. The owner it
+compares with is the owner part of `owner/name` (`ASSUMPTION`).
+
+The "left alone" item is one per repository and issue. It names
+`b42 adopt <issue>` and is not raised again, also after the owner answered it,
+until an adoption or an accepted intake clears the stored "told" mark.
+
+The reader is in `b42-gh` because the command (`b42`) and the daemon
+(`b42-wire`) both need it, and `b42` does not depend on `b42-wire`. No new
+crate, dependency or process.
+
+`adoptions`, one row per adopted issue, replaced when adopted again:
+
+| Column | Meaning |
+| --- | --- |
+| `repo_id`, `issue_number` | primary key |
+| `title`, `body` | the text taken, raw |
+| `changed_at` | newest change in that answer, else the issue's creation |
+| `adopted_at` | the database's time of the command |
+
+`b42 adopt` writes in one transaction:
+
+- the row of `adoptions`;
+- the title and body of a recorded feature that is still `idea` with no
+  `started_at`, or of a recorded bug that is still `recorded` with no
+  `text_taken_at`. Each is one `update` with that condition;
+- the closing of the open item that says this issue is left alone, with the
+  answer `adopted`;
+- the clearing of the "told" mark, so that a later change is told again.
+
+`bugs.text_taken_at` is null until the bug lane first takes the text for a
+step. The migration sets it for every bug that has a row in `step_runs` or is
+not `recorded`. Saving a bug after a tick writes neither title, body nor mark,
+as it writes no title or body today.
+
+## Pause and resume (#234)
+
+```text
+b42-store    pause.rs: current, pause, resume, carry over; one migration
+             (next free number)
+b42-runner   runner.rs refuses every run while paused (`RunnerError::Paused`)
+b42-wire     agent.rs: that refusal is a wait
+b42-queue    engine.rs: `claim` puts nothing in flight while paused
+b42-feature  sched.rs: no story takes a slot while paused
+b42          `b42 pause`, `b42 resume`; status.rs, stuck.rs; deploy.rs carries
+             the pause over a restore
+b42-inbox    the pause line in `list`, `batch` and its pane
+b42-board    the board's line, the key `p` and its note line; the line in the
+             inbox pane
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Pause (`pause`) | the one place that reads and changes it | `pauses` |
+| Runner, claim, scheduler | ask it beside the deploy hold | nothing |
+| `b42 pause`, `resume`, key `p` | call the same two functions | through it |
+| Status, board, Inbox, stuck | read it | nothing |
+| Deploy | copies it into a restored database | the restored copy |
+
+No new crate, dependency or process.
+
+### Data of a pause
+
+`pauses`, one row per pause (all names `ASSUMPTION`):
+
+| Column | Meaning |
+| --- | --- |
+| `id` | primary key |
+| `paused_at` | the database's time |
+| `paused_by` | login name on the host |
+| `paused_via` | `cli` or `board` |
+| `note` | one line, or null |
+| `resumed_at` | null while the pause is open |
+| `resumed_by`, `resumed_via` | who ended it, and from where |
+
+A unique index allows one row with `resumed_at` null.
+
+### Interface of `pause.rs`
+
+- `current(db) -> Option<Pause>`: the open pause.
+- `pause(pool, who, via, note)`: under `hold::lock`. With a pause open, it keeps
+  who and since when, and replaces the note only if a new one is given.
+- `resume(pool, who, via) -> Option<Pause>`: under the same lock; `None` when
+  not paused. The command then says so and exits 0.
+- `carry_over(from, to)`: replaces the pauses of `to` with those of `from`,
+  in the columns `to` has.
+
+The note is trimmed and loses its control characters before it is stored; an
+empty one is null. A missing login name is stored as `unknown`
+(`ASSUMPTION`).

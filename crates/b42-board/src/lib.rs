@@ -27,6 +27,7 @@ pub mod plan_render;
 pub mod prs;
 pub mod prs_render;
 pub mod render;
+pub mod selected_render;
 pub mod steps;
 pub mod steps_render;
 pub mod tui;
