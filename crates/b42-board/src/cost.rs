@@ -359,7 +359,21 @@ impl CostView {
 /// See [`CostView::line`]; the loader of `b42 cost --line` has only these three figures.
 pub fn line(today_pu: f64, running_pu: f64, w: &PlanWindow) -> String {
     let pct = format!("{:.0} % ({})", w.share() * 100.0, w.source.label());
-    let win = if w.usage_limit.is_some() {
+    let win = if let Some(week) = w.week_hold() {
+        // #233: named before the other holds, it usually ends last.
+        let used = w.claude_pct.map_or(String::new(), |_| format!("{pct} · "));
+        let hit = w
+            .usage_limit
+            .as_ref()
+            .map_or("", |_| "Claude usage limit hit · ");
+        let unread = w.unread.as_ref().map_or(String::new(), |why| {
+            format!(" · usage cannot be read: {why}")
+        });
+        format!(
+            "{used}{hit}{week} · runs wait, free {}{unread}",
+            week.frees_at
+        )
+    } else if w.usage_limit.is_some() {
         // #159: the hold stands with or without a reading; no share is shown without one.
         let used = w.claude_pct.map_or(String::new(), |_| format!("{pct} · "));
         let free = w

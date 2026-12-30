@@ -300,9 +300,11 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     // `b42_bug::ports::PlanWindowHeld`) and the next pass asks again.
                     // SYS-64: a deploy's hold waits the same way.
                     // #159: so does a hit usage limit.
+                    // F188: and a bug put first.
                     Some(
                         RunnerError::UsageGuard { .. }
                         | RunnerError::Held { .. }
+                        | RunnerError::BugFirst { .. }
                         | RunnerError::UsageLimit(_),
                     ) => Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(
                         e.to_string(),

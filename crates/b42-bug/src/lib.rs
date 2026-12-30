@@ -11,6 +11,7 @@ pub mod playbook;
 pub mod policy;
 pub mod ports;
 pub mod prompts;
+pub mod question;
 pub mod store;
 pub mod stubs;
 pub mod testid;

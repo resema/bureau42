@@ -43,8 +43,11 @@ pub fn of_queue_entry(q: &str) -> String {
 /// The reference of the row of `inbox_items` called `i`: of the bug, feature, story or acceptance
 /// that holds the item, else the item's own subject.
 pub fn of_item(i: &str) -> String {
+    // A question item hangs off its row of `questions`, which names the work like a run does.
+    let asked = of_run("k");
     format!(
         "coalesce( \
+             (select {asked} from questions k where k.inbox_item_id = {i}.id), \
              (select r.name || '#' || b.issue_number from bugs b \
               join repos r on r.id = b.repo_id where b.inbox_item_id = {i}.id limit 1), \
              (select r.name || ' F' || f.issue_number from features f \

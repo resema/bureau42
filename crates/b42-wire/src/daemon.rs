@@ -114,8 +114,9 @@ impl BugLoop {
     }
 }
 
-/// Intake, then tick every bug that is not done or dropped. Returns without
-/// work when another process holds the repository's lane.
+/// Tick the chosen bug if it is one of `repo`, intake, then tick every other
+/// bug that is not done or dropped. Returns without work when another process
+/// holds the repository's lane.
 pub async fn run_lane(pool: &PgPool, lane: &Lane, repo: i64) -> Result<()> {
     run_woken_lane(pool, lane, repo, &Notify::new()).await
 }
@@ -181,20 +182,108 @@ async fn lane_locked(pool: &PgPool, lane: &Lane, repo: i64, wake: &Notify) -> Re
     result
 }
 
-/// Intake, then tick every open bug, agent steps included.
+/// The chosen bug, intake, then every other open bug, agent steps included.
 async fn sweep(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> Result<()> {
+    let first = tick_first(pool, lane, repo, claims).await?;
     lane.intake(repo).await?;
     for id in open_bugs(pool, repo).await? {
+        if first == Some(id) {
+            continue;
+        }
         let Some(_claim) = Claim::take(claims, id) else {
             continue;
         };
         for _ in 0..MAX_TICKS_PER_BUG {
-            if !tick(lane, id).await {
+            if !tick(lane, id).await.unwrap_or(false) {
                 break;
             }
         }
     }
     Ok(())
+}
+
+/// Tick the chosen bug of `repo`, if there is one, and drop a choice that can
+/// never start (arc42 06 "The chosen bug cannot start"). Returns the bug if it
+/// was ticked.
+async fn tick_first(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> Result<Option<i64>> {
+    let chosen: Option<i64> = sqlx::query_scalar(
+        "select b.id from bug_first f join bugs b on b.id = f.bug_id where b.repo_id = $1",
+    )
+    .bind(repo)
+    .fetch_optional(pool)
+    .await?;
+    let Some(id) = chosen else {
+        return Ok(None);
+    };
+    let Some(_claim) = Claim::take(claims, id) else {
+        return Ok(None);
+    };
+    if let Some(why) = stopped(pool, id).await? {
+        // Not ticked here: the sweep still reads the answer to an exception.
+        drop_choice(pool, id, &why).await?;
+        return Ok(None);
+    }
+    for _ in 0..MAX_TICKS_PER_BUG {
+        // Only the tick that should start a step may drop the choice by failing.
+        let starts_step = step_next(pool, id).await?;
+        let ticked = tick(lane, id).await;
+        if let Some(why) = stopped(pool, id).await? {
+            drop_choice(pool, id, &why).await?;
+            break;
+        }
+        match ticked {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => {
+                if starts_step {
+                    drop_choice(pool, id, &format!("{e:#}")).await?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(Some(id))
+}
+
+/// Why the bug will run no step any more, if it will not.
+async fn stopped(pool: &PgPool, id: i64) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "select case when state = 'done' then 'done'
+                     when state = 'exception' and detail = 'dropped' then 'dropped'
+                     when state = 'exception' then 'exception' end
+         from bugs where id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Delete the choice if it is still this bug, and log it. The owner may have
+/// chosen another bug meanwhile, and a recorded run has deleted it already.
+async fn drop_choice(pool: &PgPool, id: i64, why: &str) -> Result<()> {
+    let dropped: Option<(i32, String)> = sqlx::query_as(
+        "delete from bug_first f using bugs b, repos r
+         where f.bug_id = $1 and b.id = f.bug_id and r.id = b.repo_id
+         returning b.issue_number, r.name",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some((issue, repo)) = dropped {
+        let why = why.replace('\n', " ");
+        eprintln!("b42d: bug #{issue} of repository {repo} is no longer put first: {why}");
+    }
+    Ok(())
+}
+
+/// Whether the bug's next tick runs an agent step.
+async fn step_next(pool: &PgPool, id: i64) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("select state in ('recorded', 'red') from bugs where id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 /// Intake, then tick the unclaimed bugs up to where an agent step comes next.
@@ -207,13 +296,8 @@ async fn poll(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> Result<
             continue;
         };
         for _ in 0..MAX_TICKS_PER_BUG {
-            // Read under the claim: these two states run an agent step.
-            let step_next: bool =
-                sqlx::query_scalar("select state in ('recorded', 'red') from bugs where id = $1")
-                    .bind(id)
-                    .fetch_one(pool)
-                    .await?;
-            if step_next || !tick(lane, id).await {
+            // Read under the claim.
+            if step_next(pool, id).await? || !tick(lane, id).await.unwrap_or(false) {
                 break;
             }
         }
@@ -231,18 +315,19 @@ async fn open_bugs(pool: &PgPool, repo: i64) -> Result<Vec<i64>> {
     .await?)
 }
 
-/// One tick; whether the bug advanced, so that it can be ticked again.
-async fn tick(lane: &Lane, id: i64) -> bool {
+/// One tick; whether the bug advanced, so that it can be ticked again. A wait
+/// is no error here. Every error is logged.
+async fn tick(lane: &Lane, id: i64) -> Result<bool> {
     match lane.tick(id).await {
-        Ok(outcome) => outcome == Outcome::Advanced,
+        Ok(outcome) => Ok(outcome == Outcome::Advanced),
         Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
             // SYS-38: the state is unchanged; the next pass asks again.
             eprintln!("b42d: bug {id}: run waits for the plan window: {e:#}");
-            false
+            Ok(false)
         }
         Err(e) => {
             eprintln!("b42d: bug {id}: {e:#}");
-            false
+            Err(e)
         }
     }
 }
