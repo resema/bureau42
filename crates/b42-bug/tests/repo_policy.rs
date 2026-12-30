@@ -32,7 +32,7 @@ fn sys62_the_repositorys_own_policy_parses_and_every_glob_matches() {
     let toml = std::fs::read_to_string(root().join("bureau42.toml")).unwrap();
     let p = Policy::from_toml(Some(&toml)).unwrap();
     assert_eq!(p.checks, ["rust"]);
-    assert_eq!(p.story_cap, 2);
+    assert_eq!(p.story_cap, 4);
     assert!(p.never.is_empty());
     let files = files();
     for glob in p.ask.iter().chain(&p.test_paths) {
