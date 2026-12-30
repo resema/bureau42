@@ -62,7 +62,8 @@ async fn bug223_the_queue_reruns_a_refused_job_instead_of_waiting_on_its_old_che
     .unwrap();
 
     let pr = r#"{"state": "open", "merged": false, "mergeable": true,
- "head": {"sha": "h1", "ref": "story/201/x"}, "base": {"ref": "main"}}"#;
+ "head": {"sha": "h1", "ref": "story/201/x", "repo": {"full_name": "o/r"}},
+ "base": {"ref": "main", "repo": {"full_name": "o/r"}}}"#;
     let (bin, gh) = refused("bug223-queue", "h1", "failure", BILLING)
         .route("GET repos/o/r/pulls/7", pr)
         .route(
