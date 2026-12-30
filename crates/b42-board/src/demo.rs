@@ -5,7 +5,7 @@ use crate::cost::{self, CiToday, CostInput, CostView, ExtraKind, KindInput, RunI
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
-use crate::plan::{Feature, MilestoneNode, PlanView, Story};
+use crate::plan::{Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
 use b42_feature::requirements::{Requirement, RequirementStory, Status};
@@ -272,6 +272,7 @@ pub fn plan() -> PlanView {
         about: about.into(),
         stories: vec![],
         requirements: vec![],
+        waits: None,
     };
     let next = |place: i64, issue: i32, title: &str, about: &str| Feature {
         place: Some(place),
@@ -316,13 +317,17 @@ pub fn plan() -> PlanView {
             "One line per VAT rate, with its amount.",
         )
     };
-    let wrapping = feature(
-        21,
-        "gift wrapping",
-        "shaped",
-        Column::Now,
-        "Gift wrapping at checkout for a fixed fee.",
-    );
+    let wrapping = Feature {
+        // The demo inbox's intent item.
+        waits: Some(Waiting::Owner(21)),
+        ..feature(
+            21,
+            "gift wrapping",
+            "shaped",
+            Column::Now,
+            "Gift wrapping at checkout for a fixed fee.",
+        )
+    };
     PlanView {
         requirements: vat_requirements(),
         milestones: vec![

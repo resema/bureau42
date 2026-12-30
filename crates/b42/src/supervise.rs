@@ -2,7 +2,8 @@
 //! after a crash with a growing pause, and gives up after too many crashes: it then starts
 //! nothing again, but keeps running until a signal ends it with exit code 1 (ADR-0023). A clean
 //! stop (a signal, or `b42d` ending with success) starts nothing again. The observer runs
-//! beside all of this, also after the give-up, until the process ends (SYS-77).
+//! beside all of this, also after the give-up, until the process ends (SYS-77). A `b42d` whose
+//! supervisor is killed is killed too, if it does not end by itself (#198).
 
 use crate::{observer, release};
 use anyhow::{Context, Result};
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 /// ASSUMPTION (G5 design): after this many crashes within [`CRASH_WINDOW`] it gives up.
@@ -22,6 +23,26 @@ pub const CRASH_WINDOW: Duration = Duration::from_secs(10 * 60);
 pub const FIRST_PAUSE: Duration = Duration::from_secs(1);
 /// ASSUMPTION: how long `b42d` has to end after SIGTERM before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// ASSUMPTION: how long `b42d` has to end by itself after its supervisor is gone, before the
+/// [`backstop`] kills it.
+const ORPHAN_GRACE: Duration = Duration::from_secs(3);
+
+/// A process that kills `pid` when the supervisor dies without stopping it, also by SIGKILL:
+/// only the supervisor holds the other end of its input, which then closes. Dropping it ends
+/// it, so drop it as soon as `pid` has been waited for. It has its own process group, so that
+/// the pane's signals do not end it first.
+fn backstop(pid: u32) -> std::io::Result<Child> {
+    Command::new("/bin/sh")
+        .args(["-c", r#"read -r _; sleep "$1"; kill -KILL "$2""#, "sh"])
+        .args([ORPHAN_GRACE.as_secs().to_string(), pid.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+}
 
 /// `current/b42d` resolved, else the `b42d` next to this binary.
 fn b42d(home: &Path) -> Result<PathBuf> {
@@ -73,6 +94,10 @@ pub async fn command() -> Result<i32> {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("cannot start {}", path.display()))?;
+        let watch = child.id().map(backstop).transpose();
+        if let Err(e) = &watch {
+            say(&format!("b42d may outlive a killed supervisor: {e}"));
+        }
         // b42d's errors go to the pane and, for a deploy that failed, to a file.
         let stderr = child.stderr.take().context("no stderr")?;
         let mut file = std::fs::OpenOptions::new().append(true).open(&log)?;
@@ -95,6 +120,7 @@ pub async fn command() -> Result<i32> {
                 return Ok(0);
             }
         };
+        drop(watch);
         // A process b42d started may still hold the pipe: do not wait for it.
         let _ = tokio::time::timeout(Duration::from_secs(1), copy).await;
         if status.success() {
