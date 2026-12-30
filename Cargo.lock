@@ -128,6 +128,7 @@ dependencies = [
  "anyhow",
  "b42-agent-claude",
  "b42-agents",
+ "b42-auto",
  "b42-board",
  "b42-bug",
  "b42-confined",
@@ -158,6 +159,7 @@ dependencies = [
  "b42-agent-claude",
  "b42-agent-codex",
  "b42-agents",
+ "b42-auto",
  "b42-board",
  "b42-bug",
  "b42-confined",
@@ -221,11 +223,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "b42-auto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "b42-inbox",
+ "b42-store",
+ "b42-testdb",
+ "globset",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "b42-board"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
+ "b42-auto",
  "b42-bug",
  "b42-feature",
  "b42-herdr",
@@ -244,6 +266,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "b42-auto",
  "b42-confined",
  "b42-inbox",
  "b42-store",
@@ -271,6 +294,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "b42-auto",
  "b42-bug",
  "b42-confined",
  "b42-inbox",
@@ -334,6 +358,7 @@ name = "b42-queue"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "b42-auto",
  "b42-bug",
  "b42-gh",
  "b42-inbox",
@@ -400,6 +425,7 @@ dependencies = [
  "b42-agent",
  "b42-agent-claude",
  "b42-agents",
+ "b42-auto",
  "b42-bug",
  "b42-feature",
  "b42-gh",
@@ -421,6 +447,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "b42-agents",
+ "b42-auto",
  "b42-bug",
  "b42-feature",
  "b42-herdr",

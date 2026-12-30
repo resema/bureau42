@@ -10,6 +10,7 @@ anyhow.workspace = true
 b42-confined.workspace = true
 b42-agent-claude.workspace = true
 b42-agents.workspace = true
+b42-auto.workspace = true
 b42-bug.workspace = true
 b42-feature.workspace = true
 b42-gh.workspace = true

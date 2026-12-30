@@ -7,6 +7,9 @@ publish.workspace = true
 
 # The acceptance tests (SYS-47): `tests/f<n>.rs` for feature <n>. All they may use is listed
 # here, because the Accept step writes its own file and nothing else.
+[dependencies]
+b42-auto.workspace = true
+
 [dev-dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
