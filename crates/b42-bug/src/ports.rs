@@ -287,14 +287,14 @@ pub trait CodeHost: Send + Sync {
     /// A host that cannot returns an error.
     async fn commit_file(
         &self,
-        repo: &RepoRef,
-        branch: &str,
-        path: &str,
-        read: &str,
-        text: &str,
-        message: &str,
+        _repo: &RepoRef,
+        _branch: &str,
+        _path: &str,
+        _read: &str,
+        _text: &str,
+        _message: &str,
     ) -> Result<()> {
-        todo!()
+        anyhow::bail!("this code host cannot commit a file")
     }
     /// CI of the default branch at `sha`.
     async fn main_ci_status(&self, repo: &RepoRef, sha: &str) -> Result<CiStatus>;

@@ -53,27 +53,36 @@ pub fn parse(handoff: &str) -> Vec<String> {
 fn section<'a>(text: &'a str, name: &str) -> Vec<(&'a str, bool)> {
     let mut lines = Vec::new();
     let mut inside = false;
-    // The character and length of the open fence.
-    let mut fence: Option<(char, usize)> = None;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        let fenced = if let Some((c, n)) = fence {
-            let run = trimmed.chars().take_while(|&x| x == c).count();
-            if run >= n && run == trimmed.len() {
-                fence = None;
-            }
-            true
-        } else {
-            fence = opening_fence(list_item(trimmed).unwrap_or(trimmed));
-            fence.is_some()
-        };
-        if !fenced && let Some((level @ 1..=2, title)) = heading(trimmed) {
+    for (line, fenced) in fenced_lines(text) {
+        if !fenced && let Some((level @ 1..=2, title)) = heading(line.trim()) {
             inside = level == 2 && title.eq_ignore_ascii_case(name);
         } else if inside {
-            lines.push((line, fenced));
+            lines.push((line.trim_end_matches(['\n', '\r']), fenced));
         }
     }
     lines
+}
+
+/// Every line with its line end, each with whether it belongs to a fenced block.
+fn fenced_lines(text: &str) -> Vec<(&str, bool)> {
+    // The character and length of the open fence.
+    let mut fence: Option<(char, usize)> = None;
+    text.split_inclusive('\n')
+        .map(|line| {
+            let trimmed = line.trim();
+            let fenced = if let Some((c, n)) = fence {
+                let run = trimmed.chars().take_while(|&x| x == c).count();
+                if run >= n && run == trimmed.len() {
+                    fence = None;
+                }
+                true
+            } else {
+                fence = opening_fence(list_item(trimmed).unwrap_or(trimmed));
+                fence.is_some()
+            };
+            (line, fenced)
+        })
+        .collect()
 }
 
 fn opening_fence(line: &str) -> Option<(char, usize)> {
@@ -227,13 +236,290 @@ pub async fn gate(
     repo: &crate::ports::RepoRef,
     work: &Work,
 ) -> Result<Gate> {
-    todo!()
+    let (bug, feature, story, accept) = key(work);
+    let rows: Vec<Row> = sqlx::query_as(
+        "select q.inbox_item_id as item, q.step, q.question, q.branch, q.path, i.answer, i.note \
+         from questions q join inbox_items i on i.id = q.inbox_item_id \
+         where q.settled_at is null and q.bug_id is not distinct from $1 \
+         and q.feature_id is not distinct from $2 and q.story_id is not distinct from $3 \
+         and (q.step = 'accept') = $4 order by q.inbox_item_id",
+    )
+    .bind(bug)
+    .bind(feature)
+    .bind(story)
+    .bind(accept)
+    .fetch_all(pool)
+    .await
+    .context("cannot read the questions")?;
+
+    // The rows of each handoff, the oldest first.
+    let mut handoffs: Vec<Vec<Row>> = Vec::new();
+    for row in rows {
+        match handoffs.iter_mut().find(|h| h[0].same_handoff(&row)) {
+            Some(handoff) => handoff.push(row),
+            None => handoffs.push(vec![row]),
+        }
+    }
+
+    let mut gate = Gate {
+        held: false,
+        wrote: false,
+    };
+    for rows in &handoffs {
+        if rows.iter().any(|r| r.answer.as_deref() != Some(ANSWER)) {
+            gate.held = true;
+            continue;
+        }
+        // A failure holds the work and does not hide what was written for other handoffs.
+        match write(pool, code, repo, work, rows).await {
+            Ok(()) => gate.wrote = true,
+            Err(e) => {
+                eprintln!("b42d: answers not written to {}: {e:#}", rows[0].path);
+                gate.held = true;
+            }
+        }
+    }
+    Ok(gate)
 }
 
 /// The written questions and answers of `work`; for a story or an acceptance also those of
 /// the feature itself.
 pub async fn answers(pool: &sqlx::PgPool, work: &Work) -> Result<Option<String>> {
-    todo!()
+    let (bug, feature, story, accept) = key(work);
+    let with_feature = matches!(work, Work::Story { .. } | Work::Acceptance(_));
+    let rows: Vec<Row> = sqlx::query_as(
+        "select q.inbox_item_id as item, q.step, q.question, q.branch, q.path, i.answer, i.note \
+         from questions q join inbox_items i on i.id = q.inbox_item_id \
+         where q.settled_at is not null and ((q.bug_id is not distinct from $1 \
+         and q.feature_id is not distinct from $2 and q.story_id is not distinct from $3 \
+         and (q.step = 'accept') = $4) \
+         or ($5 and q.feature_id = $2 and q.story_id is null and q.step <> 'accept')) \
+         order by q.inbox_item_id",
+    )
+    .bind(bug)
+    .bind(feature)
+    .bind(story)
+    .bind(accept)
+    .bind(with_feature)
+    .fetch_all(pool)
+    .await
+    .context("cannot read the answers")?;
+    let blocks: Vec<String> = rows.iter().map(block).collect();
+    Ok((!blocks.is_empty()).then(|| blocks.join("\n\n")))
+}
+
+/// `bug_id`, `feature_id`, `story_id` of the rows of `work`, and whether they are Accept's.
+fn key(work: &Work) -> (Option<i64>, Option<i64>, Option<&str>, bool) {
+    match work {
+        Work::Bug(id) => (Some(*id), None, None, false),
+        Work::Feature(id) => (None, Some(*id), None, false),
+        Work::Story { feature, story } => (None, Some(*feature), Some(story), false),
+        Work::Acceptance(id) => (None, Some(*id), None, true),
+    }
+}
+
+/// A question with its item.
+#[derive(sqlx::FromRow)]
+struct Row {
+    item: i64,
+    step: String,
+    question: String,
+    branch: Option<String>,
+    path: String,
+    answer: Option<String>,
+    note: Option<String>,
+}
+
+impl Row {
+    fn same_handoff(&self, other: &Row) -> bool {
+        (&self.step, &self.branch, &self.path) == (&other.step, &other.branch, &other.path)
+    }
+}
+
+/// Write the answers of one handoff to its file and stored copy, then settle its rows.
+async fn write(
+    pool: &sqlx::PgPool,
+    code: &dyn crate::ports::CodeHost,
+    repo: &crate::ports::RepoRef,
+    work: &Work,
+    rows: &[Row],
+) -> Result<()> {
+    let Row {
+        step, branch, path, ..
+    } = &rows[0];
+    let file = match branch {
+        Some(branch) => code
+            .read_file(repo, branch, path)
+            .await?
+            .map(|read| (branch, read)),
+        None => None,
+    };
+    let text = match file {
+        Some((branch, read)) => {
+            let text = with_answers(&read, rows);
+            if text != read {
+                let items: Vec<String> = rows.iter().map(|r| r.item.to_string()).collect();
+                let message = format!("Owner answers: inbox item {}", items.join(", "));
+                code.commit_file(repo, branch, path, &read, &text, &message)
+                    .await?;
+            }
+            Some(text)
+        }
+        None => stored(pool, work, step)
+            .await?
+            .map(|copy| with_answers(&copy, rows)),
+    };
+
+    let mut transaction = pool.begin().await?;
+    if let Some(text) = text {
+        store(&mut transaction, work, step, &text).await?;
+    }
+    let items: Vec<i64> = rows.iter().map(|r| r.item).collect();
+    sqlx::query("update questions set settled_at = now() where inbox_item_id = any($1)")
+        .bind(items)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// The stored copy of the handoff of `step`; `None` when the work holds another step's now.
+async fn stored(pool: &sqlx::PgPool, work: &Work, step: &str) -> Result<Option<String>> {
+    let sql = match work {
+        Work::Bug(_) => {
+            "select handoff from bugs where id = $1 and $2::text is null and handoff_step = $3"
+        }
+        Work::Feature(_) => {
+            "select handoff from features where id = $1 and $2::text is null and handoff_step = $3"
+        }
+        Work::Story { .. } => {
+            "select handoff from stories \
+             where feature_id = $1 and story_id = $2 and handoff_step = $3"
+        }
+        // `accepts` has one step only.
+        Work::Acceptance(_) => {
+            "select handoff from accepts \
+             where feature_id = $1 and $2::text is null and $3::text = 'accept'"
+        }
+    };
+    let (bug, feature, story, _) = key(work);
+    let copy: Option<Option<String>> = sqlx::query_scalar(sql)
+        .bind(bug.or(feature))
+        .bind(story)
+        .bind(step)
+        .fetch_optional(pool)
+        .await
+        .context("cannot read the stored handoff")?;
+    Ok(copy.flatten())
+}
+
+/// Replace the stored copy, unless it is a newer step's.
+async fn store(
+    transaction: &mut Transaction<'_, Postgres>,
+    work: &Work,
+    step: &str,
+    text: &str,
+) -> Result<()> {
+    let sql = match work {
+        Work::Bug(_) => {
+            "update bugs set handoff = $4 \
+             where id = $1 and $2::text is null and handoff_step = $3"
+        }
+        Work::Feature(_) => {
+            "update features set handoff = $4 \
+             where id = $1 and $2::text is null and handoff_step = $3"
+        }
+        Work::Story { .. } => {
+            "update stories set handoff = $4 \
+             where feature_id = $1 and story_id = $2 and handoff_step = $3"
+        }
+        Work::Acceptance(_) => {
+            "update accepts set handoff = $4 \
+             where feature_id = $1 and $2::text is null and $3::text = 'accept'"
+        }
+    };
+    let (bug, feature, story, _) = key(work);
+    sqlx::query(sql)
+        .bind(bug.or(feature))
+        .bind(story)
+        .bind(step)
+        .bind(text)
+        .execute(&mut **transaction)
+        .await
+        .context("cannot save the handoff")?;
+    Ok(())
+}
+
+/// The line that names the item of a block; by it a written answer is found again.
+fn item_line(item: i64) -> String {
+    format!("Inbox item {item}:")
+}
+
+/// Question and note, unchanged, in a fence no run of backticks inside can close.
+fn block(row: &Row) -> String {
+    let note = row.note.as_deref().unwrap_or_default();
+    let inside = format!("Question:\n{}\n\nAnswer:\n{note}", row.question);
+    let longest = inside.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{}\n\n{fence}text\n{inside}\n{fence}", item_line(row.item))
+}
+
+/// `handoff` with a block under `## Owner answers` for each row it does not name yet; a lone
+/// `none` there is replaced.
+fn with_answers(handoff: &str, rows: &[Row]) -> String {
+    let lines = fenced_lines(handoff);
+    fn level<'a>(&(line, fenced): &(&'a str, bool)) -> Option<(usize, &'a str)> {
+        heading(line.trim()).filter(|&(level, _)| !fenced && level <= 2)
+    }
+    let start = lines.iter().position(|line| {
+        level(line).is_some_and(|(n, title)| n == 2 && title.eq_ignore_ascii_case("Owner answers"))
+    });
+    let (before, body, after) = match start {
+        Some(start) => {
+            let end = lines[start + 1..]
+                .iter()
+                .position(|line| level(line).is_some())
+                .map_or(lines.len(), |i| start + 1 + i);
+            (&lines[..=start], &lines[start + 1..end], &lines[end..])
+        }
+        None => (&lines[..], &lines[..0], &lines[..0]),
+    };
+
+    let blocks: Vec<String> = rows
+        .iter()
+        .filter(|row| {
+            let name = item_line(row.item);
+            !body
+                .iter()
+                .any(|&(line, fenced)| !fenced && line.trim() == name)
+        })
+        .map(block)
+        .collect();
+    if blocks.is_empty() {
+        return handoff.to_owned();
+    }
+
+    let join = |lines: &[(&str, bool)]| lines.iter().map(|l| l.0).collect::<String>();
+    let mut text = join(before);
+    if start.is_none() {
+        text = format!("{}\n\n## Owner answers\n", text.trim_end());
+    } else if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let kept = join(body);
+    let kept = kept.trim_start_matches(['\n', '\r']).trim_end();
+    let lone = kept.trim().trim_start_matches(['-', '*']).trim();
+    if !kept.is_empty() && !lone.trim_end_matches('.').eq_ignore_ascii_case("none") {
+        text.push_str(kept);
+        text.push_str("\n\n");
+    }
+    text.push_str(&blocks.join("\n\n"));
+    text.push('\n');
+    if !after.is_empty() {
+        text.push('\n');
+        text.push_str(&join(after));
+    }
+    text
 }
 
 /// All the owner needs to answer (SYS-30). The question comes first, so a cut body keeps it.

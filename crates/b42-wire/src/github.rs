@@ -276,6 +276,35 @@ impl GitHub {
         self.gh.api(method, path, f).await.map_err(|e| anyhow!(e))
     }
 
+    /// Text and blob sha of the file `path` at `git_ref`, `None` when absent.
+    async fn contents(
+        &self,
+        repo: &RepoRef,
+        git_ref: &str,
+        path: &str,
+    ) -> Result<Option<(String, String)>> {
+        let p = format!(
+            "repos/{}/contents/{}?ref={}",
+            repo.github,
+            enc(path),
+            enc(git_ref)
+        );
+        let Some(v) = self.gh.api_opt(&p).await? else {
+            return Ok(None);
+        };
+        let b64: String = v["content"]
+            .as_str()
+            .context("contents answer without content")?
+            .split_whitespace()
+            .collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .context("contents are not base64")?;
+        let text = String::from_utf8(bytes).context("file is not UTF-8")?;
+        let sha = v["sha"].as_str().unwrap_or_default().to_owned();
+        Ok(Some((text, sha)))
+    }
+
     /// CI of `sha`: check-runs; on a failure, the workflow run's JUnit
     /// artifact and the tail of its failed log.
     /// `lane`: `sha` is on a branch a lane pushed, where the repository's required checks
@@ -564,24 +593,10 @@ impl IssueForge for GitHub {
 #[async_trait]
 impl CodeHost for GitHub {
     async fn read_file(&self, repo: &RepoRef, git_ref: &str, path: &str) -> Result<Option<String>> {
-        let p = format!(
-            "repos/{}/contents/{}?ref={}",
-            repo.github,
-            enc(path),
-            enc(git_ref)
-        );
-        let Some(v) = self.gh.api_opt(&p).await? else {
-            return Ok(None);
-        };
-        let b64: String = v["content"]
-            .as_str()
-            .context("contents answer without content")?
-            .split_whitespace()
-            .collect();
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .context("contents are not base64")?;
-        Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
+        Ok(self
+            .contents(repo, git_ref, path)
+            .await?
+            .map(|(text, _)| text))
     }
 
     async fn commit_file(
@@ -593,7 +608,26 @@ impl CodeHost for GitHub {
         text: &str,
         message: &str,
     ) -> Result<()> {
-        todo!()
+        let Some((now, blob)) = self.contents(repo, branch, path).await? else {
+            bail!("{path} is gone from {branch}");
+        };
+        if now != read {
+            bail!("{path} on {branch} changed since it was read");
+        }
+        let content = base64::engine::general_purpose::STANDARD.encode(text);
+        // GitHub refuses the commit when the file is no longer the blob `sha`.
+        self.api(
+            "PUT",
+            &format!("repos/{}/contents/{}", repo.github, enc(path)),
+            &[
+                ("message", message),
+                ("content", &content),
+                ("sha", &blob),
+                ("branch", branch),
+            ],
+        )
+        .await?;
+        Ok(())
     }
 
     async fn list_dir(&self, repo: &RepoRef, git_ref: &str, dir: &str) -> Result<Vec<String>> {
