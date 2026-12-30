@@ -98,6 +98,18 @@ impl Widget for Screen<'_> {
             None,
             &mut y,
         );
+        let conns = &v.connections;
+        row(
+            Line::from(vec![
+                Span::styled("connections ", dim()),
+                Span::styled(
+                    format!("{} of {} used", conns.used(), conns.max),
+                    fg(if conns.high() { YELLOW } else { GREEN }),
+                ),
+            ]),
+            None,
+            &mut y,
+        );
         y += 1;
 
         row(Line::styled("to watch", bold(BLUE)), None, &mut y);
@@ -160,6 +172,20 @@ impl Widget for Screen<'_> {
                     Span::styled(format!("{:>rows_w$} ", t.rows), fg(TEXT)),
                     Span::styled(clip(&t.detail, detail_w), dim()),
                 ]),
+                None,
+                &mut y,
+            );
+        }
+        y += 1;
+        row(Line::styled("connections", bold(BLUE)), None, &mut y);
+        for (name, n) in &conns.holders {
+            let name = if name.is_empty() { "(no name)" } else { name };
+            let name_w = w.saturating_sub(rows_w + 1).max(1);
+            row(
+                Line::styled(
+                    format!("{:<name_w$} {n:>rows_w$}", clip(name, name_w)),
+                    fg(TEXT),
+                ),
                 None,
                 &mut y,
             );
@@ -247,6 +273,14 @@ mod tests {
         v.heartbeat_age = None;
         let text = frame_text(&DbApp::new(v), 60, 40);
         assert!(text.contains("daemon heartbeat never"), "{text}");
+    }
+
+    #[test]
+    fn bug318_the_pane_shows_used_of_max_and_who_holds_the_connections() {
+        let text = frame_text(&DbApp::new(demo::db()), 60, 50);
+        for want in ["connections 11 of 100 used", "b42d", "b42 db"] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
     }
 
     #[test]

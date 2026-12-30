@@ -35,20 +35,23 @@ pub enum Kind {
     Step,
     Queue,
     Story,
+    /// More than 80 % of the server's connections are in use (#318).
+    Connections,
 }
 
 /// One stuck thing.
 #[derive(Debug, Clone)]
 pub struct Stuck {
     pub kind: Kind,
-    /// `daemon`, `item <id>`, `run <id>`, `queue <id>` or `story <feature id>/<story id>`.
+    /// `daemon`, `item <id>`, `run <id>`, `queue <id>`, `story <feature id>/<story id>` or
+    /// `connections`.
     pub key: String,
-    /// The SYS-60 reference; `daemon` for the daemon.
+    /// The SYS-60 reference; `daemon` for the daemon, `database` for the connections.
     pub reference: String,
     /// The line as printed, without a newline.
     pub line: String,
     /// The database's text of the `timestamptz`, exact, so that `$1::timestamptz` gives it
-    /// back; `None` for `no heartbeat yet`.
+    /// back; `None` for `no heartbeat yet` and for the connections.
     pub since: Option<String>,
     /// Whether it waits for an open Inbox item.
     pub waits: bool,
@@ -61,7 +64,8 @@ pub struct Look {
     pub at: String,
     /// The same time as a line shows it.
     pub at_shown: String,
-    /// Daemon, Inbox items, steps, queue entries, stories, each oldest first.
+    /// Daemon, Inbox items, steps, queue entries, stories, each oldest first, then the
+    /// connections.
     pub stuck: Vec<Stuck>,
     /// Whether a deploy excuses the daemon.
     pub deploy_excuses: bool,
@@ -100,6 +104,7 @@ async fn rows(
         Kind::Step => "run",
         Kind::Queue => "queue",
         Kind::Story => "story",
+        Kind::Connections => "connections",
     };
     Ok(rows
         .into_iter()
@@ -228,6 +233,22 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
         shown = shown("s.slot_wait_since"),
     );
     stuck.extend(rows(&mut tx, Kind::Story, &stories, SLOT_WAIT, &zone).await?);
+
+    let connections = b42_store::connections::read(&mut tx).await?;
+    if connections.high() {
+        stuck.push(Stuck {
+            kind: Kind::Connections,
+            key: "connections".to_owned(),
+            reference: "database".to_owned(),
+            line: format!(
+                "database: {} of {} connections in use",
+                connections.used(),
+                connections.max
+            ),
+            since: None,
+            waits: false,
+        });
+    }
 
     tx.rollback().await?;
     Ok(Look {
