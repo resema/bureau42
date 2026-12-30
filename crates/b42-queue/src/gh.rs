@@ -129,6 +129,24 @@ pub fn parse_check_runs(v: &Value, required: &[String]) -> CheckStatus {
     }
 }
 
+/// Whether the check-runs answer `v` has failed checks and each of them ended `cancelled`
+/// (#329).
+fn only_cancelled(v: &Value) -> bool {
+    let mut failed = v["check_runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["status"] == "completed"
+                && !matches!(
+                    r["conclusion"].as_str(),
+                    Some("success" | "neutral" | "skipped")
+                )
+        })
+        .peekable();
+    failed.peek().is_some() && failed.all(|r| r["conclusion"] == "cancelled")
+}
+
 /// How GitHub ends a job or run it never started: `cancelled` when, for example, no runner
 /// takes it (#223).
 fn may_not_have_started(conclusion: Option<&str>) -> bool {
@@ -346,6 +364,17 @@ impl QueueForge for GhCli {
             )
             .await?;
         Ok(parse_check_runs(&v, required))
+    }
+
+    async fn only_cancelled(&self, repo: &str, sha: &str) -> Result<bool> {
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{repo}/commits/{sha}/check-runs"),
+                &[("per_page", "100")],
+            )
+            .await?;
+        Ok(only_cancelled(&v))
     }
 
     async fn not_started(&self, repo: &str, sha: &str) -> Result<Option<NotStarted>> {
