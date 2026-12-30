@@ -191,6 +191,20 @@ pub fn decide(
     note: Option<&str>,
     date: &str,
 ) -> Result<String, RewriteError> {
+    decide_as(doc, q_id, letter, note, date, None)
+}
+
+/// [`decide`], where `unconfirmed` names bureau42 as the author of a decision the owner has
+/// not kept (F179): the line under the table starts with `ASSUMPTION`, names them, and is
+/// written also without a note.
+pub fn decide_as(
+    doc: &str,
+    q_id: &str,
+    letter: &str,
+    note: Option<&str>,
+    date: &str,
+    unconfirmed: Option<&str>,
+) -> Result<String, RewriteError> {
     let mut lines: Vec<String> = doc.split('\n').map(str::to_owned).collect();
     let start = lines
         .iter()
@@ -228,11 +242,17 @@ pub fn decide(
     new_cells.extend(cs[1..].iter().map(|c| (*c).to_owned()));
     lines[row] = format!("| {} |", new_cells.join(" | "));
 
-    if let Some(note) = note.map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "))
-        && !note.is_empty()
-    {
+    let note = note
+        .map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|n| !n.is_empty());
+    let under = match (unconfirmed, note) {
+        (Some(by), Some(note)) => Some(format!("ASSUMPTION ({date}): decided by {by}: {note}")),
+        (Some(by), None) => Some(format!("ASSUMPTION ({date}): decided by {by}")),
+        (None, note) => note.map(|n| format!("Owner's note ({date}): {n}")),
+    };
+    if let Some(under) = under {
         let next_blank = lines.get(table_end).is_none_or(|l| l.trim().is_empty());
-        let mut add = vec![String::new(), format!("Owner's note ({date}): {note}")];
+        let mut add = vec![String::new(), under];
         if !next_blank {
             add.push(String::new());
         }
