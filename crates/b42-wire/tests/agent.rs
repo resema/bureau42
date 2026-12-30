@@ -209,6 +209,35 @@ async fn sys9_the_same_input_twice_is_a_same_input_failure_and_starts_nothing() 
     w.db.drop().await;
 }
 
+#[tokio::test]
+async fn f188_a_run_held_by_a_bug_put_first_is_a_wait_not_a_failed_run() {
+    let w = world("agent-first").await;
+    // Bug #8 is put first; the step asked for is bug #7's.
+    sqlx::query(
+        "insert into bugs (repo_id, issue_number, title, state) values ($1, 8, 't', 'recorded')",
+    )
+    .bind(w.req.repo.id)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    b42_store::first::choose(&w.db.pool, 8, None).await.unwrap();
+    let rt = FakeRuntime::with_lines(vec![r#"{"type":"result","subtype":"success"}"#.into()]);
+    let err = match runner(&w, rt.clone()).execute(&w.req).await {
+        Ok(res) => panic!("expected a wait, got {:?}", res.status),
+        Err(e) => e,
+    };
+    assert!(err.downcast_ref::<PlanWindowHeld>().is_some(), "{err:#}");
+    assert_eq!(rt.starts(), 0);
+    let (runs, items): (i64, i64) = sqlx::query_as(
+        "select (select count(*) from step_runs), (select count(*) from inbox_items)",
+    )
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    assert_eq!((runs, items), (0, 0));
+    w.db.drop().await;
+}
+
 #[test]
 fn parse_show_reads_files_from_headers_and_added_lines_from_hunks() {
     let text = "\

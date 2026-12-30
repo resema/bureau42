@@ -90,7 +90,6 @@ impl Offers<'_> {
         if b42_store::hold::held(self.pool).await?.is_some() {
             return Ok(());
         }
-        self.start_approved().await?;
         let row: Option<(i64, String, String, String)> = sqlx::query_as(
             "select id, name, github, default_branch from repos where name = $1 or github = $1",
         )
@@ -106,6 +105,7 @@ impl Offers<'_> {
             github,
             default_branch,
         };
+        self.start_approved(&repo).await?;
         let (head, green) = self.host.head(&repo).await?;
         let offered: bool =
             sqlx::query_scalar("select exists (select 1 from deploy_offers where sha = $1)")
@@ -178,17 +178,25 @@ impl Offers<'_> {
         Ok(())
     }
 
-    async fn start_approved(&self) -> Result<()> {
+    /// Starts the newest approved offer that is ahead of the running build. An approved offer
+    /// the running build already has (a newer build went live meanwhile) is only marked
+    /// started: deploying it would go back (#275).
+    async fn start_approved(&self, repo: &RepoRef) -> Result<()> {
         let approved: Vec<(i64, String)> = sqlx::query_as(
             "select o.inbox_item_id, o.sha from deploy_offers o \
              join inbox_items i on i.id = o.inbox_item_id \
-             where i.answer = 'approve' and not o.started order by 1",
+             where i.answer = 'approve' and not o.started order by 1 desc",
         )
         .fetch_all(self.pool)
         .await?;
+        let mut deployed = false;
         for (item, sha) in approved {
-            if sha != self.running {
+            if !deployed
+                && sha != self.running
+                && !self.host.titles(repo, self.running, &sha).await?.is_empty()
+            {
                 (self.start)(&sha)?;
+                deployed = true;
             }
             sqlx::query("update deploy_offers set started = true where inbox_item_id = $1")
                 .bind(item)

@@ -326,6 +326,11 @@ the cap across passes and features. (Owner, 2026-12-25.)
 WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
 a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
 
+This holds for the 5-hour and the seven-day window: either one stops new runs,
+and THE SYSTEM SHALL say which window holds and when it frees. (Issue #233.)
+ASSUMPTION: one limit applies to both windows, and what is expected of runs in
+flight is counted against the 5-hour window only.
+
 WHILE runs are in flight, THE SYSTEM SHALL start a run only if the usage, the
 usage expected of the runs in flight and that of the new run together stay
 under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
@@ -752,7 +757,13 @@ SYSTEM SHALL report that step as stuck since it started. (StR-1.)
 WHEN `b42 stuck` finds a pull request that has been in the merge queue for 30
 minutes without a change, THE SYSTEM SHALL report it as stuck since its last
 change. (StR-1. `ASSUMPTION`: the states `queued`, `updating` and `checking`,
-and the entry's `updated_at`.)
+and the entry's `updated_at`.) THE SYSTEM SHALL NOT report a `queued` entry
+while an entry of the same repository that was added before it is `updating` or
+`checking`, nor, while a queue run holds the repository, while any of its
+entries is. WHILE a queue run holds the repository, THE SYSTEM SHALL report an
+entry in `checking` only after 60 minutes without a change. (Bug #202.
+`ASSUMPTION`: the 60 minutes, and that the run's lock shows it is waiting for
+CI.)
 
 ### SYS-75 An unreadable database is not "nothing is stuck"
 
