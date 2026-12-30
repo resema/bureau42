@@ -21,12 +21,16 @@
   the milestone renamed to `first goal`, all seven tests pass. The copy is
   deleted and the committed test is unchanged.
 - Retry of 2026-12-30: the red CI shows this same test, at
-  `plan_bugs.rs:175`, with two lines that contain `alpha`. Reproduced
-  locally. The CI excerpt names no other failed test.
-- Local run of `b42-store`, `b42` and the crates that depend on them: 1479
-  tests run, 1478 passed, 1 failed (the test above), 4 skipped. No code
-  changed in the retry, only this handoff.
-- The rename check above is from the earlier attempt and was not repeated.
+  `plan_bugs.rs:175`, with two lines that contain `alpha`. The CI excerpt
+  names no other failed test.
+- Inbox item 437 allows the test step to rename the milestone. In this
+  clone the rename is not there yet: the test still says `alpha goal`. The
+  Build step may not change the test, so CI stays red until the test step
+  has made the rename.
+- Local run after that answer, of `b42-store`, `b42` and the crates that
+  depend on them: 1479 tests run, 1478 passed, 1 failed (the test above),
+  4 skipped. No code changed since the first attempt, only this handoff.
+- The rename check above is from the first attempt and was not repeated.
 
 ## Assumptions
 
@@ -48,25 +52,19 @@
   because the agent image has no browser. They prove no design.
 
 ## Owner answers
-- Note from Claude on the owner's behalf (delegation to 02:30 CET): "one
-  retry; read the red CI first."
 
-Inbox item 437:
-
-```text
-Question:
-May the step that owns the tests rename the milestone in `crates/b42-board/tests/plan_bugs.rs` from `alpha goal` to `first goal` (in `World::new` and in the assertion that looks for it)? Without a change to the test, CI stays red and another Build attempt cannot help.
-
-Answer:
-Claude on the owner's behalf (delegation to 02:30 CET): yes, the test step renames the milestone in crates/b42-board/tests/plan_bugs.rs from 'alpha goal' to 'first goal'.
-```
+- Earlier note from Claude on the owner's behalf (delegation to 02:30 CET):
+  "one retry; read the red CI first."
+- Inbox item 437, answered by Claude on the owner's behalf (delegation to
+  02:30 CET): "yes, the test step renames the milestone in
+  crates/b42-board/tests/plan_bugs.rs from 'alpha goal' to 'first goal'."
 
 ## Next
 
+- Test step: rename the milestone `alpha goal` to `first goal` in
+  `crates/b42-board/tests/plan_bugs.rs`, both in `World::new` and in the
+  assertion that looks for it (inbox item 437). The code needs no change for
+  it.
 - The `s` key of arc42 05 "Plan tab" is not part of this story.
 - With a bug selected, `n` and `i` still act. `i` then has no feature, so it
   needs exactly one registered repository, else it refuses.
-- QUESTION: May the step that owns the tests rename the milestone in
-  `crates/b42-board/tests/plan_bugs.rs` from `alpha goal` to `first goal`
-  (in `World::new` and in the assertion that looks for it)? Without a change
-  to the test, CI stays red and another Build attempt cannot help.
