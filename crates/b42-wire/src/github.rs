@@ -550,6 +550,22 @@ impl b42_feature::monitor::MainWatch for GitHub {
 
 #[async_trait]
 impl IssueForge for GitHub {
+    async fn closed_as(&self, repo: &RepoRef, issue: i32) -> Result<Option<Closed>> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        if v["state"].as_str().context("issue answer without state")? != "closed" {
+            return Ok(None);
+        }
+        // ASSUMPTION: an issue closed without a reason (an old one) counts as completed,
+        // and a reason that is not known here as not planned.
+        Ok(Some(match v["state_reason"].as_str() {
+            Some("completed") | None => Closed::Completed,
+            Some("duplicate") => Closed::Duplicate,
+            Some(_) => Closed::NotPlanned,
+        }))
+    }
+
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
         self.open_issues(repo, "bug").await
     }
@@ -821,6 +837,22 @@ impl CodeHost for GitHub {
         Ok(())
     }
 
+    async fn open_pr_of(&self, repo: &RepoRef, branch: &str) -> Result<Option<i32>> {
+        let g = &repo.github;
+        let owner = g.split('/').next().unwrap_or_default();
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/pulls?head={owner}:{}&state=open", enc(branch)),
+                &[],
+            )
+            .await?;
+        v[0]["number"]
+            .as_i64()
+            .map(|n| i32::try_from(n).context("pull request number out of range"))
+            .transpose()
+    }
+
     async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>> {
         let mut out = Vec::new();
         // The compare answer lists at most 250 commits, 100 a page.
@@ -831,7 +863,19 @@ impl CodeHost for GitHub {
                 enc(&repo.default_branch),
                 enc(branch)
             );
-            let v = self.api("GET", &p, &[]).await?;
+            let v = match self.gh.api("GET", &p, &[]).await {
+                Ok(v) => v,
+                Err(e) if e.http == Some(404) => {
+                    // No such branch: nothing on it. A 404 for a branch that is there
+                    // (no common ancestor) stays an error.
+                    let r = format!("repos/{}/git/ref/heads/{}", repo.github, enc(branch));
+                    if self.gh.api_opt(&r).await?.is_none() {
+                        break;
+                    }
+                    return Err(anyhow!(e));
+                }
+                Err(e) => return Err(anyhow!(e)),
+            };
             let commits = v["commits"]
                 .as_array()
                 .map(Vec::as_slice)

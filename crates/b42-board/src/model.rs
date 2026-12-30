@@ -14,6 +14,9 @@ pub struct BoardView {
     /// Total cost of today's shipped items, in pu.
     pub shipped_cost_pu: f64,
     pub daemon: DaemonStatus,
+    /// The line that names the chosen bug and what it waits for (F188);
+    /// `None` without a choice.
+    pub first: Option<String>,
 }
 
 /// An open Inbox item.

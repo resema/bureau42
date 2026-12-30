@@ -172,6 +172,10 @@ impl Widget for Screen<'_> {
         let w = area.width as usize;
         let h = area.height;
         put(buf, area, 0, tabs(&app.data, app.view, w), None);
+        // The chosen bug takes the free row under the tabs (F188).
+        if let Some(first) = &app.data.first {
+            put(buf, area, 1, Line::styled(clip(first, w), fg(YELLOW)), None);
+        }
         put(
             buf,
             area,
