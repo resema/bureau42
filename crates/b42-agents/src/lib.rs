@@ -143,7 +143,10 @@ impl Registry {
     /// An unknown agent or step name is an error here, at start, not at run.
     pub fn from_table(table: AgentTable) -> Result<Registry> {
         let mut agents = BTreeMap::new();
-        let names = std::iter::once(&table.default)
+        // Claude is always built: `decide` runs on it whatever the table says.
+        let claude = DEFAULT_AGENT.to_owned();
+        let names = [&claude, &table.default]
+            .into_iter()
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
         for name in names {
             let Some((a, _)) = adapter(name) else {
@@ -172,10 +175,17 @@ impl Registry {
         self.agents[&self.table.default].clone()
     }
 
-    /// The agent, model and effort for a step (`Step::as_str`).
+    /// The agent, model and effort for a step (`Step::as_str`). `decide` is always Claude's
+    /// (ADR-0035 point 6): a model or effort meant for another agent is dropped with it.
     pub fn route(&self, step: &str) -> Route {
-        let choice = self.table.steps.get(step).cloned().unwrap_or_default();
-        let name = choice.agent.as_deref().unwrap_or(&self.table.default);
+        let mut choice = self.table.steps.get(step).cloned().unwrap_or_default();
+        let mut name = choice.agent.as_deref().unwrap_or(&self.table.default);
+        if step == Step::Decide.as_str() {
+            if name != DEFAULT_AGENT {
+                choice = StepChoice::default();
+            }
+            name = DEFAULT_AGENT;
+        }
         let defaults = adapter(name).and_then(|(_, d)| d);
         Route {
             agent: self.agents[name].clone(),
@@ -231,6 +241,20 @@ mod tests {
         let r = reg("[agent.steps.fix]\nmodel = \"claude-opus-5-5\"\n");
         let route = r.route("fix");
         assert_eq!(route.agent.id().0, "claude");
+        assert_eq!(route.model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn decide_cannot_be_routed_away_from_claude() {
+        for text in [
+            "[agent]\ndefault = \"codex\"\n",
+            "[agent.steps.decide]\nagent = \"codex\"\nmodel = \"gpt-x\"\neffort = \"high\"\n",
+        ] {
+            let route = reg(text).route("decide");
+            assert_eq!(route.agent.id().0, "claude", "{text}");
+            assert_eq!((route.model, route.effort), (None, None), "{text}");
+        }
+        let route = reg("[agent.steps.decide]\nmodel = \"claude-opus-5-5\"\n").route("decide");
         assert_eq!(route.model.as_deref(), Some("claude-opus-5-5"));
     }
 

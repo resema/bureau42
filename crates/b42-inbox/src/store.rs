@@ -90,7 +90,7 @@ pub enum AnswerError {
     AlreadyAnswered,
     /// No such item (exit 4).
     UnknownId,
-    /// `send back` needs a note (exit 2, SYS-20).
+    /// `send back` (SYS-20) and the `answer` to a question need a note (exit 2).
     NoteRequired,
     Db(String),
 }
@@ -141,9 +141,15 @@ pub async fn list(pool: &PgPool, all: bool) -> Result<Vec<Item>, sqlx::Error> {
 /// The option that sends a step back (SYS-20); it needs a note.
 pub const SEND_BACK: &str = "send back";
 
+/// The kind of an item that asks the owner a question.
+pub const QUESTION: &str = "question";
+
+/// The option of a marked question (SYS-141): the note is the answer.
+pub const ANSWER: &str = "answer";
+
 /// Answer an item, with an optional note. One `UPDATE ... WHERE answer IS
-/// NULL` decides a race. `send back` without a (non-blank) note is refused
-/// before anything is written.
+/// NULL` decides a race. `send back`, and `answer` on a `question` item,
+/// without a (non-blank) note are refused before anything is written.
 pub async fn answer(
     pool: &PgPool,
     id: i64,
@@ -153,6 +159,20 @@ pub async fn answer(
     let note = note.map(str::trim).filter(|n| !n.is_empty());
     if option == SEND_BACK && note.is_none() {
         return Err(AnswerError::NoteRequired);
+    }
+    if option == ANSWER && note.is_none() {
+        let asks: bool = sqlx::query_scalar(
+            "select exists (select 1 from inbox_items where id = $1 and kind = $2 \
+             and answer is null and $3 = any (options))",
+        )
+        .bind(id)
+        .bind(QUESTION)
+        .bind(ANSWER)
+        .fetch_one(pool)
+        .await?;
+        if asks {
+            return Err(AnswerError::NoteRequired);
+        }
     }
     let won = sqlx::query(
         "update inbox_items set answer = $2, note = $3, answered_at = now() \
