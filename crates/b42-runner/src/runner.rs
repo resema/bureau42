@@ -13,9 +13,9 @@ use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, ResetClock, SessionRef, StepRequest, Usage};
-use b42_store::hold;
 use b42_store::usage::{self, window_pu_from_env};
-use sqlx::PgPool;
+use b42_store::{first, hold};
+use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -132,6 +132,29 @@ fn refused(g: usage::Guard) -> anyhow::Error {
     .into()
 }
 
+/// Refuse the run while a bug put first holds other runs (F188, ADR-0043). True when it is
+/// that bug's own reproduce or fix run: recording it ends the choice.
+async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
+    let Some(chosen) = first::read(&mut *conn).await? else {
+        return Ok(false);
+    };
+    // A feature's run carries the feature's id in `bug_id`: it is never the chosen bug's.
+    if spec.feature_id.is_none()
+        && spec.bug_id == chosen.bug_id
+        && matches!(spec.step.as_str(), "reproduce" | "fix")
+    {
+        return Ok(true);
+    }
+    if first::holds(&mut *conn).await? {
+        return Err(RunnerError::BugFirst {
+            repo: chosen.repo,
+            issue: chosen.issue,
+        }
+        .into());
+    }
+    Ok(false)
+}
+
 /// `run_step` with the plan window size given (SYS-38). With no current reading of the plan
 /// usage it is read first ([`plan_usage::refresh`]). A window that the runs in flight and this
 /// one would take to its limit (85 % by default) or more, or one that cannot be read, refuses
@@ -149,6 +172,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     if let Some(sha) = hold::held(pool).await? {
         return Err(RunnerError::Held { sha }.into());
     }
+    judge_first(&mut *pool.acquire().await?, &req.spec).await?;
     plan_usage::refresh(pool, agent).await?;
     let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
     if early.held() {
@@ -228,20 +252,24 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     };
     // The row is the run's reservation: judged and written in one transaction.
     let mut tx = pool.begin().await?;
-    // The guard takes the lock a deploy sets its hold under: read the hold after it.
+    // The guard takes the lock a deploy sets its hold under, and `first::choose` its choice:
+    // read both after it.
     let guard = match usage::guard(&mut tx, window_pu, step).await {
         Ok(g) if !g.held() => match hold::held(&mut *tx).await {
-            Ok(None) => Ok(()),
+            Ok(None) => judge_first(&mut tx, spec).await,
             Ok(Some(sha)) => Err(RunnerError::Held { sha }.into()),
             Err(e) => Err(e),
         },
         Ok(g) => Err(refused(g)),
         Err(e) => Err(e),
     };
-    if let Err(e) = guard {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(e);
-    }
+    let ends_choice = match guard {
+        Ok(ends) => ends,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
         "insert into step_runs ({owner_col}, step, input_hash, status, model, session_id, story_id) \
          values ($1, $2, $3, 'running', $4, $5, $6) returning id"
@@ -255,7 +283,16 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {
-        Ok(id) => tx.commit().await.map(|()| id),
+        Ok(id) => {
+            // In the reservation's transaction: the run is recorded and the choice gone, or
+            // neither.
+            if ends_choice && let Err(e) = first::delete(&mut *tx).await {
+                let _ = tx.rollback().await;
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+            tx.commit().await.map(|()| id)
+        }
         Err(e) => {
             // Give the lock and the aborted transaction back before reading on.
             let _ = tx.rollback().await;
