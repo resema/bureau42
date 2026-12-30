@@ -1,12 +1,12 @@
 //! `IssueForge` and `CodeHost` over `gh api` (REST) and `git`.
 
+use crate::excerpt::excerpt;
 use crate::gh::{Gh, enc};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::policy::Policy;
 use b42_bug::ports::*;
-use b42_bug::prompts::tail;
 use b42_gh::limit::{git_output, git_output_async};
 use b42_inbox::Notifier;
 use b42_queue::gh::{not_started, parse_check_runs, parse_pr, restart_ci};
@@ -306,7 +306,7 @@ impl GitHub {
     }
 
     /// CI of `sha`: check-runs; on a failure, the workflow run's JUnit
-    /// artifact and the tail of its failed log.
+    /// artifact and the excerpt of its failed log.
     /// `lane`: `sha` is on a branch a lane pushed, where the repository's required checks
     /// hold (SYS-63).
     async fn ci(&self, repo: &RepoRef, sha: &str, lane: bool) -> Result<CiStatus> {
@@ -477,7 +477,7 @@ impl GitHub {
             .run(&["run", "view", &id, "-R", g, "--log-failed"])
             .await
         {
-            Ok(l) => tail(&l),
+            Ok(l) => excerpt(&l),
             Err(e) => {
                 eprintln!("b42d: no log for run {id}: {e}");
                 String::new()
@@ -550,6 +550,22 @@ impl b42_feature::monitor::MainWatch for GitHub {
 
 #[async_trait]
 impl IssueForge for GitHub {
+    async fn closed_as(&self, repo: &RepoRef, issue: i32) -> Result<Option<Closed>> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        if v["state"].as_str().context("issue answer without state")? != "closed" {
+            return Ok(None);
+        }
+        // ASSUMPTION: an issue closed without a reason (an old one) counts as completed,
+        // and a reason that is not known here as not planned.
+        Ok(Some(match v["state_reason"].as_str() {
+            Some("completed") | None => Closed::Completed,
+            Some("duplicate") => Closed::Duplicate,
+            Some(_) => Closed::NotPlanned,
+        }))
+    }
+
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
         self.open_issues(repo, "bug").await
     }
@@ -814,6 +830,22 @@ impl CodeHost for GitHub {
         Ok(())
     }
 
+    async fn open_pr_of(&self, repo: &RepoRef, branch: &str) -> Result<Option<i32>> {
+        let g = &repo.github;
+        let owner = g.split('/').next().unwrap_or_default();
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/pulls?head={owner}:{}&state=open", enc(branch)),
+                &[],
+            )
+            .await?;
+        v[0]["number"]
+            .as_i64()
+            .map(|n| i32::try_from(n).context("pull request number out of range"))
+            .transpose()
+    }
+
     async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>> {
         let mut out = Vec::new();
         // The compare answer lists at most 250 commits, 100 a page.
@@ -824,7 +856,19 @@ impl CodeHost for GitHub {
                 enc(&repo.default_branch),
                 enc(branch)
             );
-            let v = self.api("GET", &p, &[]).await?;
+            let v = match self.gh.api("GET", &p, &[]).await {
+                Ok(v) => v,
+                Err(e) if e.http == Some(404) => {
+                    // No such branch: nothing on it. A 404 for a branch that is there
+                    // (no common ancestor) stays an error.
+                    let r = format!("repos/{}/git/ref/heads/{}", repo.github, enc(branch));
+                    if self.gh.api_opt(&r).await?.is_none() {
+                        break;
+                    }
+                    return Err(anyhow!(e));
+                }
+                Err(e) => return Err(anyhow!(e)),
+            };
             let commits = v["commits"]
                 .as_array()
                 .map(Vec::as_slice)
