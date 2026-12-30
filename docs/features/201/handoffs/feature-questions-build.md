@@ -49,12 +49,21 @@ Checks in this attempt:
   read here, so nothing rests on it.
 
 ## Owner answers
-
 - Note answered for the owner (delegated 2026-12-30): the result, the handoff
   and the questions go in one transaction, no empty handoff is written outside
   it, and the test is not changed. The code does the first two and the test is
   untouched. The note expects this to turn the test green; it cannot, because
   the `""` it reports is the column default (see State).
+
+Inbox item 428:
+
+```text
+Question:
+line 683 of `question_feature.rs` expects NULL in a `not null` column. May it be changed to `(Some(String::new()), None)`? I recommend it: it still proves the rollback. The other way is a migration that drops `not null` and the default on `features.handoff`, plus changes to whatever reads it as a string; both are outside this story's paths.
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): yes, change the test to (Some(String::new()), None); it still proves the rollback. No migration for this story.
+```
 
 ## Next
 
