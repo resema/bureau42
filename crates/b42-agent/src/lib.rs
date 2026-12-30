@@ -70,6 +70,10 @@ impl RunMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRef(pub String);
 
+/// What [`AgentCli::transcript`] is given of the session, under one name, so that an adapter
+/// written outside this crate follows the signature.
+pub type SessionArg<'a> = &'a SessionRef;
+
 /// What the runner asks of the CLI for one step.
 #[derive(Debug, Clone)]
 pub struct StepRequest {
@@ -277,6 +281,21 @@ impl ResetTime {
 pub trait AgentCli: Send + Sync {
     fn id(&self) -> AgentId;
     fn capabilities(&self) -> Capabilities;
+
+    /// The model and the effort of a step whose settings name none.
+    fn defaults(&self) -> (&'static str, &'static str) {
+        todo!()
+    }
+
+    /// The hosts a run of this CLI has to reach.
+    fn api_hosts(&self) -> &'static [&'static str] {
+        todo!()
+    }
+
+    /// Further forms of the login `_login` that a push scan looks for.
+    fn login_forms(&self, _login: &str) -> Vec<String> {
+        todo!()
+    }
 
     /// Let an interactive run use `tools` without asking, besides the adapter's own list. A CLI
     /// without such a list ignores them.
