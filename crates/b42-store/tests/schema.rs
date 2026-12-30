@@ -49,6 +49,7 @@ async fn sys12_migrations_create_all_tables() {
             "monitor_bugs",
             "plan_usage_readings",
             "plan_view",
+            "questions",
             "queue_entries",
             "repos",
             "requirement_heads",
