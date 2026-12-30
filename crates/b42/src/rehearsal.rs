@@ -219,6 +219,33 @@ impl Rehearsal {
     }
 }
 
+/// The times of a whole rehearsal.
+pub struct Limits {
+    /// All of it, `remove` too.
+    pub all: Duration,
+    /// The last part of `all`, kept for `remove`.
+    pub remove: Duration,
+    /// Each heartbeat.
+    pub heartbeat: Duration,
+}
+
+/// Why a rehearsal did not pass.
+#[derive(Debug)]
+pub struct Failure {
+    /// The name of the step that failed.
+    pub step: &'static str,
+    pub reason: String,
+    /// The last lines of the rehearsal's `daemon.log` and herdr `server.log`.
+    pub last_lines: String,
+}
+
+impl Rehearsal {
+    /// Every step of arc42 06, `remove` after every end. `log` takes the lines of the log.
+    pub async fn run(&self, limits: Limits, log: &(dyn Fn(&str) + Sync)) -> Result<(), Failure> {
+        todo!()
+    }
+}
+
 /// An error when the home, herdr directory or database of `second` are the live ones.
 pub fn check_apart(live: &Target, second: &Target) -> Result<()> {
     anyhow::ensure!(
