@@ -1,7 +1,7 @@
 //! Inbox rows in Postgres.
 
 use serde::Serialize;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 pub const KINDS: [&str; 7] = [
     "intent",
@@ -147,9 +147,94 @@ pub const QUESTION: &str = "question";
 /// The option of a marked question (SYS-141): the note is the answer.
 pub const ANSWER: &str = "answer";
 
+/// The answer of a `deploy` offer that a newer one replaced (#300). Not the owner's: no
+/// open item has it as an option.
+pub const SUPERSEDED: &str = "superseded";
+
+/// Close the open offers `old` as replaced by the item `successor`.
+pub async fn supersede(
+    conn: &mut PgConnection,
+    old: &[i64],
+    successor: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update inbox_items set options = options || $2::text, answer = $2, note = $3, \
+         answered_at = now(), answered_by = 'bureau42' \
+         where id = any($1) and answer is null",
+    )
+    .bind(old)
+    .bind(SUPERSEDED)
+    .bind(format!("superseded by #{successor}"))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The owner's answer to the replaced offer `old` (#300). It is recorded on that item. An
+/// `approve` also approves the newest offer of the repository (ASSUMPTION: newer code holds
+/// all of the older one); `later` leaves the newest offer open.
+async fn answer_superseded(
+    pool: &PgPool,
+    old: i64,
+    option: &str,
+    note: Option<&str>,
+) -> Result<(), AnswerError> {
+    let mut tx = pool.begin().await?;
+    // A pass that replaces the newest offer right now is waited for, and its successor read.
+    let (newest, answer) = loop {
+        let newest: i64 = sqlx::query_scalar(
+            "select max(n.id) from inbox_items o join inbox_items n \
+             on n.kind = o.kind and n.repo_id is not distinct from o.repo_id where o.id = $1",
+        )
+        .bind(old)
+        .fetch_one(&mut *tx)
+        .await?;
+        let answer: Option<String> =
+            sqlx::query_scalar("select answer from inbox_items where id = $1 for update")
+                .bind(newest)
+                .fetch_one(&mut *tx)
+                .await?;
+        if answer.as_deref() != Some(SUPERSEDED) {
+            break (newest, answer);
+        }
+    };
+    let own = note.map(|n| format!(": {n}")).unwrap_or_default();
+    let mut record = format!("late answer '{option}'{own}");
+    let mut result = Ok(());
+    if option == "approve" {
+        match answer.as_deref() {
+            None => {
+                sqlx::query(
+                    "update inbox_items set answer = $2, note = $3, answered_at = now() \
+                     where id = $1",
+                )
+                .bind(newest)
+                .bind(option)
+                .bind(format!("approve carried over from #{old}{own}"))
+                .execute(&mut *tx)
+                .await?;
+                record = format!("{record}, carried to #{newest}");
+            }
+            Some("approve") => record = format!("{record}, #{newest} is already approved"),
+            Some(other) => {
+                record = format!("{record}, not carried: #{newest} is answered '{other}'");
+                result = Err(AnswerError::AlreadyAnswered);
+            }
+        }
+    }
+    sqlx::query("update inbox_items set note = concat_ws('; ', note, $2) where id = $1")
+        .bind(old)
+        .bind(record)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    result
+}
+
 /// Answer an item, with an optional note. One `UPDATE ... WHERE answer IS
 /// NULL` decides a race. `send back`, and `answer` on a `question` item,
-/// without a (non-blank) note are refused before anything is written.
+/// without a (non-blank) note are refused before anything is written. An
+/// answer to a replaced `deploy` offer is not lost (#300).
 pub async fn answer(
     pool: &PgPool,
     id: i64,
@@ -204,6 +289,13 @@ pub async fn answer(
         && exact != option
     {
         return Box::pin(self::answer(pool, id, exact, note)).await;
+    }
+    if kind == "deploy"
+        && answer.as_deref() == Some(SUPERSEDED)
+        && option != SUPERSEDED
+        && options.iter().any(|o| o == option)
+    {
+        return answer_superseded(pool, id, option, note).await;
     }
     if !options.iter().any(|o| o == option) {
         Err(AnswerError::InvalidOption)
