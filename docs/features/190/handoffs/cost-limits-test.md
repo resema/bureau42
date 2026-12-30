@@ -25,7 +25,7 @@
   with three spaces on each side, as between the other parts.
 - ASSUMPTION: the pane shows the same text on one line at width 120, between
   `plan window · 5 h` and `today by kind`.
-- ASSUMPTION: a used-up budget is marked by ` (runs wait)` right after its
+- ASSUMPTION: a used-up budget is marked by `(runs wait)`, one space after its
   figure. It is used up when spend reaches it (0 of $0 too). When both are
   used up, the form is not tested.
 - ASSUMPTION: no test says how runs in flight that only reserve a budget (spend
