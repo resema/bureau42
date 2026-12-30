@@ -1040,6 +1040,47 @@ async fn f179_an_item_left_to_the_owner_is_stored_with_period_and_why() {
 }
 
 #[tokio::test]
+async fn run_cli_step_runs_has_the_agent_and_cost_columns() {
+    let db = with_bug().await;
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "select column_name::text, data_type::text from information_schema.columns \
+         where table_schema = $1 and table_name = 'step_runs' \
+         and column_name in ('agent', 'cost_usd', 'cost_estimated') order by column_name",
+    )
+    .bind(&db.schema)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let names: Vec<&str> = columns.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(names, ["agent", "cost_estimated", "cost_usd"]);
+    assert_eq!(columns[0].1, "text");
+    assert_eq!(columns[1].1, "boolean");
+    assert!(
+        ["numeric", "double precision"].contains(&columns[2].1.as_str()),
+        "{columns:?}"
+    );
+    // A row that names no CLI is Claude's and has no cost.
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         select id, 'fix', 'h', 'running' from bugs",
+    )
+    .await
+    .unwrap();
+    let row: (String, bool) = sqlx::query_as("select agent, cost_usd is null from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(row, ("claude".to_owned(), true));
+    let error = db
+        .exec("update step_runs set agent = null")
+        .await
+        .expect_err("agent is not null");
+    let code = error.as_database_error().and_then(|e| e.code());
+    assert_eq!(code.as_deref(), Some("23502"), "{error}");
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn f179_an_undo_is_stored_with_state_revert_pr_and_failure() {
     let db = TestDb::migrated().await;
     let id = item(&db).await;
