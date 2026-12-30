@@ -343,9 +343,9 @@ like any other (`ASSUMPTION`).
 | `story_cap`, one step per bug or feature lane | yes | yes |
 
 `story_cap` bounds the story runs going on. A story that only waits to Build
-for a full limit does not count: `building`, `green_sha` empty, no run going on
-and its Build held. A story with a green commit that waits for CI counts
-(ADR-0055, ADR-0056).
+does not count, whatever it waits for: `building`, `green_sha` empty, no run
+going on (bug #258). A story whose CI is waited for counts: `testing`, or
+`building` with a green commit (ADR-0055, ADR-0056).
 
 A step that another decision makes headless, such as `decide` (ADR-0036, on the
 default branch), stays headless on every CLI (ADR-0056).
