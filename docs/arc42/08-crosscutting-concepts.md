@@ -9,7 +9,7 @@ This file so far holds only the concepts of F141 (ADR-0023), F149
 This file so far holds only the concepts of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
-It also holds those of feature #230 (ADR-0068, ADR-0069), at the end.
+It also holds those of feature #230 (ADR-0068 to ADR-0070), at the end.
 
 ## What is stuck
 
@@ -323,21 +323,22 @@ held. A manual `b42 step run` is a run like any other (`ASSUMPTION`).
 
 ## Neutral outside the adapters (#230)
 
-All of this is `ASSUMPTION` (ADR-0068, ADR-0069).
+All of this is `ASSUMPTION` (ADR-0068 to ADR-0070).
 
 - Shipped code outside an adapter and the registry never asks which CLI it
   has. It asks a capability or reads a fact of the adapter.
 - Pane titles and the container user are the same for every CLI. $4 per pu and
   the monthly budget stay one figure each (SYS-45); how much a token weighs in
   pu is the adapter's.
-- The cost pane sums pu and dollars over runs with plan usage only. It names
-  each agent that has runs without readings and says that their pu, dollars
-  and budget share are missing. Their tokens and wall time show as usual.
-  Which agent has readings comes from the adapter, not from a null or a zero,
-  so earlier Codex rows with 0 pu are named too.
-- A window, its reason when it cannot be read and its usage limit hold name
-  the agent. A hold of an agent without readings ends at the reset time it
-  named, else after 30 minutes.
+- The cost pane sums pu over runs with plan usage only. A billed CLI keeps the
+  dollars and the spend against its budgets that F190 shows; the pane says
+  that its pu and budget share are missing. For an agent neither billed nor
+  read it says that pu, dollars and budget share are missing. Tokens and wall
+  time show as usual. What an agent is comes from the adapter, not from a null
+  or a zero, so earlier Codex rows with 0 pu are named too (ADR-0070).
+- A window, its reason when it cannot be read, a budget hold and a usage limit
+  hold name the agent. A usage limit hold of an agent without a window ends at
+  the reset time it named, else after 30 minutes.
 - Expected usage of runs in flight and of a new run counts only runs of the
   same agent.
 - A recorded agent name is text from the database. It is only looked up, never
@@ -350,7 +351,8 @@ All of this is `ASSUMPTION` (ADR-0068, ADR-0069).
 - The contract runs against every adapter in the workspace, the template and
   the fake too. It also checks each fallback: no interactive launch; no usage
   query and no reading file; no permission directory; and the session id the
-  recorded stream reports, or none. That every tool is allowed shows in the
+  recorded stream reports, or none. A billed adapter gives a price for its
+  tokens. That every tool is allowed shows in the
   adapter's own command, which its fixtures hold.
 - A test lists the crates `crates/b42-agent-*` and fails when one of them has
   no contract test.

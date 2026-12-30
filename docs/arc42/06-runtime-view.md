@@ -9,7 +9,7 @@ This file so far holds only the scenarios of F141 (ADR-0023), F149
 This file so far holds only the scenarios of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043).
 
-It also holds those of feature #230 (ADR-0068, ADR-0069), at the end.
+It also holds those of feature #230 (ADR-0068 to ADR-0070), at the end.
 
 ## `b42 stuck`
 
@@ -349,8 +349,9 @@ All of this is `ASSUMPTION`.
 2. The runner sets the mode: interactive only if it is asked for and the
    adapter can, else headless. For an adapter without interactive mode that is
    no error (SYS-164).
-3. It judges the holds. The plan window is that of this agent; an adapter
-   without usage readings has none. Deploy hold, a bug put first and this
+3. It judges the holds. A CLI billed per token is judged by its money budget
+   (F190). Another one is judged by its own plan window if it has usage
+   readings, else by neither (ADR-0070). Deploy hold, a bug put first and this
    agent's usage limit hold apply to all.
 4. It records the run with agent, mode and, if the adapter takes one, a chosen
    session id. It builds `Launch`; allowed hosts come from the adapter.
@@ -360,12 +361,13 @@ All of this is `ASSUMPTION`.
    adapter finds the session in the run's own home, which holds only that one.
    Permission requests are watched only if the adapter has prompts, status
    line readings only if it names a file.
-7. It ends the run. `plan_usage` is null without usage readings.
+7. It ends the run. A billed run records its dollars as F190 does.
+   `plan_usage` is null for it and without usage readings.
 
 ```text
 runner                Postgres             container            run pane
  | route, mode           |                     |                    |
- | window of agent ----->|                     |                    |
+ | limit of agent ------>|                     |                    |
  | run: agent, mode ---->|                     |                    |
  | start ------------------------------------->|                    |
  |                       |<-- agent, mode -------------------------|
@@ -386,8 +388,9 @@ The cost pane does the same for each run's figures (SYS-166).
 
 ## The plan usage is read (#230)
 
-`b42d` reads, for each routed adapter with a `usage_query`, that agent's usage
-when its reading expired. A failure holds only that agent's runs (SYS-38). A
-step of another agent starts, so one lane pass can have one step waiting and
-the next one starting. What a chosen bug waits for (ADR-0043) is judged with
-the window of the agent its next step is routed to.
+`b42d` reads, for each routed adapter that has a `usage_query` and is not
+billed per token, that agent's usage when its reading expired. A failure holds
+only that agent's runs (SYS-38). A step of another agent starts, so one lane
+pass can have one step waiting and the next one starting. What a chosen bug
+waits for (ADR-0043) is judged with the limit, window or budget, of the agent
+its next step is routed to.

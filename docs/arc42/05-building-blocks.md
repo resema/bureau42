@@ -13,7 +13,7 @@ This file so far holds only the blocks of F141 (ADR-0023), F149 (ADR-0029,
 ADR-0030) and F188 (ADR-0043). Earlier blocks are described in the ADRs. All
 names of new items below are `ASSUMPTION`.
 
-It also holds the blocks of feature #230 (ADR-0068, ADR-0069), at the end.
+It also holds the blocks of feature #230 (ADR-0068 to ADR-0070), at the end.
 
 ## Stuck look and observer
 
@@ -404,7 +404,7 @@ screen is as before, and so are its `--demo` data (`ASSUMPTION`).
 
 It builds on #229 (the run's agent in `step_runs`) and F190 (limits per CLI).
 Neither was in the clone this design was made from; where they built one of the
-items below, it is used and not built twice (ADR-0068, ADR-0069; all
+items below, it is used and not built twice (ADR-0068 to ADR-0070; all
 `ASSUMPTION`).
 
 ```text
@@ -416,12 +416,12 @@ b42-agent-fake        (new) the fake CLI's adapter, for tests
 b42-agents            the one list; lookup by name; feature `fake`
                       tests/: the check on who names an adapter
 b42-runner            run mode, session id, window of the run's agent
-b42-store             window, hold and expected usage per agent; migration
+b42-store             window or budget, hold, expected usage per agent
 b42-wire              runners per adapter, generic over runtime and token
 b42d                  reads the usage of every routed adapter that can
 b42                   `step follow` picks the adapter of the run
 b42-herdr             pane kind from the stored run mode
-b42-board             cost pane: plan figures only where there are readings
+b42-board             cost pane: says which figures an agent lacks
 images/agent*         user `agent`; one install step per CLI
 images/agent-fake     (new) test image: the agent image and the script
 docs/how-to/add-an-agent-cli.md   (new)
@@ -439,7 +439,7 @@ docs/how-to/add-an-agent-cli.md   (new)
 | Method of `AgentCli` | Gives | Default |
 | --- | --- | --- |
 | `id` | the name in settings and in the run's row | none |
-| `capabilities` | the four of ADR-0069 | none |
+| `capabilities` | the four of ADR-0069; billed per token | none |
 | `launch`, `credential` | argv, home files, variable, Keychain item | none |
 | `decoder`, `render_line` | events and readable lines | none |
 | `defaults` | model and effort when the settings name none | none |
@@ -457,7 +457,11 @@ the method of #184; if #184 is not built yet, this feature declares both
 methods and #184 reads them.
 
 `AgentEvent` gains `Session(id)`, for a CLI that reports its own session id.
-`Capabilities::plan_readings` becomes `usage_readings`.
+`Capabilities::plan_readings` becomes `usage_readings`. Billed per token is the
+capability of F190 (ADR-0054) and keeps the name F190 gives it. It picks the
+limit (ADR-0070): billed, the money budget; else with readings, the plan
+window; else neither. A billed adapter also gives the price of its tokens,
+where F190 does not take it from the settings.
 
 ### The registry
 
@@ -472,15 +476,18 @@ names from the list, as do the names in its error message. `plan_agent()` goes.
 | `step_runs.agent` | from #229; null reads as `claude` |
 | `step_runs.interactive` | the mode the run really has; old rows: had an id |
 | `step_runs.session_id` | chosen, reported by the CLI, or null |
-| `step_runs.plan_usage` | null for a CLI without usage readings |
+| `step_runs.plan_usage` | null for a billed CLI or one without readings |
 | plan usage readings | per agent, as F190 builds it |
+| a billed run's dollars | as F190 builds it (SYS-124) |
+| money budget | per agent id, in that agent's settings entry |
 
 One migration, next free number.
 
 ### The template and the fake
 
 The template is a complete adapter for a CLI that can do nothing optional: it
-runs headless, has no readings and reports tokens. Its contract test has a
+runs headless, has no readings, is not billed per token and reports tokens (a
+billed CLI also declares that and its price, ADR-0070). Its contract test has a
 small recorded stream. The guide says: copy the crate to
 `crates/b42-agent-<name>`, fill the methods, record a stream, add the line to
 the registry, the install step to the images, the entry to the settings and

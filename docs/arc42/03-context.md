@@ -33,7 +33,7 @@ on GitHub.
 
 ## A further agent CLI (#230)
 
-`ASSUMPTION` until the owner approves the design (ADR-0068, ADR-0069).
+`ASSUMPTION` until the owner approves the design (ADR-0068 to ADR-0070).
 
 The agent CLI and its vendor are an exchangeable partner. In the picture above,
 the vendor's API is whatever hosts the adapter of that step names; no vendor is
