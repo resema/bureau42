@@ -12,12 +12,20 @@
 - `deploy.rs`: the worker start, the health check and the switch are functions
   that both commands use. A plain deploy behaves as before.
 - README (Deploy) documents the command.
-- Here `cargo nextest run -p b42` passed (221 tests), and clippy and fmt were
-  clean. No crate depends on `b42`. The tests ran without the database's
-  container, so with the stand-in `docker`.
+- CI failed once: `a_release_that_is_not_built_is_refused_and_nothing_stops`
+  could not create its database, because `template1` was in use for 5 s.
+  `restore_live` in `deploy.rs` no longer stays connected to `template1` while
+  the backup restores. This also changes a deploy's rollback.
+- Here `cargo nextest run -p b42 --profile ci` passed (221 tests), and clippy
+  for `b42` and fmt were clean. No crate depends on `b42`. The tests ran
+  without the database's container, so with the stand-in `docker`.
 
 ## Assumptions
 
+- ASSUMPTION: the connection that held `template1` in the failed CI run was the
+  one of `restore_live`, in a test running at the same time. It is the only one
+  in the code that stays open for long. The CI log names no holder, and the
+  failure was not reproduced here.
 - ASSUMPTION: a dead install is told from its journal like this. `switching`
   with `current` not at `sha`, or with no backup recorded, starts again from
   the stop. The second case covers an install of the running commit.

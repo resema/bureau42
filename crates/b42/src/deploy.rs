@@ -874,12 +874,15 @@ impl<'a> Deploy<'a> {
         let db = self.database();
         let (restore, failed) = (format!("{db}_restore"), format!("{db}_failed"));
         let live = self.target();
+        // The admin connection is to `template1`, and no database can be created from that while
+        // somebody is connected to it: none stays open while the backup restores.
         let mut admin = live.connect_admin().await?;
         let exists: bool =
             sqlx::query_scalar("select exists (select 1 from pg_database where datname = $1)")
                 .bind(&db)
                 .fetch_one(&mut admin)
                 .await?;
+        admin.close().await?;
         if exists {
             let now = versions(&self.options()).await;
             if now.is_ok_and(|v| v == self.j.versions) {
@@ -888,6 +891,9 @@ impl<'a> Deploy<'a> {
             self.log("a migration ran: restoring the backup");
             live.restore(&restore).await?;
             live.drop_database(&failed).await?;
+        }
+        let mut admin = live.connect_admin().await?;
+        if exists {
             sqlx::query(
                 "select pg_terminate_backend(pid) from pg_stat_activity \
                  where datname = $1 and pid <> pg_backend_pid()",
