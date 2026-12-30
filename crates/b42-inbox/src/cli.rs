@@ -40,7 +40,7 @@ pub enum InboxCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Answer an item with one of its options; `send back` needs a note
+    /// Answer an item with one of its options; `send back` and a question's `answer` need a note
     Answer {
         id: i64,
         option: String,
