@@ -254,7 +254,7 @@ async fn load(pool: &PgPool, id: i64) -> Result<Report> {
     let items = sqlx::query(
         "select subject, kind, title, repo_id, answer is not null as answered,
                 extract(epoch from coalesce(answered_at, created_at))::float8 as at_s
-         from inbox_items order by id",
+         from inbox_items where answer is distinct from 'superseded' order by id",
     )
     .fetch_all(pool)
     .await?;

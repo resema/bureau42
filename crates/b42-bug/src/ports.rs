@@ -248,6 +248,10 @@ pub trait IssueForge: Send + Sync {
     async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()>;
     /// Comment, then close.
     async fn close(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()>;
+    /// Whether the issue is closed. A forge that cannot tell says it is not.
+    async fn issue_closed(&self, _repo: &RepoRef, _issue: i32) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 #[async_trait]

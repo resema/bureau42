@@ -11,6 +11,7 @@ pub mod features;
 pub mod gh;
 pub mod github;
 pub mod inbox;
+pub mod question;
 pub mod queue;
 pub mod routing;
 

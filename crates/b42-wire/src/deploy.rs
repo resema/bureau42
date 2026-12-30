@@ -142,21 +142,14 @@ impl Offers<'_> {
             titles.join("\n- "),
         );
         let mut tx = self.pool.begin().await?;
-        // One open item: the offer of an older commit goes.
+        // One open item: the offer of an older commit is closed as superseded, not deleted,
+        // so that a late answer still finds it (#300).
         let old: Vec<i64> = sqlx::query_scalar(
             "select i.id from inbox_items i join deploy_offers o on o.inbox_item_id = i.id \
              where i.answer is null for update of i",
         )
         .fetch_all(&mut *tx)
         .await?;
-        sqlx::query("delete from deploy_offers where inbox_item_id = any($1)")
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("delete from inbox_items where id = any($1)")
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?;
         let item: i64 = sqlx::query_scalar(
             "insert into inbox_items (kind, subject, title, body, options, repo_id) \
              values ('deploy', $1, $2, $3, '{approve,later}', $4) returning id",
@@ -172,6 +165,7 @@ impl Offers<'_> {
             .bind(&head)
             .execute(&mut *tx)
             .await?;
+        b42_inbox::store::supersede(&mut tx, &old, item).await?;
         tx.commit().await?;
         self.notifier
             .notify(&format!("{} needs you", repo.name), &title);
