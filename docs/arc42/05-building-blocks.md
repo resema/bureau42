@@ -734,7 +734,7 @@ One list holds one constructor per adapter. `adapter(name)` looks up any of
 them, routed or not (SYS-161). The routing table stays as it is and only takes
 names from the list, as do the names in its error message. `plan_agent()` goes.
 
-### Data
+### Data (F230)
 
 | Table or column | Holds |
 | --- | --- |
