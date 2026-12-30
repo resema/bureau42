@@ -2,25 +2,9 @@
 
 ## State
 
-Built, but one of the 12 new tests fails and CI will stay red on it:
-`the_bug_its_handoff_and_the_questions_are_saved_together`. I think the test
-is wrong. Line 693 expects the stored handoff of a bug that saved nothing to
-be `None`. `bugs.handoff` is `text not null default ''` (migration 0020), so
-it reads `Some("")`. A fix needs the test or a migration, both outside this
-step, so another Build attempt cannot turn CI green.
-
-A second and a third Build attempt reproduced that failure and changed no
-code. The third ran `question_lane.rs` again: 11 passed, 1 failed. In a
-scratch clone with only that expectation changed to `Some(String::new())`,
-all 12 passed.
-
-A fourth attempt ran `question_lane.rs` again on 2026-12-30: 11 passed, and
-the same one failed at line 693. It changed no code.
-
-The owner's note asks to store the handoff and the questions in one
-transaction, or nothing. `accept` in `lane.rs` already does that. The empty
-string after a refused save is not a stored handoff: it is the column's
-default, there since the bug was recorded.
+Built. All 12 `question_lane.rs` tests pass. Commit `265a872` changed the one
+wrong assertion: a bug whose handoff was not saved reads `Some("")`, the
+column's default, not `None`. This attempt changed no code.
 
 - `lane.rs`: Reproduce, Fix, the merge of main (a Fix run), and opening and
   queueing the pull request ask `gate`. CI waits and queue polls do not.
@@ -31,11 +15,12 @@ default, there since the bug was recorded.
 - `store.rs`: `save` and `set_handoff` take any `PgExecutor`.
 - `prompts.rs` is unchanged.
 
-Checks of the first attempt, with `-p` for `b42-bug` and the crates that
-depend on it: 1036 tests passed, the one above failed.
-`cargo clippy --all-targets -- -D warnings` for the same crates and
-`cargo fmt --all --check` passed. Of these, only `question_lane.rs` is
-reported as rerun since: no code changed.
+Checks of this attempt:
+
+- `cargo nextest run --profile ci` for `b42-bug` and the crates that depend on
+  it: 1037 tests run, 1037 passed.
+- `cargo fmt --all --check` passed.
+- `cargo clippy -p b42-bug --all-targets -- -D warnings` passed.
 
 ## Assumptions
 
@@ -49,18 +34,13 @@ reported as rerun since: no code changed.
 
 ## Owner answers
 
-- Note answered for the owner (delegated, 2026-12-30): the real failure is
-  line 693 of `question_lane.rs` in CI run 52737460789; "store the handoff and
-  the questions in one transaction, or store nothing". The code already does
-  so (see State), so the note led to no code change. It does not say whether
-  the test or the column may change, so the question below is still open.
+- Note answered for the owner (delegated, 2026-12-30): "The test was wrong,
+  not the code". "Keep 265a872; do not change the lane code for this test."
+  Both are followed. This settles the earlier question about line 693 of
+  `question_lane.rs`; no migration is needed.
 
 ## Next
 
-- QUESTION: Line 693 of `question_lane.rs` expects `None` for a column that
-  cannot be null, so no change in this story's source files meets it. May the
-  Test step change it to expect `Some("")` (my recommendation), or should
-  `bugs.handoff` become nullable by a migration?
 - A rerun of Reproduce force-pushes the bug branch, so an answer commit made
   before it leaves the branch. The rerun still gets the answer in its pack.
 - A commit by `gate` moves the branch head past `green_sha`. The "Green proof"
