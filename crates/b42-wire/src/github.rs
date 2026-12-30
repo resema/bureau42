@@ -842,6 +842,22 @@ impl CodeHost for GitHub {
         Ok(())
     }
 
+    async fn open_pr_of(&self, repo: &RepoRef, branch: &str) -> Result<Option<i32>> {
+        let g = &repo.github;
+        let owner = g.split('/').next().unwrap_or_default();
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/pulls?head={owner}:{}&state=open", enc(branch)),
+                &[],
+            )
+            .await?;
+        v[0]["number"]
+            .as_i64()
+            .map(|n| i32::try_from(n).context("pull request number out of range"))
+            .transpose()
+    }
+
     async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>> {
         let mut out = Vec::new();
         // The compare answer lists at most 250 commits, 100 a page.
@@ -852,7 +868,19 @@ impl CodeHost for GitHub {
                 enc(&repo.default_branch),
                 enc(branch)
             );
-            let v = self.api("GET", &p, &[]).await?;
+            let v = match self.gh.api("GET", &p, &[]).await {
+                Ok(v) => v,
+                Err(e) if e.http == Some(404) => {
+                    // No such branch: nothing on it. A 404 for a branch that is there
+                    // (no common ancestor) stays an error.
+                    let r = format!("repos/{}/git/ref/heads/{}", repo.github, enc(branch));
+                    if self.gh.api_opt(&r).await?.is_none() {
+                        break;
+                    }
+                    return Err(anyhow!(e));
+                }
+                Err(e) => return Err(anyhow!(e)),
+            };
             let commits = v["commits"]
                 .as_array()
                 .map(Vec::as_slice)
