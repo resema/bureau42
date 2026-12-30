@@ -4,6 +4,9 @@
 //! runs in flight is counted against the five hour window only (`ASSUMPTION`).
 //! What is already used is never estimated (owner decision, 2026-12-26).
 //!
+//! The window is Claude's: of `step_runs`, only the rows with `agent = 'claude'` are read here
+//! (#190), for the usage recorded, expected and in flight and for the hold of a hit limit.
+//!
 //! Readings come from two places, both in `plan_usage_readings`. Claude Code reports
 //! `rate_limits` to the status line of an interactive session and the runner records each change
 //! ([`record_reading`]). With no recent reading (older than [`READ_ANEW_MINUTES`], or its
@@ -15,8 +18,8 @@
 //!
 //! The guard ([`guard`]) also counts what is in flight (Owner, 2026-12-25): a run reports its
 //! usage only when it ends, so runs started together could otherwise pass the limit. Every
-//! `running` row of `step_runs` holds the usage expected of its step, whatever repository or
-//! lane started it, and a new run starts only if the window, those and its own expected usage
+//! `running` Claude row of `step_runs` holds the usage expected of its step, whatever repository
+//! or lane started it, and a new run starts only if the window, those and its own expected usage
 //! stay under the limit. With nothing in flight the window alone decides, so that one run
 //! can always start under the limit. Judging and recording the run happen in one transaction
 //! under one lock.
@@ -136,7 +139,7 @@ pub struct Limit {
 /// The plan window as of now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanWindow {
-    /// Recorded usage of the step runs started in the last five hours, in pu. Not the usage
+    /// Recorded usage of the Claude step runs started in the last five hours, in pu. Not the usage
     /// of the window, and nothing is judged by it.
     pub used_pu: f64,
     /// The window size in pu, to convert the usage expected of runs.
@@ -511,7 +514,7 @@ pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
 async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Result<PlanWindow> {
     let used_pu: f64 = sqlx::query_scalar(&format!(
         "select coalesce(sum(plan_usage), 0)::float8 from step_runs \
-         where started_at > now() - interval '{WINDOW_HOURS} hours'"
+         where agent = 'claude' and started_at > now() - interval '{WINDOW_HOURS} hours'"
     ))
     .fetch_one(&mut *conn)
     .await
@@ -576,7 +579,7 @@ async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<(LimitHold, i64
                                r.ended_at + interval '{READING_TTL_MINUTES} minutes') as until, \
                       r.limit_reset_at is not null as reset_read \
                from step_runs r \
-               where r.exit_reason = 'usage-limit' \
+               where r.agent = 'claude' and r.exit_reason = 'usage-limit' \
                  and (r.limit_reset_at is not null or not exists ( \
                       select 1 from plan_usage_readings p \
                       where p.five_hour_pct is not null \
@@ -664,12 +667,13 @@ pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Resul
              select step, percentile_cont($1) within group (order by plan_usage::float8) as pu \
              from (select step, plan_usage, \
                           row_number() over (partition by step order by id desc) as n \
-                   from step_runs where status <> 'running' and plan_usage > 0) latest \
+                   from step_runs \
+                   where agent = 'claude' and status <> 'running' and plan_usage > 0) latest \
              where n <= $2 group by step) \
          select count(r.id), coalesce(sum(coalesce(e.pu, $3)), 0)::float8, \
                 coalesce((select pu from expected where step = $4), $3)::float8 \
          from step_runs r left join expected e on e.step = r.step \
-         where r.status = 'running' \
+         where r.agent = 'claude' and r.status = 'running' \
            and r.started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes'"
     ))
     .bind(EXPECT_QUANTILE)

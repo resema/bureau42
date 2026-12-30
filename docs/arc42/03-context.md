@@ -44,3 +44,19 @@ The test database of a step runs inside the step container and is reached on
 
 Not limited: image builds, the daemon, the plan chat, the owner's shell and CI
 on GitHub.
+
+## A further agent CLI (#230)
+
+`ASSUMPTION` until the owner approves the design (ADR-0068 to ADR-0070).
+
+The agent CLI and its vendor are an exchangeable partner. In the picture above,
+the vendor's API is whatever hosts the adapter of that step names; no vendor is
+listed outside its adapter. This replaces the two named APIs there.
+
+| Partner | Gives | Gets |
+| --- | --- | --- |
+| Any agent CLI | output lines, tokens, maybe plan usage | prompt, pack |
+| Its vendor | the model | that step's login and requests |
+| Whoever adds a CLI | adapter, install step, settings entry | the guide |
+
+The owner's chat panes stay on Claude Code.
