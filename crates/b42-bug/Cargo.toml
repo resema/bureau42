@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 b42-confined.workspace = true
+b42-inbox.workspace = true
 async-trait.workspace = true
 b42-store.workspace = true
 globset.workspace = true

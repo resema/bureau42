@@ -372,6 +372,28 @@ impl CodeHost for Fake {
         }))
     }
 
+    async fn commit_file(
+        &self,
+        _repo: &RepoRef,
+        branch: &str,
+        path: &str,
+        read: &str,
+        text: &str,
+        message: &str,
+    ) -> Result<()> {
+        self.with(|s| {
+            if s.files.get(path).map(String::as_str) != Some(read) {
+                anyhow::bail!("{path} on {branch} is not as it was read");
+            }
+            s.files.insert(path.into(), text.into());
+            s.branch_commits.push(BranchCommit {
+                message: message.into(),
+                merge: false,
+            });
+            Ok(())
+        })
+    }
+
     async fn pr_files(&self, _repo: &RepoRef, _pr: i32) -> Result<Vec<String>> {
         Ok(self.with(|s| s.pr_files.clone()))
     }

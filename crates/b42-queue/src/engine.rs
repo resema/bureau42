@@ -21,6 +21,17 @@ const MAX_RENUMBERINGS: u32 = 2;
 /// is the repo id.
 const LOCK_KEY: &str = "hashtext(current_schema() || ':queue'), $1";
 
+/// An SQL condition that is true while a run holds the repository whose id is
+/// the column `repo_id`: the lock of [`LOCK_KEY`] as `pg_locks` shows it.
+pub fn run_holds(repo_id: &str) -> String {
+    format!(
+        "exists(select 1 from pg_locks l where l.locktype = 'advisory' and l.granted \
+         and l.database = (select oid from pg_database where datname = current_database()) \
+         and l.classid = hashtext(current_schema() || ':queue')::oid \
+         and l.objid = {repo_id}::int::oid and l.objsubid = 2)"
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct RunOpts {
     /// Pause between two looks at the checks.
@@ -268,6 +279,35 @@ async fn no_ci<F: QueueForge>(
     Ok(())
 }
 
+/// What a pull request that adds migrations is judged on again right before it is merged: main
+/// may have taken one of its numbers while the queue waited for the checks (bug #265).
+struct Landing {
+    added: BTreeSet<String>,
+    /// Main and the head as they were before the checks.
+    main: Tree,
+    at_head: Tree,
+    /// The paths the pull request removes or renames away.
+    removed: BTreeSet<String>,
+    /// False when `removed` may lack some.
+    complete: bool,
+}
+
+impl Landing {
+    /// Whether merging onto `now`, main as it is now, gives a number twice.
+    fn taken(&self, now: &Tree) -> bool {
+        let mut merged = self.at_head.files.clone();
+        merged.extend(
+            now.files
+                .iter()
+                .filter(|(path, _)| !self.removed.contains(*path))
+                // With a cut diff only what is surely new on main counts.
+                .filter(|(path, _)| self.complete || !self.main.files.contains_key(*path))
+                .map(|(path, blob)| (path.clone(), blob.clone())),
+        );
+        !migrations::plan(&self.added, &now.files, &merged).is_empty()
+    }
+}
+
 /// Rename the migrations of `renames` on the pull request's branch, and every mention of
 /// their file names in the other files the branch changes. Migrations keep their content.
 #[allow(clippy::too_many_arguments)]
@@ -370,6 +410,7 @@ async fn process<F: QueueForge>(
         };
         let guarded = !policy.ask.is_empty() || !policy.never.is_empty();
         let mut protected = None;
+        let mut landing = None;
         if info.base != repo.default_branch {
             if guarded {
                 return Ok(Outcome::Failed(format!(
@@ -470,6 +511,23 @@ async fn process<F: QueueForge>(
                     // The checks run on the result.
                     continue;
                 }
+                if !added.is_empty() {
+                    let removed = diff
+                        .files
+                        .iter()
+                        .filter_map(|f| match &f.blob {
+                            None => Some(f.path.clone()),
+                            Some(_) => f.previous.clone(),
+                        })
+                        .collect();
+                    landing = Some(Landing {
+                        added,
+                        main,
+                        at_head,
+                        removed,
+                        complete: diff.complete,
+                    });
+                }
             }
         }
         // Required checks hold for the branches the lanes push: only those run CI whatever
@@ -522,6 +580,20 @@ async fn process<F: QueueForge>(
                 protect::ask(pool, repo.id, &repo.name, github, id, pr, &info, &p).await?;
             forge.asked(&subject, &title);
             return Ok(Outcome::Asked);
+        }
+
+        // Main may have moved during the checks. A taken number starts over: the next round
+        // merges main into the branch, renumbers and waits for the checks again.
+        if let Some(landing) = &landing {
+            let now = forge.tree(github, &repo.default_branch).await?;
+            if !now.complete {
+                return Ok(Outcome::Failed(
+                    "cannot check migration numbers: GitHub cut the file list".into(),
+                ));
+            }
+            if landing.taken(&now) {
+                continue;
+            }
         }
 
         match forge.merge(github, pr, &head).await? {

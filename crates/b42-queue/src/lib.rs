@@ -9,7 +9,7 @@ mod migrations;
 mod protect;
 
 pub use cmd::{ExitError, QueueCmd, RepoCmd, run_all};
-pub use engine::{RunOpts, RunReport, run_repo};
+pub use engine::{RunOpts, RunReport, run_holds, run_repo};
 pub use forge::{
     ChangedFile, CheckStatus, CommitResult, Diff, FileChange, MergeResult, PrInfo, PrState,
     QueueForge, Tree, UpdateResult,

@@ -1,0 +1,31 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "__typename": "Issue",
+        "title": "Edited very often",
+        "body": "Text.",
+        "state": "OPEN",
+        "createdAt": "2026-12-20T09:15:00Z",
+        "author": { "login": "mallory" },
+        "labels": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [{ "name": "bug" }]
+        },
+        "userContentEdits": {
+          "pageInfo": { "hasNextPage": true },
+          "nodes": [
+            {
+              "editedAt": "2026-12-21T07:30:00Z",
+              "editor": { "login": "mallory" }
+            }
+          ]
+        },
+        "timelineItems": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": []
+        }
+      }
+    }
+  }
+}

@@ -44,8 +44,19 @@ pub fn parse(stdout: &str) -> Result<PlanUsage> {
         && !text
             .lines()
             .any(|l| l.trim_start().starts_with("Current session"));
+    // Right after a reset the session line is bare: `Current session: 0% used` (#266).
+    let fresh = text
+        .lines()
+        .filter_map(|l| l.strip_prefix(SESSION))
+        .any(|rest| rest.trim() == "0% used");
     let five_hour = window(SESSION)
         .flatten()
+        .or_else(|| {
+            fresh.then(|| UsageWindow {
+                pct: 0.0,
+                resets: ResetTime::unnamed(),
+            })
+        })
         .or_else(|| {
             unused.then(|| UsageWindow {
                 pct: 0.0,
@@ -68,7 +79,8 @@ fn line(rest: &str) -> Option<UsageWindow> {
     let (date, time) = when.split_once(" at ")?;
     let (month, day) = date.split_once(' ')?;
     let month = MONTHS.iter().position(|m| *m == month)? as u32 + 1;
-    let day: u32 = day.parse().ok()?;
+    // `Jan 5, 2027`: the week line names the year when it resets in the next one (#266).
+    let day: u32 = day.split(',').next()?.trim().parse().ok()?;
     let (clock, pm) = match time.strip_suffix("am") {
         Some(c) => (c, false),
         None => (time.strip_suffix("pm")?, true),
