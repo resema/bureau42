@@ -8,8 +8,10 @@ use crate::model::*;
 use crate::plan::{Feature, MilestoneNode, PlanView, Story};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
+use b42_feature::requirements::{Requirement, RequirementStory, Status};
 use b42_feature::roadmap::Column;
 use b42_store::usage::PlanWindow;
+use std::collections::BTreeMap;
 
 pub fn board() -> BoardView {
     let run = |reference: &str, step: &str, id: i64, secs: u64, cost: f64, note: &str| Running {
@@ -177,6 +179,76 @@ pub fn steps() -> steps::StepsView {
     )
 }
 
+/// The requirements of the drawing's F20, with the stories that build each.
+fn vat_requirements() -> BTreeMap<(String, String), Requirement> {
+    let states = ["shipped", "building", "ready", "waiting"];
+    let requirement = |id: &str, title: &str, text: &str, links: &[&str], built: &[i32]| {
+        let shipped = built.iter().filter(|&&n| n == 1).count();
+        let file = if id.starts_with("StR") {
+            "docs/requirements/stakeholder.md"
+        } else {
+            "docs/requirements/system.md"
+        };
+        let found = Requirement {
+            id: id.into(),
+            title: title.into(),
+            text: text.into(),
+            links: links.iter().map(|&l| l.into()).collect(),
+            stories: built
+                .iter()
+                .map(|&n| RequirementStory {
+                    feature: 20,
+                    n,
+                    slug: format!("S{n}"),
+                    state: states[(n - 1) as usize].into(),
+                })
+                .collect(),
+            feature: Some(20),
+            file: file.into(),
+            status: if shipped == built.len() {
+                Status::Fulfilled
+            } else {
+                Status::NotYet {
+                    shipped,
+                    stories: built.len(),
+                }
+            },
+        };
+        (("demo".to_owned(), id.to_owned()), found)
+    };
+    BTreeMap::from([
+        requirement(
+            "StR-2",
+            "See the VAT per rate",
+            "The accountant sees on the invoice how much VAT each rate adds, without a calculator.",
+            &["SYS-20", "SYS-21", "SYS-22"],
+            &[1, 2, 3, 4],
+        ),
+        requirement(
+            "SYS-20",
+            "Amount per rate",
+            "THE SYSTEM SHALL compute the VAT amount of each rate on the invoice.",
+            &["StR-2"],
+            &[1],
+        ),
+        requirement(
+            "SYS-21",
+            "One line per rate",
+            "WHEN an invoice has more than one VAT rate, THE SYSTEM SHALL print one line per rate \
+             with its amount.",
+            &["StR-2"],
+            &[2, 4],
+        ),
+        requirement(
+            "SYS-22",
+            "Rounding per line",
+            "THE SYSTEM SHALL round each VAT line to the cent, not only the total.",
+            &["StR-2"],
+            &[3],
+        ),
+    ])
+}
+
 /// The plan tab, with the data of the drawing `PlanRoadmap.dc.html`: two milestones and the
 /// features without one.
 pub fn plan() -> PlanView {
@@ -199,6 +271,7 @@ pub fn plan() -> PlanView {
         accepted_on: None,
         about: about.into(),
         stories: vec![],
+        requirements: vec![],
     };
     let next = |place: i64, issue: i32, title: &str, about: &str| Feature {
         place: Some(place),
@@ -226,6 +299,9 @@ pub fn plan() -> PlanView {
         )
     };
     let vat = Feature {
+        requirements: ["StR-2", "SYS-20", "SYS-21", "SYS-22"]
+            .map(String::from)
+            .into(),
         stories: vec![
             story(1, "VAT amount per rate", "shipped"),
             story(2, "one line per rate", "building"),
@@ -248,6 +324,7 @@ pub fn plan() -> PlanView {
         "Gift wrapping at checkout for a fixed fee.",
     );
     PlanView {
+        requirements: vat_requirements(),
         milestones: vec![
             milestone(
                 Some(1),
