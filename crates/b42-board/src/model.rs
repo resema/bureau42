@@ -1,7 +1,9 @@
 //! The data of the bureau42 panel and the pure functions that turn it into
 //! rows. No database types: [`crate::db`] or [`crate::demo`] fills it.
 
+use crate::cost::Codex;
 use crate::link::{Link, Shared};
+use b42_store::usage::PlanWindow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -17,6 +19,16 @@ pub struct BoardView {
     /// The line that names the chosen bug and what it waits for (F188);
     /// `None` without a choice.
     pub first: Option<String>,
+    /// Claude's plan window and the Codex spend (#190); `None` in the `--demo` data, and nothing
+    /// of them is drawn then.
+    pub limits: Option<Limits>,
+}
+
+/// What can make new runs wait, from the same source as the cost pane.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    pub window: PlanWindow,
+    pub codex: Codex,
 }
 
 /// An open Inbox item.

@@ -93,7 +93,7 @@ pub async fn run(
     adapter: impl FnOnce(Option<&str>) -> Result<Arc<dyn AgentCli>>,
     run_id: i64,
 ) -> Result<i32> {
-    let pool = b42_store::connect_from_env().await?;
+    let pool = b42_store::connect_pane_from_env().await?;
     let agent = adapter(recorded_agent(&pool, run_id).await?.as_deref())?;
     let runs_dir = crate::runner::default_runs_dir();
     follow(
