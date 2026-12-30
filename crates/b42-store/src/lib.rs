@@ -1,6 +1,8 @@
 //! Postgres access for bureau42: connection and embedded migrations.
 
 pub mod adoptions;
+pub mod budget;
+pub mod connections;
 pub mod database;
 pub mod dependants;
 pub mod first;
@@ -20,6 +22,7 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
+pub use connections::set_application_name;
 pub use database::database_options;
 
 /// Environment variable holding the Postgres connection URL.
@@ -43,7 +46,18 @@ pub async fn connect(url: &str) -> Result<PgPool> {
 
 pub async fn connect_with(options: PgConnectOptions) -> Result<PgPool> {
     pool_options()
-        .connect_with(options)
+        .connect_with(connections::named(options))
+        .await
+        .context("cannot reach the database")
+}
+
+/// The pool of a pane: one connection, held as long as the pane runs (#318). A pane therefore
+/// runs its queries one after the other; a second one while a connection is held would time
+/// out. Everything else takes [`connect_from_env`].
+pub async fn connect_pane_from_env() -> Result<PgPool> {
+    pool_options()
+        .max_connections(1)
+        .connect_with(connections::named(database_options()?))
         .await
         .context("cannot reach the database")
 }

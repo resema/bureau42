@@ -162,6 +162,13 @@ impl Lane {
             .await?
             .with_context(|| format!("no bug {bug_id}"))?;
         let repo = self.repo(bug.repo_id).await?;
+        if bug.state()? != State::Done
+            && !bug.dropped()
+            && self.close_if_issue_closed(&mut bug, &repo).await?
+        {
+            store::save(&self.pool, &bug).await?;
+            return Ok(Outcome::Stopped);
+        }
         let out = match bug.state()? {
             State::Recorded => self.reproduce(&mut bug, &repo).await?,
             State::Reproducing => self.check_red(&mut bug, &repo).await?,
@@ -174,6 +181,54 @@ impl Lane {
         };
         store::save(&self.pool, &bug).await?;
         Ok(out)
+    }
+
+    /// Bug #246: somebody else closed the issue, so no step runs for the bug any more: closed
+    /// as completed it is `done`, else dropped. The detail says why.
+    async fn close_if_issue_closed(&self, bug: &mut Bug, repo: &RepoRef) -> Result<bool> {
+        // The lane's own fix is merged: the merge itself may close the issue, and CI on the
+        // default branch is still to be judged.
+        if bug.merge_sha.is_some() {
+            return Ok(false);
+        }
+        let Some(closed) = self.ports.forge.closed_as(repo, bug.issue_number).await? else {
+            return Ok(false);
+        };
+        if self.own_fix_merging(bug, repo).await? {
+            return Ok(false);
+        }
+        let (state, detail) = match closed {
+            Closed::Completed => (State::Done, "the issue was closed as completed"),
+            Closed::NotPlanned => (
+                State::Exception,
+                "dropped: the issue was closed as not planned",
+            ),
+            Closed::Duplicate => (
+                State::Exception,
+                "dropped: the issue was closed as a duplicate",
+            ),
+        };
+        bug.detail = detail.into();
+        bug.input = None;
+        bug.resume_state = None;
+        bug.set_state(state);
+        Ok(true)
+    }
+
+    /// Has the queue merged the bug's pull request, with the merge commit not yet recorded?
+    async fn own_fix_merging(&self, bug: &Bug, repo: &RepoRef) -> Result<bool> {
+        let (State::Queued, Some(id), Some(pr)) = (bug.state()?, bug.queue_entry_id, bug.pr_number)
+        else {
+            return Ok(false);
+        };
+        Ok(match self.ports.queue.entry(id).await?.state {
+            QueueState::Merged => true,
+            // The entry may lag behind the merge on GitHub.
+            QueueState::Queued | QueueState::Updating | QueueState::Checking => {
+                self.ports.code.pr_merge_sha(repo, pr).await?.is_some()
+            }
+            _ => false,
+        })
     }
 
     fn issue(bug: &Bug) -> Issue {
@@ -474,6 +529,61 @@ impl Lane {
         Ok(())
     }
 
+    /// What on `branch` Reproduce must not overwrite: an open pull request, or commits that
+    /// are not an earlier attempt of its own. It knows its own by the subject its prompt asks
+    /// for, and the daemon's commit of the owner's answers by its subject (ASSUMPTION).
+    async fn foreign_work(
+        &self,
+        bug: &Bug,
+        repo: &RepoRef,
+        branch: &str,
+    ) -> Result<Option<String>> {
+        // Reproduce never runs again once the lane has opened its pull request, so an open
+        // one is someone else's.
+        let pr = self.ports.code.open_pr_of(repo, branch).await?;
+        let own = format!("Reproduce #{}", bug.issue_number);
+        let commits: Vec<String> = self
+            .ports
+            .code
+            .branch_commits(repo, branch)
+            .await?
+            .iter()
+            .filter_map(|c| {
+                let subject = c.message.lines().next().unwrap_or("").trim();
+                let mine = !c.merge
+                    && (subject.starts_with("Owner answers: inbox item ")
+                        || subject
+                            .strip_prefix(&own)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':')));
+                (!mine).then(|| format!("- {subject}"))
+            })
+            .collect();
+        let mut found = Vec::new();
+        if let Some(pr) = pr {
+            found.push(format!("Open pull request from {branch}: #{pr}."));
+        }
+        if !commits.is_empty() {
+            found.push(format!(
+                "Commits on {branch} that the lane did not make:\n{}",
+                commits.join("\n")
+            ));
+        }
+        if found.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{}\n\nNothing was pushed. To let the lane reproduce the bug on {branch}, keep what \
+             you need on another branch, close the pull request if one is open, delete {branch} \
+             and answer retry.",
+            found.join("\n\n")
+        )))
+    }
+
+    async fn keep_branch(&self, bug: &mut Bug, branch: &str, text: String) -> Result<Outcome> {
+        let title = format!("{branch} holds work the lane did not make");
+        self.raise(bug, State::Recorded, &title, text).await
+    }
+
     // recorded: run `reproduce`, check the commit, push the branch.
     async fn reproduce(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         if self.close_if_green(bug, repo).await? {
@@ -481,6 +591,11 @@ impl Lane {
         }
         if self.held(bug, repo).await? {
             return Ok(Outcome::Waiting);
+        }
+        let branch = format!("bug/{}", bug.issue_number);
+        // Before the run: a run whose result cannot be pushed is wasted.
+        if let Some(text) = self.foreign_work(bug, repo, &branch).await? {
+            return self.keep_branch(bug, &branch, text).await;
         }
         let policy = self.policy(repo).await?;
         let hpath = handoff::path(Work::Bug, bug.issue_number, Step::Reproduce)
@@ -523,8 +638,11 @@ impl Lane {
                 return self.cannot_reproduce(bug, repo, m).await;
             }
         };
-        let branch = format!("bug/{}", bug.issue_number);
-        // The branch may hold an earlier reproduce attempt: replace it.
+        // Again, as the run takes long. The branch may hold an earlier reproduce attempt:
+        // only that is replaced.
+        if let Some(text) = self.foreign_work(bug, repo, &branch).await? {
+            return self.keep_branch(bug, &branch, text).await;
+        }
         let sha = self
             .ports
             .code
@@ -1156,7 +1274,7 @@ impl Lane {
 
     // exception: wait for the owner's answer (SYS-8).
     async fn exception(&self, bug: &mut Bug) -> Result<Outcome> {
-        if bug.detail == DROPPED {
+        if bug.dropped() {
             return Ok(Outcome::Stopped);
         }
         let item = bug.inbox_item_id.context("exception without inbox item")?;

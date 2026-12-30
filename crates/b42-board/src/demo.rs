@@ -87,6 +87,7 @@ pub fn board() -> BoardView {
             shipped("demo#14", "odd VAT rates rounded", 3.0, 15, "b25bcb1"),
         ],
         shipped_cost_pu: 0.22,
+        first: None,
         daemon: DaemonStatus {
             alive: true,
             detail: "last pass ok 18:29:40".into(),
@@ -716,5 +717,9 @@ pub fn db() -> DbView {
             table("decision_items", 0, "bureau42 not registered"),
             table("repos", 1, "demo"),
         ],
+        connections: b42_store::connections::Connections {
+            max: 100,
+            holders: vec![("b42d".into(), 10), ("b42 db".into(), 1)],
+        },
     })
 }

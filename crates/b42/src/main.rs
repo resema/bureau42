@@ -483,7 +483,7 @@ where
         let app = b42_board::plan::PlanApp::new(b42_board::demo::plan());
         b42_board::tui::run(wrap(app), || Ok(b42_board::demo::plan()))?;
     } else {
-        let pool = b42_store::connect_from_env().await?;
+        let pool = b42_store::connect_pane_from_env().await?;
         let app = b42_board::plan::PlanApp::new(b42_board::db::load_plan(&pool).await?)
             .with_shared(Box::new(PlanSelection(pool.clone())))
             .with_writer(Box::new(PlanWriter(pool.clone())));
@@ -499,7 +499,7 @@ async fn cost_line(demo: bool, watch: bool) -> anyhow::Result<i32> {
         let line = if demo {
             b42_board::demo::cost().line()
         } else {
-            match b42_store::connect_from_env().await {
+            match b42_store::connect_pane_from_env().await {
                 Ok(pool) => b42_board::db::load_cost_line(&pool)
                     .await
                     .unwrap_or_else(|e| format!("cost  unavailable: {e:#}")),
@@ -565,7 +565,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let app = b42_board::model::App::new(b42_board::demo::board());
                 b42_board::tui::run(app, || Ok(b42_board::demo::board()))?;
             } else {
-                let pool = b42_store::connect_from_env().await?;
+                let pool = b42_store::connect_pane_from_env().await?;
                 // A first read that fails is an error; later ones show in the pane.
                 let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
                 if let Some(link) = HerdrLink::from_env(Role::Panel) {
@@ -580,7 +580,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pane = b42_board::tui::StepsPane(b42_board::demo::steps());
                 b42_board::tui::run(pane, || Ok(b42_board::demo::steps()))?;
             } else {
-                let pool = b42_store::connect_from_env().await?;
+                let pool = b42_store::connect_pane_from_env().await?;
                 let pane = b42_board::tui::StepsPane(b42_board::db::load_steps(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_steps(&pool)))?;
             }
@@ -591,7 +591,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pane = b42_board::prs::PrsApp::new(b42_board::demo::prs());
                 b42_board::tui::run(pane, || Ok(b42_board::demo::prs()))?;
             } else {
-                let pool = b42_store::connect_from_env().await?;
+                let pool = b42_store::connect_pane_from_env().await?;
                 let pane = b42_board::prs::PrsApp::new(b42_board::db::load_prs(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_prs(&pool)))?;
             }
@@ -605,7 +605,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pane = b42_board::cost::CostApp::new(b42_board::demo::cost());
                 b42_board::tui::run(pane, || Ok(b42_board::demo::cost()))?;
             } else {
-                let pool = b42_store::connect_from_env().await?;
+                let pool = b42_store::connect_pane_from_env().await?;
                 let pane = b42_board::cost::CostApp::new(b42_board::db::load_cost(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_cost(&pool)))?;
             }
@@ -620,7 +620,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pane = b42_board::dbpane::DbApp::new(b42_board::demo::db());
                 b42_board::tui::run(pane, || Ok(b42_board::demo::db()))?;
             } else {
-                let pool = b42_store::connect_from_env().await?;
+                let pool = b42_store::connect_pane_from_env().await?;
                 let pane = b42_board::dbpane::DbApp::new(b42_board::db::load_db(&pool).await?);
                 b42_board::tui::run(pane, || block(b42_board::db::load_db(&pool)))?;
             }
@@ -651,7 +651,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                     Ok(items)
                 })?;
             } else {
-                let pool = b42_store::connect_from_env().await?;
+                let pool = b42_store::connect_pane_from_env().await?;
                 let items = b42_board::db::load_inbox(&pool).await?;
                 // The same call as `b42 inbox answer`.
                 let p = pool.clone();
@@ -675,7 +675,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             b42_runner::cli::run(args, route.agent.as_ref()).await
         }
         Command::Step(StepCommand::Follow { run_id }) => {
-            b42_runner::follow::run(&b42_agent_claude::ClaudeAgent, run_id).await
+            b42_runner::follow::run(b42_agents::recorded_agent, run_id).await
         }
         Command::Up { attach } => up(attach),
         Command::Down => {
@@ -821,7 +821,7 @@ async fn feature_pane(n: i32, repo: Option<&str>, spec: bool, demo: bool) -> any
         b42_board::tui::run(pane, || Ok(b42_board::feature::demo()))?;
         return Ok(0);
     }
-    let pool = b42_store::connect_from_env().await?;
+    let pool = b42_store::connect_pane_from_env().await?;
     let id = match b42_board::db::resolve_feature(&pool, n, repo).await {
         Ok(id) => id,
         Err(e) => return b42::refuse(format!("{e:#}")),
@@ -1030,10 +1030,30 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
     }
 }
 
+/// The `application_name` of this process (#318): its command without `--repo`. Free text of
+/// the command line (an idea, a note) stays out of it.
+fn process_name(command: &Command) -> String {
+    match command {
+        Command::Step(StepCommand::Follow { run_id }) => format!("b42 step follow {run_id}"),
+        Command::Feature(FeatureArgs {
+            command: None,
+            text: Some(text),
+            spec,
+            ..
+        }) if names::parse_feature(text).is_ok() => {
+            let spec = if *spec { " --spec" } else { "" };
+            format!("b42 feature {text}{spec}")
+        }
+        // No option comes before the subcommand, so it is the first argument.
+        _ => format!("b42 {}", std::env::args().nth(1).unwrap_or_default()),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     b42_store::settings::enable();
     let cli = Cli::parse();
+    b42_store::set_application_name(process_name(&cli.command));
     match run(cli).await {
         Ok(0) => {}
         Ok(code) => std::process::exit(code),

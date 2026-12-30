@@ -17,6 +17,8 @@ const MILESTONE_EVERY: Duration = Duration::from_secs(30);
 /// `ASSUMPTION` (F149): 30 seconds.
 const REQUIREMENTS_EVERY: Duration = Duration::from_secs(30);
 const DECISION_EVERY: Duration = Duration::from_secs(30);
+/// `ASSUMPTION`: 30 seconds.
+const QUESTION_EVERY: Duration = Duration::from_secs(30);
 const MONITOR_EVERY: Duration = Duration::from_secs(60);
 const OFFER_EVERY: Duration = Duration::from_secs(60);
 const USAGE_EVERY: Duration = Duration::from_secs(30);
@@ -341,6 +343,16 @@ async fn run() -> anyhow::Result<()> {
                 tokio::time::sleep(DECISION_EVERY).await;
             }
         } => {}
+        // arc42 06 "Work that is dropped": its open questions are cleared.
+        _ = async {
+            let hub = b42_wire::github::GitHub::default();
+            loop {
+                if let Err(e) = b42_wire::question::withdraw(&pool, &hub).await {
+                    eprintln!("b42d: question withdrawal: {e:#}");
+                }
+                tokio::time::sleep(QUESTION_EVERY).await;
+            }
+        } => {}
         // The daemon pane: the `now` line and the log in plain words.
         _ = feed::run(pool.clone()) => {}
         _ = pane_loop(pool.clone()) => {}
@@ -355,6 +367,7 @@ async fn run() -> anyhow::Result<()> {
 #[tokio::main]
 async fn main() {
     b42_store::settings::enable();
+    b42_store::set_application_name("b42d");
     Cli::parse();
     if let Err(e) = run().await {
         eprintln!("b42d: {e:#}");

@@ -9,6 +9,7 @@ publish = false
 license = "Apache-2.0"
 
 [workspace.dependencies]
+b42-auto = { path = "crates/b42-auto" }
 b42-bug = { path = "crates/b42-bug" }
 b42-confined = { path = "crates/b42-confined" }
 b42-feature = { path = "crates/b42-feature" }

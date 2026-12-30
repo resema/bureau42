@@ -89,6 +89,14 @@ impl Bug {
     pub fn set_state(&mut self, s: State) {
         self.state = s.as_str().into();
     }
+
+    /// A dropped bug is an `exception` that nothing moves on: no state to resume, and a
+    /// detail that is `dropped`, or `dropped: <reason>`.
+    pub fn dropped(&self) -> bool {
+        self.state == State::Exception.as_str()
+            && (self.detail == "dropped"
+                || (self.resume_state.is_none() && self.detail.starts_with("dropped: ")))
+    }
 }
 
 const SELECT: &str = "select b.id, b.repo_id, r.name as repo_name, b.issue_number, b.title, b.body, \
