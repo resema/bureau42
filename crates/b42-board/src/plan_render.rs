@@ -3,7 +3,7 @@
 //! `PlanRoadmap.dc.html`.
 
 use crate::plan::{
-    COLUMNS, Feature, MilestoneNode, PlanApp, PlanView, clean, column_name, repo_name,
+    COLUMNS, Feature, MilestoneNode, PlanApp, PlanView, Waiting, clean, column_name, repo_name,
 };
 use crate::render::{
     BLUE, DIM, GREEN, PURPLE, RED, SELECTED, TEXT, YELLOW, buffer_text, clip, counted,
@@ -49,16 +49,53 @@ fn tone(column: Column) -> Color {
     }
 }
 
-/// The second line of a card: where the feature is.
-fn state_line(f: &Feature) -> (String, Color) {
+/// The lines of a card about what the feature waits for. Only an open Inbox item makes it wait
+/// for the owner, and the line names that item as the inbox shows it (#247).
+fn waiting_lines(state: &str, waits: &Waiting) -> Vec<(String, Color)> {
+    match waits {
+        Waiting::Owner(item) => {
+            let (mark, what, color) = match state {
+                "shaped" => ("◆", "draft", YELLOW),
+                "cut" => ("◆", "stories", YELLOW),
+                _ => ("!", "exception", RED),
+            };
+            vec![(
+                format!("{mark} waits for you: Inbox #{item} · {what}"),
+                color,
+            )]
+        }
+        Waiting::Answered => vec![(format!("{state} · answered, not moved on yet"), DIM)],
+        Waiting::Check {
+            running,
+            failed,
+            held,
+        } => {
+            let first = if *running {
+                "the Check step is running"
+            } else {
+                "waits for the Check step"
+            };
+            let mut lines = vec![(format!("{state} · {first}"), DIM)];
+            if let Some(reason) = failed {
+                lines.push((format!("last Check failed: {reason}"), RED));
+            }
+            lines.extend(held.iter().map(|why| (why.clone(), DIM)));
+            lines
+        }
+    }
+}
+
+/// The lines of a card under its title: where the feature is.
+fn state_lines(f: &Feature) -> Vec<(String, Color)> {
     let text = match (f.column, f.state.as_str()) {
         (Column::Done, _) => match &f.accepted_on {
             Some(day) => format!("accepted {day}"),
             None => "accepted".to_owned(),
         },
-        (Column::Now, "shaped") => return ("◆ waits for you: approve the draft".into(), YELLOW),
-        (Column::Now, "cut") => return ("◆ waits for you: approve the stories".into(), YELLOW),
-        (Column::Now, "exception") => return ("! waits for you: an exception".into(), RED),
+        (Column::Now, state @ ("shaped" | "cut" | "exception")) => match &f.waits {
+            Some(waits) => return waiting_lines(state, waits),
+            None => state.to_owned(),
+        },
         (Column::Next, state) if f.stories.is_empty() => {
             format!("{state} · stories come after its design")
         }
@@ -70,7 +107,7 @@ fn state_line(f: &Feature) -> (String, Color) {
             counted(f.stories.len(), "story", "stories")
         ),
     };
-    (text, DIM)
+    vec![(text, DIM)]
 }
 
 fn story_mark(state: &str) -> (&'static str, Color) {
@@ -85,10 +122,8 @@ fn story_mark(state: &str) -> (&'static str, Color) {
 /// The lines of a card.
 fn card(view: &PlanView, f: &Feature) -> Vec<(String, Color)> {
     let place = f.place.map(|p| format!("{p} · ")).unwrap_or_default();
-    let mut lines = vec![
-        (format!("{place}{} {}", view.short(f), f.title), TEXT),
-        state_line(f),
-    ];
+    let mut lines = vec![(format!("{place}{} {}", view.short(f), f.title), TEXT)];
+    lines.extend(state_lines(f));
     lines.extend(f.stories.iter().map(|s| {
         let (mark, color) = story_mark(&s.state);
         (format!("{mark} F{}.{} {}", f.issue, s.n, s.title), color)

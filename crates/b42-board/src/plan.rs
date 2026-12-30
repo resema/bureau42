@@ -116,6 +116,25 @@ pub struct Feature {
     pub stories: Vec<Story>,
     /// The ids of the requirements it fulfils: StR, then SYS, by number.
     pub requirements: Vec<String>,
+    /// What a feature in `now` that stands at a gate or stopped waits for (#247).
+    pub waits: Option<Waiting>,
+}
+
+/// What a feature in `shaped`, `cut` or `exception` waits for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Waiting {
+    /// The owner: the open Inbox item with this number.
+    Owner(i64),
+    /// The daemon: the item is answered and the feature has not moved on yet.
+    Answered,
+    /// The Check step, which comes before the item is raised.
+    Check {
+        running: bool,
+        /// Why the latest Check run failed, when it did.
+        failed: Option<String>,
+        /// Why no new run starts, and until when.
+        held: Option<String>,
+    },
 }
 
 /// One story of the feature's plan.
