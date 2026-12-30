@@ -22,7 +22,7 @@ CI runs the full test command on the merge commit.
 ## Assumptions
 
 - ASSUMPTION: a commit on `bug/<n>` whose subject starts with
-  `Owner answers: inbox item ` is the daemon's. The check goes by the subject,
+  `Owner answers: inbox item <n>` is the daemon's. The check goes by the subject,
   as it does for `Reproduce #<n>`.
 
 ## Owner answers
