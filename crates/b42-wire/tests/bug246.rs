@@ -14,7 +14,8 @@ use common::*;
 use std::sync::Arc;
 
 const OPEN: &str =
-    r#"{"number": 7, "title": "wrong total", "body": "The total is wrong.", "state": "open"}"#;
+    r#"{"number": 7, "node_id": "I_7", "title": "wrong total", "body": "The total is wrong.", "state": "open",
+ "user": {"login": "o"}, "author_association": "OWNER"}"#;
 
 struct World {
     db: TestDb,
@@ -36,6 +37,13 @@ impl World {
                 &format!("[{OPEN}]"),
             )
             .route("GET repos/o/r/issues/7", OPEN)
+            .route(
+                "POST graphql",
+                r#"{"data": {"node": {
+                "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                "timelineItems": {"nodes": []},
+                "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []}}}}"#,
+            )
             .build();
         let fake = Arc::new(Fake::default());
         fake.with(|s| {
