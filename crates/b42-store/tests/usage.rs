@@ -284,6 +284,42 @@ async fn sys38_runs_in_flight_and_the_new_one_count_at_their_expected_usage() {
     db.drop().await;
 }
 
+/// #204: the readings rose from 4 % to 35 % while the runs used 10.85 pu, so the window holds
+/// 35 pu. A `test` (p75 1.0 pu) beside a `build` in flight (p75 1.2 pu) fits under 85 %.
+#[tokio::test]
+async fn issue204_a_test_run_starts_at_35_percent_of_a_window_measured_as_35_pu() {
+    let db = with_a_bug().await;
+    let now = db_now(&db).await;
+    for (age_min, pct) in [(70, 4.0), (0, 35.0)] {
+        let r = reading(now - age_min * 60, Some((pct, now + 3600)), None);
+        record_reading(&db.pool, None, &r).await.unwrap();
+    }
+    let history = [("build", 1.2, 4), ("test", 1.0, 5), ("fix", 1.05, 1)];
+    for (step, pu, runs) in history {
+        for i in 0..runs {
+            sqlx::query(
+                "insert into step_runs \
+                     (bug_id, step, input_hash, status, plan_usage, started_at, ended_at) \
+                 select id, $1, $2, 'succeeded', $3, now() - interval '60 minutes', \
+                        now() - interval '10 minutes' from bugs",
+            )
+            .bind(step)
+            .bind(format!("{step}{i}"))
+            .bind(pu)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        }
+    }
+    in_flight(&db, "build", "running", 1).await;
+
+    // The window size the daemon runs with.
+    let window_pu = b42_store::usage::window_pu_from_env().unwrap();
+    let g = guard(&db, window_pu, "test").await;
+    assert!(!g.held(), "{g:?}");
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn sys38_a_run_that_stayed_running_too_long_holds_nothing() {
     let db = with_a_bug().await;
@@ -373,5 +409,161 @@ async fn sys38_a_failed_read_is_tried_again_after_a_minute() {
     let w = b42_store::usage::plan_window(&db.pool, 2.5).await.unwrap();
     assert_eq!((w.unread, w.claude_pct), (None, Some(10.0)));
     drop(conn);
+    db.drop().await;
+}
+
+/// A run of the Codex CLI: `running`, or finished with a usage and a cost that would show in
+/// any sum that counted it.
+async fn codex(db: &TestDb, step: &str, hash: &str, status: &str) {
+    sqlx::query(
+        "insert into step_runs \
+             (bug_id, step, input_hash, status, agent, plan_usage, cost_usd, ended_at) \
+         select id, $1, $2, $3, 'codex', \
+                case when $3 = 'running' then null else 5.0 end, \
+                case when $3 = 'running' then null else 3.0 end, \
+                case when $3 = 'running' then null else now() end \
+         from bugs",
+    )
+    .bind(step)
+    .bind(hash)
+    .bind(status)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn run_cli_a_running_codex_row_changes_nothing_the_guard_reserves() {
+    let db = with_a_bug().await;
+    read(&db, 64.0).await;
+    codex(&db, "fix", "x1", "running").await;
+    codex(&db, "shape", "x2", "running").await;
+    // Only Codex runs in flight: for Claude nothing is in flight.
+    let g = guard(&db, 1.0, "fix").await;
+    assert_eq!(g.reserved, 0.0, "{g:?}");
+    assert!(!g.held(), "{g:?}");
+    // Beside a Claude run in flight, only that one and the new one count.
+    in_flight(&db, "fix", "c", 1).await;
+    let g = guard(&db, 4.0, "fix").await;
+    assert!(
+        (g.reserved - 2.0 * FALLBACK_RUN_PU / 4.0).abs() < 1e-9,
+        "{g:?}"
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn run_cli_a_finished_codex_row_changes_nothing_expected_of_a_claude_step() {
+    let db = with_a_bug().await;
+    // Claude's runs of `fix`: the 0.75 quantile is 0.3 pu.
+    for (hash, pu) in [("a", 0.1), ("b", 0.1), ("c", 0.1), ("d", 0.9)] {
+        run(&db, hash, Some(pu), 1.0).await;
+    }
+    // More newer Codex runs than the history a step's expected usage comes from.
+    for i in 0..=b42_store::usage::EXPECT_RUNS {
+        codex(&db, "fix", &format!("x{i}"), "succeeded").await;
+    }
+    // `shape` has only Codex runs, so Claude has no history of it.
+    codex(&db, "shape", "s", "succeeded").await;
+    read(&db, 10.0).await;
+    in_flight(&db, "fix", "e", 1).await;
+    let g = guard(&db, 4.0, "fix").await;
+    assert!((g.reserved - 0.6 / 4.0).abs() < 1e-9, "{g:?}");
+    let g = guard(&db, 4.0, "shape").await;
+    assert!(
+        (g.reserved - (0.3 + FALLBACK_RUN_PU) / 4.0).abs() < 1e-9,
+        "{g:?}"
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn run_cli_used_pu_counts_claude_rows_only() {
+    let db = with_a_bug().await;
+    run(&db, "a", Some(0.9), 1.0).await;
+    codex(&db, "fix", "x1", "succeeded").await;
+    codex(&db, "fix", "x2", "failed").await;
+    let w = b42_store::usage::plan_window(&db.pool, 2.0).await.unwrap();
+    assert!((w.used_pu - 0.9).abs() < 1e-9, "{w:?}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn run_cli_a_hit_usage_limit_holds_for_claude_rows_only() {
+    let db = with_a_bug().await;
+    read(&db, 10.0).await;
+    let hit = |hash: &'static str, agent: &'static str, reset: Option<&'static str>| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query(
+                "insert into step_runs (bug_id, step, input_hash, status, exit_reason, agent, \
+                     ended_at, limit_reset_at) \
+                 select id, 'fix', $1, 'failed', 'usage-limit', $2, now(), \
+                        now() + $3::interval from bugs",
+            )
+            .bind(hash)
+            .bind(agent)
+            .bind(reset)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    // With a reset time named and with none: neither holds Claude.
+    hit("x1", "codex", Some("1 hour")).await;
+    hit("x2", "codex", None).await;
+    assert_eq!(b42_store::usage::limit_hold(&db.pool).await.unwrap(), None);
+    let g = guard(&db, 2.0, "fix").await;
+    assert_eq!(g.window.usage_limit, None);
+    assert!(!g.held(), "{g:?}");
+    // A Claude run that hit its limit still holds.
+    hit("c", "claude", Some("1 hour")).await;
+    assert!(guard(&db, 2.0, "fix").await.held());
+    assert!(
+        b42_store::usage::limit_hold(&db.pool)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    db.drop().await;
+}
+
+/// The last migration that exists before the one that records a run's CLI.
+const BEFORE_RUN_CLI: i64 = 49;
+
+#[tokio::test]
+async fn run_cli_a_row_from_before_the_migration_counts_as_claudes() {
+    let db = TestDb::empty().await;
+    let before: Vec<_> = b42_store::MIGRATOR
+        .iter()
+        .filter(|m| m.version <= BEFORE_RUN_CLI)
+        .cloned()
+        .collect();
+    let old = sqlx::migrate::Migrator {
+        migrations: before.into(),
+        ..sqlx::migrate!("./migrations")
+    };
+    old.run(&db.pool).await.unwrap();
+    db.exec(REPO).await.unwrap();
+    db.exec(BUG).await.unwrap();
+    run(&db, "a", Some(0.9), 1.0).await;
+    in_flight(&db, "fix", "b", 1).await;
+
+    b42_store::migrate(&db.pool).await.unwrap();
+
+    let rows: Vec<(String, bool)> =
+        sqlx::query_as("select agent, cost_usd is null from step_runs order by id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [("claude".to_owned(), true), ("claude".to_owned(), true)]
+    );
+    read(&db, 10.0).await;
+    let g = guard(&db, 4.0, "fix").await;
+    assert!((g.window.used_pu - 0.9).abs() < 1e-9, "{g:?}");
+    // The run in flight and the new one, each expected at the finished run's 0.9 pu.
+    assert!((g.reserved - 1.8 / 4.0).abs() < 1e-9, "{g:?}");
     db.drop().await;
 }

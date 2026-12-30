@@ -1,16 +1,21 @@
-//! Reads the two views from Postgres (SYS-28). Read-only: nothing here
-//! writes. The state-to-step mapping lives in [`crate::steps`].
+//! Reads the two views from Postgres (SYS-28). The only writes here are the
+//! selection and the window of the Plan tab ([`save_selected`],
+//! [`save_window`]). The state-to-step mapping lives in [`crate::steps`].
 
 use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{Feature, MilestoneNode, PlanView, Story};
+use crate::plan::{Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
+use b42_feature::requirements::Requirement;
+use b42_feature::roadmap::{Column, column};
+use b42_feature::state::State;
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
+use std::collections::{BTreeMap, HashMap};
 
 /// The panel's data, as of now.
 pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
@@ -59,7 +64,13 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         .await?;
     let features = sqlx::query(
         "select f.id, f.milestone_id, r.name || ' F' || f.issue_number as reference, \
-                f.issue_number, f.title, f.state \
+                f.issue_number, f.title, f.state, f.body, f.next_rank, \
+                f.started_at is not null as started, f.inbox_item_id, \
+                (select i.answer is null from inbox_items i \
+                 where i.id = f.inbox_item_id) as item_open, \
+                (select left(to_char(max(a.accepted_at), 'Dy'), 2) \
+                        || to_char(max(a.accepted_at), ' FMDD Mon') \
+                 from accepts a where a.feature_id = f.id) as accepted_on \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> 'dropped' order by f.issue_number, f.id",
     )
@@ -71,6 +82,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     )
     .fetch_all(pool)
     .await?;
+    let (mut fulfilled, requirements) = requirements(pool).await?;
     let mut nodes: Vec<MilestoneNode> = Vec::new();
     for g in &milestones {
         nodes.push(MilestoneNode {
@@ -88,8 +100,29 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         state: "open".into(),
         features: Vec::new(),
     };
+    // Read once, and only when a card waits for a Check run.
+    let mut held: Option<Option<String>> = None;
+    // The place in `next` is one order over all rows and repositories.
+    let mut ranked: Vec<(i64, i64)> = Vec::new();
+    for f in &features {
+        let state: String = f.try_get("state")?;
+        let rank: Option<i64> = f.try_get("next_rank")?;
+        let column = column(State::parse(&state)?, f.try_get("started")?, rank.is_some());
+        if let (Some(Column::Next), Some(rank)) = (column, rank) {
+            ranked.push((rank, f.try_get("id")?));
+        }
+    }
+    ranked.sort_unstable();
     for f in &features {
         let id: i64 = f.try_get("id")?;
+        let state: String = f.try_get("state")?;
+        let ranked_at = ranked.iter().position(|r| r.1 == id);
+        let rank: Option<i64> = f.try_get("next_rank")?;
+        let Some(column) = column(State::parse(&state)?, f.try_get("started")?, rank.is_some())
+        else {
+            continue;
+        };
+        let body: String = f.try_get("body")?;
         let mut stories = Vec::new();
         for s in story_rows
             .iter()
@@ -104,13 +137,41 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
                 state: s.try_get("state")?,
             });
         }
+        let waits = match (column, state.as_str()) {
+            (Column::Now, "shaped" | "cut" | "exception") => {
+                let item: Option<i64> = f.try_get("inbox_item_id")?;
+                match (item, f.try_get::<Option<bool>, _>("item_open")?) {
+                    (Some(item), Some(true)) => Some(Waiting::Owner(item)),
+                    (Some(_), Some(false)) => Some(Waiting::Answered),
+                    _ if state == "exception" => None,
+                    _ => {
+                        if held.is_none() {
+                            held = Some(run_hold(pool).await?);
+                        }
+                        Some(check_wait(pool, id, held.clone().flatten()).await?)
+                    }
+                }
+            }
+            _ => None,
+        };
         let feature = Feature {
             id,
             issue: f.try_get("issue_number")?,
             reference: f.try_get("reference")?,
             title: f.try_get("title")?,
-            state: f.try_get("state")?,
+            state,
+            column,
+            place: ranked_at.map(|i| i as i64 + 1),
+            accepted_on: f.try_get("accepted_on")?,
+            about: body
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or_default()
+                .to_owned(),
             stories,
+            requirements: fulfilled.remove(&id).unwrap_or_default(),
+            waits,
         };
         let milestone: Option<i64> = f.try_get("milestone_id")?;
         match nodes
@@ -124,8 +185,145 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     if !no_milestone.features.is_empty() {
         nodes.push(no_milestone);
     }
-    Ok(PlanView { milestones: nodes })
+    Ok(PlanView {
+        milestones: nodes,
+        requirements,
+    })
 }
+
+/// What the Check step of a feature without an Inbox item is doing, from its latest run.
+async fn check_wait(pool: &PgPool, feature: i64, held: Option<String>) -> anyhow::Result<Waiting> {
+    let run: Option<(String, Option<String>)> = sqlx::query_as(
+        "select status, exit_reason from step_runs \
+         where feature_id = $1 and step = 'check' order by id desc limit 1",
+    )
+    .bind(feature)
+    .fetch_optional(pool)
+    .await?;
+    let (status, reason) = run.unwrap_or_default();
+    let running = status == "running";
+    let failed = (status == "failed").then(|| match reason.as_deref() {
+        Some("budget") => "over budget".to_owned(),
+        Some("timeout") => "timed out".to_owned(),
+        Some(other) => other.replace('-', " "),
+        None => "no reason recorded".to_owned(),
+    });
+    Ok(Waiting::Check {
+        running,
+        failed,
+        held: held.filter(|_| !running),
+    })
+}
+
+/// Why a new Check run would not start now, as the run's own guard judges it; `None` when it
+/// would, or when there is no reading recent enough to say.
+async fn run_hold(pool: &PgPool) -> anyhow::Result<Option<String>> {
+    let mut tx = pool.begin().await?;
+    let guard = usage::guard(&mut tx, usage::window_pu_from_env()?, "check").await?;
+    // Nothing is started: give the plan window lock back at once.
+    tx.rollback().await?;
+    let window = &guard.window;
+    let frees = window
+        .frees_at
+        .as_ref()
+        .map_or_else(String::new, |at| format!(" · frees {at}"));
+    if window.usage_limit.is_some() {
+        return Ok(Some(format!("usage limit hit{frees}")));
+    }
+    Ok(window.claude_pct.filter(|_| guard.held()).map(|used| {
+        let expected = if guard.reserved > 0.0 {
+            format!(" + {:.0} %", guard.reserved * 100.0)
+        } else {
+            String::new()
+        };
+        format!("plan window {used:.0} %{expected}{frees}")
+    }))
+}
+
+/// The selected feature of `plan_view`, if one is stored.
+pub async fn load_selected(pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    let row: Option<Option<i64>> = sqlx::query_scalar("select feature_id from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.flatten())
+}
+
+/// Store the selected feature in the one row of `plan_view`.
+pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into plan_view (id, feature_id) values (1, $1) \
+         on conflict (id) do update set feature_id = excluded.feature_id",
+    )
+    .bind(feature)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The link in focus and the open window of `plan_view`.
+pub async fn load_window(pool: &PgPool) -> anyhow::Result<(Option<String>, Option<String>)> {
+    let row = sqlx::query_as("select link, open_window from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.unwrap_or_default())
+}
+
+/// Store the link in focus and the open window in the one row of `plan_view`.
+pub async fn save_window(
+    pool: &PgPool,
+    link: Option<&str>,
+    open: Option<&str>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into plan_view (id, link, open_window) values (1, $1, $2) \
+         on conflict (id) do update set link = excluded.link, open_window = excluded.open_window",
+    )
+    .bind(link)
+    .bind(open)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// What each feature fulfils (by its row id, StR then SYS, by number), and the copy of those
+/// requirements and of every one linked from them.
+async fn requirements(pool: &PgPool) -> anyhow::Result<(FulfilledIds, Requirements)> {
+    let rows: Vec<(i64, i64, String, String)> = sqlx::query_as(
+        "select l.feature_id, f.repo_id, r.name, l.requirement_id \
+         from feature_requirements l join features f on f.id = l.feature_id \
+         join repos r on r.id = f.repo_id where f.state <> 'dropped' \
+         order by l.feature_id, split_part(l.requirement_id, '-', 1) <> 'StR', \
+                  split_part(l.requirement_id, '-', 2)::bigint",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut fulfilled = FulfilledIds::new();
+    let mut wanted = Vec::new();
+    for (feature, repo_id, repo, id) in rows {
+        fulfilled.entry(feature).or_default().push(id.clone());
+        wanted.push((repo_id, repo, id));
+    }
+    let mut copy = Requirements::new();
+    while let Some((repo_id, repo, id)) = wanted.pop() {
+        let key = (repo, id);
+        if copy.contains_key(&key) {
+            continue;
+        }
+        if let Some(found) = b42_feature::requirements::read(pool, repo_id, &key.1).await? {
+            wanted.extend(
+                found
+                    .links
+                    .iter()
+                    .map(|l| (repo_id, key.0.clone(), l.clone())),
+            );
+            copy.insert(key, found);
+        }
+    }
+    Ok((fulfilled, copy))
+}
+
+type FulfilledIds = HashMap<i64, Vec<String>>;
+type Requirements = BTreeMap<(String, String), Requirement>;
 
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
 /// several repositories hold one); its id.

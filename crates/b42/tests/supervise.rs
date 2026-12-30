@@ -23,16 +23,20 @@ fn home(b42d: &str) -> tempfile::TempDir {
 }
 
 fn supervise(home: &Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_b42"))
+    command(home).spawn().unwrap()
+}
+
+fn command(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_b42"));
+    command
         .arg("supervise")
         .env("B42_HOME", home)
         // No test of `b42 supervise` may reach the live database: a closed port, an absent item.
         .env("B42_DATABASE_URL", "postgres://x:x@127.0.0.1:1/none")
         .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+    command
 }
 
 fn starts(home: &Path) -> usize {
@@ -163,5 +167,22 @@ fn sys65_a_signal_reaches_the_daemon_and_nothing_starts_again() {
         assert_eq!(child.wait().unwrap().code(), Some(0), "{signal}");
         assert!(home.path().join("stopped").exists(), "{signal}");
         assert_eq!(starts(home.path()), 1, "{signal}");
+    }
+}
+
+/// Bug #242: `b42d`, and so the agent CLIs it starts, must not take the daemon pane for theirs.
+#[test]
+fn bug242_the_daemon_is_started_without_the_herdr_variables_of_its_pane() {
+    let home = home("env >$dir/env");
+    let mut command = command(home.path());
+    for v in b42_herdr::HERDR_VARS {
+        command.env(v, "from-the-pane");
+    }
+    let out = command.spawn().unwrap().wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let env = std::fs::read_to_string(home.path().join("env")).unwrap();
+    assert!(env.contains("B42_SUPERVISED="), "{env}");
+    for v in b42_herdr::HERDR_VARS {
+        assert!(!env.contains(&format!("{v}=")), "{v}: {env}");
     }
 }

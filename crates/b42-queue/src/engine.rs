@@ -21,6 +21,17 @@ const MAX_RENUMBERINGS: u32 = 2;
 /// is the repo id.
 const LOCK_KEY: &str = "hashtext(current_schema() || ':queue'), $1";
 
+/// An SQL condition that is true while a run holds the repository whose id is
+/// the column `repo_id`: the lock of [`LOCK_KEY`] as `pg_locks` shows it.
+pub fn run_holds(repo_id: &str) -> String {
+    format!(
+        "exists(select 1 from pg_locks l where l.locktype = 'advisory' and l.granted \
+         and l.database = (select oid from pg_database where datname = current_database()) \
+         and l.classid = hashtext(current_schema() || ':queue')::oid \
+         and l.objid = {repo_id}::int::oid and l.objsubid = 2)"
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct RunOpts {
     /// Pause between two looks at the checks.
@@ -337,6 +348,12 @@ async fn process<F: QueueForge>(
             PrState::Merged { sha } => return Ok(Outcome::Merged(sha.clone())),
             PrState::Closed => return Ok(Outcome::Failed("pull request is closed".into())),
             PrState::Open => {}
+        }
+        // Another repository's code: not updated, merged or closed (#183).
+        if info.fork {
+            return Ok(Outcome::Failed(
+                "the pull request's head is in another repository".into(),
+            ));
         }
         // The owner said no: nothing is touched, and a dropped pull request is closed.
         match protect::refusal(pool, id).await? {

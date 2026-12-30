@@ -19,14 +19,12 @@ use crate::store::{self, Feature};
 use anyhow::{Context, Result};
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
+use b42_bug::policy::is_marker;
 use b42_bug::ports::{CommitInfo, FailReason, RepoRef, Step, StepRequest, StepStatus};
 
 pub const REBASE: &str = include_str!("../../../playbooks/rebase.md");
 
-/// The detail the merge queue gives when GitHub cannot update the branch
-/// (`b42-queue`, engine.rs). ASSUMPTION: this text is the whole contract; the
-/// queue has no separate failure code.
-pub const QUEUE_CONFLICT: &str = "conflict with main";
+pub use b42_bug::ports::QUEUE_CONFLICT;
 
 /// The paths a feature's design pull request may hold: what Shape (SYS-17),
 /// Design (SYS-21) and Cut (SYS-22) may touch. ASSUMPTION: Design's rule that
@@ -37,13 +35,6 @@ fn allowed_in_pr(issue: i32, path: &str) -> bool {
         return false;
     }
     allowed_path(issue, path) || matches!(section_of(path), Some((3..=9, _)))
-}
-
-/// A line a conflict leaves in a file. ASSUMPTION: a line that is exactly
-/// seven `=` counts too, so a Markdown heading underline of exactly seven
-/// `=` is rejected; that is the price of catching a half-cleaned conflict.
-pub(crate) fn is_marker(line: &str) -> bool {
-    line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>") || line == "======="
 }
 
 /// Check what Rebase committed: exactly one commit, a merge commit on top of
