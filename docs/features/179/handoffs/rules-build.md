@@ -38,13 +38,22 @@
   non-SQL file there waits.
 
 ## Owner answers
-
 - Owner, 2026-12-30, on the pull request: `PROTECTED_FILES` must cover every
   glob of `ask` (or read `ask` at run time), so auto mode can never approve
   changes to its own rules and the other protected paths; add a test that fails
   when an `ask` glob is missing; change SYS-94 to match.
 - The answers of 2026-12-27 as `feature.md` records them: ADR and stakeholder
   requirement changes wait; a high risk of losing data waits.
+
+Inbox item 431:
+
+```text
+Question:
+With every `ask` glob protected, auto mode approves no protected-path merge that touches one. May the two scenarios of `feature.md` that approve a `crates/b42-queue/**` change be changed to expect that it waits for you?
+
+Answer:
+Claude on the owner's behalf (delegation to 02:30 CET): yes. Every protected-path merge that touches an ask glob, crates/b42-queue/** included, waits for the owner. Change both scenarios of feature.md.
+```
 
 ## Next
 
