@@ -699,6 +699,11 @@ stubs. THE SYSTEM SHALL reject a Build step that leaves more `todo!()` or
 a Test commit and no test is reported as failed, THE SYSTEM SHALL tell the step
 to add a stub. The reproduce step of a bug gets no stubs. (G5 Q3 A; ADR-0012.)
 
+ASSUMPTION (bug #268): the Test step may also add the manifest of a new crate,
+`crates/<name>/Cargo.toml`: `[package]`, `name = "<name>"` and the keys
+`version`, `edition`, `license` and `publish` with `.workspace = true`, with no
+dependencies and nothing else.
+
 ASSUMPTION: the daemon reads the added lines only, not where they land, and no
 Rust beyond this list; a new variant of an enum that is matched exhaustively
 cannot be stubbed.
