@@ -20,6 +20,10 @@ pub const STEP_RUNNING: Duration = Duration::from_secs(30 * 60);
 pub const QUEUE_STILL: Duration = Duration::from_secs(30 * 60);
 /// A story is stuck after waiting this long for a story slot (#259, ASSUMPTION: the limit).
 pub const SLOT_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// The limit instead of [`QUEUE_STILL`] for an entry in `checking` while a queue run holds
+/// its repository: the run waits for CI. ASSUMPTION: a normal CI run ends within it.
+pub const QUEUE_CI: Duration = Duration::from_secs(60 * 60);
 /// How long a look may take to read the database, the Keychain included.
 const BUDGET: Duration = Duration::from_secs(10);
 
@@ -188,6 +192,9 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     );
     stuck.extend(rows(&mut tx, Kind::Step, &steps, STEP_RUNNING, &zone).await?);
 
+    // A `queued` entry behind one in flight is not stuck on its own: the queue works one
+    // entry at a time. While a run holds the repository, any entry in flight is in front,
+    // also a later one (the earlier one was waiting for the owner when it was taken).
     let entries = format!(
         "select q.id::text, {reference},q.state || ' in the merge queue, unchanged', \
                 q.updated_at::text, {shown}, \
@@ -195,10 +202,16 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
                        and a.answer is null) \
          from queue_entries q \
          where q.state in ('queued', 'updating', 'checking') \
-           and q.updated_at <= now() - make_interval(secs => $1) \
+           and q.updated_at <= now() - make_interval(secs => \
+               case when q.state = 'checking' and {held} then {ci}::float8 else $1 end) \
+           and not (q.state = 'queued' and exists(select 1 from queue_entries f \
+               where f.repo_id = q.repo_id and f.state in ('updating', 'checking') \
+                 and (f.id < q.id or {held}))) \
          order by q.updated_at, q.id",
         reference = refs::of_queue_entry("q"),
         shown = shown("q.updated_at"),
+        held = b42_queue::run_holds("q.repo_id"),
+        ci = QUEUE_CI.as_secs(),
     );
     stuck.extend(rows(&mut tx, Kind::Queue, &entries, QUEUE_STILL, &zone).await?);
 
