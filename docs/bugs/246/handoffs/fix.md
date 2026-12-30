@@ -17,9 +17,14 @@ Before any step of a bug, the lane now asks GitHub how its issue is closed
 The daemon, `first` and the Accept lane now recognise a dropped bug with a
 reason as dropped (`Bug::dropped` and the same condition in SQL).
 
-`cargo fmt` and clippy (`-D warnings`) are clean. The workspace tests pass:
-1279 passed, 3 skipped. No test file is changed. No test covers the exemption,
-the duplicate reason, or the drop marker in `first` and the Accept lane.
+The merge queue failed on `ci / rust`. The CI log given says no more. After
+the merge of `main`, `crates/b42-wire/tests/first_lane.rs` did not compile: its
+`IssueForge` has no `closed_as`. The method now has a default that says open.
+
+`cargo fmt` and clippy (`-D warnings`, workspace) are clean. The tests of
+`b42-bug` and of every crate that depends on it pass: 956 passed, 0 skipped.
+No test file is changed. No test covers the exemption, the duplicate reason, or
+the drop marker in `first` and the Accept lane.
 
 ## Assumptions
 
@@ -32,6 +37,8 @@ the duplicate reason, or the drop marker in `first` and the Accept lane.
   is still reported.
 - ASSUMPTION: a failure to read the issue fails the tick, so no step runs
   until it can be read.
+- ASSUMPTION: an `IssueForge` without its own `closed_as` may treat every issue
+  as open. The GitHub adapter and `Fake` both have their own.
 
 ## Owner answers
 
