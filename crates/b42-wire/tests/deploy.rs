@@ -121,6 +121,82 @@ async fn sys66_one_item_offers_a_green_main_and_only_approve_deploys() {
     assert!(open().await.is_empty());
 }
 
+/// Bug #300: offers `aaaaaaaaaa`, then a newer green main replaces the offer with
+/// `bbbbbbbbbb`. Returns the ids of the replaced and of the newest item.
+async fn replace(offers: &Offers<'_>, main: &Main) -> (i64, i64) {
+    let mut ids = Vec::new();
+    for sha in ["aaaaaaaaaa", "bbbbbbbbbb"] {
+        main.set(sha, true);
+        offers.pass().await.unwrap();
+        ids.push(store::list(offers.pool, false).await.unwrap()[0].id);
+    }
+    (ids[0], ids[1])
+}
+
+/// Bug #300: the replaced offer stays in the history, closed as superseded by its successor.
+#[tokio::test]
+async fn sys66_a_replaced_offer_is_closed_as_superseded_not_deleted() {
+    let db = TestDb::migrated().await;
+    db.repo("bureau42", "o/bureau42").await;
+    let main = Main {
+        head: Mutex::new(("running".into(), true)),
+    };
+    let start = |_: &str| -> anyhow::Result<()> { Ok(()) };
+    let offers = Offers {
+        pool: &db.pool,
+        host: &main,
+        notifier: &Quiet,
+        repo: "o/bureau42",
+        running: "running",
+        start: &start,
+    };
+
+    let (old, new) = replace(&offers, &main).await;
+
+    let all = store::list(&db.pool, true).await.unwrap();
+    let replaced = all
+        .iter()
+        .find(|i| i.id == old)
+        .expect("the replaced offer is gone from the Inbox");
+    assert_eq!(replaced.answer.as_deref(), Some("superseded"));
+    let note = replaced.note.as_deref().unwrap_or_default();
+    assert!(note.contains(&new.to_string()), "{note}");
+}
+
+/// Bug #300: the owner approves the offer they see, but it was replaced in the meantime.
+#[tokio::test]
+async fn sys66_an_approve_of_a_replaced_offer_deploys_the_newest_one() {
+    let db = TestDb::migrated().await;
+    db.repo("bureau42", "o/bureau42").await;
+    let main = Main {
+        head: Mutex::new(("running".into(), true)),
+    };
+    let started = Mutex::new(Vec::<String>::new());
+    let start = |sha: &str| -> anyhow::Result<()> {
+        started.lock().unwrap().push(sha.into());
+        Ok(())
+    };
+    let offers = Offers {
+        pool: &db.pool,
+        host: &main,
+        notifier: &Quiet,
+        repo: "o/bureau42",
+        running: "running",
+        start: &start,
+    };
+    let (old, new) = replace(&offers, &main).await;
+
+    assert_eq!(store::answer(&db.pool, old, "approve", None).await, Ok(()));
+    offers.pass().await.unwrap();
+
+    assert_eq!(*started.lock().unwrap(), ["bbbbbbbbbb"]);
+    let all = store::list(&db.pool, true).await.unwrap();
+    let newest = all.iter().find(|i| i.id == new).unwrap();
+    assert_eq!(newest.answer.as_deref(), Some("approve"));
+    let note = newest.note.as_deref().unwrap_or_default();
+    assert!(note.contains(&old.to_string()), "{note}");
+}
+
 /// The offers not marked started.
 async fn waiting(db: &TestDb) -> Vec<String> {
     sqlx::query_scalar("select sha from deploy_offers where not started order by 1")
