@@ -22,7 +22,7 @@ pub const AGENT_HOME: &str = "/home/claude";
 /// (`PermissionWatch`); an adapter's hook script speaks it.
 pub const PERMISSION_DIR_REL: &str = ".b42/permission";
 
-/// Which CLI: a string in config and (from S4) in the `agent` column.
+/// Which CLI: a string in config and in `step_runs.agent`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentId(pub &'static str);
 
