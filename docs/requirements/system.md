@@ -321,6 +321,11 @@ the cap across passes and features. (Owner, 2026-12-25.)
 WHILE plan usage is at 85 % or more of its window, THE SYSTEM SHALL NOT start
 a run; runs in flight SHALL finish. (Owner, 2026-12-24, ADR-0013.)
 
+This holds for the 5-hour and the seven-day window: either one stops new runs,
+and THE SYSTEM SHALL say which window holds and when it frees. (Issue #233.)
+ASSUMPTION: one limit applies to both windows, and what is expected of runs in
+flight is counted against the 5-hour window only.
+
 WHILE runs are in flight, THE SYSTEM SHALL start a run only if the usage, the
 usage expected of the runs in flight and that of the new run together stay
 under 85 % of the window. (Owner, 2026-12-25.) ASSUMPTION: a step's expected
@@ -698,6 +703,11 @@ stubs. THE SYSTEM SHALL reject a Build step that leaves more `todo!()` or
 `unimplemented!()` in a file than the default branch has in it. WHEN CI fails on
 a Test commit and no test is reported as failed, THE SYSTEM SHALL tell the step
 to add a stub. The reproduce step of a bug gets no stubs. (G5 Q3 A; ADR-0012.)
+
+ASSUMPTION (bug #268): the Test step may also add the manifest of a new crate,
+`crates/<name>/Cargo.toml`: `[package]`, `name = "<name>"` and the keys
+`version`, `edition`, `license` and `publish` with `.workspace = true`, with no
+dependencies and nothing else.
 
 ASSUMPTION: the daemon reads the added lines only, not where they land, and no
 Rust beyond this list; a new variant of an enum that is matched exhaustively

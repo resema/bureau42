@@ -305,6 +305,14 @@ enum BugCommand {
     },
     /// Show one bug
     Show { id: i64 },
+    /// Work on this bug next: its next step starts first
+    Start {
+        /// The bug's issue number (not the id of `show`)
+        issue: i32,
+        /// The repository's name, if several have a bug <issue>
+        #[arg(long)]
+        repo: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -701,6 +709,9 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                         .ok_or_else(|| anyhow::anyhow!("no bug {id}"))?;
                     print!("{}", b42_bug::store::render(&bug));
                 }
+                BugCommand::Start { issue, repo } => {
+                    start_bug(&pool, issue, repo.as_deref()).await?
+                }
             }
             Ok(0)
         }
@@ -766,6 +777,21 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// `b42 bug start` (F188): put the bug first, then say what it waits for.
+async fn start_bug(pool: &sqlx::PgPool, issue: i32, repo: Option<&str>) -> anyhow::Result<()> {
+    use b42_store::{first, usage};
+    // Before the choice: a bad window size must change nothing.
+    let window_pu = usage::window_pu_from_env()?;
+    let bug = first::choose(pool, issue, repo).await?;
+    // Said before the wait is read: the choice is recorded even if that read fails.
+    println!("bug {}#{} is first", bug.repo, bug.issue);
+    match first::waits_for(pool, window_pu).await? {
+        Some(wait) => println!("it waits: {wait}"),
+        None => println!("it starts on the daemon's next pass"),
+    }
+    Ok(())
 }
 
 /// `--repo`, or the only registered repository.

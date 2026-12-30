@@ -1,0 +1,33 @@
+{
+  "data": {
+    "repository": {
+      "issueOrPullRequest": {
+        "__typename": "Issue",
+        "title": "A new title",
+        "body": "A new text.",
+        "state": "OPEN",
+        "createdAt": "2026-12-20T09:15:00Z",
+        "author": null,
+        "labels": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [{ "name": "feature" }]
+        },
+        "userContentEdits": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [{ "editedAt": "2026-12-21T07:30:00Z", "editor": null }]
+        },
+        "timelineItems": {
+          "pageInfo": { "hasNextPage": false },
+          "nodes": [
+            {
+              "createdAt": "2026-12-22T08:00:00Z",
+              "actor": null,
+              "previousTitle": "An old title",
+              "currentTitle": "A new title"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
