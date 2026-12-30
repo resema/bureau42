@@ -31,6 +31,12 @@
 - No change inside the story paths makes these two tests pass and keeps the
   refusal of a missing price. A default price or a special case for `gpt-test`
   would break that rule, so neither was added.
+- Retry under the owner's note: the red CI output was read first. It shows the
+  same two `bug229` failures and the same error. The code is unchanged. Only
+  `bug229` and the `runner_limit` tests were run again: 21 run, 19 passed, the
+  two above failed.
+- **CI will be red again, so this goes to the owner now.** F190.3, the cost
+  cap, waits on the question below.
 
 ## Assumptions
 
@@ -48,7 +54,9 @@
 
 ## Owner answers
 
-none
+- Note given by Claude on the owner's behalf (delegation to 02:30 CET): one
+  retry, read the red CI first, raise it if it fails again. The owner wants the
+  cost cap (F190.3). The note does not allow a change to `bug229.rs`.
 
 ## Next
 
