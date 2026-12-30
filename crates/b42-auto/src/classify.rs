@@ -56,5 +56,167 @@ pub enum Class {
 
 /// What the item with this id is, from the record that holds it, never from its title or body.
 pub async fn classify(db: &PgPool, item: i64) -> Result<Class> {
-    todo!()
+    let (kind, subject, options): (String, String, Vec<String>) =
+        sqlx::query_as("select kind, subject, options from inbox_items where id = $1")
+            .bind(item)
+            .fetch_one(db)
+            .await?;
+    let found = match kind.as_str() {
+        "intent" => feature(db, item).await?.map(|t| (Case::Intent, t)),
+        "cut" => feature(db, item).await?.map(|t| (Case::Cut, t)),
+        "decision" => {
+            if on_undo_or_keep(db, item).await? {
+                return Ok(waits("its pull request is on an `undo/` or `keep/` branch"));
+            }
+            question(db, item).await?.map(|t| (Case::OpenQuestion, t))
+        }
+        "exception" => {
+            let entry: Option<i64> =
+                sqlx::query_scalar("select id from queue_entries where ask_item_id = $1")
+                    .bind(item)
+                    .fetch_optional(db)
+                    .await?;
+            match entry {
+                // The queue's item: a protected path.
+                Some(entry) => {
+                    if on_undo_or_keep(db, item).await? {
+                        return Ok(waits("its pull request is on an `undo/` or `keep/` branch"));
+                    }
+                    covered_by_undo(db, entry)
+                        .await?
+                        .map(|t| (Case::ProtectedPath, t))
+                }
+                None if options.iter().any(|o| o == RETRY) => {
+                    retried(db, item).await?.map(|t| (Case::Retry, t))
+                }
+                None => None,
+            }
+        }
+        "deploy" => sqlx::query_scalar("select sha from deploy_offers where inbox_item_id = $1")
+            .bind(item)
+            .fetch_optional(db)
+            .await?
+            .map(|sha| (Case::Deploy, Thing::Deploy(sha))),
+        "permission" => run(db, &subject).await?.map(|t| (Case::Permission, t)),
+        _ => return Ok(waits(&format!("auto mode does not answer a `{kind}` item"))),
+    };
+    Ok(match found {
+        Some((case, thing)) => Class::Case(Classified {
+            case,
+            thing,
+            options,
+        }),
+        None => waits(&format!("no record makes this `{kind}` item a case")),
+    })
+}
+
+/// The option that makes a record's exception a retry exception.
+const RETRY: &str = "retry";
+
+fn waits(why: &str) -> Class {
+    Class::Waits(why.to_owned())
+}
+
+/// The feature that holds this item.
+async fn feature(db: &PgPool, item: i64) -> Result<Option<Thing>> {
+    let id = sqlx::query_scalar("select id from features where inbox_item_id = $1")
+        .bind(item)
+        .fetch_optional(db)
+        .await?;
+    Ok(id.map(Thing::Feature))
+}
+
+/// The open question of a decision pull request that this item asks.
+async fn question(db: &PgPool, item: i64) -> Result<Option<Thing>> {
+    let row: Option<(i64, i32, String, String)> = sqlx::query_as(
+        "select repo_id, pr_number, path, q_id from decision_items where inbox_item_id = $1",
+    )
+    .bind(item)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(repo, pr, path, q_id)| Thing::Question {
+        repo,
+        pr,
+        path,
+        q_id,
+    }))
+}
+
+/// Is the pull request of this item, of the queue or of a question, on an `undo/` or `keep/`
+/// branch, as far as the queue knows its branch?
+async fn on_undo_or_keep(db: &PgPool, item: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from queue_entries e
+         where (e.ask_item_id = $1 or (e.repo_id, e.pr_number) in
+             (select repo_id, pr_number from decision_items where inbox_item_id = $1))
+           and (starts_with(e.branch, 'undo/') or starts_with(e.branch, 'keep/')))",
+    )
+    .bind(item)
+    .fetch_one(db)
+    .await?)
+}
+
+/// The bug, story or feature whose record holds this queue entry. Not an Accept: no undo covers
+/// its pull request.
+async fn covered_by_undo(db: &PgPool, entry: i64) -> Result<Option<Thing>> {
+    if let Some(id) = sqlx::query_scalar("select id from bugs where queue_entry_id = $1")
+        .bind(entry)
+        .fetch_optional(db)
+        .await?
+    {
+        return Ok(Some(Thing::Bug(id)));
+    }
+    let story: Option<(i64, String)> =
+        sqlx::query_as("select feature_id, story_id from stories where queue_entry_id = $1")
+            .bind(entry)
+            .fetch_optional(db)
+            .await?;
+    if let Some((feature, story)) = story {
+        return Ok(Some(Thing::Story { feature, story }));
+    }
+    let id = sqlx::query_scalar("select id from features where queue_entry_id = $1")
+        .bind(entry)
+        .fetch_optional(db)
+        .await?;
+    Ok(id.map(Thing::Feature))
+}
+
+/// The bug, feature, story or Accept step that holds this exception.
+async fn retried(db: &PgPool, item: i64) -> Result<Option<Thing>> {
+    if let Some(id) = sqlx::query_scalar("select id from bugs where inbox_item_id = $1")
+        .bind(item)
+        .fetch_optional(db)
+        .await?
+    {
+        return Ok(Some(Thing::Bug(id)));
+    }
+    if let Some(thing) = feature(db, item).await? {
+        return Ok(Some(thing));
+    }
+    let story: Option<(i64, String)> =
+        sqlx::query_as("select feature_id, story_id from stories where inbox_item_id = $1")
+            .bind(item)
+            .fetch_optional(db)
+            .await?;
+    if let Some((feature, story)) = story {
+        return Ok(Some(Thing::Story { feature, story }));
+    }
+    let id = sqlx::query_scalar("select feature_id from accepts where inbox_item_id = $1")
+        .bind(item)
+        .fetch_optional(db)
+        .await?;
+    Ok(id.map(Thing::Acceptance))
+}
+
+/// The run a permission item asks for. No record links the two: the runner names the run in the
+/// subject, as `run <id>`.
+async fn run(db: &PgPool, subject: &str) -> Result<Option<Thing>> {
+    let Some(Ok(named)) = subject.strip_prefix("run ").map(str::parse::<i64>) else {
+        return Ok(None);
+    };
+    let id = sqlx::query_scalar("select id from step_runs where id = $1")
+        .bind(named)
+        .fetch_optional(db)
+        .await?;
+    Ok(id.map(Thing::Run))
 }
