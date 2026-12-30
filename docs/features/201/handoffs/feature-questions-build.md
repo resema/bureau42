@@ -22,10 +22,16 @@ The failure is
 `questions_are_saved_in_one_transaction_with_the_result_and_the_handoff`.
 Line 683 of `question_feature.rs` expects `stored()` to be `(None, None)`.
 `features.handoff` is `text not null default ''` (migration 0020), so a
-feature with no handoff reads `(Some(""), None)`. In a scratch clone outside
-the repository, with only that line changed to
-`(Some(String::new()), None)`, all 11 tests of the file passed. The test file
-here is unchanged.
+feature with no handoff reads `(Some(""), None)`. I think the test is wrong:
+no change inside the story paths can make that column read as `None`.
+
+Second attempt, after the CI failure: the same run gave the same result (844
+run, 843 passed, 1 failed at line 683), and clippy and fmt pass. The CI output
+I got holds only the database log, so that CI failed on this test is an
+inference. In a scratch clone outside the repository, with only line 683
+changed to `(Some(String::new()), None)`, all 11 tests of the file passed. The
+test file here is unchanged, and so is the code. CI will stay red until the
+assertion or the schema changes.
 
 ## Assumptions
 
