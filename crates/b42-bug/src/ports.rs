@@ -273,8 +273,13 @@ pub trait CodeHost: Send + Sync {
     async fn open_pr(&self, repo: &RepoRef, branch: &str, title: &str, body: &str) -> Result<i32>;
     /// Replace the description of the pull request (SYS-32: the brief is rebuilt after a step).
     async fn edit_pr_body(&self, repo: &RepoRef, pr: i32, body: &str) -> Result<()>;
+    /// The open pull request from `branch` of this repository, if there is one. A host that
+    /// cannot tell names none.
+    async fn open_pr_of(&self, _repo: &RepoRef, _branch: &str) -> Result<Option<i32>> {
+        Ok(None)
+    }
     /// The commits of `branch` that the default branch lacks, oldest first, merge commits
-    /// included and marked.
+    /// included and marked; none when the branch does not exist.
     async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>>;
     /// The merge commit when the pull request is merged.
     async fn pr_merge_sha(&self, repo: &RepoRef, pr: i32) -> Result<Option<String>>;

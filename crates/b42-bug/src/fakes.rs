@@ -223,8 +223,10 @@ pub struct FakeState {
     pub prs: Vec<(String, String)>,
     /// (pull request, body) of every `edit_pr_body`.
     pub pr_edits: Vec<(i32, String)>,
-    /// Every commit the scripted runs made, oldest first: what `branch_commits` answers.
+    /// Every commit pushed, oldest first: what `branch_commits` answers. A test may seed it.
     pub branch_commits: Vec<BranchCommit>,
+    /// The commits of each work dir's last run that made any, until the dir is pushed.
+    unpushed: HashMap<PathBuf, Vec<BranchCommit>>,
     /// Outcome of the next enqueued entries; default `Merged`.
     pub queue_outcomes: VecDeque<QueueEntryState>,
     pub enqueued: Vec<(i32, String)>,
@@ -287,6 +289,7 @@ impl Default for Fake {
                 prs: vec![],
                 pr_edits: vec![],
                 branch_commits: vec![],
+                unpushed: HashMap::new(),
                 queue_outcomes: VecDeque::new(),
                 enqueued: vec![],
                 entries: HashMap::new(),
@@ -388,6 +391,8 @@ impl CodeHost for Fake {
             let sha = s.heads.get(dir).unwrap_or(&s.last_head).clone();
             s.branch_heads.insert(branch.into(), sha.clone());
             s.pushes.push((branch.into(), sha.clone(), force));
+            let pushed = s.unpushed.remove(dir).unwrap_or_default();
+            s.branch_commits.extend(pushed);
             s.pr_head = sha.clone();
             let by_branch = s.ci_for_branches.get_mut(branch);
             if let Some(ci) = by_branch
@@ -564,6 +569,7 @@ impl StepRunner for Fake {
                     s.files.insert(path.clone(), text);
                 }
             }
+            let mut made = Vec::new();
             for c in &mut script.commits {
                 s.counter += 1;
                 if c.parents.first().is_some_and(String::is_empty) {
@@ -571,7 +577,7 @@ impl StepRunner for Fake {
                 }
                 c.sha = format!("sha{}", s.counter);
                 s.parents.insert(c.sha.clone(), head.clone());
-                s.branch_commits.push(BranchCommit {
+                made.push(BranchCommit {
                     message: c.message.clone(),
                     merge: c.parents.len() > 1,
                 });
@@ -620,6 +626,9 @@ impl StepRunner for Fake {
                 }
                 _ => PathBuf::from(format!("/fake/bug-{}", req.bug_id)),
             };
+            if !made.is_empty() {
+                s.unpushed.insert(repo_dir.clone(), made);
+            }
             Ok(StepResult {
                 status: script.status,
                 repo_dir,
