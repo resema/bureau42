@@ -6,6 +6,7 @@ pub mod first;
 pub mod heartbeat;
 pub mod hold;
 pub mod keychain;
+pub mod pause;
 pub mod refs;
 pub mod rotate;
 pub mod settings;

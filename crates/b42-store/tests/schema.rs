@@ -47,6 +47,7 @@ async fn sys12_migrations_create_all_tables() {
             "milestones",
             "monitor",
             "monitor_bugs",
+            "pauses",
             "plan_usage_readings",
             "plan_view",
             "questions",
