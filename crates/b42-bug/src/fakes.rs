@@ -223,8 +223,11 @@ pub struct FakeState {
     pub prs: Vec<(String, String)>,
     /// (pull request, body) of every `edit_pr_body`.
     pub pr_edits: Vec<(i32, String)>,
-    /// Every commit pushed, oldest first: what `branch_commits` answers. A test may seed it.
+    /// Every commit pushed, oldest first. `branch_commits` answers those of the branch asked
+    /// for. A test may seed it: a seeded commit is on every branch.
     pub branch_commits: Vec<BranchCommit>,
+    /// The branch of a commit in `branch_commits`, by its index; a seeded one has none.
+    commit_branches: HashMap<usize, String>,
     /// The commits of each work dir's last run that made any, until the dir is pushed.
     unpushed: HashMap<PathBuf, Vec<BranchCommit>>,
     /// Outcome of the next enqueued entries; default `Merged`.
@@ -289,6 +292,7 @@ impl Default for Fake {
                 prs: vec![],
                 pr_edits: vec![],
                 branch_commits: vec![],
+                commit_branches: HashMap::new(),
                 unpushed: HashMap::new(),
                 queue_outcomes: VecDeque::new(),
                 enqueued: vec![],
@@ -386,6 +390,8 @@ impl CodeHost for Fake {
                 anyhow::bail!("{path} on {branch} is not as it was read");
             }
             s.files.insert(path.into(), text.into());
+            s.commit_branches
+                .insert(s.branch_commits.len(), branch.into());
             s.branch_commits.push(BranchCommit {
                 message: message.into(),
                 merge: false,
@@ -414,7 +420,11 @@ impl CodeHost for Fake {
             s.branch_heads.insert(branch.into(), sha.clone());
             s.pushes.push((branch.into(), sha.clone(), force));
             let pushed = s.unpushed.remove(dir).unwrap_or_default();
-            s.branch_commits.extend(pushed);
+            for c in pushed {
+                s.commit_branches
+                    .insert(s.branch_commits.len(), branch.into());
+                s.branch_commits.push(c);
+            }
             s.pr_head = sha.clone();
             let by_branch = s.ci_for_branches.get_mut(branch);
             if let Some(ci) = by_branch
@@ -503,8 +513,15 @@ impl CodeHost for Fake {
         Ok(())
     }
 
-    async fn branch_commits(&self, _repo: &RepoRef, _branch: &str) -> Result<Vec<BranchCommit>> {
-        Ok(self.with(|s| s.branch_commits.clone()))
+    async fn branch_commits(&self, _repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>> {
+        Ok(self.with(|s| {
+            s.branch_commits
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.commit_branches.get(i).is_none_or(|b| b == branch))
+                .map(|(_, c)| c.clone())
+                .collect()
+        }))
     }
 
     async fn pr_merge_sha(&self, _repo: &RepoRef, _pr: i32) -> Result<Option<String>> {

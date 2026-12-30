@@ -16,8 +16,15 @@
 - Changed the fake in `crates/b42-bug/src/fakes.rs`: `branch_commits` now gets a
   run's commits when they are pushed, not when the run ends. Without this, five
   tests in `lane.rs` saw commits of rejected runs as commits on the branch.
-- No test file changed. The full run passed: 1278 tests, 3 skipped. Clippy and
-  fmt are clean.
+- After the merge of `main`, the merge queue failed on `ci / rust`. One test
+  failed here: `a_reproducing_bug_waiting_for_ci_keeps_the_choice` in
+  `b42-wire`. The fake's `branch_commits` ignored the branch, so one bug's
+  pushed commit counted as foreign work on another bug's branch.
+- Fixed in the fake: a pushed commit is now listed only for its branch. A
+  commit a test seeds is still on every branch. The lane did not change for
+  this.
+- No test file changed. The tests of `b42-bug` and the crates that depend on it
+  passed: 1021 tests. Clippy and fmt are clean.
 - No test covers the open pull request case or the two new GitHub calls
   (`open_pr_of` and the 404 handling).
 
