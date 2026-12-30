@@ -721,5 +721,9 @@ pub fn db() -> DbView {
             table("decision_items", 0, "bureau42 not registered"),
             table("repos", 1, "demo"),
         ],
+        connections: b42_store::connections::Connections {
+            max: 100,
+            holders: vec![("b42d".into(), 10), ("b42 db".into(), 1)],
+        },
     })
 }
