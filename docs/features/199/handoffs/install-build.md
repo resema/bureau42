@@ -41,7 +41,7 @@
 - ASSUMPTION: after ending a dead deploy or install, `install` goes on with its
   own, also for the same commit. Pruning while it ends the dead one keeps the
   release that is to be installed.
-- ASSUMPTION: the Inbox title of an install is "Install of <sha> failed".
+- ASSUMPTION: the Inbox title of an install is "Install of `<sha>` failed".
 - ASSUMPTION: the `migrates` column of an install's `deploys` row stays false.
   A rollback compares the migrations itself.
 
