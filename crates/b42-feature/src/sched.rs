@@ -49,7 +49,7 @@ use crate::store::{self, Feature};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_bug::policy::Policy;
-use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef};
+use b42_bug::ports::{CiStatus, CodeHost, RepoRef};
 use b42_store::usage;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::hash_map::Entry;
@@ -70,7 +70,8 @@ pub const GO_ON_WITHOUT: &str = "go on without";
 const MAX_TICKS_PER_STORY: usize = 8;
 
 /// Does one unit of work for one story (B2's `StoryLane::tick`). A story handed over is `ready`
-/// or already `testing`/`building`; the stepper moves it on. Returns [`PlanWindowHeld`] (as an
+/// or already `testing`/`building`; the stepper moves it on. Returns
+/// [`PlanWindowHeld`](b42_bug::ports::PlanWindowHeld) (as an
 /// error) when it needed a run and the usage guard refused: the state is then unchanged.
 #[async_trait]
 pub trait StoryStepper: Send + Sync {
@@ -82,7 +83,8 @@ pub trait StoryStepper: Send + Sync {
 }
 
 /// Does one unit of work of the Accept lane for one `built` feature (G4 B2, `AcceptLane::tick`).
-/// Returns [`PlanWindowHeld`] (as an error) when it needed a run and the usage guard refused.
+/// Returns [`PlanWindowHeld`](b42_bug::ports::PlanWindowHeld) (as an error) when it needed a
+/// run and the usage guard refused.
 #[async_trait]
 pub trait AcceptStepper: Send + Sync {
     async fn tick(&self, feature_id: i64) -> Result<Outcome>;
@@ -642,11 +644,8 @@ impl Scheduler {
 async fn tick(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> Option<Outcome> {
     match stepper.tick(feature_id, story_id).await {
         Ok(o) => Some(o),
-        Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
-            // SYS-38: not a failure; the next pass asks again.
-            eprintln!("b42d: story {feature_id}/{story_id}: waits for the plan window");
-            None
-        }
+        // Also a held plan window (SYS-38), which is no failure: its text says why the story
+        // waits, and the next pass asks again.
         Err(e) => {
             eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
             None
@@ -686,10 +685,6 @@ async fn drive_accept(acceptor: Arc<dyn AcceptStepper>, claim: Claim) {
         match acceptor.tick(id).await {
             Ok(Outcome::Advanced) => {}
             Ok(_) => break,
-            Err(e) if e.downcast_ref::<PlanWindowHeld>().is_some() => {
-                eprintln!("b42d: accept {id}: waits for the plan window");
-                break;
-            }
             Err(e) => {
                 eprintln!("b42d: accept {id}: {e:#}");
                 break;
