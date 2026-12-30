@@ -149,8 +149,8 @@ async fn close(conn: &mut PgConnection, look: &Look) -> Result<()> {
     Ok(())
 }
 
-/// One item and its row for each daemon, step or queue entry that waits for no open item and
-/// has no row yet, then the toast.
+/// One item and its row for each daemon, step, queue entry or story that waits for no open
+/// item and has no row yet, then the toast.
 async fn raise(conn: &mut PgConnection, look: &Look, notifier: &dyn Notifier) -> Result<()> {
     for thing in &look.stuck {
         let advice = match thing.kind {
@@ -161,6 +161,9 @@ async fn raise(conn: &mut PgConnection, look: &Look, notifier: &dyn Notifier) ->
                 "The observer repairs nothing. You can watch the step in the step's pane."
             }
             Kind::Queue => "The observer repairs nothing. You can watch the entry in the PRs pane.",
+            Kind::Story => {
+                "The observer repairs nothing. The story starts when a story slot is free."
+            }
         };
         let has_row: bool =
             sqlx::query_scalar("select exists(select 1 from stuck_things where key = $1)")
