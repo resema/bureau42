@@ -1,12 +1,12 @@
 //! `IssueForge` and `CodeHost` over `gh api` (REST) and `git`.
 
+use crate::excerpt::excerpt;
 use crate::gh::{Gh, enc};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use b42_bug::junit::{parse_junit, parse_junit_cases};
 use b42_bug::policy::Policy;
 use b42_bug::ports::*;
-use b42_bug::prompts::tail;
 use b42_gh::limit::{git_output, git_output_async};
 use b42_inbox::Notifier;
 use b42_queue::gh::{not_started, parse_check_runs, parse_pr, restart_ci};
@@ -40,23 +40,32 @@ impl Default for GitHub {
     }
 }
 
-/// The body edits of an issue and the times its labels were set. REST's issue events do not
-/// record body edits, so this is GraphQL.
+/// The body edits of an issue, the renames of its title and the times its labels were set.
+/// REST's issue events do not record body edits, so this is GraphQL.
 const EDITS_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on Issue { \
     lastEditedAt editor { login } \
     userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { editedAt editor { login } } } \
     timelineItems(itemTypes: [LABELED_EVENT], last: 100) { \
-    nodes { ... on LabeledEvent { createdAt label { name } } } } } } }";
+    nodes { ... on LabeledEvent { createdAt label { name } } } } \
+    renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 100) { \
+    pageInfo { hasPreviousPage } \
+    nodes { ... on RenamedTitleEvent { createdAt actor { login } } } } } } }";
 
-/// Whether someone but `owner` edited the body after `label` was last set, by the answer
-/// to [`EDITS_QUERY`]. An edit of an unknown editor counts, and so does every edit when
-/// no setting of the label shows, or when the edits do not fit one page.
+/// Whether someone but `owner` edited the body or renamed the title after `label` was last
+/// set, by the answer to [`EDITS_QUERY`]. An edit of an unknown account counts, and so does
+/// every edit when no setting of the label shows, or when the edits or renames do not fit
+/// one page.
 fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
     let issue = &v["data"]["node"];
     let edits = issue["userContentEdits"]["nodes"]
         .as_array()
         .context("issue answer without its edits")?;
-    if issue["userContentEdits"]["pageInfo"]["hasNextPage"] == true {
+    let renames = issue["renames"]["nodes"]
+        .as_array()
+        .context("issue answer without its renames")?;
+    if issue["userContentEdits"]["pageInfo"]["hasNextPage"] == true
+        || issue["renames"]["pageInfo"]["hasPreviousPage"] == true
+    {
         return Ok(true);
     }
     // GitHub's times are all `YYYY-MM-DDTHH:MM:SSZ`: they compare as text.
@@ -79,7 +88,8 @@ fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
                 .is_some_and(|l| l.eq_ignore_ascii_case(owner))
     };
     Ok(other(&issue["lastEditedAt"], &issue["editor"])
-        || edits.iter().any(|e| other(&e["editedAt"], &e["editor"])))
+        || edits.iter().any(|e| other(&e["editedAt"], &e["editor"]))
+        || renames.iter().any(|r| other(&r["createdAt"], &r["actor"])))
 }
 
 /// Whether the latest rename of an issue's title was `owner`'s, or there was none.
@@ -162,7 +172,8 @@ fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
 
 impl GitHub {
     /// Open issues (not pull requests) with `label` that the repository's owner wrote, and
-    /// whose body nobody else changed since the label was set (#183).
+    /// whose title and body nobody else changed since the label was set (#183). A field
+    /// GitHub leaves out means "not the owner's" (#210).
     async fn open_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Issue>> {
         let v = self
             .api(
@@ -191,29 +202,30 @@ impl GitHub {
                 continue;
             };
             // GitHub sends `user` with every issue, null when the account is gone.
-            if let Some(user) = i.get("user") {
-                let author = user["login"].as_str();
-                if !author.is_some_and(|a| a.eq_ignore_ascii_case(owner)) {
-                    let why = format!("written by {}", author.unwrap_or("a deleted account"));
-                    self.left_alone(repo, number, "not the owner's", &why).await;
-                    continue;
-                }
+            let author = i["user"]["login"].as_str();
+            if !author.is_some_and(|a| a.eq_ignore_ascii_case(owner)) {
+                let why = format!("written by {}", author.unwrap_or("a deleted account"));
+                self.left_alone(repo, number, "not the owner's", &why).await;
+                continue;
             }
             // GitHub sends `node_id` with every issue.
-            if let Some(id) = i["node_id"].as_str() {
-                let edits = self
-                    .api("POST", "graphql", &[("query", EDITS_QUERY), ("id", id)])
-                    .await?;
-                if edited_by_others(&edits, label, owner)? {
-                    let why = format!(
-                        "its body was changed by another account after the label `{label}` \
-                         was set. To accept the body as it is now, remove the label and set \
-                         it again"
-                    );
-                    self.left_alone(repo, number, "changed by another", &why)
-                        .await;
-                    continue;
-                }
+            let Some(id) = i["node_id"].as_str() else {
+                let why = "GitHub sent no id for it, so its edits cannot be checked";
+                self.left_alone(repo, number, "not the owner's", why).await;
+                continue;
+            };
+            let edits = self
+                .api("POST", "graphql", &[("query", EDITS_QUERY), ("id", id)])
+                .await?;
+            if edited_by_others(&edits, label, owner)? {
+                let why = format!(
+                    "its title or body was changed by another account after the label \
+                     `{label}` was set. To accept them as they are now, remove the label \
+                     and set it again"
+                );
+                self.left_alone(repo, number, "changed by another", &why)
+                    .await;
+                continue;
             }
             out.push(Issue {
                 number,
@@ -289,8 +301,37 @@ impl GitHub {
         self.gh.api(method, path, f).await.map_err(|e| anyhow!(e))
     }
 
+    /// Text and blob sha of the file `path` at `git_ref`, `None` when absent.
+    async fn contents(
+        &self,
+        repo: &RepoRef,
+        git_ref: &str,
+        path: &str,
+    ) -> Result<Option<(String, String)>> {
+        let p = format!(
+            "repos/{}/contents/{}?ref={}",
+            repo.github,
+            enc(path),
+            enc(git_ref)
+        );
+        let Some(v) = self.gh.api_opt(&p).await? else {
+            return Ok(None);
+        };
+        let b64: String = v["content"]
+            .as_str()
+            .context("contents answer without content")?
+            .split_whitespace()
+            .collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .context("contents are not base64")?;
+        let text = String::from_utf8(bytes).context("file is not UTF-8")?;
+        let sha = v["sha"].as_str().unwrap_or_default().to_owned();
+        Ok(Some((text, sha)))
+    }
+
     /// CI of `sha`: check-runs; on a failure, the workflow run's JUnit
-    /// artifact and the tail of its failed log.
+    /// artifact and the excerpt of its failed log.
     /// `lane`: `sha` is on a branch a lane pushed, where the repository's required checks
     /// hold (SYS-63).
     async fn ci(&self, repo: &RepoRef, sha: &str, lane: bool) -> Result<CiStatus> {
@@ -461,7 +502,7 @@ impl GitHub {
             .run(&["run", "view", &id, "-R", g, "--log-failed"])
             .await
         {
-            Ok(l) => tail(&l),
+            Ok(l) => excerpt(&l),
             Err(e) => {
                 eprintln!("b42d: no log for run {id}: {e}");
                 String::new()
@@ -534,6 +575,22 @@ impl b42_feature::monitor::MainWatch for GitHub {
 
 #[async_trait]
 impl IssueForge for GitHub {
+    async fn closed_as(&self, repo: &RepoRef, issue: i32) -> Result<Option<Closed>> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        if v["state"].as_str().context("issue answer without state")? != "closed" {
+            return Ok(None);
+        }
+        // ASSUMPTION: an issue closed without a reason (an old one) counts as completed,
+        // and a reason that is not known here as not planned.
+        Ok(Some(match v["state_reason"].as_str() {
+            Some("completed") | None => Closed::Completed,
+            Some("duplicate") => Closed::Duplicate,
+            Some(_) => Closed::NotPlanned,
+        }))
+    }
+
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
         self.open_issues(repo, "bug").await
     }
@@ -572,29 +629,53 @@ impl IssueForge for GitHub {
         .await?;
         Ok(())
     }
+
+    async fn issue_closed(&self, repo: &RepoRef, issue: i32) -> Result<bool> {
+        let v = self
+            .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
+            .await?;
+        Ok(v["state"] == "closed")
+    }
 }
 
 #[async_trait]
 impl CodeHost for GitHub {
     async fn read_file(&self, repo: &RepoRef, git_ref: &str, path: &str) -> Result<Option<String>> {
-        let p = format!(
-            "repos/{}/contents/{}?ref={}",
-            repo.github,
-            enc(path),
-            enc(git_ref)
-        );
-        let Some(v) = self.gh.api_opt(&p).await? else {
-            return Ok(None);
+        Ok(self
+            .contents(repo, git_ref, path)
+            .await?
+            .map(|(text, _)| text))
+    }
+
+    async fn commit_file(
+        &self,
+        repo: &RepoRef,
+        branch: &str,
+        path: &str,
+        read: &str,
+        text: &str,
+        message: &str,
+    ) -> Result<()> {
+        let Some((now, blob)) = self.contents(repo, branch, path).await? else {
+            bail!("{path} is gone from {branch}");
         };
-        let b64: String = v["content"]
-            .as_str()
-            .context("contents answer without content")?
-            .split_whitespace()
-            .collect();
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(b64)
-            .context("contents are not base64")?;
-        Ok(Some(String::from_utf8(bytes).context("file is not UTF-8")?))
+        if now != read {
+            bail!("{path} on {branch} changed since it was read");
+        }
+        let content = base64::engine::general_purpose::STANDARD.encode(text);
+        // GitHub refuses the commit when the file is no longer the blob `sha`.
+        self.api(
+            "PUT",
+            &format!("repos/{}/contents/{}", repo.github, enc(path)),
+            &[
+                ("message", message),
+                ("content", &content),
+                ("sha", &blob),
+                ("branch", branch),
+            ],
+        )
+        .await?;
+        Ok(())
     }
 
     async fn list_dir(&self, repo: &RepoRef, git_ref: &str, dir: &str) -> Result<Vec<String>> {
@@ -781,6 +862,22 @@ impl CodeHost for GitHub {
         Ok(())
     }
 
+    async fn open_pr_of(&self, repo: &RepoRef, branch: &str) -> Result<Option<i32>> {
+        let g = &repo.github;
+        let owner = g.split('/').next().unwrap_or_default();
+        let v = self
+            .api(
+                "GET",
+                &format!("repos/{g}/pulls?head={owner}:{}&state=open", enc(branch)),
+                &[],
+            )
+            .await?;
+        v[0]["number"]
+            .as_i64()
+            .map(|n| i32::try_from(n).context("pull request number out of range"))
+            .transpose()
+    }
+
     async fn branch_commits(&self, repo: &RepoRef, branch: &str) -> Result<Vec<BranchCommit>> {
         let mut out = Vec::new();
         // The compare answer lists at most 250 commits, 100 a page.
@@ -791,7 +888,19 @@ impl CodeHost for GitHub {
                 enc(&repo.default_branch),
                 enc(branch)
             );
-            let v = self.api("GET", &p, &[]).await?;
+            let v = match self.gh.api("GET", &p, &[]).await {
+                Ok(v) => v,
+                Err(e) if e.http == Some(404) => {
+                    // No such branch: nothing on it. A 404 for a branch that is there
+                    // (no common ancestor) stays an error.
+                    let r = format!("repos/{}/git/ref/heads/{}", repo.github, enc(branch));
+                    if self.gh.api_opt(&r).await?.is_none() {
+                        break;
+                    }
+                    return Err(anyhow!(e));
+                }
+                Err(e) => return Err(anyhow!(e)),
+            };
             let commits = v["commits"]
                 .as_array()
                 .map(Vec::as_slice)
@@ -911,6 +1020,7 @@ mod tests {
             .collect();
         json!({"data": {"node": {
             "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
+            "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []},
             "timelineItems": {"nodes": [
                 {"createdAt": "2026-12-27T12:00:00Z", "label": {"name": "bug"}}]}}}})
     }
@@ -946,6 +1056,27 @@ mod tests {
         assert!(!by_owner(json!([{"actor": {"login": "mallory"}}])));
         assert!(!by_owner(json!([{"actor": null}])));
         assert!(renamed_by_owner(&json!({"data": null}), "o").is_err());
+    }
+
+    #[test]
+    fn bug210_another_accounts_rename_after_the_label_counts() {
+        let renamed = |at: &str, actor: Value| {
+            let mut v = node(&[]);
+            v["data"]["node"]["renames"]["nodes"] = json!([{"createdAt": at, "actor": actor}]);
+            edited_by_others(&v, "bug", "o").unwrap()
+        };
+        let (before, after) = ("2026-12-27T11:00:00Z", "2026-12-27T13:00:00Z");
+        assert!(!renamed(before, json!({"login": "mallory"})));
+        assert!(!renamed(after, json!({"login": "O"})));
+        assert!(renamed(after, json!({"login": "mallory"})));
+        assert!(renamed(after, Value::Null));
+        // Renames that do not fit one page count.
+        let mut v = node(&[]);
+        v["data"]["node"]["renames"]["pageInfo"]["hasPreviousPage"] = json!(true);
+        assert!(edited_by_others(&v, "bug", "o").unwrap());
+        // An answer without the renames is an error, not "none".
+        v["data"]["node"]["renames"] = Value::Null;
+        assert!(edited_by_others(&v, "bug", "o").is_err());
     }
 
     #[tokio::test]

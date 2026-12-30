@@ -1,11 +1,14 @@
 //! Postgres access for bureau42: connection and embedded migrations.
 
+pub mod adoptions;
+pub mod budget;
 pub mod database;
 pub mod dependants;
 pub mod first;
 pub mod heartbeat;
 pub mod hold;
 pub mod keychain;
+pub mod pause;
 pub mod refs;
 pub mod rotate;
 pub mod settings;
@@ -55,4 +58,28 @@ fn pool_options() -> PgPoolOptions {
 /// Apply all pending migrations. Safe to call repeatedly.
 pub async fn migrate(pool: &PgPool) -> Result<()> {
     MIGRATOR.run(pool).await.context("migration failed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MIGRATOR;
+    use std::collections::BTreeMap;
+
+    /// Bug #265: two files with one number break every database that migrates.
+    #[test]
+    fn bug265_every_migration_has_its_own_number() {
+        let mut seen = BTreeMap::new();
+        for m in MIGRATOR
+            .migrations
+            .iter()
+            .filter(|m| !m.migration_type.is_down_migration())
+        {
+            if let Some(other) = seen.insert(m.version, &m.description) {
+                panic!(
+                    "two migrations with number {}: `{other}` and `{}`",
+                    m.version, m.description
+                );
+            }
+        }
+    }
 }

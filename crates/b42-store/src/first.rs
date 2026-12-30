@@ -68,7 +68,8 @@ pub async fn choose(pool: &PgPool, issue: i32, repo: Option<&str>) -> Result<Fir
     let mut tx = pool.begin().await?;
     hold::lock(&mut tx).await?;
     let found: Vec<(i64, String, String, bool, bool)> = sqlx::query_as(
-        "select b.id, r.name, b.state, coalesce(b.detail = 'dropped', false), \
+        "select b.id, r.name, b.state, coalesce(b.detail = 'dropped' \
+                    or (b.resume_state is null and b.detail like 'dropped: %'), false), \
                 exists (select 1 from step_runs s \
                         where s.bug_id = b.id and s.status = 'running') \
          from bugs b join repos r on r.id = b.repo_id \

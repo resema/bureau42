@@ -46,11 +46,10 @@ impl GhCli {
 }
 
 /// Whether the head of the pull request `v` of `repo` is in another repository (#183).
-/// GitHub sends `head.repo` with every pull request, null once the fork is deleted.
+/// GitHub sends `head.repo` with every pull request, null once the fork is deleted. An
+/// answer without it counts as a fork (#210).
 pub fn from_fork(v: &Value, repo: &str) -> bool {
-    let Some(head) = v["head"].get("repo") else {
-        return false;
-    };
+    let head = &v["head"]["repo"];
     // The base's own name, where it is there: it follows a rename of the repository.
     let base = v["base"]["repo"]["full_name"].as_str().unwrap_or(repo);
     !head["full_name"]
@@ -130,7 +129,13 @@ pub fn parse_check_runs(v: &Value, required: &[String]) -> CheckStatus {
     }
 }
 
-/// Whether every failed check of the check-runs answer `v` is an Actions job that failed
+/// How GitHub ends a job or run it never started: `cancelled` when, for example, no runner
+/// takes it (#223).
+fn may_not_have_started(conclusion: Option<&str>) -> bool {
+    matches!(conclusion, Some("failure" | "cancelled"))
+}
+
+/// Whether every failed check of the check-runs answer `v` is an Actions job that ended
 /// without running a single step (#182): a job that runs has steps, also when the code does not
 /// compile. The reason is GitHub's failure annotation. A check that is no Actions job (404)
 /// counts as started.
@@ -147,7 +152,7 @@ pub async fn not_started(gh: &Gh, repo: &str, v: &Value) -> Result<Option<NotSta
         let Some(id) = r["id"].as_i64() else {
             return Ok(None);
         };
-        if conclusion != Some("failure") {
+        if !may_not_have_started(conclusion) {
             return Ok(None);
         }
         let Some(job) = gh
@@ -197,7 +202,7 @@ pub async fn restart_ci(gh: &Gh, repo: &str, sha: &str) -> Result<()> {
         )
         .await?;
     for run in v["workflow_runs"].as_array().into_iter().flatten() {
-        if run["conclusion"] != "failure" {
+        if !may_not_have_started(run["conclusion"].as_str()) {
             continue;
         }
         let id = run["id"].as_i64().context("workflow run without id")?;
@@ -508,6 +513,18 @@ impl QueueForge for GhCli {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bug210_only_a_head_in_the_repository_is_not_from_a_fork() {
+        let fork = |head: Value| from_fork(&json!({"head": head}), "o/r");
+        assert!(!fork(json!({"repo": {"full_name": "O/R"}})));
+        assert!(fork(json!({"repo": {"full_name": "mallory/r"}})));
+        // A deleted fork, and answers that leave a field out.
+        assert!(fork(json!({"repo": null})));
+        assert!(fork(json!({"repo": {}})));
+        assert!(fork(json!({"sha": "h"})));
+        assert!(from_fork(&json!({}), "o/r"));
+    }
 
     #[test]
     fn bug173_a_tree_lists_files_and_says_when_it_is_cut() {

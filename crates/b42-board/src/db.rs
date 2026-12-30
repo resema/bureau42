@@ -7,12 +7,13 @@ use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{Feature, MilestoneNode, PlanView, Story, Waiting};
+use crate::plan::{self, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
+use b42_store::first::{self, Wait};
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashMap};
@@ -25,7 +26,32 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_today: shipped_today(pool).await?,
         shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
+        first: first_line(pool).await?,
     })
+}
+
+/// `first: demo#2, waits for …`: the chosen bug and what it waits for, without control
+/// characters; `None` without a choice.
+async fn first_line(pool: &PgPool) -> anyhow::Result<Option<String>> {
+    let Some(chosen) = first::read(pool).await? else {
+        return Ok(None);
+    };
+    let wait = first::waits_for(pool, usage::window_pu_from_env()?).await?;
+    let wait = match wait {
+        None => String::new(),
+        Some(Wait::PlanWindow { frees_at: Some(at) }) => {
+            format!(", waits for the plan window (frees {at})")
+        }
+        // Shorter than the words of first.rs, so a 40 column pane still shows why.
+        Some(Wait::UsageUnreadable { why }) => format!(", pu cannot be read: {why}"),
+        // These two name a thing; the words of every other wait are a clause of their own.
+        Some(wait @ (Wait::Ci | Wait::OtherBug)) => format!(", waits for {wait}"),
+        Some(wait) => format!(", {wait}"),
+    };
+    Ok(Some(plan::clean(&format!(
+        "first: {}#{}{wait}",
+        chosen.repo, chosen.issue
+    ))))
 }
 
 /// The open inbox items with their bodies, in the Inbox order.
@@ -425,29 +451,40 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     })
 }
 
+/// SQL that tells whether a question whose `column` of `questions` is `id` is still open
+/// (SYS-141). A question of a story or acceptance names its feature in `feature_id`.
+fn open_question(column: &str, id: &str) -> String {
+    format!(
+        "exists (select 1 from questions k join inbox_items i on i.id = k.inbox_item_id \
+         where k.{column} = {id} and i.answer is null)"
+    )
+}
+
 /// Both lanes, as of now.
 pub async fn load_steps(pool: &PgPool) -> anyhow::Result<StepsView> {
-    let features = sqlx::query(
+    let features = sqlx::query(&format!(
         "select r.name || ' F' || f.issue_number as reference, f.state, f.resume_state, \
                 exists (select 1 from step_runs s where s.feature_id = f.id \
                         and s.step = 'shape' and s.status = 'running') as shape_running, \
-                exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
-                        and i.answer is null) as needs_you \
+                (exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
+                         and i.answer is null) or {question}) as needs_you \
          from features f join repos r on r.id = f.repo_id \
          order by f.issue_number",
-    )
+        question = open_question("feature_id", "f.id")
+    ))
     .fetch_all(pool)
     .await?;
-    let bugs = sqlx::query(
+    let bugs = sqlx::query(&format!(
         "select r.name || '#' || b.issue_number as reference, b.state, b.resume_state, \
                 exists (select 1 from step_runs s where s.bug_id = b.id \
                         and s.step = 'fix' and s.status = 'running') as fix_running, \
-                exists (select 1 from inbox_items i where i.id = b.inbox_item_id \
-                        and i.answer is null) as needs_you \
+                (exists (select 1 from inbox_items i where i.id = b.inbox_item_id \
+                         and i.answer is null) or {question}) as needs_you \
          from bugs b join repos r on r.id = b.repo_id \
          where b.state <> 'done' or b.updated_at >= date_trunc('day', now()) \
          order by b.issue_number",
-    )
+        question = open_question("bug_id", "b.id")
+    ))
     .fetch_all(pool)
     .await?;
     let features: Vec<FeatureRow> = features
@@ -929,15 +966,17 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
     )
     .fetch_all(pool)
     .await?;
-    let stuck: Vec<(String, String, f64)> = sqlx::query_as(
+    let stuck: Vec<(String, String, f64)> = sqlx::query_as(&format!(
         "select r.name || ' F' || f.issue_number, f.state, \
                 extract(epoch from now() - f.updated_at)::float8 \
          from features f join repos r on r.id = f.repo_id \
          where f.state <> all ($1) and f.updated_at < now() - interval '1 hour' \
                and not exists (select 1 from inbox_items i where i.id = f.inbox_item_id \
                                and i.answer is null) \
+               and not {question} \
          order by f.updated_at",
-    )
+        question = open_question("feature_id", "f.id")
+    ))
     .bind(
         dbpane::FINAL_FEATURE_STATES
             .iter()

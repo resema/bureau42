@@ -1,4 +1,26 @@
-//! The `codex exec` command line.
+//! The `codex exec` command line and the run's Codex config.
+
+use crate::KEY_ENV;
+use b42_agent::HomeFile;
+
+/// The run's `.codex/config.toml` (#232). Codex would otherwise write the API key into
+/// `$CODEX_HOME/shell_snapshots`, which stays on disk after the run, and pass it to every command
+/// the model runs. ASSUMPTION: `codex exec` 0.180.0 honors both settings, as interactive mode did.
+///
+/// This does not stop a process from reading `/proc/<codex pid>/environ`.
+pub fn config_file() -> HomeFile {
+    HomeFile {
+        rel: ".codex/config.toml".into(),
+        content: format!(
+            "[features]\n\
+             shell_snapshot = false\n\
+             \n\
+             [shell_environment_policy]\n\
+             exclude = [\"{KEY_ENV}\"]\n"
+        ),
+        executable: false,
+    }
+}
 
 /// `codex exec --json` for one headless step. Flags as `codex exec --help` shows them for
 /// 0.180.0 (verified there, not on a run):

@@ -3,6 +3,8 @@
 //! database. The observer's minute is [`EVERY`] here (`$B42_OBSERVER_EVERY_S`); a unit test
 //! holds the production default.
 
+mod common;
+
 use b42::release;
 use sqlx::PgPool;
 use std::os::unix::net::UnixDatagram;
@@ -275,6 +277,22 @@ fn assert_log_without_observer(home: &Path, own: &str) {
     for word in ["observer", "no heartbeat", "cleared", "item unanswered"] {
         assert!(!log.contains(word), "{word:?} in daemon.log: {log}");
     }
+}
+
+/// Bug #198: the pane's cleanup also ends a `b42d` that ignores SIGTERM.
+#[tokio::test]
+async fn bug198_an_observer_pane_leaves_no_fake_daemon() {
+    let home = home("trap '' TERM; echo >>$dir/starts; while :; do sleep 0.1; done");
+    let pane = Pane::new(home.path(), Some("postgres://x:x@127.0.0.1:1/none"));
+    wait_for("the first start", AT_ONCE, async || {
+        starts(home.path()) == 1
+    })
+    .await
+    .unwrap();
+    assert!(!common::under(home.path()).is_empty(), "no daemon seen");
+
+    drop(pane);
+    common::assert_none_left(home.path());
 }
 
 #[tokio::test]
