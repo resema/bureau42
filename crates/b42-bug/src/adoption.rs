@@ -27,5 +27,24 @@ pub struct IssueText {
 
 /// Whether bureau42 takes the issue's title and body.
 pub fn accepted(issue: &IssueText, owner: &str, adoption: Option<&Adoption>) -> bool {
-    todo!()
+    if !issue.complete {
+        return false;
+    }
+    let owners = |login: &Option<String>| {
+        login
+            .as_deref()
+            .is_some_and(|l| l.eq_ignore_ascii_case(owner))
+    };
+    let Some(adopted) = adoption else {
+        return owners(&issue.author) && issue.changes.iter().all(|c| owners(&c.editor));
+    };
+    // Times of one fixed form compare as text.
+    let mut later = issue
+        .changes
+        .iter()
+        .filter(|c| c.at > adopted.changed_at)
+        .peekable();
+    let edited = later.peek().is_some();
+    later.all(|c| owners(&c.editor))
+        && (edited || (issue.title == adopted.title && issue.body == adopted.body))
 }
