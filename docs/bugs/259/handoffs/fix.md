@@ -7,7 +7,7 @@ A wait for a story slot is now visible. `cargo nextest run --workspace
 `crates/b42/tests/bug259.rs` among them. Clippy (`--all-targets -D warnings`)
 is clean. No test file was changed.
 
-- Migration `0050_story_slot_wait.sql` adds `stories.slot_wait_since`.
+- Migration `0054_story_slot_wait.sql` adds `stories.slot_wait_since`.
 - When the cap leaves a story without a slot, the scheduler sets the column and
   logs `b42d: story <feature id>/<story>: waits for a story slot, ...`, once
   per wait. This holds for `ready`, `building` and `queued` stories.
