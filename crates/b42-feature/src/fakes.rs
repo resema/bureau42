@@ -96,6 +96,13 @@ impl FakeDesign {
     }
 }
 
+impl FakeDesign {
+    /// bureau42's unkept answer to item `item`, recorded as decision `decision`.
+    pub fn answer_as_bureau42(&self, item: i64, option: &str, note: Option<&str>, decision: i64) {
+        todo!()
+    }
+}
+
 #[async_trait]
 impl FeatureInbox for FakeDesign {
     async fn raise(

@@ -312,6 +312,18 @@ impl Fake {
     }
 }
 
+impl Fake {
+    /// The owner's answer to item `item`, with its note.
+    pub fn answer_with_note(&self, item: i64, option: &str, note: Option<&str>) {
+        todo!()
+    }
+
+    /// bureau42's unkept answer to item `item`, recorded as decision `decision`.
+    pub fn answer_as_bureau42(&self, item: i64, option: &str, note: Option<&str>, decision: i64) {
+        todo!()
+    }
+}
+
 #[async_trait]
 impl IssueForge for Fake {
     /// Only what `close` closed is closed, as completed.
