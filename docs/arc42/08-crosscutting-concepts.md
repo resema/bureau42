@@ -311,9 +311,10 @@ window or a hit usage limit (SYS-38), and a bug put first (ADR-0043). All are
 judged where the run is recorded, under one lock, and all reach a lane as the
 same wait. A lane therefore never treats a hold as a failure and needs no rule
 of its own for a new one. Runs in flight and steps without an agent run are not
-held. The merge queue starts no entry under a pause or a deploy's hold; the
-other holds do not stop it. A manual `b42 step run` is a run like any other
-(`ASSUMPTION`).
+held. A pause and a deploy's hold (SYS-64) also hold new merges: the merge
+queue starts no entry under them. Only the bug put first, the plan window and
+the usage limit leave the merge queue alone. A manual `b42 step run` is a run
+like any other (`ASSUMPTION`).
 
 ## A bug put first
 
