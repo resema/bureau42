@@ -182,6 +182,20 @@ pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The link in focus and the open window of `plan_view`.
+pub async fn load_window(pool: &PgPool) -> anyhow::Result<(Option<String>, Option<String>)> {
+    todo!()
+}
+
+/// Store the link in focus and the open window in the one row of `plan_view`.
+pub async fn save_window(
+    pool: &PgPool,
+    link: Option<&str>,
+    open: Option<&str>,
+) -> anyhow::Result<()> {
+    todo!()
+}
+
 /// The feature with issue number `issue` (of `repo`, `owner/name` or its short name, when
 /// several repositories hold one); its id.
 pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> anyhow::Result<i64> {

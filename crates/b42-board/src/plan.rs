@@ -127,6 +127,14 @@ pub trait Shared {
     fn selected(&mut self) -> anyhow::Result<Option<i64>>;
     /// Store the selected feature.
     fn select(&mut self, feature: i64) -> anyhow::Result<()>;
+    /// The stored link in focus and the open window (`plan_view.link` and `open_window`).
+    fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
+        todo!()
+    }
+    /// Store the link in focus and the open window.
+    fn set_window(&mut self, link: Option<&str>, open: Option<&str>) -> anyhow::Result<()> {
+        todo!()
+    }
 }
 
 /// What the planning keys write through (arc42 05 "One rule for both ways in"): one method per
