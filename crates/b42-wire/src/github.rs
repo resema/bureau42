@@ -46,7 +46,13 @@ pub(crate) struct Listed {
     pub(crate) issue: Issue,
     /// Whether GitHub sent its `node_id`, as it does with every issue.
     pub(crate) has_id: bool,
+    /// Who wrote it; `None` when GitHub names nobody.
+    author: Option<String>,
 }
+
+/// How the hidden line of a bug bureau42 opened for a red acceptance test starts
+/// (`b42_feature::accept::bug_marker`).
+const BUG_MARKER: &str = "<!-- b42:acceptance feature=";
 
 /// Whether the latest rename of an issue's title was `owner`'s, or there was none.
 /// A rename by an unknown actor is not the owner's.
@@ -161,6 +167,7 @@ impl GitHub {
                     body: i["body"].as_str().unwrap_or_default().to_owned(),
                 },
                 has_id: i["node_id"].is_string(),
+                author: i["user"]["login"].as_str().map(str::to_owned),
             });
         }
         Ok(out)
@@ -504,9 +511,32 @@ impl IssueForge for GitHub {
         }))
     }
 
+    /// Whoever wrote them, except that an issue with bureau42's marker is listed only if the
+    /// owner or bureau42's own account wrote it: the monitor and Accept take it for theirs.
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
-        let listed = self.list_issues(repo, "bug").await?;
-        Ok(listed.into_iter().map(|l| l.issue).collect())
+        let owner = repo.github.split('/').next().unwrap_or_default();
+        // bureau42's own account, asked only when a marked issue is not the owner's.
+        let mut own = None;
+        let mut out = Vec::new();
+        for listed in self.list_issues(repo, "bug").await? {
+            if listed.issue.body.contains(BUG_MARKER) {
+                let Some(author) = &listed.author else {
+                    continue;
+                };
+                if !author.eq_ignore_ascii_case(owner) {
+                    if own.is_none() {
+                        let user = self.api("GET", "user", &[]).await?;
+                        let login = user["login"].as_str().context("user without login")?;
+                        own = Some(login.to_owned());
+                    }
+                    if !own.iter().any(|o| author.eq_ignore_ascii_case(o)) {
+                        continue;
+                    }
+                }
+            }
+            out.push(listed.issue);
+        }
+        Ok(out)
     }
 
     async fn intake_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
@@ -959,6 +989,44 @@ mod tests {
         assert!(!by_owner(json!([{"actor": {"login": "mallory"}}])));
         assert!(!by_owner(json!([{"actor": null}])));
         assert!(renamed_by_owner(&json!({"data": null}), "o").is_err());
+    }
+
+    #[tokio::test]
+    async fn sys157_a_marked_bug_counts_only_from_the_owner_or_bureau42() {
+        let dir = tempfile::tempdir().unwrap();
+        let marked = format!("{BUG_MARKER}3 test=t.py::t -->");
+        let issue = |number: i32, user: Value, body: &str| json!({"number": number, "title": "t", "body": body, "user": user});
+        let issues = json!([
+            issue(1, json!({"login": "O"}), &marked),
+            issue(2, json!({"login": "b42"}), &marked),
+            issue(3, json!({"login": "mallory"}), &marked),
+            issue(4, Value::Null, &marked),
+            issue(5, json!({"login": "mallory"}), "no marker"),
+        ]);
+        std::fs::write(dir.path().join("issues"), issues.to_string()).unwrap();
+        let bin = dir.path().join("gh");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$4\" = user ]; then echo '{{\"login\": \"b42\"}}'; \
+             else cat '{}/issues'; fi\n",
+            dir.path().display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hub = GitHub::new(
+            Gh::with_bin(bin.display().to_string()),
+            "https://github.com",
+        );
+        let repo = RepoRef {
+            id: 1,
+            name: "demo".into(),
+            github: "o/r".into(),
+            default_branch: "main".into(),
+        };
+
+        let open = hub.open_bugs(&repo).await.unwrap();
+
+        let numbers: Vec<i32> = open.iter().map(|i| i.number).collect();
+        assert_eq!(numbers, [1, 2, 5]);
     }
 
     #[tokio::test]
