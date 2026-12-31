@@ -396,6 +396,31 @@ async fn the_answer_reaches_the_next_step() {
     w.db.drop().await;
 }
 
+// ---- bug #357: the handoff the daemon writes answers into passes the markdown check
+
+#[tokio::test]
+async fn bug357_the_written_answer_leaves_a_blank_line_after_the_heading() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    // As the step left it, this handoff passes markdownlint.
+    let text = format!(
+        "# Handoff\n\n## State\n\nDone.\n\n## Assumptions\n\nnone\n\n\
+         ## Owner answers\n\nnone\n\n## Next\n\n- QUESTION: {ROWS}\n"
+    );
+    w.script_repro(repro().with_handoff(&text));
+    w.script_fix(fix());
+    w.script_ci(red());
+    w.drive(id).await;
+    w.answer(w.items().await[0].id, NOTE).await;
+    w.drive(id).await;
+
+    assert_eq!(w.answer_commits(), 1);
+    let file = w.file(REPRODUCE_PATH);
+    // MD022: a blank line below every heading.
+    assert!(file.contains("## Owner answers\n\n"), "{file}");
+    w.db.drop().await;
+}
+
 // ---- demo scenario 4
 
 #[tokio::test]

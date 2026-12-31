@@ -128,6 +128,54 @@ impl FakeGh {
     }
 }
 
+/// GitHub's answer to the read of one issue (`b42_gh::issue::read`): an open `bug`
+/// and `feature` issue created on 2026-12-20, with `edits` of its body as (time, editor).
+pub fn issue_answer(
+    title: &str,
+    body: &str,
+    author: Option<&str>,
+    edits: &[(&str, &str)],
+) -> String {
+    let edits: Vec<_> = edits
+        .iter()
+        .map(|(at, who)| serde_json::json!({"editedAt": at, "editor": {"login": who}}))
+        .collect();
+    serde_json::json!({"data": {"repository": {"issueOrPullRequest": {
+        "__typename": "Issue",
+        "title": title,
+        "body": body,
+        "state": "OPEN",
+        "createdAt": "2026-12-20T09:00:00Z",
+        "author": author.map(|a| serde_json::json!({"login": a})),
+        "labels": {"pageInfo": {"hasNextPage": false},
+            "nodes": [{"name": "bug"}, {"name": "feature"}]},
+        "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": edits},
+        "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": []}}}}})
+    .to_string()
+}
+
+impl FakeGh {
+    /// `build`, and answer the read of issue `n` (its call ends in `number=<n>`) with the
+    /// answer given for it. Every other call goes to the routes.
+    pub fn build_by_number(self, answers: &[(i32, String)]) -> (PathBuf, FakeGh) {
+        let (inner, fake) = self.build();
+        for (n, answer) in answers {
+            std::fs::write(fake.dir.join(format!("issue-{n}")), answer).unwrap();
+        }
+        let script = format!(
+            "#!/bin/sh\nfor a; do case \"$a\" in number=*) f=\"{dir}/issue-${{a#number=}}\"\n\
+             if [ -f \"$f\" ]; then echo \"$*\" >> '{dir}/calls.log'; cat \"$f\"; exit 0; fi ;;\n\
+             esac; done\nexec '{inner}' \"$@\"\n",
+            dir = fake.dir.display(),
+            inner = inner.display()
+        );
+        let bin = fake.dir.join("gh-by-number");
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (bin, fake)
+    }
+}
+
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")

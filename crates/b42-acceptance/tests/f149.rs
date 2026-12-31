@@ -41,8 +41,10 @@ case "$1 $2" in
 "api -X")
     case "$4" in
     graphql)
-        # Nobody edited or renamed an issue.
-        echo '{"data":{"node":{"userContentEdits":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]},"renames":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}' ;;
+        # The read of one issue: the owner's, never edited or renamed.
+        for a; do case "$a" in number=*) n=${a#number=} ;; esac; done
+        title=$(sed -n 's/.*"title":"\([^"]*\)".*/\1/p' "$S/issues/$n")
+        printf '{"data":{"repository":{"issueOrPullRequest":{"__typename":"Issue","title":"%s","body":"","state":"OPEN","createdAt":"2026-12-20T09:00:00Z","author":{"login":"owner"},"labels":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"feature"}]},"userContentEdits":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}\n' "$title" ;;
     *'/issues?labels=feature'*)
         printf '['; sep=
         for f in "$S"/issues/*; do
