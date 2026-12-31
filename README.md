@@ -83,6 +83,23 @@ old release and the database has the migrations of the backup. The `b42` you run
 must be new enough to know the flag: after a rollback, `current/b42` is the old
 one.
 
+A release that is built can be installed by hand, for example when a deploy
+that would repair the running build is blocked (ADR-0059). `<sha>` is the full
+name of its folder in `releases`:
+
+```sh
+~/.local/share/bureau42/current/b42 install <sha>
+```
+
+It holds new work, stops the daemon, backs up the database and restores that
+backup once, switches and waits 2 minutes for the heartbeat. It neither
+rehearses nor waits for running work: a step that runs is cut off. bureau42 is
+down while the backup is made and checked. When the backup fails, the old
+release starts again. When the new build does not beat, it goes back as a
+deploy does and exits with 1. It refuses while a deploy runs, and first ends one
+that died. If an install dies, run it again: `b42 install` and `b42 deploy` both
+finish it. Given the running commit, it backs up and restarts it.
+
 What the deploy needs can be stored in the settings file (below), so that it
 does not depend on the shell. An environment variable wins over the file:
 
