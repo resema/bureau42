@@ -29,10 +29,10 @@ Why `Some("")` is not a partial write:
 Checks in this attempt:
 
 - Tests of `b42-feature`, `b42`, `b42-board`, `b42-acceptance`, `b42-wire` and
-  `b42d`, run again in this attempt: 844 run, 843 passed, 1 failed (line 683).
-- `question_feature.rs` is the same as in the Test step's commit `422b611`
-  (`git diff` is empty), so there was nothing to revert on this branch. The
-  code is unchanged too.
+  `b42d`: 844 run, 843 passed, 1 failed (line 683, the same failure as in the
+  CI output).
+- Line 683 still expects `(None, None)`: the Test step's change has not reached
+  this branch. This attempt changes only this handoff.
 
 Checks in an earlier attempt, not repeated:
 
@@ -84,6 +84,10 @@ Claude on the owner's behalf (delegation to 02:30 CET): yes, change the test to 
 - For the Test step: change line 683 of `question_feature.rs` to
   `(Some(String::new()), None)` (inbox item 428 and the latest note). No
   migration. Build may not make this change.
+- QUESTION: CI stays red, and another Build attempt cannot fix it, until line
+  683 of `question_feature.rs` is changed. Will you have the Test step (or a
+  person) make the change agreed in item 428 on branch
+  `story/201/feature-questions`? I recommend the Test step.
 - A later Design or Cut run writes its handoff file anew, so earlier answer
   blocks in that file are gone. The answers still reach the pack.
 - `wrote` is not stored: a tick that stops between the gate and the rebuild
