@@ -501,6 +501,9 @@ impl FeatureLane {
         let n = f.issue_number;
         let br = branch(n);
         let pr = f.pr_number.context("designed without a pull request")?;
+        if self.held(f, repo).await? {
+            return Ok(Outcome::Waiting);
+        }
         let layout = Layout::default();
         let code = &self.ports.code;
 
@@ -522,19 +525,22 @@ impl FeatureLane {
         // is one (a send-back or a rerun).
         let previous = code.read_file(repo, &br, &stories_toml(n)).await?;
         let issue_block = format!("Feature #{n}: {}\n\n{}", f.title, f.body.trim());
+        let answers = self.answers_file(f).await?;
+        let answered = answers.as_ref().map_or(0, |(_, t)| t.chars().count());
         let pack = build_pack(&Inputs {
             issue: &issue_block,
             docs: &docs,
             layout,
             previous: previous.as_deref(),
             note: f.input.as_deref(),
-            limit: DEFAULT_LIMIT,
+            limit: DEFAULT_LIMIT.saturating_sub(answered),
         });
         let mut files = pack.files();
+        files.extend(answers);
         // The intent and the design commits' files (SYS-25: "the previous
         // step's result"). ASSUMPTION: every `docs/arc42/` file the pull
         // request changes; added in path order while the size limit allows.
-        let mut used: usize = pack.parts.iter().map(Part::chars).sum();
+        let mut used: usize = answered + pack.parts.iter().map(Part::chars).sum::<usize>();
         let mut extra: Vec<(String, String)> = Vec::new();
         if let Some(t) = code.read_file(repo, &br, &feature_md(n)).await? {
             extra.push(("12-feature.md".into(), t));
@@ -644,7 +650,6 @@ impl FeatureLane {
             Ok(t) => t,
             Err(m) => return self.retry_or_raise(f, "Cut", "Cut rejected", m).await,
         };
-        self.keep_handoff(f, Step::Cut, &brief).await?;
         // The branch holds the reviewed draft: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
         for s in &stories {
@@ -666,7 +671,7 @@ impl FeatureLane {
         f.input = None;
         f.retries = 0;
         f.transition(State::Cut)?;
-        store::save(&self.pool, f).await?;
+        self.save_step(f, Step::Cut, &hpath, &brief).await?;
         Ok(Outcome::Advanced)
     }
 
@@ -751,6 +756,10 @@ impl FeatureLane {
         let n = f.issue_number;
         f.pr_number.context("cut without a pull request")?;
         let Some(item) = f.inbox_item_id else {
+            // Before Check and before T2 is raised or passed.
+            if self.held(f, repo).await? {
+                return Ok(Outcome::Waiting);
+            }
             // SYS-31: the design and the plan are checked before T2 is decided; a revise round
             // sends the feature back once to the earliest step a finding names.
             let check = match self.gate(f, repo, Stage::T2).await? {
@@ -826,6 +835,9 @@ impl FeatureLane {
         let n = f.issue_number;
         let pr = f.pr_number.context("cut-ok without a pull request")?;
         let Some(entry) = f.queue_entry_id else {
+            if self.held(f, repo).await? {
+                return Ok(Outcome::Waiting);
+            }
             let id = self.ports.queue.enqueue(repo, pr, &branch(n)).await?;
             // Persist at once: a crash after this must not queue a second entry.
             f.queue_entry_id = Some(id);

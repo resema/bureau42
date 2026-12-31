@@ -586,6 +586,55 @@ async fn a_good_build_passes_each_step_in_order_and_leaves_nothing() {
     );
 }
 
+/// Set by a build's `b42d` script when it runs this test binary to read the agent table.
+const AS_DAEMON: &str = "B42_REHEARSAL_RUN_AS_DAEMON";
+
+/// No test of its own: what `b42d` does with the settings at its start, in the environment of
+/// the process that calls it.
+#[test]
+fn reads_the_agent_table_as_b42d_does() {
+    if std::env::var_os(AS_DAEMON).is_some()
+        && let Err(e) = b42_agents::Registry::from_env()
+    {
+        eprintln!("b42d: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+/// Bug #358: the settings file that the rehearsal names for its daemon must be readable by all
+/// that reads it, the agent table too.
+#[tokio::test]
+async fn a_build_whose_daemon_reads_the_agent_table_passes() {
+    let Some(notes) = in_child("a_build_whose_daemon_reads_the_agent_table_passes") else {
+        return;
+    };
+    let read: &'static str = Box::leak(
+        format!(
+            "{AS_DAEMON}=1 \"{}\" reads_the_agent_table_as_b42d_does --exact --nocapture \
+             9>&- || exit 1",
+            std::env::current_exe().unwrap().display()
+        )
+        .into_boxed_str(),
+    );
+    let builds = Builds {
+        old_first: read,
+        new_first: read,
+        ..Builds::default()
+    };
+    let w = World::new(notes, "agents", builds).await;
+
+    let (result, lines) = w
+        .run(Limits {
+            heartbeat: Duration::from_secs(8),
+            ..limits()
+        })
+        .await;
+
+    result.unwrap_or_else(|f| panic!("{f:?}\n{lines:#?}"));
+    assert_each_step_once(&lines);
+    w.assert_nothing_left();
+}
+
 #[tokio::test]
 async fn a_build_with_a_migration_starts_the_old_one_again_on_the_restored_empty_dump() {
     let Some(notes) =
