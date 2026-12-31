@@ -35,6 +35,14 @@ impl EventDecoder for CodexDecoder {
             return vec![];
         };
         match v.get("type").and_then(Value::as_str) {
+            Some("thread.started") => {
+                return v
+                    .get("thread_id")
+                    .and_then(Value::as_str)
+                    .map(|id| AgentEvent::Session(id.to_owned()))
+                    .into_iter()
+                    .collect();
+            }
             Some("turn.started") => self.turn_open = true,
             Some("turn.completed") if self.turn_open => self.turn_open = false,
             _ => return vec![],

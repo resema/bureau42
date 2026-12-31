@@ -39,6 +39,9 @@ impl IssueForge for Forge {
     async fn open_bugs(&self, repo: &RepoRef) -> anyhow::Result<Vec<Issue>> {
         self.fake.open_bugs(repo).await
     }
+    async fn intake_bugs(&self, repo: &RepoRef) -> anyhow::Result<Vec<Issue>> {
+        self.fake.intake_bugs(repo).await
+    }
     async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> anyhow::Result<i32> {
         self.fake.create_bug(repo, title, body).await
     }

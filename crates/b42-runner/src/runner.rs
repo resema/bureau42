@@ -691,7 +691,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             .then(|| PermissionWatch::new(agent, run_id, &home_dir));
         let mut rates = agent
             .plan_reading_file()
-            .filter(|_| caps.plan_readings)
+            .filter(|_| caps.usage_readings)
             .map(|f| RateLimitWatch::new(run_id, &home_dir, f));
         'run: loop {
             tokio::select! {
@@ -733,6 +733,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                         AgentEvent::BackgroundEnded(id) => {
                             background.remove(&id);
                         }
+                        // An interactive run so far has the id the runner chose.
+                        AgentEvent::Session(_) => {}
                     }
                 }
                 if typed_text.len() != typed_before {

@@ -30,22 +30,21 @@ fn owner() -> Value {
     json!({"login": "o", "type": "User"})
 }
 
-/// The issues `open_bugs` takes from a list that holds only `issue`.
+/// The issues `intake_bugs` takes from a list that holds only `issue`, whose read names the
+/// same author. `open_bugs` lists it all the same: open is not accepted.
 async fn taken(name: &str, issue: Value) -> Vec<Issue> {
+    let read = issue_answer("t", "b", issue["user"]["login"].as_str(), &[]);
     let (bin, _f) = FakeGh::new(name)
         .route(ISSUES, &json!([issue]).to_string())
-        .build();
+        .build_by_number(&[(7, read)]);
     let hub = GitHub::new(
         Gh::with_bin(bin.display().to_string()),
         "https://github.com",
     );
-    let repo = RepoRef {
-        id: 1,
-        name: "demo".into(),
-        github: "o/r".into(),
-        default_branch: "main".into(),
-    };
-    hub.open_bugs(&repo).await.unwrap()
+    let taken = hub.intake_bugs(&repo()).await.unwrap();
+    let open = hub.open_bugs(&repo()).await.unwrap();
+    assert_eq!(open.iter().map(|i| i.number).collect::<Vec<_>>(), [7]);
+    taken
 }
 
 #[tokio::test]
@@ -106,22 +105,20 @@ async fn bug210_an_issue_with_a_null_user_is_not_the_owners() {
     assert_eq!(taken("210-null-user", issue).await, vec![]);
 }
 
-/// The answer to the edits query: the label `bug` set at 12:00, the title renamed by
-/// `actor` an hour later.
+/// The read of the owner's issue 7, its title renamed by `actor`.
 fn renamed_by(actor: Value) -> String {
-    json!({"data": {"node": {
-        "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": []},
-        "timelineItems": {"nodes": [
-            {"createdAt": "2026-12-27T12:00:00Z", "label": {"name": "bug"}}]},
-        "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": [
-            {"createdAt": "2026-12-27T13:00:00Z", "actor": actor}]}}}})
-    .to_string()
+    let mut v: Value = serde_json::from_str(&issue_answer("t", "b", Some("o"), &[])).unwrap();
+    v["data"]["repository"]["issueOrPullRequest"]["timelineItems"]["nodes"] =
+        json!([{"createdAt": "2026-12-27T13:00:00Z", "actor": actor}]);
+    v.to_string()
 }
 
-fn hub_with_edits(name: &str, edits: FakeGh) -> (GitHub, FakeGh) {
+fn hub_with_edits(name: &str, edits: FakeGh, reads: &[(i32, String)]) -> (GitHub, FakeGh) {
     let issue = json!({"number": 7, "title": "t", "body": "b", "node_id": "I_7",
         "user": owner()});
-    let (bin, f) = edits.route(ISSUES, &json!([issue]).to_string()).build();
+    let (bin, f) = edits
+        .route(ISSUES, &json!([issue]).to_string())
+        .build_by_number(reads);
     let hub = GitHub::new(
         Gh::with_bin(bin.display().to_string()),
         "https://github.com",
@@ -146,10 +143,10 @@ async fn bug210_an_issue_whose_title_another_account_renamed_is_left_alone() {
         (json!({"login": "mallory"}), vec![]),
         (Value::Null, vec![]),
     ] {
-        let fake = FakeGh::new("210-title").route("POST graphql", &renamed_by(actor.clone()));
-        let (hub, f) = hub_with_edits("210-title", fake);
+        let fake = FakeGh::new("210-title");
+        let (hub, f) = hub_with_edits("210-title", fake, &[(7, renamed_by(actor.clone()))]);
         let got: Vec<i32> = hub
-            .open_bugs(&repo())
+            .intake_bugs(&repo())
             .await
             .unwrap()
             .iter()
@@ -167,8 +164,8 @@ async fn bug210_an_issue_whose_title_another_account_renamed_is_left_alone() {
 #[tokio::test]
 async fn bug210_a_failing_edits_query_takes_no_issue() {
     let fake = FakeGh::new("210-edits").fail("POST graphql", 502, "gh: Bad Gateway");
-    let (hub, _f) = hub_with_edits("210-edits", fake);
-    let e = hub.open_bugs(&repo()).await.unwrap_err();
+    let (hub, _f) = hub_with_edits("210-edits", fake, &[]);
+    let e = hub.intake_bugs(&repo()).await.unwrap_err();
     assert!(format!("{e:#}").contains("502"), "{e:#}");
 }
 
