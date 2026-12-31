@@ -137,7 +137,11 @@ impl<'a> PermissionWatch<'a> {
                         .fetch_optional(pool)
                         .await?;
                 if let Some((Some(answer), note)) = row {
-                    self.write_answer(&p.stem, &answer, note.as_deref())?;
+                    let by = store::answered_by(pool, p.item)
+                        .await
+                        .context("cannot read who answered the permission item")?;
+                    let author = by.unconfirmed.then_some(by.words.as_str());
+                    self.write_answer(&p.stem, &answer, note.as_deref(), author)?;
                     p.answered = true;
                 }
             }
@@ -147,11 +151,23 @@ impl<'a> PermissionWatch<'a> {
         Ok(())
     }
 
-    /// The answer file, written whole and renamed so the hook never reads half of it.
-    fn write_answer(&self, stem: &str, answer: &str, note: Option<&str>) -> Result<()> {
+    /// The answer file, written whole and renamed so the hook never reads half of it. `author`
+    /// is set unless the answer is the owner's; a deny message names it before the note.
+    fn write_answer(
+        &self,
+        stem: &str,
+        answer: &str,
+        note: Option<&str>,
+        author: Option<&str>,
+    ) -> Result<()> {
         let verdict = if answer == "allow" { "allow" } else { "deny" };
-        let text = match note.map(str::trim).filter(|n| !n.is_empty()) {
-            Some(n) => format!("{verdict}\n{n}\n"),
+        let note = note.map(str::trim).filter(|n| !n.is_empty());
+        let message = match (author.filter(|_| verdict == "deny"), note) {
+            (Some(a), Some(n)) => Some(format!("{a}: {n}")),
+            (a, n) => a.or(n).map(str::to_owned),
+        };
+        let text = match message {
+            Some(m) => format!("{verdict}\n{m}\n"),
             None => format!("{verdict}\n"),
         };
         let rel = Self::rel(format!("{stem}.answer"));
