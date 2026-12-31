@@ -22,7 +22,7 @@ pub enum HandoffScript {
 }
 
 /// A handoff with the four sections.
-pub const GOOD_HANDOFF: &str = "## State\nDone.\n\n## Assumptions\nNone.\n\n## Owner answers\nNone.\n\n## Next\nThe next step.\n";
+pub const GOOD_HANDOFF: &str = "## State\n\nDone.\n\n## Assumptions\n\nNone.\n\n## Owner answers\n\nNone.\n\n## Next\n\nThe next step.\n";
 
 pub struct StepScript {
     pub status: StepStatus,

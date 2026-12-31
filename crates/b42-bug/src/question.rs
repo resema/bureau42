@@ -64,7 +64,7 @@ fn section<'a>(text: &'a str, name: &str) -> Vec<(&'a str, bool)> {
 }
 
 /// Every line with its line end, each with whether it belongs to a fenced block.
-fn fenced_lines(text: &str) -> Vec<(&str, bool)> {
+pub(crate) fn fenced_lines(text: &str) -> Vec<(&str, bool)> {
     // The character and length of the open fence.
     let mut fence: Option<(char, usize)> = None;
     text.split_inclusive('\n')
@@ -93,7 +93,7 @@ fn opening_fence(line: &str) -> Option<(char, usize)> {
 }
 
 /// Level and title of a heading line.
-fn heading(line: &str) -> Option<(usize, &str)> {
+pub(crate) fn heading(line: &str) -> Option<(usize, &str)> {
     let level = line.chars().take_while(|&c| c == '#').count();
     let rest = &line[level..];
     (level > 0 && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
@@ -506,6 +506,8 @@ fn with_answers(handoff: &str, rows: &[Row]) -> String {
     } else if !text.ends_with('\n') {
         text.push('\n');
     }
+    // MD022: a blank line below the heading.
+    text.push('\n');
     let kept = join(body);
     let kept = kept.trim_start_matches(['\n', '\r']).trim_end();
     let lone = kept.trim().trim_start_matches(['-', '*']).trim();
