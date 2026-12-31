@@ -1,7 +1,8 @@
 //! Draws the bureau42 panel. Pure: no I/O, so it renders into any buffer.
 //! Colours are the click dummy's (Tokyo Night).
 
-use crate::model::{App, BoardView, Limits, Row, Tone, View};
+use crate::model::{App, BoardView, Limits, Prompt, Row, Tone, View};
+use crate::plan_render::prompt_line;
 use crate::prs_render::wrap;
 use ratatui::{
     buffer::Buffer,
@@ -274,11 +275,15 @@ impl Widget for Screen<'_> {
             put(buf, area, y + 1, b, bg);
         }
 
-        // Footer: hint (or the command Enter named), then the daemon line, as in the drawing
-        // (no rule between them).
+        // Footer: the prompt line of `p`, the message (e.g. the command Enter named) or the
+        // hint, then the daemon line, as in the drawing (no rule between them).
         if h >= 2 {
-            let hint = match &app.message {
-                Some(m) => Line::styled(clip(m, w), fg(YELLOW)),
+            let prompt = app.prompt().map(|p| match p {
+                Prompt::Pause(note) => prompt_line("pause, note", note, w),
+                Prompt::Resume => clip("resume? enter yes · esc no", w),
+            });
+            let hint = match prompt.or_else(|| app.message.as_ref().map(|m| clip(m, w))) {
+                Some(text) => Line::styled(text, fg(YELLOW)),
                 None => spread(
                     vec![],
                     Span::styled("enter answer · tab view · prefix+i", fg(DIM)),

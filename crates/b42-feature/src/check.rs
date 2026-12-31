@@ -694,7 +694,9 @@ impl FeatureLane {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        let fixed = chars(&listing) + chars(&index);
+        let answers = self.answers_file(f).await?;
+        let answered = answers.as_ref().map_or(0, |(_, t)| chars(t));
+        let fixed = chars(&listing) + chars(&index) + answered;
         let intent = code.read_file(repo, &br, &feature_md(n)).await?;
         // Issue, intent and cited sections get at most half of what is left.
         let pack = build_pack(&Inputs {
@@ -708,6 +710,7 @@ impl FeatureLane {
         let mut files = pack.files();
         files.push(("05-pr-files.md".into(), listing));
         files.push(("06-adr-index.md".into(), index));
+        files.extend(answers);
         let mut used = chars(&files.iter().map(|(_, t)| t.as_str()).collect::<String>());
         let mut left_out: Vec<String> = Vec::new();
 
