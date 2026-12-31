@@ -870,7 +870,8 @@ impl<'a> Deploy<'a> {
     /// Put the dump back if the live database's migrations changed. The dump is restored next
     /// to it and the two are renamed, so that nothing is lost: the broken one stays as
     /// `<db>_failed` until the next rollback. The pause goes from that one into the restored one
-    /// before it takes the live name.
+    /// before it takes the live name; when that fails again in a later run, the restored one
+    /// takes the name without it.
     async fn restore_live(&mut self) -> Result<()> {
         let db = self.database();
         let (restore, failed) = (format!("{db}_restore"), format!("{db}_failed"));
@@ -912,10 +913,17 @@ impl<'a> Deploy<'a> {
                 .bind(&failed)
                 .fetch_one(&mut admin)
                 .await?;
-        if kept {
-            self.carry_pause(&failed, &restore)
-                .await
-                .context("the pause was not copied into the restored database")?;
+        if kept && let Err(e) = self.carry_pause(&failed, &restore).await {
+            let e = e.context("the pause was not copied into the restored database");
+            // The run that renamed the live database fails here. A later one finds no live
+            // database and goes on, so that a copy that keeps failing does not leave it so.
+            if exists {
+                return Err(e);
+            }
+            let why = format!("{e:#}; check the pause, the last one is in {failed}");
+            self.log(&why);
+            // Into the Inbox item of the rollback.
+            self.j.reason = format!("{}; {why}", self.j.reason);
         }
         sqlx::query(&format!("alter database \"{restore}\" rename to \"{db}\""))
             .execute(&mut admin)
