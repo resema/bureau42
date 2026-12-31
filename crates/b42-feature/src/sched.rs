@@ -52,6 +52,7 @@
 //! and `shipped`), and the scheduler ticks `green`, `queued` and `exception` stories too.
 
 use crate::ports::FeatureInbox;
+use crate::ports::StepGate;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
 use crate::store::{self, Feature};
@@ -894,6 +895,13 @@ impl Slots {
             );
         }
         Ok(())
+    }
+}
+
+impl Scheduler {
+    /// Judge each step that starts a run by `gate`, not by Claude's window (#190, SYS-122).
+    pub fn with_gate(self, gate: Arc<dyn StepGate>) -> Scheduler {
+        todo!()
     }
 }
 

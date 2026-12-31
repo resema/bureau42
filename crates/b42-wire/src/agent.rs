@@ -371,6 +371,20 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
     }
 }
 
+impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
+    /// [`AgentRunner::execute_with`], told by `gate` whether the step of a bug put first could
+    /// start: while it could not, that bug holds no other run (#190, F188).
+    pub async fn execute_gated(
+        &self,
+        req: &p::StepRequest,
+        model: Option<&str>,
+        effort: Option<&str>,
+        gate: &dyn b42_feature::ports::StepGate,
+    ) -> Result<p::StepResult> {
+        todo!()
+    }
+}
+
 #[async_trait]
 impl p::StepRunner for AgentRunner<DockerCli, Keychain> {
     async fn run(&self, req: &p::StepRequest) -> Result<p::StepResult> {
