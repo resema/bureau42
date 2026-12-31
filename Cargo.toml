@@ -17,7 +17,6 @@ b42-pack = { path = "crates/b42-pack" }
 b42-agent = { path = "crates/b42-agent" }
 b42-agent-claude = { path = "crates/b42-agent-claude" }
 b42-agent-codex = { path = "crates/b42-agent-codex" }
-b42-agent-kimi = { path = "crates/b42-agent-kimi" }
 b42-agents = { path = "crates/b42-agents" }
 b42-runner = { path = "crates/b42-runner" }
 b42-store = { path = "crates/b42-store" }

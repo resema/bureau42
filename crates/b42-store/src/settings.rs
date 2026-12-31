@@ -46,19 +46,11 @@ struct Settings {
     /// The prices of the Codex models, by name (#190).
     #[serde(default)]
     codex_price: BTreeMap<String, Price>,
-    /// Dollars the Kimi runs may cost in a calendar month (F367).
-    kimi_monthly_budget_usd: Option<f64>,
-    /// Dollars the Kimi runs may cost in a calendar day (F367).
-    kimi_daily_budget_usd: Option<f64>,
-    /// The prices of the Kimi models, by name (F367).
-    #[serde(default)]
-    kimi_price: BTreeMap<String, Price>,
 }
 
-/// The billed budgets and prices of one agent, from its keys of the file
-/// (`{agent}_monthly_budget_usd` and so on, #190, F367); a budget `None`: not set.
+/// The Codex keys of the file (#190); a budget `None`: not set.
 #[derive(Debug, Default)]
-pub(crate) struct BilledSettings {
+pub(crate) struct CodexSettings {
     pub monthly_budget_usd: Option<f64>,
     pub daily_budget_usd: Option<f64>,
     pub prices: BTreeMap<String, Price>,
@@ -137,21 +129,12 @@ fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
     parse(&text).with_context(|| format!("invalid settings in {}", file.display()))
 }
 
-/// The billed budgets and prices of the agent `agent` ("codex", "kimi").
-pub(crate) fn billed(agent: &str) -> Result<BilledSettings> {
-    match agent {
-        "codex" => read(codex_in),
-        "kimi" => read(kimi_in),
-        _ => anyhow::bail!("no billed settings for the agent {agent:?}"),
-    }
-}
-
 /// The Codex budgets and prices.
-pub(crate) fn codex() -> Result<BilledSettings> {
-    billed("codex")
+pub(crate) fn codex() -> Result<CodexSettings> {
+    read(codex_in)
 }
 
-/// The whole file, as every reader takes it: an invalid figure stops each of them.
+/// The whole file, as every reader takes it: an invalid Codex figure stops each of them.
 fn settings_in(text: &str) -> Result<Settings> {
     let settings = toml::from_str::<Settings>(text)?;
     let valid = |key: &str, v: f64| {
@@ -161,54 +144,30 @@ fn settings_in(text: &str) -> Result<Settings> {
         );
         Ok(())
     };
-    for (agent, monthly, daily, prices) in [
-        (
-            "codex",
-            &settings.codex_monthly_budget_usd,
-            &settings.codex_daily_budget_usd,
-            &settings.codex_price,
-        ),
-        (
-            "kimi",
-            &settings.kimi_monthly_budget_usd,
-            &settings.kimi_daily_budget_usd,
-            &settings.kimi_price,
-        ),
-    ] {
-        if let Some(usd) = monthly {
-            valid(&format!("{agent}_monthly_budget_usd"), *usd)?;
-        }
-        if let Some(usd) = daily {
-            valid(&format!("{agent}_daily_budget_usd"), *usd)?;
-        }
-        for (model, price) in prices {
-            for (field, v) in [
-                ("input", price.input),
-                ("cached_input", price.cached_input),
-                ("output", price.output),
-            ] {
-                valid(&format!("{agent}_price.{model:?}.{field}"), v)?;
-            }
+    if let Some(usd) = settings.codex_monthly_budget_usd {
+        valid("codex_monthly_budget_usd", usd)?;
+    }
+    if let Some(usd) = settings.codex_daily_budget_usd {
+        valid("codex_daily_budget_usd", usd)?;
+    }
+    for (model, price) in &settings.codex_price {
+        for (field, v) in [
+            ("input", price.input),
+            ("cached_input", price.cached_input),
+            ("output", price.output),
+        ] {
+            valid(&format!("codex_price.{model:?}.{field}"), v)?;
         }
     }
     Ok(settings)
 }
 
-fn codex_in(text: &str) -> Result<BilledSettings> {
+fn codex_in(text: &str) -> Result<CodexSettings> {
     let settings = settings_in(text)?;
-    Ok(BilledSettings {
+    Ok(CodexSettings {
         monthly_budget_usd: settings.codex_monthly_budget_usd,
         daily_budget_usd: settings.codex_daily_budget_usd,
         prices: settings.codex_price,
-    })
-}
-
-fn kimi_in(text: &str) -> Result<BilledSettings> {
-    let settings = settings_in(text)?;
-    Ok(BilledSettings {
-        monthly_budget_usd: settings.kimi_monthly_budget_usd,
-        daily_budget_usd: settings.kimi_daily_budget_usd,
-        prices: settings.kimi_price,
     })
 }
 
