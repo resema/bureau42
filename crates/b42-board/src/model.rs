@@ -543,6 +543,22 @@ impl App {
     }
 }
 
+/// What `p` on the board writes through: the same pause and resume as the commands. An error is
+/// shown on the board.
+pub trait Writer {
+    /// Pause, with the typed note.
+    fn pause(&mut self, note: Option<&str>) -> anyhow::Result<()>;
+    /// Resume.
+    fn resume(&mut self) -> anyhow::Result<()>;
+}
+
+impl App {
+    /// A panel whose `p` writes through `writer`; without one nothing is stored.
+    pub fn with_writer(self, writer: Box<dyn Writer>) -> App {
+        todo!()
+    }
+}
+
 /// The keys the panel knows, independent of the terminal library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {

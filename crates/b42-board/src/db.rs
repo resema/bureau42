@@ -93,6 +93,16 @@ pub async fn load_pause(pool: &PgPool) -> anyhow::Result<Option<b42_store::pause
     b42_store::pause::current(pool).await
 }
 
+/// Pause as `b42 pause` does, recorded as made from the board by `who`.
+pub async fn pause_from_board(pool: &PgPool, who: &str, note: Option<&str>) -> anyhow::Result<()> {
+    todo!()
+}
+
+/// Resume as `b42 resume` does, recorded as made from the board by `who`.
+pub async fn resume_from_board(pool: &PgPool, who: &str) -> anyhow::Result<()> {
+    todo!()
+}
+
 /// The milestones, each with its features and their stories, as of now; the
 /// features without a milestone come last as the group `no milestone`. A dropped feature is not
 /// shown.
