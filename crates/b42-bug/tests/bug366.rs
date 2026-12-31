@@ -10,8 +10,7 @@ use b42_bug::{Lane, Outcome, Ports};
 use common::TestDb;
 use std::sync::Arc;
 
-const QUESTION: &str = "Change `tests/test_model.py` line 2 from `assert False` to \
-                        `assert total() == 0`?";
+const QUESTION: &str = "TEST CHANGE: tests/test_model.py:2: expect `assert total() == 0`";
 const YES: &str = "Yes, change that line.";
 
 #[tokio::test]

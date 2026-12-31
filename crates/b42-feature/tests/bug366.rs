@@ -13,8 +13,7 @@ use b42_feature::story::{Ports, StoryLane};
 use common::TestDb;
 use std::sync::Arc;
 
-const QUESTION: &str = "Change `tests/test_writer.py` line 2 from `assert False` to \
-                        `assert export() == 2`?";
+const QUESTION: &str = "TEST CHANGE: tests/test_writer.py:2: expect `assert export() == 2`";
 const YES: &str = "Yes, change that line.";
 
 #[tokio::test]
