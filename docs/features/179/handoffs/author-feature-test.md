@@ -42,6 +42,16 @@
 - Owner, 2026-12-31 (story text): the Test step starts from `author.rs` and
   `author_lanes.rs` of commit b6d6ec1.
 
+Inbox item 600:
+
+```text
+Question:
+`DbInbox` in `crates/b42-wire/src/inbox.rs` is outside this story's paths, but it builds `b42_feature::Answer` and passes no author on. It only puts bureau42's words in front of a non-empty note. So in the daemon a `retry` without a note does not name bureau42, and one with a note reads "Owner's note:" above the words unless the lane reads them from the note. May this story change that file too?
+
+Answer:
+Claude on the owner's behalf: yes. This story may change crates/b42-wire/src/inbox.rs as far as needed to pass the author (owner or bureau42) on in b42_feature::Answer, so a retry without a note still names bureau42 and a note by bureau42 never reads as the owner's. Change nothing else in that file. Keep FeatureInbox::answer returning Option<Answer> working for question_story.rs, question_accept.rs and question_feature.rs.
+```
+
 ## Next
 
 - QUESTION: `DbInbox` in `crates/b42-wire/src/inbox.rs` is outside this story's
