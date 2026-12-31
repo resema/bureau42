@@ -29,8 +29,15 @@ rule would reject handoffs that existing tests expect to be accepted.
   backtick.
 
 ## Owner answers
+Inbox item 529:
 
-none
+```text
+Question:
+Should `handoff::read` apply MD022 in full? Test files with tight headings would have to change first.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): yes, apply MD022 in full, as CI does: a partial check still lets CI go red, which is the bug. Change the test files and fixtures with tight headings first (in this fix, they are test data, not behaviour).
+```
 
 ## Next
 
