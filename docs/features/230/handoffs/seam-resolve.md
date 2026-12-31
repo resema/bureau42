@@ -30,9 +30,18 @@
   files only, not to `crates/b42-wire/tests/agent.rs`.
 
 ## Owner answers
-
 - The note on this rerun: resolve the conflict with the new main; keep this
   story's contract and what main added.
+
+Inbox item 554:
+
+```text
+Question:
+May story `seam` also edit `crates/b42-wire/tests/agent.rs` (add it to the story's paths)? Without that change CI cannot pass, as F190's test adapter does not fit this story's contract. No test case changes.
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): yes: crates/b42-wire/tests/agent.rs is now in the story's paths (database row). Change only impl AgentCli for Probe as shown (transcript, defaults, api_hosts, login_forms forwarded to inner); no test case changes.
+```
 
 ## Next
 
