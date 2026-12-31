@@ -295,6 +295,20 @@ async fn bug198_an_observer_pane_leaves_no_fake_daemon() {
     common::assert_none_left(home.path());
 }
 
+/// Bug #380: a killed test binary runs no `Drop`.
+#[test]
+fn bug380_a_killed_observer_test_leaves_nothing_running() {
+    if let Some(home) = common::helper_home() {
+        let pane = Pane::new(&home, Some("postgres://x:x@127.0.0.1:1/none"));
+        common::stay(&home, pane.child.id());
+    }
+    let home = home(STAYS);
+    common::assert_ends_with_its_test(
+        "bug380_a_killed_observer_test_leaves_nothing_running",
+        home.path(),
+    );
+}
+
 #[tokio::test]
 async fn scenario_the_observer_shows_that_it_is_alive() {
     let db = Db::new().await;
