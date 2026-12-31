@@ -328,8 +328,9 @@ impl IssueForge for Fake {
         Ok(self.with(|s| s.issues.clone()))
     }
 
+    /// Every issue is accepted.
     async fn intake_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
-        todo!()
+        Ok(self.with(|s| s.issues.clone()))
     }
 
     /// Numbers from 1001 on.

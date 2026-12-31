@@ -139,12 +139,12 @@ impl Lane {
         Policy::from_toml(toml.as_deref())
     }
 
-    /// SYS-1: record every open `bug` issue not yet known; returns how many
-    /// were new. Safe to call repeatedly.
+    /// SYS-1: record every accepted open `bug` issue not yet known; returns how
+    /// many were new. Safe to call repeatedly.
     pub async fn intake(&self, repo_id: i64) -> Result<usize> {
         let repo = self.repo(repo_id).await?;
         let mut new = 0;
-        for i in self.ports.forge.open_bugs(&repo).await? {
+        for i in self.ports.forge.intake_bugs(&repo).await? {
             if store::insert_new(&self.pool, repo.id, i.number, &i.title, &i.body).await? {
                 new += 1;
             }

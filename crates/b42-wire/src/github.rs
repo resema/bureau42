@@ -26,7 +26,8 @@ pub struct GitHub {
     pub gh: Gh,
     /// Where git pushes to: `<git_base>/<owner/name>.git`.
     pub git_base: String,
-    /// Where the owner hears of an issue left alone (#183); silent without it.
+    /// Where the owner hears of an issue left alone (#183), and where adoptions are read;
+    /// silent and without adoptions without it.
     pub inbox: Option<(PgPool, Arc<dyn Notifier>)>,
 }
 
@@ -40,56 +41,11 @@ impl Default for GitHub {
     }
 }
 
-/// The body edits of an issue, the renames of its title and the times its labels were set.
-/// REST's issue events do not record body edits, so this is GraphQL.
-const EDITS_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on Issue { \
-    lastEditedAt editor { login } \
-    userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { editedAt editor { login } } } \
-    timelineItems(itemTypes: [LABELED_EVENT], last: 100) { \
-    nodes { ... on LabeledEvent { createdAt label { name } } } } \
-    renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 100) { \
-    pageInfo { hasPreviousPage } \
-    nodes { ... on RenamedTitleEvent { createdAt actor { login } } } } } } }";
-
-/// Whether someone but `owner` edited the body or renamed the title after `label` was last
-/// set, by the answer to [`EDITS_QUERY`]. An edit of an unknown account counts, and so does
-/// every edit when no setting of the label shows, or when the edits or renames do not fit
-/// one page.
-fn edited_by_others(v: &Value, label: &str, owner: &str) -> Result<bool> {
-    let issue = &v["data"]["node"];
-    let edits = issue["userContentEdits"]["nodes"]
-        .as_array()
-        .context("issue answer without its edits")?;
-    let renames = issue["renames"]["nodes"]
-        .as_array()
-        .context("issue answer without its renames")?;
-    if issue["userContentEdits"]["pageInfo"]["hasNextPage"] == true
-        || issue["renames"]["pageInfo"]["hasPreviousPage"] == true
-    {
-        return Ok(true);
-    }
-    // GitHub's times are all `YYYY-MM-DDTHH:MM:SSZ`: they compare as text.
-    let set_at = issue["timelineItems"]["nodes"]
-        .as_array()
-        .context("issue answer without its timeline")?
-        .iter()
-        .filter(|e| {
-            e["label"]["name"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(label))
-        })
-        .filter_map(|e| e["createdAt"].as_str())
-        .max()
-        .unwrap_or_default();
-    let other = |at: &Value, editor: &Value| {
-        at.as_str().is_some_and(|at| at >= set_at)
-            && !editor["login"]
-                .as_str()
-                .is_some_and(|l| l.eq_ignore_ascii_case(owner))
-    };
-    Ok(other(&issue["lastEditedAt"], &issue["editor"])
-        || edits.iter().any(|e| other(&e["editedAt"], &e["editor"]))
-        || renames.iter().any(|r| other(&r["createdAt"], &r["actor"])))
+/// One open issue as the list shows it.
+pub(crate) struct Listed {
+    pub(crate) issue: Issue,
+    /// Whether GitHub sent its `node_id`, as it does with every issue.
+    pub(crate) has_id: bool,
 }
 
 /// Whether the latest rename of an issue's title was `owner`'s, or there was none.
@@ -171,10 +127,9 @@ fn all_xml(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 impl GitHub {
-    /// Open issues (not pull requests) with `label` that the repository's owner wrote, and
-    /// whose title and body nobody else changed since the label was set (#183). A field
-    /// GitHub leaves out means "not the owner's" (#210).
-    async fn open_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Issue>> {
+    /// Every open issue (not pull request) with `label`, whoever wrote it: listed, not
+    /// accepted.
+    pub(crate) async fn list_issues(&self, repo: &RepoRef, label: &str) -> Result<Vec<Listed>> {
         let v = self
             .api(
                 "GET",
@@ -185,8 +140,6 @@ impl GitHub {
                 &[],
             )
             .await?;
-        // ASSUMPTION: bureau42 runs as the account that owns `owner/name`.
-        let owner = repo.github.split('/').next().unwrap_or_default();
         let mut out = Vec::new();
         // The issues API lists pull requests too.
         for i in v
@@ -201,86 +154,16 @@ impl GitHub {
             let Some(title) = i["title"].as_str() else {
                 continue;
             };
-            // GitHub sends `user` with every issue, null when the account is gone.
-            let author = i["user"]["login"].as_str();
-            if !author.is_some_and(|a| a.eq_ignore_ascii_case(owner)) {
-                let why = format!("written by {}", author.unwrap_or("a deleted account"));
-                self.left_alone(repo, number, "not the owner's", &why).await;
-                continue;
-            }
-            // GitHub sends `node_id` with every issue.
-            let Some(id) = i["node_id"].as_str() else {
-                let why = "GitHub sent no id for it, so its edits cannot be checked";
-                self.left_alone(repo, number, "not the owner's", why).await;
-                continue;
-            };
-            let edits = self
-                .api("POST", "graphql", &[("query", EDITS_QUERY), ("id", id)])
-                .await?;
-            if edited_by_others(&edits, label, owner)? {
-                let why = format!(
-                    "its title or body was changed by another account after the label \
-                     `{label}` was set. To accept them as they are now, remove the label \
-                     and set it again"
-                );
-                self.left_alone(repo, number, "changed by another", &why)
-                    .await;
-                continue;
-            }
-            out.push(Issue {
-                number,
-                title: title.to_owned(),
-                body: i["body"].as_str().unwrap_or_default().to_owned(),
+            out.push(Listed {
+                issue: Issue {
+                    number,
+                    title: title.to_owned(),
+                    body: i["body"].as_str().unwrap_or_default().to_owned(),
+                },
+                has_id: i["node_id"].is_string(),
             });
         }
         Ok(out)
-    }
-
-    /// Tell the owner, once per issue and `reason`, that an issue is left alone. The issue's
-    /// own text stays out of the item. A failure is logged; the next pass tries again.
-    async fn left_alone(&self, repo: &RepoRef, issue: i32, reason: &str, why: &str) {
-        let Some((pool, notifier)) = &self.inbox else {
-            return;
-        };
-        let subject = format!("issue #{issue}");
-        let title = format!("Issue #{issue} is left alone: {reason}");
-        let body = format!(
-            "bureau42 starts no work for https://github.com/{}/issues/{issue}: {why}.",
-            repo.github
-        );
-        let added: Result<bool> = async {
-            let mut tx = pool.begin().await?;
-            // The bug and the feature intake may see one issue at the same time.
-            sqlx::query(
-                "select pg_advisory_xact_lock(hashtext(current_schema() || ':left-alone'), $1)",
-            )
-            .bind(repo.id as i32)
-            .execute(&mut *tx)
-            .await?;
-            let rows = sqlx::query(
-                "insert into inbox_items (kind, subject, title, body, options, repo_id) \
-                 select 'exception', $1, $2, $3, '{ok}', $4 where not exists \
-                 (select 1 from inbox_items where repo_id = $4 and subject = $1 and title = $2)",
-            )
-            .bind(&subject)
-            .bind(&title)
-            .bind(&body)
-            .bind(repo.id)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            tx.commit().await?;
-            Ok(rows == 1)
-        }
-        .await;
-        match added {
-            Ok(true) => {
-                let (n, head) = (notifier.clone(), format!("{subject} needs you"));
-                let _ = tokio::task::spawn_blocking(move || n.notify(&head, &title)).await;
-            }
-            Ok(false) => {}
-            Err(e) => eprintln!("b42d: {}: {title}: {e:#}", repo.github),
-        }
     }
 
     /// Close the issue as completed.
@@ -622,11 +505,12 @@ impl IssueForge for GitHub {
     }
 
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
-        self.open_issues(repo, "bug").await
+        let listed = self.list_issues(repo, "bug").await?;
+        Ok(listed.into_iter().map(|l| l.issue).collect())
     }
 
-    async fn intake_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
-        todo!()
+    async fn intake_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
+        self.accepted_issues(repo, "bug").await
     }
 
     async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
@@ -976,7 +860,7 @@ impl CodeHost for GitHub {
 #[async_trait]
 impl b42_feature::FeatureForge for GitHub {
     async fn open_features(&self, repo: &RepoRef) -> Result<Vec<Issue>> {
-        self.open_issues(repo, "feature").await
+        self.accepted_issues(repo, "feature").await
     }
 
     async fn title_by_owner(&self, repo: &RepoRef, number: i32) -> Result<bool> {
@@ -1048,36 +932,19 @@ mod tests {
         fn notify(&self, _title: &str, _body: &str) {}
     }
 
-    /// The answer to the edits query: the label set at 12:00, then `edits` as (time, editor).
-    fn node(edits: &[(&str, &str)]) -> Value {
+    /// The answer to the read of an issue by `author`, with `edits` of its body as
+    /// (time, editor).
+    fn read_answer(author: &str, edits: &[(&str, &str)]) -> Value {
         let nodes: Vec<Value> = edits
             .iter()
             .map(|(at, who)| json!({"editedAt": at, "editor": {"login": who}}))
             .collect();
-        json!({"data": {"node": {
-            "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
-            "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []},
-            "timelineItems": {"nodes": [
-                {"createdAt": "2026-12-27T12:00:00Z", "label": {"name": "bug"}}]}}}})
-    }
-
-    #[test]
-    fn bug183_only_another_accounts_edit_after_the_label_counts() {
-        let changed = |edits: &[(&str, &str)]| edited_by_others(&node(edits), "bug", "o").unwrap();
-        let (before, after) = ("2026-12-27T11:00:00Z", "2026-12-27T13:00:00Z");
-        assert!(!changed(&[]));
-        assert!(!changed(&[(before, "mallory")]));
-        assert!(!changed(&[(after, "o")]));
-        assert!(changed(&[(after, "mallory")]));
-        // The owner's later edit does not take another's text back.
-        assert!(changed(&[
-            ("2026-12-27T14:00:00Z", "o"),
-            (after, "mallory")
-        ]));
-        // No setting of this label shows: every edit counts.
-        let v = node(&[(before, "mallory")]);
-        assert!(edited_by_others(&v, "feature", "o").unwrap());
-        assert!(edited_by_others(&json!({"data": {"node": null}}), "bug", "o").is_err());
+        let none = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
+        json!({"data": {"repository": {"issueOrPullRequest": {
+            "__typename": "Issue", "title": "t", "body": "b", "state": "OPEN",
+            "createdAt": "2026-12-27T11:00:00Z", "author": {"login": author},
+            "labels": none, "timelineItems": none,
+            "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": nodes}}}}})
     }
 
     #[test]
@@ -1092,27 +959,6 @@ mod tests {
         assert!(!by_owner(json!([{"actor": {"login": "mallory"}}])));
         assert!(!by_owner(json!([{"actor": null}])));
         assert!(renamed_by_owner(&json!({"data": null}), "o").is_err());
-    }
-
-    #[test]
-    fn bug210_another_accounts_rename_after_the_label_counts() {
-        let renamed = |at: &str, actor: Value| {
-            let mut v = node(&[]);
-            v["data"]["node"]["renames"]["nodes"] = json!([{"createdAt": at, "actor": actor}]);
-            edited_by_others(&v, "bug", "o").unwrap()
-        };
-        let (before, after) = ("2026-12-27T11:00:00Z", "2026-12-27T13:00:00Z");
-        assert!(!renamed(before, json!({"login": "mallory"})));
-        assert!(!renamed(after, json!({"login": "O"})));
-        assert!(renamed(after, json!({"login": "mallory"})));
-        assert!(renamed(after, Value::Null));
-        // Renames that do not fit one page count.
-        let mut v = node(&[]);
-        v["data"]["node"]["renames"]["pageInfo"]["hasPreviousPage"] = json!(true);
-        assert!(edited_by_others(&v, "bug", "o").unwrap());
-        // An answer without the renames is an error, not "none".
-        v["data"]["node"]["renames"] = Value::Null;
-        assert!(edited_by_others(&v, "bug", "o").is_err());
     }
 
     #[tokio::test]
@@ -1132,11 +978,14 @@ mod tests {
             {"number": 8, "node_id": "I8", "title": "t", "body": "b", "user": {"login": "m"}}
         ]);
         std::fs::write(dir.path().join("issues"), issues.to_string()).unwrap();
-        let edits = node(&[("2026-12-27T13:00:00Z", "m")]);
-        std::fs::write(dir.path().join("edits"), edits.to_string()).unwrap();
+        let edited = read_answer("o", &[("2026-12-27T13:00:00Z", "m")]);
+        std::fs::write(dir.path().join("issue-7"), edited.to_string()).unwrap();
+        let strangers = read_answer("m", &[]);
+        std::fs::write(dir.path().join("issue-8"), strangers.to_string()).unwrap();
         let bin = dir.path().join("gh");
         let script = format!(
-            "#!/bin/sh\ncase \"$4\" in graphql) cat '{0}/edits' ;; *) cat '{0}/issues' ;; esac\n",
+            "#!/bin/sh\nfor a; do case \"$a\" in number=*) exec cat \"{0}/issue-${{a#number=}}\" ;; \
+             esac; done\ncat '{0}/issues'\n",
             dir.path().display()
         );
         std::fs::write(&bin, script).unwrap();
@@ -1154,7 +1003,7 @@ mod tests {
         };
 
         for _ in 0..2 {
-            assert_eq!(hub.open_bugs(&repo).await.unwrap(), vec![]);
+            assert_eq!(hub.intake_bugs(&repo).await.unwrap(), vec![]);
         }
 
         let told: Vec<String> =
