@@ -2,12 +2,12 @@
 
 ## State
 
-- **CI will still fail: 3 tests are red** because their fake `gh` does not
-  answer the read of an issue (see `## Next`). This step may not change test
-  files, so they are unchanged.
-- With those two fakes taught (temporarily, then reverted), all 1301 tests of
-  `b42-bug`, `b42`, `b42-board`, `b42-acceptance`, `b42-feature`, `b42-wire`,
-  `b42d` and `b42-queue` passed. No further product change is needed for them.
+- All 1303 tests of `b42-bug`, `b42`, `b42-board`, `b42-acceptance`,
+  `b42-feature`, `b42-wire`, `b42d` and `b42-queue` pass. `cargo fmt --check`,
+  `cargo clippy --all-targets -- -D warnings` and the doc tests pass too.
+- The CI failures handed to this round (`bug246.rs`, `f149.rs`) no longer
+  happen. Per the owner's note, their fake `gh` was taught by hand (318b6fe).
+  This round changed no code and no test, only this handoff.
 - `crates/b42-wire/src/adoption.rs` holds the intake of both lanes. It reads
   each listed issue with `b42_gh::issue::read`, applies the rule of s1 to that
   answer and hands on that answer's title and body.
@@ -16,9 +16,10 @@
 - New after owner answer 558: `open_bugs` leaves out an issue with bureau42's
   marker unless the owner or bureau42's own account wrote it. So the monitor
   and Accept ignore a stranger's marked issue, and intake leaves it alone.
-- That has one unit test in `github.rs`, on `open_bugs` only:
+- That has a unit test in `github.rs`, on `open_bugs`:
   `sys157_a_marked_bug_counts_only_from_the_owner_or_bureau42`. The two tests
-  the owner asked for (monitor, Accept) are not written.
+  the owner asked for (monitor, Accept) are in
+  `crates/b42-wire/tests/adoption.rs` and pass.
 - The old edits query and `edited_by_others` are removed, with their two unit
   tests in `github.rs`:
   `bug183_only_another_accounts_edit_after_the_label_counts` and
@@ -26,8 +27,8 @@
 - The unit test `bug183_the_owner_is_told_once_of_each_issue_left_alone` in
   `github.rs` calls `intake_bugs` and answers reads in the shape of s2. Its
   expected item titles are unchanged. The story does not list it.
-- Clippy with `-D warnings` on `b42-wire` finished. Cargo warns that `b42-auto`
-  is an unused dependency.
+- Cargo warns of unused dependencies in manifests outside this story (for
+  example `b42-auto` in `b42-bug`). Clippy does not fail on them.
 
 ## Assumptions
 
@@ -57,30 +58,13 @@
 - Inbox item 558: the monitor and Accept check the author of a marked issue,
   with a test for each.
 
-Inbox item 569:
-
-```text
-Question:
-who teaches the fake `gh` in `crates/b42-wire/tests/bug246.rs` and `crates/b42-acceptance/tests/f149.rs` (inbox item 556)? Build may not change test files. The Test step can, as below, or the owner can allow Build to.
-
-Answer:
-Claude on the owner's behalf (delegation to ~17:40 CET): the Test step: back to Test, then Build. Test teaches the fake gh of crates/b42-wire/tests/bug246.rs and crates/b42-acceptance/tests/f149.rs to answer the read of an issue, and writes the two tests the owner asked for in 558: a stranger's issue with bureau42's marker neither stands in for the monitor's bug nor is reported by Accept.
-```
+- Inbox item 569: the Test step teaches the two fakes and writes the two tests
+  of item 558.
+- Owner's note on this round: those test changes were made by hand (318b6fe,
+  bug #366); change no test and finish only what CI still reports.
 
 ## Next
 
-- QUESTION: who teaches the fake `gh` in `crates/b42-wire/tests/bug246.rs` and
-  `crates/b42-acceptance/tests/f149.rs` (inbox item 556)? Build may not change
-  test files. The Test step can, as below, or the owner can allow Build to.
-- `bug246.rs`: in `World::new`, replace `.build()` with
-  `.build_by_number(&[(7, issue_answer("wrong total",
-  "The total is wrong.", Some("o"), &[]))])`.
-- `f149.rs`: in `FAKE_GH`, the `graphql)` case answers the read. Take `n` from
-  the argument `number=<n>` and the title from `$S/issues/$n`. Print the shape
-  of `issue_answer` in `b42-wire/tests/common`, with the title, an empty body,
-  author `owner`, label `feature`, no edits and no renames.
-- For a Test step (inbox item 558): a stranger's marked issue neither stands in
-  for the monitor's bug nor is reported by Accept.
 - For Accept (inbox item 557): "intake never overwrites a recorded copy" means
   that accepted text is never replaced by unaccepted text. `follow_edit` (#260)
   still takes the owner's later edits, or an adopted text, into a feature not
