@@ -3,7 +3,7 @@
 //! in the binary, the same code path as `b42 inbox answer`.
 
 use crate::link::{Back, Link, Shared};
-use crate::model::Key;
+use crate::model::{Key, PauseLine};
 use crate::tui::Pane;
 use b42_inbox::AnswerError;
 use b42_inbox::store::SEND_BACK;
@@ -54,6 +54,8 @@ pub struct InboxPane {
     pub draft: Option<String>,
     /// Shown in the footer until the next key.
     pub message: Option<String>,
+    /// The open pause, shown above the items (SYS-175).
+    pub paused: Option<PauseLine>,
     /// First line of the selected item's body in view; K/J (and PgUp/PgDn) move it.
     pub scroll: usize,
     /// Set by the last draw: the rows the body has, and how far it can scroll.
@@ -77,6 +79,7 @@ impl InboxPane {
             note: String::new(),
             draft: None,
             message: None,
+            paused: None,
             scroll: 0,
             body_rows: Cell::new(0),
             max_scroll: Cell::new(0),
@@ -248,7 +251,7 @@ impl InboxPane {
 impl InboxPane {
     /// Take the open pause from a refresh; it is no item.
     pub fn set_pause(&mut self, pause: Option<b42_store::pause::Pause>) {
-        todo!()
+        self.paused = pause.map(Into::into);
     }
 }
 

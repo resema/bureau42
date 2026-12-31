@@ -662,10 +662,18 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                     block_answer(b42_inbox::store::answer(&p, id, option, note))
                 });
                 let mut pane = InboxPane::new(items, answer);
+                pane.set_pause(b42_board::db::load_pause(&pool).await?);
                 if let Some(link) = HerdrLink::from_env(Role::Inbox) {
                     pane = pane.with_link(Rc::new(RefCell::new(link)));
                 }
-                b42_board::tui::run(pane, || block(b42_board::db::load_inbox(&pool)))?;
+                b42_board::tui::run(b42_board::tui::PausedInbox(pane), || {
+                    block(async {
+                        Ok((
+                            b42_board::db::load_inbox(&pool).await?,
+                            b42_board::db::load_pause(&pool).await?,
+                        ))
+                    })
+                })?;
             }
             Ok(0)
         }
