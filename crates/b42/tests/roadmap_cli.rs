@@ -206,6 +206,19 @@ async fn f149_b42_feature_later_swaps_with_the_one_after_in_next() {
 }
 
 #[tokio::test]
+async fn bug378_b42_feature_earlier_on_the_first_and_later_on_the_last_say_so() {
+    let db = three_in_next().await;
+
+    db.refused(
+        &["feature", "earlier", "F24"],
+        "F24 is already first in next",
+    )
+    .await;
+    db.refused(&["feature", "later", "F25"], "F25 is already last in next")
+        .await;
+}
+
+#[tokio::test]
 async fn f149_demo_the_chat_plans_earlier_shows_f25_before_f24_in_next() {
     let db = Db::new().await;
     db.released("demo", 24).await;
