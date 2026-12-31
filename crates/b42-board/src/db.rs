@@ -1169,7 +1169,8 @@ pub async fn load_db(pool: &PgPool) -> anyhow::Result<DbView> {
         "select coalesce(rb.name || '#' || b.issue_number, rf.name || ' F' || f.issue_number, '?'), \
                 g.step, g.n \
          from (select bug_id, feature_id, step, count(*) as n from step_runs \
-               where started_at >= {today} group by bug_id, feature_id, step \
+               where started_at >= {today} and step <> 'decide' \
+               group by bug_id, feature_id, step \
                having count(*) > 1) g \
          left join bugs b on b.id = g.bug_id left join repos rb on rb.id = b.repo_id \
          left join features f on f.id = g.feature_id left join repos rf on rf.id = f.repo_id \
