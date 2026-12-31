@@ -33,7 +33,7 @@
 - ASSUMPTION: `Settings.env` is the `added` list of the rehearsal.
 - ASSUMPTION: each heartbeat of the rehearsal waits `Settings.health_limit`.
 - ASSUMPTION: the lines of `Rehearsal::run` go into the deploy's log
-  unchanged ("rehearsal: <step>: passed").
+  unchanged (`rehearsal: <step>: passed`).
 - ASSUMPTION: the journal and the row say `rehearsing`.
 - ASSUMPTION: the Inbox body holds the step's name, the reason, the text
   "skips the rehearsal" (any case) and the last lines of the rehearsal's logs.
