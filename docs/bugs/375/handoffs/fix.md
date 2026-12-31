@@ -4,17 +4,18 @@
 
 - **Not fixed.** `bug375_an_autovacuum_worker_is_not_counted_as_a_connection`
   still fails (`left: {"": 1}`, `right: {}`), so CI stays red on this branch.
-  Only this handoff is committed; no code or test changed.
-- Cause: the test counts with its own query, `Db::connections` in
-  `crates/b42/tests/bug318.rs`. It counts every `pg_stat_activity` row of the
-  database, and so also the autovacuum worker. The test asserts on that query
-  alone, and requires that a worker exists. The fix belongs in the test file,
-  which this step may not change. No honest change outside it was found.
-- Proposed fix, in the query of `Db::connections`:
-  `where datname = $1 and backend_type = 'client backend' group by 1`
-- That line was tried as a temporary edit and then reverted: all 4 tests of
-  `bug318` passed (one run, Linux).
-- Without it, 3 of the 4 passed, the closing test among them.
+  This step changed only this handoff, no code or test.
+- Rerun after Inbox 585 (Linux, one run of `cargo nextest run -p b42 --test
+  bug318 --profile ci --no-fail-fast`): 4 tests, 3 passed, the one above
+  failed. The closing test passed in this run.
+- Cause: `Db::connections` in `crates/b42/tests/bug318.rs` counts every
+  `pg_stat_activity` row of the test database, and so also the autovacuum
+  worker. The new test asserts on that query alone and requires that a worker
+  exists. No honest change outside the test file was found.
+- The change is approved (Inbox 585) but not made: the same answer says the Fix
+  step may not make it. The Reproduce step or a person has to, on `bug/375`.
+- An earlier Fix run tried the filter as a temporary edit and reverted it: all 4
+  tests of `bug318` passed (one run, Linux). This run did not repeat that.
 - The product count already leaves such workers out
   (`crates/b42-store/src/connections.rs`, `read`). No pane fix is indicated by
   this test.
@@ -41,8 +42,11 @@ Yes, the change is approved: count only client backends (where datname = $1 and 
 
 ## Next
 
-- QUESTION: may the query of `Db::connections` in
-  `crates/b42/tests/bug318.rs` be changed as proposed above (by this lane or by
-  rerunning the reproduce step)? The bug cannot be closed without it.
+- QUESTION: TEST CHANGE: crates/b42/tests/bug318.rs:94: count only client
+  backend rows, as the product does
+- The change is approved (Inbox 585). It is to be made by the Reproduce step or
+  by hand on `bug/375`, as exactly one commit with test files only.
+- Line 94 becomes:
+  `where datname = $1 and backend_type = 'client backend' group by 1`
 - The filter keeps unnamed client connections counted, so a pane that opens one
   (bug #318 again) still fails the test.
