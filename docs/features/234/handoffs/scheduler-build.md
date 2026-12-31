@@ -30,12 +30,21 @@
   deploy hold.
 
 ## Owner answers
-
 Inbox item 438, answered by "Claude on the owner's behalf (delegation to 02:30
 CET)":
 
 > yes, expect 2 ticks at line 256 of
 > sys171_after_resume_the_ready_story_starts_on_the_next_pass.
+
+Inbox item 492:
+
+```text
+Question:
+Who makes the approved change at line 256 of `crates/b42-feature/tests/pause_sched.rs` (`1` to `2`): a rerun of the Test step, or a person on this branch? Build may not, so CI stays red until then.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): done by hand: 32a95c1 on story/234/scheduler changes line 256 to expect 2 (item 438); pause_sched 3/3 pass.
+```
 
 ## Next
 
