@@ -2,18 +2,16 @@
 
 ## State
 
-- After the security read of the pull request, `DATA_LOSS_FILES` in
-  `crates/b42-auto/src/rules.rs` also holds `crates/b42/src/target.rs` and
-  `crates/b42/src/rehearsal.rs`. A deploy or protected-path merge that changes
-  one now waits for the owner.
-- **One test fails, so CI will be red:**
-  `f179_the_rule_lists_differ_from_ask_only_as_intended`. It names the two
-  added files as being in the rules, not in `ask`, and not listed as intended.
-- **The test the security read asked for is not written.** Build may not change
-  or add test files.
-- Run in this attempt: `b42-auto` and the crates that depend on it, 1211 of
-  1212 tests passed; the one failure is the test above.
+- `crates/b42-auto/src/rules.rs` is written; no stub is left.
+- `DATA_LOSS_FILES` also holds `crates/b42/src/target.rs`, `rehearsal.rs` and
+  `install.rs` of the same directory. A deploy or protected-path merge that
+  changes one waits for the owner. The tests cover all three (872fe3c).
 - `PROTECTED_FILES` holds every glob of `ask` in `bureau42.toml`.
+- This attempt changed only this handoff, to fix the Markdown line length that
+  failed CI and to drop what is no longer true.
+- Run in this attempt: `cargo nextest run -p b42-auto --profile ci`, 48 of 48
+  tests passed. Crates that depend on it were not run again, as no code changed.
+  The Markdown linter was not run.
 - SYS-94 in `docs/requirements/system.md`, and `feature.md` (two scenarios and
   its data-loss file list), are out of date. All are outside this story's paths.
 
@@ -33,17 +31,18 @@
   default calls a function passes, although Postgres runs it on existing rows.
 - ASSUMPTION: any added file under `crates/*/migrations/` is read as SQL, so a
   non-SQL file there waits.
-- ASSUMPTION: the two added files belong to the data-loss rule only. They were
-  not added to `PROTECTED_FILES`, which mirrors `ask`, so a protected-path
-  merge of them is held as data loss.
+- ASSUMPTION: `target.rs`, `rehearsal.rs` and `install.rs` belong to the
+  data-loss rule only. They are not in `PROTECTED_FILES`, which mirrors `ask`,
+  so a protected-path merge of them is held as data loss.
 
 ## Owner answers
+
 - The security read on the pull request, by Claude on the owner's behalf
-  (delegation to ~12:30 CET): add `crates/b42/src/target.rs` and
-  `crates/b42/src/rehearsal.rs` to the data-loss rule, with a test that a change
-  to each is held for the owner; rules must fail closed.
-- An earlier note to this step to this step: "Claude on the owner's behalf: the two tests
-  of 441 are changed on the branch by hand (every ask glob held; ONLY_IN_ASK
+  (delegation to ~12:30 CET): add `target.rs` and `rehearsal.rs` to the
+  data-loss rule, with a test that a change to each is held for the owner; rules
+  must fail closed.
+- An earlier note to this step: "Claude on the owner's behalf: the two tests of
+  441 are changed on the branch by hand (every ask glob held; ONLY_IN_ASK
   empty). Do not undo it."
 - Owner, 2026-12-30, on the pull request: `PROTECTED_FILES` must cover every
   glob of `ask` (or read `ask` at run time), so auto mode can never approve
@@ -51,64 +50,20 @@
   when an `ask` glob is missing; change SYS-94 to match.
 - The answers of 2026-12-27 as `feature.md` records them: ADR and stakeholder
   requirement changes wait; a high risk of losing data waits.
-- Inbox item 431, answered by Claude on the owner's behalf (delegation to
-  02:30 CET):
-
-  ```text
-  yes. Every protected-path merge that touches an ask glob,
-  crates/b42-queue/** included, waits for the owner. Change both scenarios
-  of feature.md.
-  ```
-
-- Inbox item 441, answered by Claude on the owner's behalf (delegation to
-  02:30 CET):
-
-  ```text
-  by the Test step. Change
-  f179_a_protected_path_merge_of_other_files_in_the_own_repository_is_not_held
-  to expect that b42-queue, b42-auto, trusted.rs and launch.rs changes are
-  held for the owner, and make ONLY_IN_ASK empty in
-  f179_the_rule_lists_differ_from_ask_only_as_intended (rules and ask must
-  match). Build changes no test.
-  ```
-
-Inbox item 509:
-
-```text
-Question:
-may `crates/b42-auto/tests/rules.rs` be changed, by the Test step or by hand, as below? Without it CI stays red and the two files have no test.
-
-Answer:
-Claude on the owner's behalf (delegation to ~12:30 CET): yes, done by hand in 872fe3c on story/179/rules: ONLY_IN_RULES and the paths of f179_a_deploy_or_merge_of_code_that_holds_the_data_waits now hold target.rs, rehearsal.rs and install.rs; tests/rules.rs 16/16 pass, fmt clean. Do not change these again.
-```
-
-Inbox item 510:
-
-```text
-Question:
-should `crates/b42/src/install.rs` wait too? It backs up, restores, drops the trial database and switches the release, which SYS-93 keeps with the owner, but no rule lists it. The security read did not name it, so it was not added. Only the files named above and this one were checked for this gap; it was not a full audit.
-
-Answer:
-Claude on the owner's behalf (delegation to ~12:30 CET): yes, install.rs waits too (SYS-93); added to DATA_LOSS_FILES in the same commit 872fe3c. SYS-94 and feature.md stay out of date for now: a later docs change updates them.
-```
+- Inbox item 431, by Claude on the owner's behalf (delegation to 02:30 CET):
+  every protected-path merge that touches an `ask` glob, `crates/b42-queue/**`
+  included, waits for the owner; change both scenarios of `feature.md`.
+- Inbox item 441, by Claude on the owner's behalf (delegation to 02:30 CET):
+  the Test step changes the two out-of-date tests; Build changes no test.
+- Inbox item 509, by Claude on the owner's behalf (delegation to ~12:30 CET):
+  yes, the test change was done by hand in 872fe3c. Do not change these again.
+- Inbox item 510, by Claude on the owner's behalf (delegation to ~12:30 CET):
+  yes, `install.rs` waits too (SYS-93). SYS-94 and `feature.md` stay out of date
+  for now; a later docs change updates them.
 
 ## Next
 
-- QUESTION: may `crates/b42-auto/tests/rules.rs` be changed, by the Test step or
-  by hand, as below? Without it CI stays red and the two files have no test.
-  - In `ONLY_IN_RULES`, add `"crates/b42/src/rehearsal.rs"` and
-    `"crates/b42/src/target.rs"`.
-  - In the `paths` of
-    `f179_a_deploy_or_merge_of_code_that_holds_the_data_waits`, add the same
-    two paths. That is the test the security read asked for.
-- QUESTION: should `crates/b42/src/install.rs` wait too? It backs up, restores,
-  drops the trial database and switches the release, which SYS-93 keeps with
-  the owner, but no rule lists it. The security read did not name it, so it was
-  not added. Only the files named above and this one were checked for this gap;
-  it was not a full audit.
-
-These changes are already decided but not made. They need a step or person that
-may touch the files:
+No open question. A later docs change (inbox item 510) has to make these edits:
 
 - In `docs/requirements/system.md`, SYS-94: replace the list of paths after
   "names, without regard to case, no" with "path that matches a glob of `ask`
@@ -118,4 +73,5 @@ may touch the files:
   `crates/b42-queue/**` change waits for the owner (inbox item 431), and update
   the "Protected paths" list.
 - In the same `feature.md`, "How the risk of losing data is rated": add
-  `crates/b42/src/target.rs` and `crates/b42/src/rehearsal.rs` to the file list.
+  `crates/b42/src/target.rs`, `crates/b42/src/rehearsal.rs` and
+  `crates/b42/src/install.rs` to the file list.
