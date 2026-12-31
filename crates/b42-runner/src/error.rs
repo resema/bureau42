@@ -21,6 +21,10 @@ pub enum RunnerError {
     /// #159: a run hit Claude's usage limit; no run starts until the hold ends.
     #[error("waiting: {0}")]
     UsageLimit(LimitHold),
+    /// SYS-120: the budget of a CLI billed per token has no room, or its price is missing; no
+    /// run starts, nothing is recorded. The text is the budget's reason.
+    #[error("{0}")]
+    Budget(String),
     /// SYS-38: the 5 h or the seven day window is at its limit (85 % by default) or more, or the
     /// usage cannot be read; no run starts, nothing is recorded. The share is always Claude
     /// Code's own figure.
