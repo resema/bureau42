@@ -2,9 +2,9 @@
 
 ## State
 
-The feature is built as inbox items 565 and 566 decide, but **the two named
-tests still fail**, so CI will be red. Their questions lack the `TEST CHANGE:`
-marker that item 565 requires, and Fix may not change tests.
+The feature is built as inbox items 565 and 566 decide, and **the two named
+tests now pass**. Their questions carry the `TEST CHANGE:` marker, committed by
+hand (items 574 and 575). This run changed only this handoff.
 
 - A Build or Fix question `TEST CHANGE: <path>:<line>: <what>`, answered with a
   note starting `yes`, now starts a Test run (story) or a Reproduce run (bug)
@@ -19,17 +19,12 @@ marker that item 565 requires, and Fix may not change tests.
 - An approved test file joins the work's own tests: Build and Fix may not
   change it, and Resolve and the bug merge accept it.
 
-Test results:
+Test results on this head:
 
-- The crates changed and their dependents: 1779 run, 1777 passed, only the two
-  named tests failed.
-- After adding two unit tests, `b42-bug` and `b42-feature` again: 532 run, 530
-  passed, the same two failed.
-- In a scratch clone outside the repository, with only the two `QUESTION`
-  constants rewritten to use the marker, both tests passed. There the change
-  was accepted in both lanes (Reproduce and Test ran third).
-- Clippy on `b42-bug`, `b42-feature` and `b42-store` finished; its one warning
-  is an unused dependency in `b42-bug`'s manifest, which I did not touch.
+- `b42-bug` and `b42-feature`: 532 run, 532 passed.
+- The crates changed and their dependents: 1781 run, 1781 passed, 4 skipped.
+- `cargo fmt --all --check` is clean. I did not run Clippy again, as no code
+  changed.
 
 No test covers the rejection of a wider change, a `no` answer, or the green
 path after the change.
@@ -90,11 +85,5 @@ yes. Claude on the owner's behalf: the running daemon cannot apply it yet, so it
 
 ## Next
 
-Item 565 says the Reproduce step changes its two tests to use the marker. That
-change is not on the branch. The running daemon does not have this fix yet, so
-someone has to commit it by hand, once more.
-
-- QUESTION: TEST CHANGE: crates/b42-bug/tests/bug366.rs:13: set `QUESTION` to
-  "TEST CHANGE: tests/test_model.py:2: expect `assert total() == 0`".
-- QUESTION: TEST CHANGE: crates/b42-feature/tests/bug366.rs:16: set `QUESTION`
-  to "TEST CHANGE: tests/test_writer.py:2: expect `assert export() == 2`".
+CI can judge this head. The behaviour takes effect once the running daemon has
+this fix; until then an approved test change is still committed by hand.
