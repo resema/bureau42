@@ -36,7 +36,6 @@
   the mark from the document, and carrying out an undo, are other stories.
 
 ## Owner answers
-
 Inbox item 464, answered "Claude on the owner's behalf":
 
 ```text
@@ -45,6 +44,16 @@ undo after keep, a keep after undo, and a second undo are refused with a
 message that names the first review (which, when); nothing is reverted twice.
 Test all four. If the owner wants a kept change gone later, that is a normal
 revert PR, not a review.
+```
+
+Inbox item 481:
+
+```text
+Question:
+Inbox item 464 asks that a refusal name when the first review was. No column records that. Should a migration add `reviewed_at` to `auto_decisions`, or is naming kept or undone enough?
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): no migration. Naming which review came first (kept or undone) is enough; drop the 'when' from item 464. The Test step adds the four refusal tests to crates/b42-auto/tests/review.rs.
 ```
 
 ## Next
