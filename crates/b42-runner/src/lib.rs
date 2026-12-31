@@ -18,7 +18,7 @@ pub mod workspace;
 
 pub use b42_agent::Usage;
 pub use error::RunnerError;
-pub use runner::{Commit, RunRequest, StepOutcome, run_step, run_step_with_window};
+pub use runner::{Commit, RunRequest, StepOutcome, run_step, run_step_past, run_step_with_window};
 pub use runtime::{
     ContainerExit, ContainerRuntime, ContainerSpec, DockerCli, Keychain, RunMode, RunningContainer,
     Secret, TokenSource,
