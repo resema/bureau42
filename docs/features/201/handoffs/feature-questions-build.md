@@ -2,11 +2,9 @@
 
 ## State
 
-Built, but CI stays red on formatting. `cargo fmt --all --check` rejects one
-line of `crates/b42-feature/tests/question_feature.rs` (line 683, as changed
-by hand). The Build step may not touch that file, so this attempt changes only
-this handoff. The fix is layout only: `cargo fmt --all` splits that
-`assert_eq!` over five lines.
+Built. The formatting failure is fixed: the test file was formatted by hand
+(item 511), and the owner's note says CI is green on that commit. This attempt
+changes no code, only this handoff.
 
 - Accepted Design, Cut and Rebase handoffs: `save_step` (`brief.rs`) saves the
   feature, the stored handoff and the questions in one transaction, then
@@ -26,11 +24,9 @@ written by the same statement, reads `None`.
 Checks in this attempt:
 
 - Tests of `b42-feature`, `b42`, `b42-board`, `b42-acceptance`, `b42-wire` and
-  `b42d`: 844 run, 844 passed.
+  `b42d`: 844 run, 844 passed, the 11 of `question_feature` among them.
 - `cargo clippy --all-targets -- -D warnings` passed.
-- `cargo fmt --all --check` failed, with the one difference named above.
-- The CI output given to this attempt is cut off. The source lines it shows
-  match that difference, so I read it as the output of the format check.
+- `cargo fmt --all --check` passed.
 
 ## Assumptions
 
@@ -44,31 +40,21 @@ Checks in this attempt:
   Check; they are never left out. Rebase has no limit.
 
 ## Owner answers
+
 All given by Claude on the owner's behalf.
 
+- Note to this attempt: the red CI was the format check on `7a2312e`;
+  `ccd34ee` formats the file and its CI is green. No code change needed.
+- Item 511: `cargo fmt --all` was run by hand (`ccd34ee`), layout of one
+  assertion only.
 - Item 482: line 683 was changed by hand, as item 428 agreed.
 - Item 428: the test may expect `(Some(String::new()), None)`. No migration
   for this story.
 - Note given to an earlier attempt: the result, the handoff and the questions
   go in one transaction, and no empty handoff is written outside it.
 
-Inbox item 511:
-
-```text
-Question:
-CI stays red until `question_feature.rs` is formatted, and the Build step may not edit it. Will you have a person (or the Test step) run `cargo fmt --all` on branch `story/201/feature-questions` and commit the result? I recommend it: only the layout of one assertion changes. Another Build attempt cannot fix this.
-
-Answer:
-Claude on the owner's behalf (delegation to ~12:30 CET): done by hand: ccd34ee on story/201/feature-questions is the cargo fmt --all result (layout of the one assertion only); fmt --check clean.
-```
-
 ## Next
 
-- QUESTION: CI stays red until `question_feature.rs` is formatted, and the
-  Build step may not edit it. Will you have a person (or the Test step) run
-  `cargo fmt --all` on branch `story/201/feature-questions` and commit the
-  result? I recommend it: only the layout of one assertion changes. Another
-  Build attempt cannot fix this.
 - A later Design or Cut run writes its handoff file anew, so earlier answer
   blocks in that file are gone. The answers still reach the pack.
 - `wrote` is not stored: a tick that stops between the gate and the rebuild
