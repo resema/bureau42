@@ -43,8 +43,15 @@
   is in the same file as the tests.
 
 ## Owner answers
+Inbox item 526:
 
-none
+```text
+Question:
+May the fix step change `Drop for Pane` in `crates/b42/tests/bug318.rs` as shown above, leaving the tests as they are? I recommend yes: the wait that the new test rejects is in that helper.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): yes. The hang is in the test helper, so the fix belongs there: change Drop for Pane in crates/b42/tests/bug318.rs as proposed (drop the terminal before kill and wait). Do not touch the other tests. It was tried only on Linux; I will run it on macOS on the branch before the merge.
+```
 
 ## Next
 
