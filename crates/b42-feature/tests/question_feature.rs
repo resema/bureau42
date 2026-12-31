@@ -680,7 +680,7 @@ async fn questions_are_saved_in_one_transaction_with_the_result_and_the_handoff(
             assert!(result.is_err(), "{state}, {trigger}: {result:?}");
             let f = w.feature().await;
             assert_eq!((f.state.as_str(), f.rebased), (state, false), "{trigger}");
-            assert_eq!(w.stored().await, (None, None), "{state}, {trigger}");
+            assert_eq!(w.stored().await, (Some(String::new()), None), "{state}, {trigger}");
             assert_eq!(w.question_items().await, 0, "{state}, {trigger}");
             assert!(w.toasted().is_empty(), "{state}, {trigger}");
             w.db.drop().await;
