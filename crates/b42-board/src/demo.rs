@@ -5,7 +5,7 @@ use crate::cost::{self, CiToday, CostInput, CostView, ExtraKind, KindInput, RunI
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
-use crate::plan::{Feature, MilestoneNode, PlanView, Story, Waiting};
+use crate::plan::{Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
 use b42_feature::requirements::{Requirement, RequirementStory, Status};
@@ -330,7 +330,21 @@ pub fn plan() -> PlanView {
             "Gift wrapping at checkout for a fixed fee.",
         )
     };
+    // The open bugs of the demo's steps and PRs panes.
+    let bug = |issue: i32, title: &str, state: &str| Bug {
+        id: issue.into(),
+        issue,
+        reference: format!("demo#{issue}"),
+        title: title.into(),
+        state: state.into(),
+        chosen: false,
+    };
     PlanView {
+        bugs: vec![
+            bug(16, "CI red after retry", "exception"),
+            bug(17, "round per line", "fixing"),
+            bug(19, "zero discount", "queued"),
+        ],
         requirements: vat_requirements(),
         milestones: vec![
             milestone(
