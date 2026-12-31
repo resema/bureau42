@@ -22,8 +22,15 @@
   handoffs of the Build and Test steps.
 
 ## Owner answers
+Inbox item 493:
 
-none
+```text
+Question:
+May the two handoffs be fixed, by you or by a step that is allowed to? The fix is to delete the space before the closing backtick in the four code spans named above: `waiting:` (once in each file), `b42d: bug` and `b42d: feature` (both in `runs-test.md`). The meaning stays the same.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): done by hand: 386a9c9 on story/234/runs removes the MD038 spaces; markdownlint clean.
+```
 
 ## Next
 
