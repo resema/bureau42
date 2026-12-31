@@ -11,25 +11,19 @@
   run that reported tokens gets tokens times the price read at the start, also
   when it breaks off with an infra error. Else the estimate stays.
 - A run is interactive only when the spec asks and the CLI can. Otherwise it
-  is headless with no session id.
+  is headless with no session id. A `decide` step is always headless.
 - `RunnerError::Budget` carries the budget's reason. The wiring maps it to
   `PlanWindowHeld`.
 - `crates/b42-runner/tests/budget.rs` was not added.
-- The code and tests are unchanged in this attempt. Only this handoff changed.
-- **CI of this branch stays red until the branch contains `main`.** The two
-  `bug229` tests find no price for `gpt-test` on the branch head. The price is
-  on `main` (PR #337).
-- CI does not merge `main` in for this branch: `ci.yml` skips the PR job for
-  `story/**` and the push tests the head alone. The earlier handoff said CI of
-  the PR would pick the price up. That was wrong.
-- Run here on the branch head: 502 tests of the changed crates and their
-  dependents, 500 passed, the two `bug229` tests failed, 1 skipped. The 18
-  `runner_limit` tests are among the passed. `cargo fmt --check` and clippy on
-  the five crates of the story are clean.
-- Run in a throwaway clone with this branch (93ce40a) merged into `main`
-  (b947e08): no conflicts, and all 485 tests of `b42`, `b42-wire` and
-  `b42-runner` passed, 1 skipped. Nothing of that merge was committed here or
-  pushed.
+- `main` is merged into the branch (71a845c), and `bug229.rs` now has its
+  price for `gpt-test`.
+- The code was already committed and is unchanged in this attempt. The commit
+  of this attempt changes only this handoff.
+- Run on the branch head: the tests of the five crates of the story and of
+  `b42-agents`, `b42`, `b42d` and `b42-acceptance`. 564 passed, 1 skipped.
+  This includes the 18 `runner_limit` tests and `bug229`.
+- `cargo fmt --all --check` is clean. Clippy on the five crates of the story
+  finished without a warning.
 
 ## Assumptions
 
@@ -46,30 +40,18 @@
 - ASSUMPTION: an interactive run needs only the `interactive` capability.
 
 ## Owner answers
+
 - Inbox item 433, answered by Claude on the owner's behalf (delegation to
   02:30 CET): "yes, set a test-only price for gpt-test in
   crates/b42/tests/bug229.rs via settings::enable_file. Keep 'a missing price
-  refuses a Codex run' tested."
-- A later note, known to this attempt only from the earlier handoff: revert
-  that change, as the file is outside the story's paths, and take the price
-  from `main` (PR #337). `bug229.rs` is left unchanged here, which also follows
-  this step's rule on test files.
-
-Inbox item 485:
-
-```text
-Question:
-may `main` be merged into `story/190/runner-limit` (or the branch be rebased on it) before CI runs again? Without that, CI fails on the two `bug229` tests, and running this Build step again cannot fix it.
-
-Answer:
-Claude on the owner's behalf (delegation to ~12:30 CET): yes; done by hand: 71a845c merges origin/main into story/190/runner-limit (no conflicts); bug229 tests pass.
-```
+  refuses a Codex run' tested." This step did not edit that file; the price
+  came with the merge of `main`.
+- Inbox item 485, answered by Claude on the owner's behalf (delegation to
+  ~12:30 CET): "yes; done by hand: 71a845c merges origin/main into
+  story/190/runner-limit (no conflicts); bug229 tests pass."
 
 ## Next
 
-- QUESTION: may `main` be merged into `story/190/runner-limit` (or the branch
-  be rebased on it) before CI runs again? Without that, CI fails on the two
-  `bug229` tests, and running this Build step again cannot fix it.
 - A host that routes a step to Codex now needs a `model` in that route and a
   price for it. Without them the step waits.
 - A budget refusal of a step that ran before costs one clone on each pass.
