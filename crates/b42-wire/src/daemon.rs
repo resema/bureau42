@@ -323,7 +323,7 @@ async fn tick(lane: &Lane, id: i64) -> Result<bool> {
         Ok(outcome) => Ok(outcome == Outcome::Advanced),
         Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
             // SYS-38: the state is unchanged; the next pass asks again.
-            eprintln!("b42d: bug {id}: run waits for the plan window: {e:#}");
+            eprintln!("b42d: bug {id}: run waits: {e:#}");
             Ok(false)
         }
         Err(e) => {

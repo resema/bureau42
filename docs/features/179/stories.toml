@@ -328,6 +328,11 @@ Done when: tests with a fake runtime and a fake GitHub show the pack, the
 read proposal, a timeout leaving the item, and the board, reports, stuck look,
 feed and herdr reading a TestSchema that holds a `decide` run; herdr lists it
 among the running runs, not the interactive ones.
+Before `pass` goes live (security read of #370, 2026-12-31): leave a `decision`
+item whose pull request head branch starts with `undo/` or `keep/` to the owner,
+also when it was never queued (SYS-93); and `GitHub::pull` and `compare` pin
+changes, text and blobs to one head and report `complete = false` for any cut
+list or omitted patch.
 """
 
 [[story]]
