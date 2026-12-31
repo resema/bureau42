@@ -7,6 +7,7 @@
 //! through the code host.
 
 use crate::ports::{BranchCommit, CodeHost, CommitInfo, RepoRef, Step};
+use crate::question::{fenced_lines, heading};
 use sqlx::PgPool;
 use std::path::Path;
 
@@ -67,7 +68,127 @@ pub fn read(dir: &Path, commits: &[CommitInfo], path: &str) -> Result<String, St
             .join("\n")
     });
     check(&text, path)?;
+    lint(&text, path)?;
     Ok(text)
+}
+
+/// What of the `markdown` check of CI a step tends to break (#357): no later step may change
+/// its handoff, so the step is told while it still can. Only MD022 and MD038 are looked at.
+///
+/// ASSUMPTION: MD022 is reported only when the file has a blank line on that side of another
+/// section heading. A file with none on that side passes here, though CI would fail it.
+fn lint(text: &str, path: &str) -> Result<(), String> {
+    let lines = fenced_lines(text);
+    let blank = |i: usize| lines.get(i).map(|l| l.0.trim().is_empty());
+    let headings: Vec<(usize, usize)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.1)
+        .filter_map(|(i, l)| heading(l.0.trim()).map(|(level, _)| (i, level)))
+        .collect();
+
+    let mut found = Vec::new();
+    for (side, above) in [("above", true), ("below", false)] {
+        // `None`: the heading is the first or the last line.
+        let at = |i: usize| {
+            if above {
+                i.checked_sub(1).and_then(blank)
+            } else {
+                blank(i + 1)
+            }
+        };
+        if headings.iter().any(|&(i, n)| n > 1 && at(i) == Some(true)) {
+            found.extend(
+                headings
+                    .iter()
+                    .filter(|&&(i, _)| at(i) == Some(false))
+                    .map(|&(i, _)| format!("line {}: MD022, no blank line {side}", i + 1)),
+            );
+        }
+    }
+    found.extend(
+        spaced_code_spans(&lines)
+            .into_iter()
+            .map(|n| format!("line {n}: MD038, a space inside a code span")),
+    );
+
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The handoff file {path} fails the markdown check: {}. Put a blank line above and \
+             below every heading, and no space just inside the backticks of a code span.",
+            found.join("; ")
+        ))
+    }
+}
+
+/// The numbers of the lines that open a code span with a space just inside its backticks. A
+/// span may go over several lines of one paragraph or list item.
+fn spaced_code_spans(lines: &[(&str, bool)]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut block = String::new();
+    let mut first = 0;
+    for (i, &(line, fenced)) in lines.iter().enumerate() {
+        let start = line.trim_start();
+        let item = start.trim_start_matches(|c: char| c.is_ascii_digit());
+        let alone = fenced || start.is_empty() || heading(line.trim()).is_some();
+        let opens = ["- ", "* ", "+ ", "|"].iter().any(|m| start.starts_with(m))
+            || (item.len() < start.len() && item.starts_with(". "));
+        if alone || opens {
+            scan_spans(&block, first, &mut found);
+            block.clear();
+        }
+        if !alone {
+            if block.is_empty() {
+                first = i + 1;
+            }
+            block.push_str(line);
+        }
+    }
+    scan_spans(&block, first, &mut found);
+    found
+}
+
+/// Add to `found` the line of each spaced code span of `block`, whose first line is `first`.
+fn scan_spans(block: &str, first: usize, found: &mut Vec<usize>) {
+    let run = |s: &str| s.len() - s.trim_start_matches('`').len();
+    let mut at = 0;
+    while let Some(next) = block[at..].find(['`', '\\']) {
+        let open = at + next;
+        if block[open..].starts_with('\\') {
+            at = open + 1 + block[open + 1..].chars().next().map_or(0, char::len_utf8);
+            continue;
+        }
+        let ticks = run(&block[open..]);
+        let inside = open + ticks;
+        let mut from = inside;
+        let close = loop {
+            let Some(p) = block[from..].find('`') else {
+                break None;
+            };
+            let n = run(&block[from + p..]);
+            if n == ticks {
+                break Some(from + p);
+            }
+            from += p + n;
+        };
+        // A run of backticks without its like is plain text.
+        let Some(close) = close else {
+            at = inside;
+            continue;
+        };
+        let span = &block[inside..close];
+        // One space on both sides is needed around a backtick.
+        let padded = span
+            .strip_prefix(' ')
+            .and_then(|s| s.strip_suffix(' '))
+            .is_some_and(|s| s.starts_with('`') || s.ends_with('`'));
+        if !padded && !span.trim().is_empty() && (span.starts_with(' ') || span.ends_with(' ')) {
+            found.push(first + block[..open].matches('\n').count());
+        }
+        at = close + ticks;
+    }
 }
 
 /// The text has the four sections, each as a `## ` heading.
