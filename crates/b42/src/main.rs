@@ -36,6 +36,9 @@ enum Command {
     },
     /// End the pause
     Resume,
+    /// Auto mode: bureau42 decides while the owner is away, and the owner reviews
+    #[command(subcommand)]
+    Auto(b42::auto::AutoCommand),
     /// Repositories
     #[command(subcommand)]
     Repo(b42_queue::RepoCmd),
@@ -580,6 +583,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Pause { note } => b42::pause::pause_command(note.as_deref()).await,
         Command::Resume => b42::pause::resume_command().await,
+        Command::Auto(c) => b42::auto::command(c).await,
         Command::Repo(c) => {
             c.execute(&b42_store::connect_from_env().await?).await?;
             Ok(0)
