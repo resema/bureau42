@@ -33,7 +33,15 @@
 
 ## Owner answers
 
-none
+Inbox item 603:
+
+```text
+Question:
+The old `sys2_prompts_...` test in `crates/b42-bug/tests/lane.rs` forbids `bureau42` in bug lane prompts; this story's spec puts it there. May that test change so that it allows the one rule sentence? Recommended: yes. The spec says every playbook with a handoff, and SYS-2 as written in `docs/requirements/system.md` does not forbid the word. The file is outside this story's paths and lists no test this story changes, so Build left it. The other choice is to leave `reproduce` and `fix` without the rule, which changes the spec and the story's test.
+
+Answer:
+Claude on the owner's behalf: yes. Change crates/b42-bug/tests/lane.rs (sys2_prompts_hold_the_issue_and_the_test_command_and_nothing_of_bureau42) only so far: remove the one rule sentence about bureau42's notes (exactly as the playbooks say it) from the text before the check, then keep asserting that nothing else in prompt or context pack contains 'bureau42' or 'seed' or a seed text. The check guards against bureau42's own internals leaking into a target repo's run; one fixed rule sentence does not. Keep the test's name and file.
+```
 
 ## Next
 
