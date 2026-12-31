@@ -1,65 +1,46 @@
-# Fix #354: not fixed, the change belongs in a test file
+# Fix #354: the test pane closes its terminal before it waits
 
 ## State
 
-- #354 is **not fixed**. No code changed, only this handoff. Do not merge it
-  as a fix. The commit subject starts with `Fix #354`, as the step required,
-  which can close the issue on merge.
-- `bug354_closing_a_pane_does_not_wait_while_its_output_is_unread` still fails.
-  Run on 2026-12-31 after `b42-postgres`:
-  `cargo nextest run -p b42 --test bug318 --profile ci --no-fail-fast`:
-  3 run, 2 passed, 1 failed (that test, at `bug318.rs:318`).
-- The wait the test rejects is `self.child.wait()` in `Drop for Pane`, in
-  `crates/b42/tests/bug318.rs`. The step forbids changing test files.
-- I found no proper change outside test files. The test waits until the pane
-  has drawn output, then the pane is killed with `SIGKILL`, so `b42` cannot
-  react before the wait.
-- Code linked into the test binary could interfere with the test's `kill` or
-  `waitpid` calls and turn it green. I did not do that: it would hide the
-  check and leave the hang on macOS.
-- The proposed fix, which is **not in this commit**:
-
-  ```rust
-  impl Drop for Pane {
-      fn drop(&mut self) {
-          // macOS: a pane does not finish exiting while its output is unread.
-          self.terminal = None;
-          let _ = self.child.kill();
-          let _ = self.child.wait();
-      }
-  }
-  ```
-
-- I tried it on 2026-12-31 with a temporary edit, then removed the edit: the
-  same command on Linux ran 3 tests and all 3 passed.
+- The fix is in `Drop for Pane` in `crates/b42/tests/bug318.rs`:
+  `self.terminal = None;` comes before `kill` and `wait`.
+- This run found that change already committed in the checked-out branch
+  (`bad221f`) and edited no code. Its commit holds only this handoff. The
+  clone is shallow, so it does not show which commit added the change.
+- The earlier version of this handoff said "not fixed". That no longer holds.
+- The attached CI output shows the new test failing. It passes on this branch.
+- Run on 2026-12-31 on Linux, after `b42-postgres`:
+  `cargo nextest run -p b42 --profile ci --no-fail-fast`: 261 run, 261 passed,
+  among them all three tests of `bug318.rs`. No crate depends on `b42`
+  (taken from the reproduce handoff).
+- `cargo clippy -p b42 --test bug318 -- -D warnings` and
+  `cargo fmt --all --check` pass.
+- The hang itself has **not** been checked on macOS. The new test is built on
+  Linux only and models the suspected macOS behaviour.
 
 ## Assumptions
 
 - ASSUMPTION (not checked, no Mac here): the cause is that on macOS a session
   leader does not finish exiting while its terminal holds unread output.
-- ASSUMPTION: no change to `b42` itself would reliably end the hang, since the
-  pane is killed with `SIGKILL` while its output is still unread.
-- ASSUMPTION: "without changing any test file" covers the `Pane` helper, as it
-  is in the same file as the tests.
+- ASSUMPTION: "without changing any test file" does not undo the change to
+  `Drop for Pane` that inbox item 526 approved.
 
 ## Owner answers
-Inbox item 526:
+
+Inbox item 526, answered by Claude on the owner's behalf (delegation to about
+12:30 CET):
 
 ```text
-Question:
-May the fix step change `Drop for Pane` in `crates/b42/tests/bug318.rs` as shown above, leaving the tests as they are? I recommend yes: the wait that the new test rejects is in that helper.
-
-Answer:
-Claude on the owner's behalf (delegation to ~12:30 CET): yes. The hang is in the test helper, so the fix belongs there: change Drop for Pane in crates/b42/tests/bug318.rs as proposed (drop the terminal before kill and wait). Do not touch the other tests. It was tried only on Linux; I will run it on macOS on the branch before the merge.
+yes. The hang is in the test helper, so the fix belongs there: change Drop for
+Pane in crates/b42/tests/bug318.rs as proposed (drop the terminal before kill
+and wait). Do not touch the other tests. It was tried only on Linux; I will run
+it on macOS on the branch before the merge.
 ```
 
 ## Next
 
-- QUESTION: May the fix step change `Drop for Pane` in
-  `crates/b42/tests/bug318.rs` as shown above, leaving the tests as they are?
-  I recommend yes: the wait that the new test rejects is in that helper.
-- After the change, run `cargo nextest run -p b42 --test bug318 --profile ci`
-  on the Mac. The new test is built on Linux only, so CI cannot show that the
-  hang is gone.
-- `crates/b42/tests/inbox_follows.rs` has a similar kill and wait. The
-  reproduce handoff calls it less exposed; it was not tested.
+- Before the merge, run on the Mac, as the answer to item 526 announces:
+  `cargo nextest run -p b42 --test bug318 --profile ci`.
+- `crates/b42/tests/inbox_follows.rs` and `crates/b42/tests/supervise.rs` also
+  have a `Drop for Pane` with `kill` and then `wait`. They were left as they
+  are, and were not tried on macOS.
