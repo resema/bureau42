@@ -33,6 +33,7 @@ clippy on the tests of `b42-bug` and `b42-feature`.
   how that limit is enforced is not designed.
 
 ## Owner answers
+
 Inbox item 565:
 
 ```text

@@ -3,8 +3,13 @@
 ## State
 
 The feature is built as inbox items 565 and 566 decide, and **the two named
-tests now pass**. Their questions carry the `TEST CHANGE:` marker, committed by
-hand (items 574 and 575). This run changed only this handoff.
+tests pass**. Their questions carry the `TEST CHANGE:` marker, committed by
+hand (items 574 and 575).
+
+This run fixed the red `markdown` check and changed no code and no test. Both
+handoffs of this bug (`fix.md`, `reproduce.md`) lacked a blank line below
+`## Owner answers` (MD022). After adding it, `markdownlint-cli2` 0.25.0 reports
+0 issues in 399 files.
 
 - A Build or Fix question `TEST CHANGE: <path>:<line>: <what>`, answered with a
   note starting `yes`, now starts a Test run (story) or a Reproduce run (bug)
@@ -19,12 +24,12 @@ hand (items 574 and 575). This run changed only this handoff.
 - An approved test file joins the work's own tests: Build and Fix may not
   change it, and Resolve and the bug merge accept it.
 
-Test results on this head:
+Test results:
 
-- `b42-bug` and `b42-feature`: 532 run, 532 passed.
-- The crates changed and their dependents: 1781 run, 1781 passed, 4 skipped.
-- `cargo fmt --all --check` is clean. I did not run Clippy again, as no code
-  changed.
+- This head (after the merge of `main`), `b42-bug` and `b42-feature`: 539 run,
+  539 passed.
+- The earlier Fix run, before that merge, on the crates changed and their
+  dependents: 1781 run, 1781 passed, 4 skipped. Not repeated here.
 
 No test covers the rejection of a wider change, a `no` answer, or the green
 path after the change.
@@ -43,6 +48,7 @@ path after the change.
 - ASSUMPTION: an approved file may lie outside the story's `paths`.
 
 ## Owner answers
+
 Inbox item 565:
 
 ```text
@@ -87,3 +93,8 @@ yes. Claude on the owner's behalf: the running daemon cannot apply it yet, so it
 
 CI can judge this head. The behaviour takes effect once the running daemon has
 this fix; until then an approved test change is still committed by hand.
+
+The code on this branch already writes the blank line below `## Owner answers`
+(`with_answers` in `crates/b42-bug/src/question.rs`). ASSUMPTION: the two
+handoffs were written by a daemon without that line. If it adds answers again
+before it is updated, check that the blank line is still there.
