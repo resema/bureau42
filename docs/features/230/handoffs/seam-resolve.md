@@ -30,6 +30,7 @@
   files only, not to `crates/b42-wire/tests/agent.rs`.
 
 ## Owner answers
+
 - The note on this rerun: resolve the conflict with the new main; keep this
   story's contract and what main added.
 

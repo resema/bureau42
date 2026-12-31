@@ -41,6 +41,7 @@
   and `b42-runner/src/spec.rs` until story `registry` removes the latter.
 
 ## Owner answers
+
 Inbox item 436:
 
 ```text
