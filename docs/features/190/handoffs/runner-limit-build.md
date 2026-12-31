@@ -46,7 +46,6 @@
 - ASSUMPTION: an interactive run needs only the `interactive` capability.
 
 ## Owner answers
-
 - Inbox item 433, answered by Claude on the owner's behalf (delegation to
   02:30 CET): "yes, set a test-only price for gpt-test in
   crates/b42/tests/bug229.rs via settings::enable_file. Keep 'a missing price
@@ -55,6 +54,16 @@
   that change, as the file is outside the story's paths, and take the price
   from `main` (PR #337). `bug229.rs` is left unchanged here, which also follows
   this step's rule on test files.
+
+Inbox item 485:
+
+```text
+Question:
+may `main` be merged into `story/190/runner-limit` (or the branch be rebased on it) before CI runs again? Without that, CI fails on the two `bug229` tests, and running this Build step again cannot fix it.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): yes; done by hand: 71a845c merges origin/main into story/190/runner-limit (no conflicts); bug229 tests pass.
+```
 
 ## Next
 
