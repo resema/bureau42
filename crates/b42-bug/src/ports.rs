@@ -249,6 +249,11 @@ pub trait IssueForge: Send + Sync {
     async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()>;
     /// Comment, then close.
     async fn close(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()>;
+    /// `close` that can be tried again: a forge that can read the comments does not post
+    /// `comment` a second time when only the closing failed (#319).
+    async fn close_once(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()> {
+        self.close(repo, issue, comment).await
+    }
     /// Whether the issue is closed. A forge that cannot tell says it is not.
     async fn issue_closed(&self, _repo: &RepoRef, _issue: i32) -> Result<bool> {
         Ok(false)

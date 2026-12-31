@@ -6,7 +6,7 @@ mod common;
 use anyhow::Result;
 use b42_agent::{
     AgentCli, AgentId, Capabilities, CredentialSpec, EventDecoder, Launch, PermissionPrompt,
-    RunMode, SessionRef, StepRequest,
+    RunMode, SessionArg, StepRequest,
 };
 use b42_agent_claude::ClaudeAgent;
 use b42_runner::fake::{FakeRuntime, FakeToken};
@@ -226,6 +226,15 @@ impl AgentCli for NoRestricted {
     fn capabilities(&self) -> Capabilities {
         ClaudeAgent.capabilities()
     }
+    fn defaults(&self) -> (&'static str, &'static str) {
+        ClaudeAgent.defaults()
+    }
+    fn api_hosts(&self) -> &'static [&'static str] {
+        ClaudeAgent.api_hosts()
+    }
+    fn login_forms(&self, login: &str) -> Vec<String> {
+        ClaudeAgent.login_forms(login)
+    }
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch> {
         ClaudeAgent.launch(req, mode)
     }
@@ -235,7 +244,7 @@ impl AgentCli for NoRestricted {
     fn decoder(&self) -> Box<dyn EventDecoder> {
         ClaudeAgent.decoder()
     }
-    fn transcript(&self, home: &Path, session: &SessionRef) -> Option<PathBuf> {
+    fn transcript(&self, home: &Path, session: SessionArg<'_>) -> Option<PathBuf> {
         ClaudeAgent.transcript(home, session)
     }
     fn plan_reading_file(&self) -> Option<&'static str> {

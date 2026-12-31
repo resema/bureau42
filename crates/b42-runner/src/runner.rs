@@ -13,8 +13,9 @@ use crate::trusted::Trusted;
 use crate::workspace;
 use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, ResetClock, SessionRef, StepRequest, Usage};
+use b42_store::budget::{self, Price};
 use b42_store::usage::{self, window_pu_from_env};
-use b42_store::{first, hold};
+use b42_store::{first, hold, pause};
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 use std::io::Write;
@@ -174,6 +175,17 @@ fn refused(g: usage::Guard) -> anyhow::Error {
     .into()
 }
 
+/// Refuse the run while a deploy holds new steps (SYS-64) or bureau42 is paused (SYS-171).
+async fn refuse_stopped(conn: &mut PgConnection) -> Result<()> {
+    if let Some(sha) = hold::held(&mut *conn).await? {
+        return Err(RunnerError::Held { sha }.into());
+    }
+    if let Some(p) = pause::current(&mut *conn).await? {
+        return Err(RunnerError::Paused(p.text()).into());
+    }
+    Ok(())
+}
+
 /// Refuse the run while a bug put first holds other runs (F188, ADR-0043). True when it is
 /// that bug's own reproduce or fix run: recording it ends the choice.
 async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
@@ -197,8 +209,64 @@ async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
     Ok(false)
 }
 
-/// `run_step` with the plan window size given (SYS-38). With no current reading of the plan
-/// usage it is read first ([`plan_usage::refresh`]). A window that the runs in flight and this
+/// The budget's judgment of a run billed per token. It takes the plan window's lock, which
+/// `conn`'s transaction keeps.
+async fn judge_budget(conn: &mut PgConnection, spec: &StepSpec) -> Result<budget::Judgment> {
+    // An empty model is the CLI's own default: it has no price.
+    let model = Some(spec.model.as_str()).filter(|m| !m.is_empty());
+    budget::judge(conn, spec.step.as_str(), model).await
+}
+
+/// Whether the step has a run for this owner: only then can the same input already be there.
+async fn ran_before(pool: &PgPool, spec: &StepSpec) -> Result<bool> {
+    let (owner_col, owner_id) = match spec.feature_id {
+        Some(f) => ("feature_id", f),
+        None => ("bug_id", spec.bug_id),
+    };
+    sqlx::query_scalar(&format!(
+        "select exists (select 1 from step_runs where {owner_col} = $1 and step = $2)"
+    ))
+    .bind(owner_id)
+    .bind(spec.step.as_str())
+    .fetch_one(pool)
+    .await
+    .context("cannot read the runs of the step")
+}
+
+/// The run that already has this input, if one does (SYS-9).
+async fn same_input(
+    conn: &mut PgConnection,
+    owner_col: &str,
+    owner_id: Option<i64>,
+    step: Step,
+    hash: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(&format!(
+        "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3 \
+         and exit_reason is distinct from 'usage-limit'"
+    ))
+    .bind(owner_id)
+    .bind(step.as_str())
+    .bind(hash)
+    .fetch_optional(conn)
+    .await
+    .context("cannot read the runs with this input")
+}
+
+/// The dollars of the tokens a run reported; `None` when it reported none or is not billed.
+fn spent_usd(price: Option<Price>, usage: &Usage) -> Option<f64> {
+    price.filter(|_| usage.total_tokens() > 0).map(|p| {
+        p.cost(
+            usage.input + usage.cache_write,
+            usage.cache_read,
+            usage.output,
+        )
+    })
+}
+
+/// `run_step` with the plan window size given (SYS-38). A CLI billed per token asks only its
+/// budget, not the plan window ([`RunnerError::Budget`], SYS-120); for the others, with no
+/// current reading of the plan usage it is read first ([`plan_usage::refresh`]). A window that the runs in flight and this
 /// one would take to its limit (85 % by default) or more, or one that cannot be read, refuses
 /// the run with [`RunnerError::UsageGuard`] ([`usage::guard`]): before anything is cloned, and
 /// again, atomically, when the run is recorded. Runs already in flight are not touched.
@@ -211,14 +279,26 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     window_pu: f64,
 ) -> Result<StepOutcome> {
     let step = req.spec.step.as_str();
-    if let Some(sha) = hold::held(pool).await? {
-        return Err(RunnerError::Held { sha }.into());
-    }
+    refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec).await?;
-    plan_usage::refresh(pool, agent).await?;
-    let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
-    if early.held() {
-        return Err(refused(early));
+    let billed = agent.capabilities().billed_per_token;
+    if billed {
+        let mut tx = pool.begin().await?;
+        let early = judge_budget(&mut tx, &req.spec).await?;
+        tx.rollback().await?;
+        // A step that ran before may have this very input: the clone tells, and that refusal
+        // comes before the budget's.
+        if let budget::Judgment::Wait(why) = early
+            && !ran_before(pool, &req.spec).await?
+        {
+            return Err(RunnerError::Budget(why).into());
+        }
+    } else {
+        plan_usage::refresh(pool, agent).await?;
+        let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
+        if early.held() {
+            return Err(refused(early));
+        }
     }
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
     // input. It goes into the prompt, so the input hash differs from the earlier run's.
@@ -293,40 +373,71 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     };
     // An interactive run has a session id from the start: the pane manager reads it to
     // decide between attaching and following. `decide` is headless whatever the mode says
-    // (ADR-0036).
-    let mode = if decide { RunMode::Headless } else { spec.mode };
-    let session_id: Option<String> = match mode {
-        RunMode::Interactive => Some(
+    // (ADR-0036). A CLI that cannot run interactively runs headless (ADR-0054).
+    let interactive =
+        !decide && spec.mode == RunMode::Interactive && agent.capabilities().interactive;
+    let session_id: Option<String> = if interactive {
+        Some(
             sqlx::query_scalar("select gen_random_uuid()::text")
                 .fetch_one(pool)
                 .await?,
-        ),
-        RunMode::Headless => None,
+        )
+    } else {
+        None
     };
     // The row is the run's reservation: judged and written in one transaction.
     let mut tx = pool.begin().await?;
-    // The guard takes the lock a deploy sets its hold under, and `first::choose` its choice:
-    // read both after it.
-    let guard = match usage::guard(&mut tx, window_pu, step).await {
-        Ok(g) if !g.held() => match hold::held(&mut *tx).await {
-            Ok(None) => judge_first(&mut tx, spec).await,
-            Ok(Some(sha)) => Err(RunnerError::Held { sha }.into()),
+    // The budget or the guard, for a billed or another CLI. A billed run gets its price and
+    // the spend expected of it.
+    let room: Result<Option<(Price, f64)>> = if billed {
+        match judge_budget(&mut tx, spec).await {
+            Ok(budget::Judgment::Start {
+                price,
+                expected_usd,
+            }) => Ok(Some((price, expected_usd))),
+            Ok(budget::Judgment::Wait(why)) => {
+                match same_input(&mut tx, owner_col, owner_id, spec.step, &hash).await {
+                    Ok(Some(existing)) => Err(RunnerError::SameInput {
+                        existing,
+                        bug: owner_id.unwrap_or_default(),
+                        step: spec.step.as_str().to_owned(),
+                    }
+                    .into()),
+                    Ok(None) => Err(RunnerError::Budget(why).into()),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    } else {
+        match usage::guard(&mut tx, window_pu, step).await {
+            Ok(g) if !g.held() => Ok(None),
+            Ok(g) => Err(refused(g)),
+            Err(e) => Err(e),
+        }
+    };
+    // Both take the lock a deploy sets its hold under, a pause is set under, and
+    // `first::choose` its choice: read all after it.
+    let guard = match room {
+        Ok(room) => match refuse_stopped(&mut tx).await {
+            Ok(()) => judge_first(&mut tx, spec).await.map(|ends| (ends, room)),
             Err(e) => Err(e),
         },
-        Ok(g) => Err(refused(g)),
         Err(e) => Err(e),
     };
-    let ends_choice = match guard {
-        Ok(ends) => ends,
+    let (ends_choice, room) = match guard {
+        Ok(judged) => judged,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(e);
         }
     };
+    let price = room.map(|(price, _)| price);
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
         "insert into step_runs \
-             ({owner_col}, step, input_hash, status, model, session_id, story_id, agent) \
-         values ($1, $2, $3, 'running', $4, $5, $6, $7) returning id"
+             ({owner_col}, step, input_hash, status, model, session_id, story_id, agent, \
+              cost_usd, cost_estimated) \
+         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -335,6 +446,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     .bind(&session_id)
     .bind(&spec.story_id)
     .bind(agent.id().0)
+    .bind(room.map(|(_, expected)| expected))
+    .bind(price.is_some())
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {
@@ -361,15 +474,15 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
             // added to the next run's prompt above, so its hash differs and it is not refused.
             // A run with nothing typed has the same input and is refused here.
             let _ = std::fs::remove_dir_all(&staging);
-            let existing: i64 = sqlx::query_scalar(&format!(
-                "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3 \
-                 and exit_reason is distinct from 'usage-limit'"
-            ))
-            .bind(owner_id)
-            .bind(spec.step.as_str())
-            .bind(&hash)
-            .fetch_one(pool)
-            .await?;
+            let existing = same_input(
+                &mut *pool.acquire().await?,
+                owner_col,
+                owner_id,
+                spec.step,
+                &hash,
+            )
+            .await?
+            .context("the run with the same input is gone")?;
             return Err(RunnerError::SameInput {
                 existing,
                 // Never null here: the unique indexes leave ownerless runs out.
@@ -387,6 +500,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     let run_dir = req.runs_dir.join(run_id.to_string());
     let mut token: Option<Secret> = None;
     let mut started = false;
+    let mut used = Usage::default();
     let res = execute(
         pool,
         runtime,
@@ -401,6 +515,8 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
         session_id.as_deref(),
         &mut token,
         &mut started,
+        price,
+        &mut used,
     )
     .await;
     match res {
@@ -410,9 +526,11 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
             if started {
                 let _ = sqlx::query(
                     "update step_runs set status = 'failed', exit_reason = 'infra', \
-                     ended_at = now() where id = $1",
+                     ended_at = now(), cost_usd = coalesce($2, cost_usd), \
+                     cost_estimated = cost_estimated and $2::float8 is null where id = $1",
                 )
                 .bind(run_id)
+                .bind(spent_usd(price, &used))
                 .execute(pool)
                 .await;
             } else {
@@ -448,6 +566,10 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     session_id: Option<&str>,
     token_out: &mut Option<Secret>,
     started: &mut bool,
+    // The price of a billed run, read when it started.
+    price: Option<Price>,
+    // Kept by the caller too: a run that breaks off has still cost its tokens.
+    usage: &mut Usage,
 ) -> Result<StepOutcome> {
     let spec = &req.spec;
     std::fs::rename(staging, run_dir).context("cannot move the workspace into the run dir")?;
@@ -509,7 +631,6 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     *started = true;
 
     let mut decoder = agent.decoder();
-    let mut usage = Usage::default();
     let mut reason: Option<&str> = None;
     let mut stopped_idle = false;
     // `decide` only: the first output line showed the restriction.
@@ -536,7 +657,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             .then(|| PermissionWatch::new(agent, run_id, &home_dir));
         let mut rates = agent
             .plan_reading_file()
-            .filter(|_| caps.plan_readings)
+            .filter(|_| caps.usage_readings)
             .map(|f| RateLimitWatch::new(run_id, &home_dir, f));
         'run: loop {
             tokio::select! {
@@ -578,6 +699,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                         AgentEvent::BackgroundEnded(id) => {
                             background.remove(&id);
                         }
+                        // An interactive run so far has the id the runner chose.
+                        AgentEvent::Session(_) => {}
                     }
                 }
                 if typed_text.len() != typed_before {
@@ -700,7 +823,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     sqlx::query(
         "update step_runs set status = $2, exit_reason = $3, transcript_path = $4, \
          tokens_in = $5, tokens_out = $6, cache_read = $7, cache_write = $8, \
-         plan_usage = $9, wall_s = $10, ended_at = now() where id = $1",
+         plan_usage = $9, wall_s = $10, ended_at = now(), cost_usd = coalesce($11, cost_usd), \
+         cost_estimated = cost_estimated and $11::float8 is null where id = $1",
     )
     .bind(run_id)
     .bind(status)
@@ -712,6 +836,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     .bind(usage.cache_write as i64)
     .bind(usage.plan_usage)
     .bind(wall_s)
+    .bind(spent_usd(price, usage))
     .execute(pool)
     .await
     .context("cannot update the step run")?;
@@ -732,7 +857,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         commits,
         merge_head,
         files_changed,
-        usage,
+        usage: usage.clone(),
         wall_s,
         transcript_path,
         work_dir,

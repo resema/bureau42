@@ -262,7 +262,70 @@ fn body(app: &PlanApp, width: usize) -> (Vec<Piece>, usize, Option<(usize, usize
         }
         top += height;
     }
+    bug_list(app, width, &mut pieces, &mut top, &mut focus);
     (pieces, top, focus)
+}
+
+/// The list `bugs` below the milestone rows: number, title and state, the bug put first marked.
+/// Without a bug there is no list.
+fn bug_list(
+    app: &PlanApp,
+    width: usize,
+    pieces: &mut Vec<Piece>,
+    top: &mut usize,
+    focus: &mut Option<(usize, usize)>,
+) {
+    let view = &app.view;
+    if view.bugs.is_empty() {
+        return;
+    }
+    let inner = width.saturating_sub(2);
+    let mut push = |line, x, width, text, style| {
+        pieces.push(Piece {
+            line,
+            x,
+            width,
+            text,
+            style,
+        });
+    };
+    push(*top, 1, inner, "─".repeat(inner), fg(LINE));
+    let heading = fg(TEXT).add_modifier(Modifier::BOLD);
+    push(*top + 1, 1, inner, "bugs".to_owned(), heading);
+    *top += 2;
+    let selected = app.selected_bug().map(|b| b.id);
+    for bug in &view.bugs {
+        let lit = selected == Some(bug.id);
+        let base = if lit {
+            Style::default().bg(SELECTED)
+        } else {
+            Style::default()
+        };
+        let mark = if bug.chosen { "▶" } else { " " };
+        let number = view.short_bug(bug);
+        let state = format!(" · {}", clean(&bug.state));
+        // The mark, the number and the state stay; the title is cut.
+        let before = number.chars().count() + 3;
+        let room = inner.saturating_sub(before + state.chars().count());
+        let title = clip(&clean(&bug.title), room);
+        let after = before + title.chars().count();
+        if lit {
+            *focus = Some((*top, *top));
+            push(*top, 1, inner, " ".repeat(inner), base);
+        }
+        push(*top, 1, inner, mark.to_owned(), base.fg(YELLOW));
+        push(*top, 3, inner.saturating_sub(2), number, base.fg(RED));
+        let title_x = 1 + before;
+        push(*top, title_x, room, title, base.fg(TEXT));
+        push(
+            *top,
+            1 + after,
+            inner.saturating_sub(after),
+            state,
+            base.fg(DIM),
+        );
+        *top += 1;
+    }
 }
 
 /// The names of the columns and what they mean.

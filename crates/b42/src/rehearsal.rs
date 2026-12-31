@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 /// The rehearsal folder in the live home.
 const FOLDER: &str = "rehearsal";
+/// The settings file in the rehearsal folder.
+const SETTINGS: &str = "config.toml";
 /// The label of the rehearsal's container; its value is the live home.
 const LABEL: &str = "b42.rehearsal";
 /// The programs a rehearsal refuses.
@@ -84,6 +86,11 @@ impl Rehearsal {
             release::install(&folder, sha, &release::dir(&self.live.home, sha))?;
         }
         copy_herdr_config(&self.live.home, &folder)?;
+        // Empty: no settings. It has to be there, as the agent table fails on a named file
+        // that is missing.
+        let settings = folder.join(SETTINGS);
+        remove_if_there(&settings)?;
+        std::fs::write(settings, "")?;
 
         let bin = folder.join("bin");
         for name in STAND_INS {
@@ -552,8 +559,9 @@ fn fixed_environment(folder: &Path, database_url: &str) -> Vec<(String, String)>
         ("SHELL", "/bin/sh".into()),
         ("B42_HOME", home.clone()),
         ("B42_RUNS_DIR", at("runs")),
-        // Neither of these three is ever made.
-        ("B42_CONFIG", at("no-config.toml")),
+        // Made empty by `folder`.
+        ("B42_CONFIG", at(SETTINGS)),
+        // Neither of these two is ever made.
         ("GH_CONFIG_DIR", at("no-gh")),
         ("DOCKER_HOST", format!("unix://{}", at("no-docker.sock"))),
         ("B42_REPO_DIR", home),

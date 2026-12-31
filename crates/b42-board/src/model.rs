@@ -1,7 +1,11 @@
 //! The data of the bureau42 panel and the pure functions that turn it into
 //! rows. No database types: [`crate::db`] or [`crate::demo`] fills it.
 
+use crate::cost::Codex;
 use crate::link::{Link, Shared};
+use crate::render::clip;
+use b42_store::pause::Pause;
+use b42_store::usage::PlanWindow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -17,6 +21,53 @@ pub struct BoardView {
     /// The line that names the chosen bug and what it waits for (F188);
     /// `None` without a choice.
     pub first: Option<String>,
+    /// The open pause (SYS-175); `None` when bureau42 is not paused.
+    pub paused: Option<PauseLine>,
+    /// Claude's plan window and the Codex spend (#190); `None` in the `--demo` data, and nothing
+    /// of them is drawn then.
+    pub limits: Option<Limits>,
+}
+
+/// Since when and why bureau42 is paused, as both panes show it (SYS-175).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PauseLine {
+    /// `YYYY-MM-DD HH:MM`.
+    pub since: String,
+    /// The note, or `no note`.
+    pub reason: String,
+}
+
+impl From<Pause> for PauseLine {
+    fn from(p: Pause) -> PauseLine {
+        PauseLine {
+            reason: p.reason().to_owned(),
+            since: p.since,
+        }
+    }
+}
+
+impl PauseLine {
+    /// One line of at most `width` columns. A pane too narrow to show some of the reason
+    /// after the full words drops `since` and the year.
+    pub fn fit(&self, width: usize) -> String {
+        /// The fewest columns of the reason worth keeping the full words for.
+        const MIN_REASON: usize = 8;
+        let PauseLine { since, reason } = self;
+        let full = format!("bureau42 is paused since {since}: {reason}");
+        let length = full.chars().count();
+        if length <= width || length - reason.chars().count() + MIN_REASON <= width {
+            return clip(&full, width);
+        }
+        let day = since.get(5..).unwrap_or(since);
+        clip(&format!("bureau42 is paused {day}: {reason}"), width)
+    }
+}
+
+/// What can make new runs wait, from the same source as the cost pane.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limits {
+    pub window: PlanWindow,
+    pub codex: Codex,
 }
 
 /// An open Inbox item.
@@ -345,6 +396,30 @@ pub struct App {
     /// The selection shared with the inbox pane; `None` when the panel works
     /// alone.
     shared: Option<Shared>,
+    /// What `p` writes through; `None` stores nothing.
+    writer: Option<SharedWriter>,
+    /// The open prompt line of `p`.
+    prompt: Option<Prompt>,
+    /// A write of `p` went through: reload at the next [`App::sync`].
+    wrote: bool,
+}
+
+/// The prompt line that `p` opens.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Prompt {
+    /// The note typed for a pause.
+    Pause(String),
+    /// The confirmation to resume.
+    Resume,
+}
+
+#[derive(Clone)]
+struct SharedWriter(Rc<RefCell<Box<dyn Writer>>>);
+
+impl std::fmt::Debug for SharedWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Writer")
+    }
 }
 
 impl App {
@@ -379,11 +454,50 @@ impl App {
         self.clamp();
     }
 
-    /// Take the inbox pane's pick.
+    /// Take the inbox pane's pick; `true` to reload the data now.
     pub fn sync(&mut self) -> bool {
+        let wrote = std::mem::take(&mut self.wrote);
         let news = self.shared.as_mut().is_some_and(Shared::pull);
         // A pick this list lacks may be newer than the list: reload once.
-        !self.follow() && news
+        let unknown = !self.follow() && news;
+        wrote || unknown
+    }
+
+    /// The open prompt line of `p`.
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    /// A key while the prompt line is open: `enter` does it, `esc` drops it.
+    fn prompt_key(&mut self, key: Key) {
+        match (key, &mut self.prompt) {
+            (Key::Char(c), Some(Prompt::Pause(note))) => note.push(c),
+            (Key::Backspace, Some(Prompt::Pause(note))) => {
+                note.pop();
+            }
+            (Key::Enter, _) => self.write(),
+            (Key::Esc, _) => self.prompt = None,
+            _ => {}
+        }
+    }
+
+    /// Close the prompt line and do what it asked.
+    fn write(&mut self) {
+        let (Some(prompt), Some(writer)) = (self.prompt.take(), &self.writer) else {
+            return;
+        };
+        let mut writer = writer.0.borrow_mut();
+        let (what, done) = match prompt {
+            Prompt::Pause(note) => {
+                let note = Some(note.trim()).filter(|n| !n.is_empty());
+                ("pause", writer.pause(note))
+            }
+            Prompt::Resume => ("resume", writer.resume()),
+        };
+        match done {
+            Ok(()) => self.wrote = true,
+            Err(e) => self.message = Some(format!("{what} failed: {e:#}")),
+        }
     }
 
     fn index_of(&self, id: Option<i64>) -> Option<usize> {
@@ -457,6 +571,10 @@ impl App {
     /// Handle one key. Returns `true` when the panel should quit.
     pub fn key(&mut self, key: Key) -> bool {
         self.message = None;
+        if self.prompt.is_some() {
+            self.prompt_key(key);
+            return false;
+        }
         match key {
             Key::Quit => return true,
             Key::Tab => self.switch(self.view.next()),
@@ -475,6 +593,12 @@ impl App {
                 self.moved();
             }
             Key::Esc => return true,
+            Key::Char('p') => {
+                self.prompt = Some(match self.data.paused {
+                    Some(_) => Prompt::Resume,
+                    None => Prompt::Pause(String::new()),
+                });
+            }
             Key::Char(_) | Key::Backspace | Key::PageUp | Key::PageDown => {}
             Key::Enter => {
                 if self.view == View::Needs
@@ -489,6 +613,23 @@ impl App {
         }
         self.clamp();
         false
+    }
+}
+
+/// What `p` on the board writes through: the same pause and resume as the commands. An error is
+/// shown on the board.
+pub trait Writer {
+    /// Pause, with the typed note.
+    fn pause(&mut self, note: Option<&str>) -> anyhow::Result<()>;
+    /// Resume.
+    fn resume(&mut self) -> anyhow::Result<()>;
+}
+
+impl App {
+    /// A panel whose `p` writes through `writer`; without one nothing is stored.
+    pub fn with_writer(mut self, writer: Box<dyn Writer>) -> App {
+        self.writer = Some(SharedWriter(Rc::new(RefCell::new(writer))));
+        self
     }
 }
 

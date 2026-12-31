@@ -283,6 +283,36 @@ impl GitHub {
         }
     }
 
+    /// Close the issue as completed.
+    async fn complete(&self, repo: &RepoRef, issue: i32) -> Result<()> {
+        self.api(
+            "PATCH",
+            &format!("repos/{}/issues/{issue}", repo.github),
+            &[("state", "closed"), ("state_reason", "completed")],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Whether the issue has a comment with exactly this text.
+    async fn has_comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<bool> {
+        for page in 1.. {
+            let path = format!(
+                "repos/{}/issues/{issue}/comments?per_page=100&page={page}",
+                repo.github
+            );
+            let v = self.api("GET", &path, &[]).await?;
+            let comments = v.as_array().context("comments answer is no list")?;
+            if comments.iter().any(|c| c["body"].as_str() == Some(body)) {
+                return Ok(true);
+            }
+            if comments.len() < 100 {
+                break;
+            }
+        }
+        Ok(false)
+    }
+
     pub fn new(gh: Gh, git_base: &str) -> GitHub {
         GitHub {
             gh,
@@ -621,13 +651,15 @@ impl IssueForge for GitHub {
 
     async fn close(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()> {
         self.comment(repo, issue, comment).await?;
-        self.api(
-            "PATCH",
-            &format!("repos/{}/issues/{issue}", repo.github),
-            &[("state", "closed"), ("state_reason", "completed")],
-        )
-        .await?;
-        Ok(())
+        self.complete(repo, issue).await
+    }
+
+    async fn close_once(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()> {
+        if self.has_comment(repo, issue, comment).await? {
+            self.complete(repo, issue).await
+        } else {
+            self.close(repo, issue, comment).await
+        }
     }
 
     async fn issue_closed(&self, repo: &RepoRef, issue: i32) -> Result<bool> {

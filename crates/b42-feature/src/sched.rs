@@ -18,6 +18,8 @@
 //!   features. With no slot or a held window nothing changes and a later pass asks again. The
 //!   runner asks the window once more, counting the runs in flight
 //!   (`b42_store::usage::guard`);
+//! - while bureau42 is paused no story gets a slot, so no run starts and every story keeps its
+//!   state; a run in flight finishes (SYS-171);
 //! - a story with an unsettled question is held (SYS-142): no run starts for it and it holds no
 //!   slot. A `satisfied` one is not done until the question is settled, which this scheduler
 //!   does ([`StoryStepper::gate`]);
@@ -88,7 +90,7 @@ enum Slot {
     Taken,
     /// The cap is reached: the story waits.
     Full,
-    /// A deploy or the plan window holds every new run.
+    /// A deploy, a pause, a bug put first or the plan window holds every new run.
     Held,
 }
 
@@ -284,13 +286,16 @@ impl Scheduler {
         Ok(got)
     }
 
-    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already.
+    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already,
+    /// and of every `accepted` one whose issue is still to be closed (#319).
     async fn run_accepts(&self, repo_id: i64) -> Result<()> {
         let Some(acceptor) = &self.acceptor else {
             return Ok(());
         };
         let ids: Vec<i64> = sqlx::query_scalar(
-            "select id from features where repo_id = $1 and state = 'built' order by id",
+            "select f.id from features f left join accepts a on a.feature_id = f.id \
+             where f.repo_id = $1 and (f.state = 'built' or (f.state = 'accepted' \
+             and a.pr_number is not null and not a.issue_closed)) order by f.id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
@@ -803,6 +808,10 @@ impl Slots {
         let _taking = self.live.taking.lock().await;
         // SYS-64: no story starts while a deploy holds new steps.
         if b42_store::hold::held(&self.pool).await?.is_some() {
+            return Ok(Slot::Held);
+        }
+        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
+        if b42_store::pause::current(&self.pool).await?.is_some() {
             return Ok(Slot::Held);
         }
         // F188: nor while a bug put first holds other runs.

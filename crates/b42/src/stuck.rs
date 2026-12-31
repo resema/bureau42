@@ -200,11 +200,26 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     // A `queued` entry behind one in flight is not stuck on its own: the queue works one
     // entry at a time. While a run holds the repository, any entry in flight is in front,
     // also a later one (the earlier one was waiting for the owner when it was taken).
+    //
+    // The pause holds a `queued` entry that waits for no open item (SYS-176): it is not
+    // stuck during a pause, nor until the limit has passed since the last resume. The look
+    // runs no migration, so `pauses` may not exist yet.
+    let pauses: bool = sqlx::query_scalar("select to_regclass('pauses') is not null")
+        .fetch_one(&mut *tx)
+        .await?;
+    let asks = "exists(select 1 from inbox_items a where a.id = q.ask_item_id \
+                and a.answer is null)";
+    let held_by_pause = if pauses {
+        format!(
+            "q.state = 'queued' and not {asks} and exists(select 1 from pauses p \
+             where p.resumed_at is null or p.resumed_at > now() - make_interval(secs => $1))"
+        )
+    } else {
+        "false".to_owned()
+    };
     let entries = format!(
         "select q.id::text, {reference},q.state || ' in the merge queue, unchanged', \
-                q.updated_at::text, {shown}, \
-                exists(select 1 from inbox_items a where a.id = q.ask_item_id \
-                       and a.answer is null) \
+                q.updated_at::text, {shown}, {asks} \
          from queue_entries q \
          where q.state in ('queued', 'updating', 'checking') \
            and q.updated_at <= now() - make_interval(secs => \
@@ -212,6 +227,7 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
            and not (q.state = 'queued' and exists(select 1 from queue_entries f \
                where f.repo_id = q.repo_id and f.state in ('updating', 'checking') \
                  and (f.id < q.id or {held}))) \
+           and not ({held_by_pause}) \
          order by q.updated_at, q.id",
         reference = refs::of_queue_entry("q"),
         shown = shown("q.updated_at"),
