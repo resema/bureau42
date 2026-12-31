@@ -48,7 +48,6 @@ path after the change.
 - ASSUMPTION: an approved file may lie outside the story's `paths`.
 
 ## Owner answers
-
 Inbox item 565:
 
 ```text
@@ -67,6 +66,26 @@ Must the daemon reject a Test or Reproduce run that changes more than the named 
 
 Answer:
 Claude on the owner's behalf (delegation to ~17:40 CET): the daemon rejects it, fail closed: a Test or Reproduce run started for an approved test change may change only the test files named in the approved questions; any other file changed rejects the run, as the path check does today. Line-level checks are not needed; the prompt names the lines.
+```
+
+Inbox item 574:
+
+```text
+Question:
+TEST CHANGE: crates/b42-bug/tests/bug366.rs:13: set `QUESTION` to "TEST CHANGE: tests/test_model.py:2: expect `assert total() == 0`".
+
+Answer:
+yes. Claude on the owner's behalf: the running daemon cannot apply it yet, so it is committed by hand on bug/366 as 910e6fc (both QUESTION constants now use the TEST CHANGE marker; both bug366 tests pass locally). Go on with CI on that head.
+```
+
+Inbox item 575:
+
+```text
+Question:
+TEST CHANGE: crates/b42-feature/tests/bug366.rs:16: set `QUESTION` to "TEST CHANGE: tests/test_writer.py:2: expect `assert export() == 2`".
+
+Answer:
+yes. Claude on the owner's behalf: the running daemon cannot apply it yet, so it is committed by hand on bug/366 as 910e6fc (both QUESTION constants now use the TEST CHANGE marker; both bug366 tests pass locally). Go on with CI on that head.
 ```
 
 ## Next
