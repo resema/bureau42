@@ -37,5 +37,5 @@ none
   story run starts` still names the plan window, also during a pause. The file
   is outside this story's paths; the Test handoff gives it to story
   `scheduler`.
-- Other waits begin with `waiting: `, so their log lines now read
+- Other waits begin with `waiting:`, so their log lines now read
   `run waits: waiting: ...`.

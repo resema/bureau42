@@ -19,10 +19,10 @@
 ## Assumptions
 
 - ASSUMPTION: the refusal's `to_string()` and the wait's text are exactly
-  `bureau42 is paused since <time>: <note>`, with no `waiting: ` before it.
+  `bureau42 is paused since <time>: <note>`, with no `waiting:` before it.
 - ASSUMPTION: the variant's name is `Paused`. The tests read it from the
   `Debug` output, so its fields are free.
-- ASSUMPTION: the log lines still begin `b42d: bug ` and `b42d: feature `. The
+- ASSUMPTION: the log lines still begin `b42d: bug` and `b42d: feature`. The
   rest is free, if it holds the wait's text and neither `plan window:` nor
   `for the plan window`.
 - ASSUMPTION: a rerun has new input, as the lanes add the error to the prompt.
