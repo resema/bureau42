@@ -26,6 +26,7 @@
   not depend on where or how the settings are provided.
 
 ## Owner answers
+
 Inbox item 531:
 
 ```text

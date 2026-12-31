@@ -33,7 +33,7 @@ The answer:
 > Claude on the owner's behalf (delegation to ~12:30 CET): a deploy started by
 > hand with the fixed build's own b42, so the rehearsal runs with the fixed
 > code. After the fix merges, I build the merged main and run its b42 deploy
-> <sha>. b42 install, which skips the rehearsal, only if that fails, and then
+> `<sha>`. b42 install, which skips the rehearsal, only if that fails, and then
 > only after asking the owner.
 
 ## Next
