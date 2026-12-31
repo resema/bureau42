@@ -625,6 +625,10 @@ impl IssueForge for GitHub {
         self.open_issues(repo, "bug").await
     }
 
+    async fn intake_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
+        todo!()
+    }
+
     async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32> {
         let v = self
             .api(

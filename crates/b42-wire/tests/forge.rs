@@ -58,39 +58,47 @@ const NO_EDITS: &str = r#"{"data": {"node": {
 
 #[tokio::test]
 async fn sys1_open_bugs_lists_issues_not_pull_requests() {
-    let (h, f) = hub(FakeGh::new("issues")
+    let (bin, f) = FakeGh::new("issues")
         .route(
             "GET repos/o/r/issues?labels=bug&state=open&per_page=100",
             ISSUES,
         )
-        .route("POST graphql", NO_EDITS));
-    let bugs = h.open_bugs(&repo()).await.unwrap();
-    assert_eq!(
-        bugs,
-        vec![
-            Issue {
-                number: 7,
-                title: "Zero discount gives -0.00".into(),
-                body: "prints -0.00".into()
-            },
-            Issue {
-                number: 9,
-                title: "No body".into(),
-                body: String::new()
-            },
-        ]
+        .build_by_number(&[
+            (
+                7,
+                issue_answer("Zero discount gives -0.00", "prints -0.00", Some("o"), &[]),
+            ),
+            (9, issue_answer("No body", "", Some("o"), &[])),
+        ]);
+    let h = GitHub::new(
+        Gh::with_bin(bin.display().to_string()),
+        "https://github.com",
     );
+    let listed = vec![
+        Issue {
+            number: 7,
+            title: "Zero discount gives -0.00".into(),
+            body: "prints -0.00".into(),
+        },
+        Issue {
+            number: 9,
+            title: "No body".into(),
+            body: String::new(),
+        },
+    ];
+    const LIST: &str = "api -X GET repos/o/r/issues?labels=bug&state=open&per_page=100";
+    assert_eq!(h.intake_bugs(&repo()).await.unwrap(), listed);
     let calls = f.calls();
-    let (edits, others): (Vec<_>, Vec<_>) = calls
+    let (reads, others): (Vec<_>, Vec<_>) = calls
         .iter()
         .partition(|c| c.starts_with("api -X POST graphql "));
-    assert_eq!(
-        others,
-        ["api -X GET repos/o/r/issues?labels=bug&state=open&per_page=100"]
-    );
+    assert_eq!(others, [LIST]);
     // One edits query for each of the two issues, none for the pull request.
-    let asked: Vec<_> = edits.iter().map(|c| c.rsplit(' ').next()).collect();
-    assert_eq!(asked, [Some("id=I_7"), Some("id=I_9")]);
+    let asked: Vec<_> = reads.iter().map(|c| c.rsplit(' ').next()).collect();
+    assert_eq!(asked, [Some("number=7"), Some("number=9")]);
+    // `open_bugs` only lists.
+    assert_eq!(h.open_bugs(&repo()).await.unwrap(), listed);
+    assert_eq!(f.calls()[calls.len()..], [LIST]);
 }
 
 #[tokio::test]
@@ -298,16 +306,32 @@ async fn ci_failure_without_a_workflow_run_names_the_failing_checks() {
 
 #[tokio::test]
 async fn sys16_open_features_asks_for_the_feature_label_and_skips_pull_requests() {
-    let (h, _f) = hub(FakeGh::new("features")
+    let (bin, _f) = FakeGh::new("features")
         .route(
             "GET repos/o/r/issues?labels=feature&state=open&per_page=100",
             ISSUES,
         )
-        .route("POST graphql", NO_EDITS));
+        .route("POST graphql", NO_EDITS)
+        .build_by_number(&[
+            (7, issue_answer("Checked 7", "read 7", Some("o"), &[])),
+            (9, issue_answer("Checked 9", "read 9", Some("o"), &[])),
+        ]);
+    let h = GitHub::new(
+        Gh::with_bin(bin.display().to_string()),
+        "https://github.com",
+    );
     let got = b42_feature::FeatureForge::open_features(&h, &repo())
         .await
         .unwrap();
-    assert_eq!(got.iter().map(|i| i.number).collect::<Vec<_>>(), [7, 9]);
+    // The text handed on is the one that was checked, not the list's.
+    let got: Vec<_> = got
+        .iter()
+        .map(|i| (i.number, i.title.as_str(), i.body.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [(7, "Checked 7", "read 7"), (9, "Checked 9", "read 9")]
+    );
 }
 
 #[tokio::test]
