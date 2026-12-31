@@ -4,7 +4,11 @@ use crate::store::Item;
 use std::collections::BTreeMap;
 
 pub fn list_line(i: &Item) -> String {
-    format!("#{} [{}] {} {}", i.id, i.kind, i.subject, i.title)
+    let line = format!("#{} [{}] {} {}", i.id, i.kind, i.subject, i.title);
+    match &i.author {
+        Some(author) => format!("{line} (answered by {author})"),
+        None => line,
+    }
 }
 
 /// The open items as one Markdown summary, grouped by subject.

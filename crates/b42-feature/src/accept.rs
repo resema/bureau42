@@ -24,6 +24,10 @@
 //! (owner decision 2026-12-25). Which scenario a test covers is not checked: nothing records it in
 //! a form the daemon can read.
 //!
+//! An accepted feature's issue gets one comment naming the pull request and the merge commit and
+//! is closed as completed (#319). The feature is `accepted` first: a close that fails is tried
+//! again on a later pass, and an issue that is closed already is left as it is.
+//!
 //! A question of an accepted Accept handoff holds the next Accept run and the queueing of the
 //! pull request until its answer is written (SYS-141 to SYS-143); CI waits, bugs and queue polls
 //! go on.
@@ -298,11 +302,13 @@ pub struct AcceptRow {
     pub queue_retries: i32,
     pub red_rounds: i32,
     pub bug_issues: Vec<i32>,
+    /// The feature's issue is closed, or was found closed (#319).
+    pub issue_closed: bool,
 }
 
 const SELECT: &str = "select feature_id, state, branch, pr_number, head_sha, ci_url, test_files, \
     inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha, queue_retries, \
-    red_rounds, bug_issues from accepts";
+    red_rounds, bug_issues, issue_closed from accepts";
 
 pub async fn get(pool: &PgPool, feature_id: i64) -> Result<Option<AcceptRow>> {
     Ok(
@@ -360,7 +366,7 @@ pub type Ports = crate::story::Ports;
 pub struct AcceptLane {
     pool: PgPool,
     ports: Ports,
-    /// Opens the `bug` issues of red acceptance tests.
+    /// Opens the `bug` issues of red acceptance tests and closes accepted features' issues.
     forge: Arc<dyn IssueForge>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// When each (feature, commit) was first seen waiting for CI. Lost on a restart, which only
@@ -394,9 +400,53 @@ impl AcceptLane {
 
     /// Do the next unit of work for `feature_id`, a `built` feature. `Advanced`: tick again.
     /// `Waiting`: CI, the queue or the owner's answer is not in yet. `Stopped`: nothing more
-    /// happens (`accepted`, `dropped`, or a feature that is not `built`).
+    /// happens (`accepted`, `dropped`, or a feature that is not `built`). An error after the
+    /// feature became `accepted` means its issue is still to be closed.
     pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
-        b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await
+        let out = b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await?;
+        if out == Outcome::Stopped {
+            self.close_issue(feature_id).await?;
+        }
+        Ok(out)
+    }
+
+    /// #319: close the issue of an `accepted` feature with one comment, unless that is done.
+    async fn close_issue(&self, feature_id: i64) -> Result<()> {
+        let Some(a) = get(&self.pool, feature_id).await? else {
+            return Ok(());
+        };
+        let Some(pr) = a.pr_number.filter(|_| !a.issue_closed) else {
+            return Ok(());
+        };
+        let f = feature_store::get(&self.pool, feature_id)
+            .await?
+            .with_context(|| format!("no feature {feature_id}"))?;
+        if f.state()? != State::Accepted {
+            return Ok(());
+        }
+        let repo = self.repo(f.repo_id).await?;
+        let n = f.issue_number;
+        // Closed by hand, or by an attempt whose answer was lost: no second comment.
+        if self.forge.closed_as(&repo, n).await?.is_none() {
+            // The row has no merge commit if the daemon stopped between the two saves.
+            let sha = match a.merge_sha {
+                Some(sha) => sha,
+                None => self
+                    .ports
+                    .code
+                    .pr_merge_sha(&repo, pr)
+                    .await?
+                    .with_context(|| format!("pull request {pr} has no merge commit"))?,
+            };
+            let comment = format!("Accepted in #{pr} ({sha}).");
+            self.forge.close_once(&repo, n, &comment).await?;
+        }
+        sqlx::query("update accepts set issue_closed = true where feature_id = $1")
+            .bind(feature_id)
+            .execute(&self.pool)
+            .await
+            .context("cannot save that the issue is closed")?;
+        Ok(())
     }
 
     async fn tick_marked(&self, feature_id: i64) -> Result<Outcome> {
