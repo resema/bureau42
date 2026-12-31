@@ -49,7 +49,6 @@
   read the adoption fails the pass.
 
 ## Owner answers
-
 - Inbox item 542: no default body for `intake_bugs`.
 - Inbox item 543: the listed tests check `intake_bugs` and drop no case.
 - Inbox item 556: `bug246.rs` and `f149.rs` are in the story's paths; only
@@ -57,6 +56,16 @@
 - Inbox item 557: keep #260. `follow_edit` takes only accepted text.
 - Inbox item 558: the monitor and Accept check the author of a marked issue,
   with a test for each.
+
+Inbox item 569:
+
+```text
+Question:
+who teaches the fake `gh` in `crates/b42-wire/tests/bug246.rs` and `crates/b42-acceptance/tests/f149.rs` (inbox item 556)? Build may not change test files. The Test step can, as below, or the owner can allow Build to.
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): the Test step: back to Test, then Build. Test teaches the fake gh of crates/b42-wire/tests/bug246.rs and crates/b42-acceptance/tests/f149.rs to answer the read of an issue, and writes the two tests the owner asked for in 558: a stranger's issue with bureau42's marker neither stands in for the monitor's bug nor is reported by Accept.
+```
 
 ## Next
 
