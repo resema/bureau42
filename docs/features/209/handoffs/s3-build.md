@@ -38,9 +38,38 @@
   read the adoption fails the pass.
 
 ## Owner answers
-
 - Inbox item 542: no default body for `intake_bugs`.
 - Inbox item 543: the listed tests check `intake_bugs` and drop no case.
+
+Inbox item 556:
+
+```text
+Question:
+may `crates/b42-wire/tests/bug246.rs` and `crates/b42-acceptance/tests/f149.rs` be added to this story, so their fake `gh` answers the read of an issue? For `bug246`, `build_by_number` with `issue_answer` from `tests/common` should do (not tried).
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): yes: crates/b42-wire/tests/bug246.rs and crates/b42-acceptance/tests/f149.rs are now in the story's paths. Only teach their fake gh to answer the read of an issue; no test case changes.
+```
+
+Inbox item 557:
+
+```text
+Question:
+the spec says intake never overwrites a recorded copy, but `follow_edit` in `crates/b42-feature/src/intake.rs` (#260) still writes the owner's later edits, or an adopted text, into a feature not yet shaped. The file is outside this story. Should #260 stay?
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): keep #260: follow_edit takes only the owner's own later edits, or a text the owner adopted, into a feature not yet shaped; both are accepted text, so nothing unaccepted is recorded. The spec's 'never overwrites' means a copy recorded from accepted text is never replaced by unaccepted text; note that in the handoff for Accept.
+```
+
+Inbox item 558:
+
+```text
+Question:
+`open_bugs` now lists strangers' issues, as the spec says. The monitor and Accept find their bugs by a marker in the body. A stranger's `bug` issue with that marker could stand in for bureau42's own, and intake would never take it. Should they also check who wrote it?
+
+Answer:
+Owner, 2026-12-31 (asked by Claude, security): yes, check the author. The monitor and Accept count an issue with bureau42's marker only if the owner or bureau42's own account wrote it; a stranger's marked issue is ignored by them and left to intake (left alone, one item). Add a test for each: a stranger's marked issue neither stands in for the monitor's bug nor is reported by Accept.
+```
 
 ## Next
 
