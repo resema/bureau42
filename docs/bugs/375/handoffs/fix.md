@@ -59,6 +59,16 @@ The step that may change tests (Reproduce) makes it as one test-only commit on
 bug/375; a person does not, since Reproduce force-pushes that branch.
 ```
 
+Inbox item 606:
+
+```text
+Question:
+TEST CHANGE: crates/b42/tests/bug318.rs:94: count only client backend rows, as the product does
+
+Answer:
+yes. Claude on the owner's behalf, as in Inbox 585 and 596: crates/b42/tests/bug318.rs:94 becomes: where datname = $1 and backend_type = 'client backend' group by 1
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42/tests/bug318.rs:94: count only client
