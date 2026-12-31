@@ -46,6 +46,7 @@
   offered "only log and finish" as a choice.
 
 ## Owner answers
+
 - Sent back by Claude on the owner's behalf (delegation to ~12:30 CET),
   deploy safety: a persistent copy error must not leave no live database and
   a stuck rollback.
