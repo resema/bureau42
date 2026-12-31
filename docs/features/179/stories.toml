@@ -164,47 +164,23 @@ paths = [
     "crates/b42-bug/src/fakes.rs",
     "crates/b42-bug/src/prompts.rs",
     "crates/b42-bug/tests/**",
-    "crates/b42-feature/src/shape.rs",
-    "crates/b42-feature/src/design.rs",
-    "crates/b42-feature/src/cut.rs",
-    "crates/b42-feature/src/story.rs",
-    "crates/b42-feature/src/accept.rs",
-    "crates/b42-feature/src/rebase.rs",
-    "crates/b42-feature/src/ports.rs",
-    "crates/b42-feature/src/fakes.rs",
-    "crates/b42-feature/tests/**",
     "crates/b42-wire/src/inbox.rs",
     "crates/b42-wire/tests/adapters.rs",
     "crates/b42-pack/src/lib.rs",
-    "playbooks/accept.md",
-    "playbooks/build.md",
-    "playbooks/cut.md",
-    "playbooks/design.md",
-    "playbooks/fix.md",
-    "playbooks/rebase.md",
-    "playbooks/reproduce.md",
-    "playbooks/resolve.md",
-    "playbooks/shape.md",
-    "playbooks/test.md",
 ]
 spec = """
-The answer a lane reads carries option, note and author (the bug lane's port
-gets note and author too). Every place of arc42 08 "Who answered" in the bug,
-feature, story and Accept lanes and their packs words the author with the one
-function; the story lane's choice of a Resolve retry works for both authors.
-The note with its decision number is in the input of every rerun it causes, a
-bug's `retry` too, so SYS-9 allows the rerun. ADR-0035 point 8: after a T1
-that bureau42 approved, a change of docs/requirements/stakeholder.md in the
-pull request raises the `cut` item instead of letting T2 pass on its own.
-Pack and playbooks as arc42 08 "Who answered": a note that holds the marker
-`bureau42 in auto mode, unconfirmed` (a constant of b42-pack, which the author
-function is tested against) becomes `30-auto-note.md`, any other stays
-`30-owner-note.md`; shape, design, cut, rebase and resolve say "the note"; every
-playbook with a handoff says that bureau42's note or answer goes under
-`## Assumptions` as `ASSUMPTION`, never under `## Owner answers`.
-Done when: tests with the fakes show the wording and the note's file name for
-both authors, the playbook texts, a rerun on bureau42's `retry` with nothing
-else changed, and the raised `cut` item.
+The answer the bug lane reads carries option, note and author (its port gets
+note and author too). The bug lane and its pack word the author with the one
+function of arc42 08 "Who answered", and the Inbox adapter passes note and
+author on. The note with its decision number is in the input of every rerun it
+causes, a bug's `retry` too, so SYS-9 allows the rerun. The marker
+`bureau42 in auto mode, unconfirmed` is a constant of b42-pack, which the
+author function is tested against.
+Split on 2026-12-31 (owner): the feature, story and Accept lanes are story
+`author-feature`, the playbooks story `author-playbooks`.
+Done when: the tests of crates/b42-bug/tests/author.rs and
+crates/b42-wire/tests/adapters.rs pass, among them a bug rerun on bureau42's
+`retry` with nothing else changed.
 """
 
 [[story]]
@@ -475,7 +451,7 @@ id = "undo-feature"
 n = 14
 builds = ["SYS-98"]
 title = "Undo of intent, cut and design decisions in the feature lane"
-after = ["undo-core", "author-lanes"]
+after = ["undo-core", "author-lanes", "author-feature"]
 paths = [
     "crates/b42-feature/src/lib.rs",
     "crates/b42-feature/src/shape.rs",
@@ -563,6 +539,8 @@ after = [
     "undo-story",
     "undo-question",
     "replay",
+    "author-feature",
+    "author-playbooks",
 ]
 paths = [
     "crates/b42-wire/src/auto.rs",
@@ -615,4 +593,71 @@ Done when: tests with a fake deciding run show that nothing is answered,
 merged, deployed or recorded as auto mode's decision; that same, safer and
 different are told apart for an option, a free-text answer and a `stuck` item;
 and that the bar and the critical items set the exit code.
+"""
+
+[[story]]
+id = "author-feature"
+n = 21
+builds = ["SYS-92", "SYS-93", "SYS-95"]
+title = "The feature, story and Accept lanes pass bureau42's notes on as unconfirmed, and rerun on them"
+after = ["author-lanes"]
+paths = [
+    "crates/b42-feature/src/shape.rs",
+    "crates/b42-feature/src/design.rs",
+    "crates/b42-feature/src/cut.rs",
+    "crates/b42-feature/src/story.rs",
+    "crates/b42-feature/src/accept.rs",
+    "crates/b42-feature/src/rebase.rs",
+    "crates/b42-feature/src/ports.rs",
+    "crates/b42-feature/src/fakes.rs",
+    "crates/b42-feature/tests/**",
+    "crates/b42-pack/src/lib.rs",
+]
+spec = """
+The answer the feature, story and Accept lanes read carries option, note and
+author. Every place of arc42 08 "Who answered" in these lanes and their packs
+words the author with the function of `author-lanes`; the story lane's choice
+of a Resolve retry works for both authors. The note with its decision number is
+in the input of every rerun it causes. A note that holds the marker of b42-pack
+becomes `30-auto-note.md` in the pack, any other stays `30-owner-note.md`.
+ADR-0035 point 8: after a T1 that bureau42 approved, a change of
+docs/requirements/stakeholder.md in the pull request raises the `cut` item
+instead of letting T2 pass on its own.
+The Test step starts from crates/b42-feature/tests/author.rs and
+author_lanes.rs of commit b6d6ec1, written for `author-lanes` before it was
+split (owner, 2026-12-31).
+Done when: tests with the fakes show the wording and the note's file name for
+both authors, a rerun on bureau42's `retry` with nothing else changed, and the
+raised `cut` item.
+"""
+
+
+[[story]]
+id = "author-playbooks"
+n = 22
+builds = ["SYS-92", "SYS-93", "SYS-95"]
+title = "The playbooks put bureau42's notes under Assumptions, never under Owner answers"
+after = ["author-lanes"]
+paths = [
+    "playbooks/accept.md",
+    "playbooks/build.md",
+    "playbooks/cut.md",
+    "playbooks/design.md",
+    "playbooks/fix.md",
+    "playbooks/rebase.md",
+    "playbooks/reproduce.md",
+    "playbooks/resolve.md",
+    "playbooks/shape.md",
+    "playbooks/test.md",
+    "crates/b42-feature/tests/author_playbooks.rs",
+]
+spec = """
+Playbooks as arc42 08 "Who answered": shape, design, cut, rebase and resolve
+say "the note"; every playbook with a handoff says that bureau42's note or
+answer goes under `## Assumptions` as `ASSUMPTION`, never under
+`## Owner answers`.
+The Test step starts from crates/b42-feature/tests/author_playbooks.rs of
+commit b6d6ec1, written for `author-lanes` before it was split (owner,
+2026-12-31).
+Done when: the playbook text tests pass.
 """
