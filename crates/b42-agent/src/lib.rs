@@ -15,7 +15,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// The agent's `HOME` inside the container; the run's home dir is mounted here.
-pub const AGENT_HOME: &str = "/home/claude";
+pub const AGENT_HOME: &str = "/home/agent";
 
 /// The directory, relative to the run's home, where a permission hook leaves its
 /// `<n>.request.json` and waits for `<n>.answer`. The protocol is the runner's
