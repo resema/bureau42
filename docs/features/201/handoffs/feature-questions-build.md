@@ -44,7 +44,6 @@ Checks in this attempt:
   Check; they are never left out. Rebase has no limit.
 
 ## Owner answers
-
 All given by Claude on the owner's behalf.
 
 - Item 482: line 683 was changed by hand, as item 428 agreed.
@@ -52,6 +51,16 @@ All given by Claude on the owner's behalf.
   for this story.
 - Note given to an earlier attempt: the result, the handoff and the questions
   go in one transaction, and no empty handoff is written outside it.
+
+Inbox item 511:
+
+```text
+Question:
+CI stays red until `question_feature.rs` is formatted, and the Build step may not edit it. Will you have a person (or the Test step) run `cargo fmt --all` on branch `story/201/feature-questions` and commit the result? I recommend it: only the layout of one assertion changes. Another Build attempt cannot fix this.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): done by hand: ccd34ee on story/201/feature-questions is the cargo fmt --all result (layout of the one assertion only); fmt --check clean.
+```
 
 ## Next
 
