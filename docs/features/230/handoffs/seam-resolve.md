@@ -2,69 +2,36 @@
 
 ## State
 
-- **CI will be red on this commit.** `crates/b42-wire/tests/agent.rs` does
-  not compile. It is outside the story paths, so it is not changed here.
-- Merged `origin/main` (73ea90a). One conflict: the doc comment of
-  `Capabilities::billed_per_token` in `crates/b42-agent/src/lib.rs`. F190 on
-  main and this story both added the field under the same name. It is now one
-  field with one comment that names ADR-0070 and SYS-120.
-- Main's budget path in the runner merged cleanly. The story's contract is
-  unchanged.
-- The break: main added the test adapter `Probe` (`mod runner_limit`). It
-  lacks the required `defaults`, `api_hosts` and `login_forms`, and its
-  `transcript` takes `&SessionRef`, not `Option<&SessionRef>`.
-- `cargo check --workspace --all-targets --keep-going` on the merge reports
-  errors for that test target only.
-- Tried the change shown under `## Next` on a scratch copy outside the
-  repository. There, `b42-agent` and every crate that depends on it gave 607
-  tests passed, 1 skipped; `cargo clippy --workspace --all-targets -- -D
-  warnings` and `cargo fmt --all --check` passed.
-- No tests were run on the commit itself.
+- Merged `origin/main` (0d37236). No conflicts. Main brought only
+  `docs/features/179/stories.toml`.
+- The merge queue failed on the `markdown` check. 25c3fd7 fixed that by hand
+  before this run.
+- `crates/b42-wire/tests/agent.rs` still did not compile against this story's
+  contract. It is now changed as inbox item 554 allows: in
+  `impl AgentCli for Probe`, `transcript` takes an optional session id, and
+  `defaults`, `api_hosts` and `login_forms` are forwarded to `inner`. No test
+  case changed.
+- `b42-agent` and the crates that depend on it: 619 tests passed, 1 skipped.
+- `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo fmt --all --check` passed. Clippy's run printed Cargo warnings about
+  unused dependencies in `b42-auto` and `b42-bug`, which this story does not
+  touch.
+- markdownlint was not run in this step.
 
 ## Assumptions
 
-- ASSUMPTION: "keep this story's contract" means the three methods stay
-  required and `transcript` keeps taking an optional session id. Default
-  bodies would not be enough anyway, because of `transcript`.
-- ASSUMPTION: inbox answers 436 and 490 allow edits to the two runner test
-  files only, not to `crates/b42-wire/tests/agent.rs`.
+- ASSUMPTION: the note that markdownlint is clean over the repository still
+  holds with this merge and this handoff.
 
 ## Owner answers
 
-- The note on this rerun: resolve the conflict with the new main; keep this
-  story's contract and what main added.
-
-Inbox item 554:
-
-```text
-Question:
-May story `seam` also edit `crates/b42-wire/tests/agent.rs` (add it to the story's paths)? Without that change CI cannot pass, as F190's test adapter does not fit this story's contract. No test case changes.
-
-Answer:
-Claude on the owner's behalf (delegation to ~17:40 CET): yes: crates/b42-wire/tests/agent.rs is now in the story's paths (database row). Change only impl AgentCli for Probe as shown (transcript, defaults, api_hosts, login_forms forwarded to inner); no test case changes.
-```
+- The note on this rerun: the markdown failure was fixed by hand in 25c3fd7.
+- Inbox item 554: yes, `crates/b42-wire/tests/agent.rs` is in the story's
+  paths; change only `impl AgentCli for Probe`, no test case changes.
+- Inbox items 436 and 490 (the two runner test files) were used by an earlier
+  step; nothing further changed for them here.
 
 ## Next
 
-- QUESTION: May story `seam` also edit `crates/b42-wire/tests/agent.rs` (add
-  it to the story's paths)? Without that change CI cannot pass, as F190's test
-  adapter does not fit this story's contract. No test case changes.
-- The whole change, in `impl AgentCli for Probe`:
-
-```rust
-fn transcript(&self, home: &Path, session: Option<&SessionRef>)
-    -> Option<PathBuf> {
-    self.inner.transcript(home, session)
-}
-fn defaults(&self) -> (&'static str, &'static str) {
-    self.inner.defaults()
-}
-fn api_hosts(&self) -> &'static [&'static str] {
-    self.inner.api_hosts()
-}
-fn login_forms(&self, login: &str) -> Vec<String> {
-    self.inner.login_forms(login)
-}
-```
-
-- Run `cargo fmt` after pasting it.
+- The question of the last handoff (may this story edit
+  `crates/b42-wire/tests/agent.rs`) is answered by inbox item 554 and done.
