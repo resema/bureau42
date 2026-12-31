@@ -129,9 +129,10 @@ const DATA_LOSS_FILES: &[&str] = &[
     "crates/b42/src/deploy*",
     "crates/b42/src/release*",
     "crates/b42/src/supervise*",
-    // Dump, restore and drop database, and the rehearsal of a deploy (SYS-93).
+    // Dump, restore and drop database, the rehearsal of a deploy, and the hand install (SYS-93).
     "crates/b42/src/target.rs",
     "crates/b42/src/rehearsal.rs",
+    "crates/b42/src/install.rs",
     "crates/b42-wire/src/deploy*",
     "crates/b42-store/src/**",
     "crates/b42d/src/main.rs",

@@ -140,6 +140,9 @@ fn f179_a_deploy_or_merge_of_code_that_holds_the_data_waits() {
         "crates/b42/src/deploy_rehearsal.rs",
         "crates/b42/src/release.rs",
         "crates/b42/src/supervise.rs",
+        "crates/b42/src/target.rs",
+        "crates/b42/src/rehearsal.rs",
+        "crates/b42/src/install.rs",
         "crates/b42-wire/src/deploy.rs",
         "crates/b42-store/src/lib.rs",
         "crates/b42-store/src/deeper/query.rs",
@@ -444,6 +447,9 @@ const ONLY_IN_ASK: &[&str] = &[];
 
 /// Waits in auto mode, though not every change of it asks the owner otherwise.
 const ONLY_IN_RULES: &[&str] = &[
+    "crates/b42/src/install.rs",
+    "crates/b42/src/rehearsal.rs",
+    "crates/b42/src/target.rs",
     "crates/b42-store/src/**",
     "crates/b42/src/main.rs",
     "crates/b42d/src/main.rs",
