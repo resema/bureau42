@@ -2,6 +2,7 @@
 //! through `gh api` and `git`, the agent runner, the merge queue and the
 //! Inbox; and the daemon's bug loop.
 
+mod adoption;
 pub mod agent;
 pub mod daemon;
 pub mod decisions;

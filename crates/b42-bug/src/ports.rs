@@ -244,6 +244,8 @@ pub trait IssueForge: Send + Sync {
     }
     /// Open issues labelled `bug`.
     async fn open_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>>;
+    /// The open `bug` issues intake accepts (ADR-0065), with the text it checked.
+    async fn intake_bugs(&self, repo: &RepoRef) -> Result<Vec<Issue>>;
     /// Open an issue labelled `bug`; returns its number.
     async fn create_bug(&self, repo: &RepoRef, title: &str, body: &str) -> Result<i32>;
     async fn comment(&self, repo: &RepoRef, issue: i32, body: &str) -> Result<()>;

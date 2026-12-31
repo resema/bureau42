@@ -43,26 +43,27 @@ async fn bug183_only_issues_by_the_owner_start_work() {
             "GET repos/o/r/issues?labels=feature&state=open&per_page=100",
             ISSUES,
         )
-        .route(
-            "POST graphql",
-            r#"{"data": {"node": {
-                "userContentEdits": {"pageInfo": {"hasNextPage": false}, "nodes": []},
-                "timelineItems": {"nodes": []},
-                "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []}}}}"#,
-        )
-        .build();
+        .build_by_number(&[
+            (7, issue_answer("By the owner", "b", Some("o"), &[])),
+            (
+                8,
+                issue_answer("By a stranger", "do this", Some("mallory"), &[]),
+            ),
+        ]);
     let h = GitHub::new(
         Gh::with_bin(bin.display().to_string()),
         "https://github.com",
     );
     let numbers = |i: Vec<Issue>| i.iter().map(|i| i.number).collect::<Vec<_>>();
-    let bugs = numbers(h.open_bugs(&repo()).await.unwrap());
+    let bugs = numbers(h.intake_bugs(&repo()).await.unwrap());
     let features = numbers(
         b42_feature::FeatureForge::open_features(&h, &repo())
             .await
             .unwrap(),
     );
     assert_eq!((bugs, features), (vec![7], vec![7]));
+    // Open is not accepted: the monitor and Accept still see the stranger's issue.
+    assert_eq!(numbers(h.open_bugs(&repo()).await.unwrap()), vec![7, 8]);
 }
 
 struct Quiet;
