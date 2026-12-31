@@ -1,4 +1,4 @@
-//! Draws the pane `plan-selected`: the feature selected on the roadmap.
+//! Draws the pane `plan-selected`: the feature or bug selected on the roadmap.
 
 use crate::plan::{PlanApp, clean, column_name};
 use crate::plan_render::{SOFT, link_spans, prompt_line};
@@ -50,6 +50,21 @@ impl Widget for Screen<'_> {
                 Line::styled(about, Style::default().fg(SOFT)),
                 None,
             );
+        } else if let Some(bug) = app.selected_bug() {
+            let number = app.view.short_bug(bug);
+            let state = format!(" · {}", clean(&bug.state));
+            // The title is cut before the state is.
+            let title_room =
+                room.saturating_sub(number.chars().count() + state.chars().count() + 1);
+            let head = Line::from(vec![
+                Span::styled(format!(" {number}"), Style::default().fg(YELLOW)),
+                Span::styled(
+                    format!(" {}", clip(&clean(&bug.title), title_room)),
+                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(state, dim),
+            ]);
+            put(buf, area, 0, head, None);
         } else {
             put(buf, area, 0, Line::styled(" no feature yet", dim), None);
         }

@@ -1,11 +1,13 @@
-//! `b42 deploy` (SYS-64, ADR-0022): build a commit of bureau42's own repository, hold new work,
-//! back up the database, try the migrations on a copy, switch, and go back by itself when the new
-//! build is unhealthy. It runs outside the daemon.
+//! `b42 deploy` (SYS-64, ADR-0022): build a commit of bureau42's own repository, rehearse it on
+//! a second instance (SYS-132, ADR-0058), hold new work, back up the database, try the migrations
+//! on a copy, switch, and go back by itself when the new build is unhealthy. It runs outside the
+//! daemon.
 //!
 //! The journal `<home>/deploys/journal.json` is written before each step, so that a run that died
 //! is finished or undone by the next. It is a file because a rollback puts the database back; the
 //! `deploys` table mirrors it.
 
+use crate::rehearsal::{self, Failure, Limits, Rehearsal};
 use crate::release;
 use crate::target::{self, Environment, Target};
 use anyhow::{Context, Result, anyhow, bail};
@@ -27,6 +29,9 @@ pub const DEFAULT_CONTAINER: &str = "bureau42-v2-db-1";
 pub(crate) const WORKER_ENV: &str = "B42_DEPLOY_WORKER";
 /// How many dumps `backups` keeps after a deploy that went live.
 const KEEP_DUMPS: usize = 10;
+/// How long a whole rehearsal may take (SYS-135), and the last part of it, kept for its removal.
+const REHEARSAL_LIMIT: Duration = Duration::from_secs(10 * 60);
+const REHEARSAL_REMOVE_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(clap::Args, Clone)]
 pub struct DeployArgs {
@@ -213,12 +218,14 @@ impl Settings {
     }
 }
 
-/// The states of a deploy. Up to `Trial` nothing that runs was touched.
+/// The states of a deploy, in order. Up to `Trial` nothing that runs was touched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// Building the release.
     Building,
+    /// Trying the release on a second instance; nothing is held yet.
+    Rehearsing,
     /// New work is held; waiting for what runs.
     Waiting,
     /// `pg_dump`, and a restore of it into a database of its own.
@@ -241,6 +248,7 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             State::Building => "building",
+            State::Rehearsing => "rehearsing",
             State::Waiting => "waiting",
             State::Backup => "backup",
             State::Trial => "trial",
@@ -410,6 +418,17 @@ pub async fn abandon(s: &Settings) -> Result<()> {
 /// that died. Returns the state the deploy ended in.
 pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -> Result<State> {
     let _lock = lock(&s.home)?;
+    let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+    // A leftover rehearsal goes before anything else (SYS-136). One that will not go must not
+    // keep a dead deploy from being finished: the rehearsal of the next one fails on it.
+    let mut live = target_of(s);
+    live.log = log_path(&s.home, id);
+    if let Err(e) = rehearsal::remove(&live).await {
+        log_to(
+            &live.log,
+            &format!("a leftover rehearsal was not removed: {e:#}"),
+        );
+    }
     if let Some((j, by_hand)) = read_journal(&s.home)?.filter(|(j, _)| !j.state.ended()) {
         let same = want.is_some_and(|w| j.sha.starts_with(w));
         let mut old = Deploy::new(s, notifier, j, by_hand);
@@ -437,7 +456,6 @@ pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -
         println!("{} runs already", short(&sha));
         return Ok(State::Done);
     }
-    let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
     let j = Journal {
         id,
         sha,
@@ -449,11 +467,61 @@ pub async fn deploy(s: &Settings, want: Option<&str>, notifier: &dyn Notifier) -
         migrates: false,
     };
     let mut d = Deploy::new(s, notifier, j, false);
-    match d.prepare().await {
-        Ok(()) => d.go_live().await?,
-        Err(e) => d.give_up(&format!("{e:#}"), true).await?,
+    if let Err(e) = d.build_release().await {
+        d.give_up(&format!("{e:#}"), true).await?;
+    } else if let Err(failure) = d.rehearse().await {
+        d.block(failure).await?;
+    } else {
+        match d.prepare().await {
+            Ok(()) => d.go_live().await?,
+            Err(e) => d.give_up(&format!("{e:#}"), true).await?,
+        }
     }
     Ok(d.j.state)
+}
+
+fn log_path(home: &Path, id: i64) -> PathBuf {
+    home.join(format!("deploys/{id}.log"))
+}
+
+/// One line into the log of a deploy, and to the terminal.
+fn log_to(path: &Path, line: &str) {
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() % 86400);
+    let line = format!(
+        "{:02}:{:02}:{:02}Z {line}",
+        at / 3600,
+        at / 60 % 60,
+        at % 60
+    );
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+    // The terminal may be gone.
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// The `herdr` on this process's `PATH`, which a rehearsal links.
+fn find_herdr() -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join("herdr"))
+        .find(|p| p.is_absolute() && p.is_file())
+}
+
+/// `path` as one word of a shell command; quoted only where it has to be.
+fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "/._-+".contains(c);
+    if text.chars().all(plain) {
+        text
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
 }
 
 /// The full sha of `want` in the source, fetched into the clone that releases are built from.
@@ -555,7 +623,7 @@ impl<'a> Deploy<'a> {
     }
 
     fn log_path(&self) -> PathBuf {
-        self.s.home.join(format!("deploys/{}.log", self.j.id))
+        log_path(&self.s.home, self.j.id)
     }
 
     fn log_file(&self) -> Result<std::fs::File> {
@@ -566,20 +634,7 @@ impl<'a> Deploy<'a> {
     }
 
     pub(crate) fn log(&self, line: &str) {
-        let at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() % 86400);
-        let line = format!(
-            "{:02}:{:02}:{:02}Z {line}",
-            at / 3600,
-            at / 60 % 60,
-            at % 60
-        );
-        if let Ok(mut f) = self.log_file() {
-            let _ = writeln!(f, "{line}");
-        }
-        // The terminal may be gone.
-        let _ = writeln!(std::io::stdout(), "{line}");
+        log_to(&self.log_path(), line);
     }
 
     pub(crate) async fn pool(&self) -> Result<PgPool> {
@@ -648,10 +703,74 @@ impl<'a> Deploy<'a> {
         target::run(cmd, self.log_file()?, None).await
     }
 
-    /// Everything before the switch. An error here leaves what runs untouched.
-    async fn prepare(&mut self) -> Result<()> {
+    /// Build the release, up to where its rehearsal begins.
+    async fn build_release(&mut self) -> Result<()> {
         self.save(State::Building).await?;
         self.build().await?;
+        self.save(State::Rehearsing).await
+    }
+
+    /// Try the release on a second instance. A rehearsal that cannot run has failed (SYS-134).
+    async fn rehearse(&self) -> Result<(), Failure> {
+        let cannot = |step, reason| Failure {
+            step,
+            reason,
+            last_lines: String::new(),
+        };
+        let live = self.target();
+        rehearsal::remove(&live)
+            .await
+            .map_err(|e| cannot("remove", format!("{e:#}")))?;
+        let herdr =
+            find_herdr().ok_or_else(|| cannot("database", "no herdr is on the PATH".into()))?;
+        let limits = Limits {
+            all: REHEARSAL_LIMIT,
+            remove: REHEARSAL_REMOVE_LIMIT,
+            heartbeat: self.s.health_limit,
+        };
+        let path = self.log_path();
+        Rehearsal::new(
+            live,
+            self.j.id,
+            &self.j.prev,
+            &self.j.sha,
+            herdr,
+            self.s.env.clone(),
+        )
+        .run(limits, &|line| log_to(&path, line))
+        .await
+    }
+
+    /// End a deploy whose rehearsal failed, and say how to install the release all the same.
+    async fn block(&mut self, failure: Failure) -> Result<()> {
+        let why = format!(
+            "the rehearsal failed at `{}`: {}",
+            failure.step, failure.reason
+        );
+        let home = &self.s.home;
+        let default = std::env::var_os("HOME")
+            .is_some_and(|user| Path::new(&user).join(".local/share/bureau42") == *home);
+        let set_home = if default {
+            String::new()
+        } else {
+            format!("B42_HOME={} ", shell_word(home))
+        };
+        let program = shell_word(&release::dir(home, &self.j.prev).join("b42"));
+        let body = format!(
+            "{why}\n\nTo install {} by hand, which skips the rehearsal:\n\n\
+             {set_home}{program} install {}\n\n{}\n\n{} runs. Log: {}",
+            short(&self.j.sha),
+            self.j.sha,
+            failure.last_lines,
+            short(&self.j.prev),
+            self.log_path().display()
+        );
+        self.end_failed(&why, Some(body)).await
+    }
+
+    /// Everything between the rehearsal and the switch. An error here leaves what runs
+    /// untouched.
+    async fn prepare(&mut self) -> Result<()> {
         self.save(State::Waiting).await?;
         hold::set(&self.pool().await?, &self.j.sha).await?;
         self.wait_idle().await?;
@@ -914,6 +1033,12 @@ impl<'a> Deploy<'a> {
 
     /// Give up before the switch: nothing that runs was touched.
     pub(crate) async fn give_up(&mut self, reason: &str, tell: bool) -> Result<()> {
+        let body = tell.then(|| self.exception_body(reason));
+        self.end_failed(reason, body).await
+    }
+
+    /// [`Deploy::give_up`], with `body` as the text of its Inbox item, if it has one.
+    async fn end_failed(&mut self, reason: &str, body: Option<String>) -> Result<()> {
         self.j.reason = reason.to_owned();
         self.log(&format!("given up: {reason}"));
         let trial = format!("{}_try", self.database());
@@ -921,25 +1046,33 @@ impl<'a> Deploy<'a> {
             self.log(&format!("{trial} was not dropped: {e:#}"));
         }
         hold::lift(&self.pool().await?).await?;
-        if tell {
-            self.raise(reason).await;
+        if let Some(body) = body {
+            self.add_exception(body).await;
         }
         self.save(State::Failed).await
     }
 
+    fn exception_body(&self, reason: &str) -> String {
+        format!(
+            "{reason}\n\n{} runs. Log: {}\n\n{}",
+            short(&release::current_sha(&self.s.home).unwrap_or_default()),
+            self.log_path().display(),
+            tail(&self.log_path(), 30)
+        )
+    }
+
     /// The Inbox exception of a deploy that did not end well. Best effort, once.
     pub(crate) async fn raise(&self, reason: &str) {
+        self.add_exception(self.exception_body(reason)).await;
+    }
+
+    async fn add_exception(&self, body: String) {
         let what = if self.by_hand { "Install" } else { "Deploy" };
         let title = format!("{what} of {} failed", short(&self.j.sha));
         let item = NewItem {
             kind: "exception".into(),
             subject: "deploy".into(),
-            body: format!(
-                "{reason}\n\n{} runs. Log: {}\n\n{}",
-                short(&release::current_sha(&self.s.home).unwrap_or_default()),
-                self.log_path().display(),
-                tail(&self.log_path(), 30)
-            ),
+            body,
             title: title.clone(),
             options: vec!["ok".into()],
         };
