@@ -43,6 +43,16 @@
   story with no green commit and no run, which includes a Build the gate
   holds.
 
+Inbox item 599:
+
+```text
+Question:
+`64c3d77` carried unfinished Kimi (F367) changes, and this merge takes them out of the story. Is that right? If they are wanted, they belong on the F367 branch, together with the `b42-agent-kimi` crate, which may still be untracked in the clone where the hand fix was made.
+
+Answer:
+Claude on the owner's behalf: yes, right. The Kimi (F367) changes do not belong to story-gate; keep them out of this story. They stay in 64c3d77's history and in the b42-v2-kimi worktree for F367.
+```
+
 ## Next
 
 - QUESTION: `64c3d77` carried unfinished Kimi (F367) changes, and this merge
