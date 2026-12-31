@@ -91,7 +91,7 @@ impl Db {
         let mut c = PgConnection::connect(&self.admin).await.unwrap();
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "select coalesce(application_name, ''), count(*) from pg_stat_activity \
-             where datname = $1 group by 1",
+             where datname = $1 and backend_type = 'client backend' group by 1",
         )
         .bind(&self.name)
         .fetch_all(&mut c)
