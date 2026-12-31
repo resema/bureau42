@@ -2,10 +2,8 @@
 
 ## State
 
-The three failing tests pass. The 1271 tests of `b42-bug` and of the crates
-that depend on it pass. This run changed no code and no test file, only this
-handoff. markdownlint-cli2 0.25.0 found no issue in the repository's 370
-Markdown files, run before this last sentence was added.
+The fix was already on the branch. This run changed no code and no test file,
+only this handoff.
 
 - `handoff::read` rejects a handoff with MD038, and with the MD022 cases below,
   and names the lines. The lane feeds that back to the step.
@@ -13,19 +11,26 @@ Markdown files, run before this last sentence was added.
   `## Owner answers`.
 - `GOOD_HANDOFF` in `fakes.rs` has a blank line around its headings.
 
-**The answer to inbox item 529 is not applied.** It says to apply MD022 in full
-and to change the test files with tight headings first. This step may not change
-test files, and the attempt that did was refused for it. Without those changes,
-tests that expect tight handoffs to be accepted would fail.
+Checked in this run:
 
-So the MD022 check stays partial. It reports a tight heading only when another
-section heading in the file has a blank line on that side. A handoff with all
-its section headings tight below still passes here and fails in CI.
+- All 179 tests of `b42-bug` pass, the three failing tests among them. The
+  crates that depend on it were not run again, as no code changed.
+- The CI output given to this run shows one failure,
+  `bug318_closing_a_feature_workspace_closes_the_connections_of_its_panes` in
+  `b42`: one connection without a name was counted besides the two panes. Both
+  `bug318` tests passed here, in one run. The cause was not looked for.
+- markdownlint-cli2 0.25.0 found one issue in 370 files: this file had no blank
+  line below `## Owner answers`. It is fixed here.
+
+As decided in inbox item 559, the MD022 check stays partial. It reports a tight
+heading only when another section heading in the file has a blank line on that
+side. A handoff with all its section headings tight below still passes here and
+fails in CI.
 
 ## Assumptions
 
-- ASSUMPTION: the rule that this step changes no test file comes before the
-  answer to inbox item 529.
+- ASSUMPTION: the `bug318` failure is not caused by this fix. It passed here,
+  but why it failed in CI is not known.
 - ASSUMPTION: rejecting is better than correcting the text, as a corrected text
   would not change the committed file.
 - ASSUMPTION: MD022 and MD038 are enough, as the report names only these. Line
@@ -36,6 +41,7 @@ its section headings tight below still passes here and fails in CI.
   backtick.
 
 ## Owner answers
+
 Inbox item 529:
 
 ```text
@@ -58,9 +64,9 @@ Claude on the owner's behalf (delegation to ~17:40 CET): yes, merge this fix wit
 
 ## Next
 
-- The refused attempt changed `question_lane.rs` in `b42-bug`, and
-  `question_accept.rs`, `question_feature.rs`, `question_story.rs` and
-  `story.rs` in `b42-feature`.
-- QUESTION: The yes to full MD022 (inbox item 529) cannot be applied here, as
-  the fix step may not change test files. Should this fix merge with the partial
-  check, and a separate change space the test headings and apply MD022 in full?
+- Inbox item 559 settles item 529 for this fix: merge with the partial check.
+- The full MD022 check and the spaced test headings follow in a separate change
+  once #366 lets a step change those tests. The tests to change are in
+  `question_lane.rs` in `b42-bug`, and `question_accept.rs`,
+  `question_feature.rs`, `question_story.rs` and `story.rs` in `b42-feature`.
+- If `bug318` fails in CI again, it needs a bug of its own.
