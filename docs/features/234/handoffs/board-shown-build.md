@@ -26,8 +26,15 @@
 - ASSUMPTION: in an inbox pane under 6 rows nothing is drawn, as before.
 
 ## Owner answers
+Inbox item 496:
 
-none
+```text
+Question:
+on a narrow pane, is `bureau42 is paused MM-DD HH:MM: <note>` right, or should the line keep the full words and cut off the reason?
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): the narrow form 'bureau42 is paused MM-DD HH:MM: <note>' is right: on a narrow pane the reason matters more than the full words.
+```
 
 ## Next
 
