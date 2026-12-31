@@ -88,6 +88,7 @@ pub fn board() -> BoardView {
         ],
         shipped_cost_pu: 0.22,
         first: None,
+        limits: None,
         daemon: DaemonStatus {
             alive: true,
             detail: "last pass ok 18:29:40".into(),
