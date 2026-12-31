@@ -48,7 +48,15 @@ and nothing in `sched.rs` reads the spec. The Test step also runs when
 
 ## Owner answers
 
-none
+Inbox item 610:
+
+```text
+Question:
+Is an Inbox item required when the rows are wrong, as the two tests expect, or is a line in `b42 stuck` enough? If `b42 stuck` is enough, both tests must change before the fix.
+
+Answer:
+Claude on the owner's behalf: an Inbox item is required; keep both tests in crates/b42-feature/tests/bug387.rs as they are. Rows that no step wrote (satisfied with no step run, planned with no spec on main) mean someone changed state by hand; only the owner can say whether to reset or accept it, and a line in b42 stuck is easy to miss (F367 sat unnoticed). The feature must stay in its state (not built / not building) until the owner answers. Approved test changes in crates/b42-feature/tests/sched.rs are fine where the fixture lacks a spec on main or sets satisfied by SQL without a step_runs row: give those fixtures a spec and a Test run, do not weaken the assertions.
+```
 
 ## Next
 
