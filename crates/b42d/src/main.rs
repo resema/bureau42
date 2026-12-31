@@ -257,7 +257,12 @@ async fn run() -> anyhow::Result<()> {
                 &agents,
             )?,
         ),
-    );
+    )
+    // #190: the story scheduler asks per step, by the CLI the step is routed to.
+    .with_gate(Arc::new(b42_wire::gate::RegistryGate::from_env(
+        pool.clone(),
+        agents.clone(),
+    )));
 
     let mut term = signal(SignalKind::terminate())?;
     let forge = b42_queue::GhCli {
