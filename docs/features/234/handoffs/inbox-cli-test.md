@@ -14,11 +14,11 @@
 ## Assumptions
 
 - ASSUMPTION: the line contains `paused since <time>: <note>`, or `no note`.
-  Words before it, such as `bureau42 is `, are free.
+  Words before it, such as `bureau42 is`, are free.
 - ASSUMPTION: in `list` the line is the first line and the items follow with
   no blank line between.
 - ASSUMPTION: in `batch` the line may stand above or below `# Inbox: N open`,
-  but above the first `## ` group. Blank lines around it are free.
+  but above the first `##` group. Blank lines around it are free.
 - ASSUMPTION: in the pane the line is above the first item or above
   `Nothing needs you.`. The items stay on adjacent rows.
 - ASSUMPTION: a long note is cut at the pane's width, not wrapped. A closing
