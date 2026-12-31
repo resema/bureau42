@@ -301,9 +301,11 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     // SYS-64: a deploy's hold waits the same way.
                     // #159: so does a hit usage limit.
                     // F188: and a bug put first.
+                    // SYS-171: and the owner's pause.
                     Some(
                         RunnerError::UsageGuard { .. }
                         | RunnerError::Held { .. }
+                        | RunnerError::Paused(_)
                         | RunnerError::BugFirst { .. }
                         | RunnerError::UsageLimit(_),
                     ) => Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(

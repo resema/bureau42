@@ -15,6 +15,10 @@ pub enum RunnerError {
     /// SYS-64: a deploy holds new steps; no run starts, nothing is recorded.
     #[error("waiting: the deploy of {sha} holds new steps")]
     Held { sha: String },
+    /// SYS-171: the owner paused bureau42; no run starts, nothing is recorded. The text is
+    /// `b42_store::pause::Pause::text`.
+    #[error("{0}")]
+    Paused(String),
     /// F188: a bug put first holds every other run; no run starts, nothing is recorded.
     #[error("waiting: bug #{issue} of {repo} is put first")]
     BugFirst { repo: String, issue: i32 },
