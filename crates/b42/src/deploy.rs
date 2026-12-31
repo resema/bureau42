@@ -869,7 +869,8 @@ impl<'a> Deploy<'a> {
 
     /// Put the dump back if the live database's migrations changed. The dump is restored next
     /// to it and the two are renamed, so that nothing is lost: the broken one stays as
-    /// `<db>_failed` until the next rollback.
+    /// `<db>_failed` until the next rollback. The pause goes from that one into the restored one
+    /// before it takes the live name.
     async fn restore_live(&mut self) -> Result<()> {
         let db = self.database();
         let (restore, failed) = (format!("{db}_restore"), format!("{db}_failed"));
@@ -906,10 +907,31 @@ impl<'a> Deploy<'a> {
                 .await?;
         }
         // Without a live database an earlier run died between the two renames.
+        let kept: bool =
+            sqlx::query_scalar("select exists (select 1 from pg_database where datname = $1)")
+                .bind(&failed)
+                .fetch_one(&mut admin)
+                .await?;
+        if kept {
+            self.carry_pause(&failed, &restore)
+                .await
+                .context("the pause was not copied into the restored database")?;
+        }
         sqlx::query(&format!("alter database \"{restore}\" rename to \"{db}\""))
             .execute(&mut admin)
             .await?;
         Ok(())
+    }
+
+    /// The pauses of the database `from` into the database `to`. Both connections are closed,
+    /// so that `to` can be renamed.
+    async fn carry_pause(&self, from: &str, to: &str) -> Result<()> {
+        let mut from = PgConnection::connect_with(&self.options().database(from)).await?;
+        let mut to = PgConnection::connect_with(&self.options().database(to)).await?;
+        let carried = b42_store::pause::carry_over(&mut from, &mut to).await;
+        from.close().await?;
+        to.close().await?;
+        carried
     }
 
     /// Give up before the switch: nothing that runs was touched.
