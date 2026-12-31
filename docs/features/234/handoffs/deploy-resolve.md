@@ -34,12 +34,31 @@
   when the merge had no conflict in them.
 
 ## Owner answers
-
 Read, but not acted on in this step:
 
 - Inbox item 515: finish the rollback in the first run, and write a new open
   pause into the restored database when the copy fails.
 - Inbox item 516: a notice alone is not enough. The answer to 515 covers it.
+
+Inbox item 560:
+
+```text
+Question:
+Will you add the blank line after `## Owner answers` in `docs/features/234/handoffs/deploy-build.md` by hand, or allow a step to?
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): done by hand: 8375c2e on story/234/deploy fixes MD022/MD032 in deploy-build.md; markdownlint over the repository clean.
+```
+
+Inbox item 561:
+
+```text
+Question:
+Can this story go back to a Test step, then Build? Test has to make the two fake builds beat in the rehearsal, and change the failed-copy test and the spec line as the answer to 515 says. Build then has to write the pause that 515 asks for.
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): yes: back to a Test step, then Build. Test: make the two fake new builds beat in the rehearsal (B42_HOME ending in /rehearsal, as tried), and change sys170_a_failed_copy_of_the_pause_fails_the_rollback_and_keeps_the_hold and its spec line to the answer to 515 (a failed copy ends with a live database that is paused; a failed copy and a failed pause write keep the hold). Build: write that pause in restore_live.
+```
 
 ## Next
 
