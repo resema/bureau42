@@ -12,7 +12,7 @@
 use crate::ids::Block;
 use crate::shape::{FeatureLane, Outcome, branch, feature_md};
 use crate::state::State;
-use crate::store::{self, Feature};
+use crate::store::Feature;
 use anyhow::Result;
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -206,6 +206,9 @@ impl FeatureLane {
     pub(crate) async fn design(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let n = f.issue_number;
         let br = branch(n);
+        if self.held(f, repo).await? {
+            return Ok(Outcome::Waiting);
+        }
         let layout = Layout::default();
         let code = &self.ports.code;
         let adr = self.adr_block(f, repo).await?;
@@ -227,15 +230,19 @@ impl FeatureLane {
         // The intent: the feature's design document from the design PR.
         let previous = code.read_file(repo, &br, &feature_md(n)).await?;
         let issue_block = format!("Feature #{n}: {}\n\n{}", f.title, f.body.trim());
+        let answers = self.answers_file(f).await?;
+        let answered = answers.as_ref().map_or(0, |(_, t)| t.chars().count());
         let pack = build_pack(&Inputs {
             issue: &issue_block,
             docs: &docs,
             layout,
             previous: previous.as_deref(),
             note: f.input.as_deref(),
-            limit: DEFAULT_LIMIT,
+            limit: DEFAULT_LIMIT.saturating_sub(answered),
         });
         eprintln!("b42: feature {} (#{n}) design: {}", f.id, pack.listing());
+        let mut files = pack.files();
+        files.extend(answers);
         let hpath = handoff::path(Work::Feature, n, Step::Design).expect("design has a handoff");
 
         b42_store::unsaved::mark(&self.pool).await?;
@@ -248,7 +255,7 @@ impl FeatureLane {
                 bug_id: f.id,
                 story_id: None,
                 prompt: prompt(f, &issue_block, previous.as_deref(), adr, &hpath),
-                context_pack: pack.files(),
+                context_pack: files,
                 base_branch: br.clone(),
                 merge_branch: None,
                 handoff: Some(hpath.clone()),
@@ -275,7 +282,6 @@ impl FeatureLane {
             Ok(t) => t,
             Err(m) => return self.retry_or_raise(f, "Design", "Design rejected", m).await,
         };
-        self.keep_handoff(f, Step::Design, &brief).await?;
         // The branch holds the reviewed draft: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
         self.refresh_brief(f, repo, &br, Step::Design).await;
@@ -288,7 +294,7 @@ impl FeatureLane {
         f.input = None;
         f.retries = 0;
         f.transition(State::Designed)?;
-        store::save(&self.pool, f).await?;
+        self.save_step(f, Step::Design, &hpath, &brief).await?;
         Ok(Outcome::Advanced)
     }
 }

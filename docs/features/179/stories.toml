@@ -562,6 +562,7 @@ after = [
     "undo-bug",
     "undo-story",
     "undo-question",
+    "replay",
 ]
 paths = [
     "crates/b42-wire/src/auto.rs",
@@ -579,4 +580,39 @@ loose between them. The Accept step writes f179.rs itself.
 Done when: auto_demo.rs has one test per scenario and all pass, among them a
 protected merge undone by a revert that merges only after the owner approves
 its protected-path item.
+"""
+
+[[story]]
+id = "replay"
+n = 20
+builds = ["SYS-177"]
+title = "b42 auto replay: the deciding pass judges answered items, and nothing is acted on"
+after = ["decide-run", "cli"]
+paths = [
+    "crates/b42-auto/src/replay.rs",
+    "crates/b42-auto/src/lib.rs",
+    "crates/b42-auto/tests/replay.rs",
+    "crates/b42-wire/src/auto.rs",
+    "crates/b42-wire/tests/replay.rs",
+    "crates/b42/src/main.rs",
+    "crates/b42/src/auto.rs",
+]
+spec = """
+`b42 auto replay --since <time> [--until <time>] [--item <id>...]` reads the
+answered Inbox items of that span from Postgres and puts each through the pass
+of `pass` and the deciding run of `decide-run`, as if auto mode were on and the
+item open, but answers, merges and deploys nothing and records no decision of
+auto mode. `stuck` items whose answer changes nothing are counted, not run.
+Per item it reports the recorded answer, the proposal and one of: same (same
+option; for a free-text answer, the judge of the pass finds the same meaning),
+safer (the item would stay open for the owner), different. It ends with the
+counts, the share of same or safer, the different ones listed first, and exit
+code 1 when `--bar <percent>` or `--critical <id>...` is given and missed (a
+critical item that is approved where the recorded answer was not, or the other
+way round, misses). No item text is written into git: the tests use invented
+items in a TestSchema.
+Done when: tests with a fake deciding run show that nothing is answered,
+merged, deployed or recorded as auto mode's decision; that same, safer and
+different are told apart for an option, a free-text answer and a `stuck` item;
+and that the bar and the critical items set the exit code.
 """

@@ -1000,6 +1000,18 @@ WHEN the time set for auto mode has passed, THE SYSTEM SHALL switch it off,
 answer no further item and show on the board that auto mode ended and when.
 (StR-21. Owner, 2026-12-27.)
 
+### SYS-177 Replay of the delegate's decisions
+
+WHEN the owner runs `b42 auto replay` over a time span, THE SYSTEM SHALL put
+every Inbox item answered in that span through the deciding pass of SYS-92
+without answering, merging or deploying anything, and SHALL report per item
+whether its proposal is the same as the recorded answer, safer (the item would
+stay open for the owner) or different, with the counts and the share of same
+or safer. The items are read from Postgres when the command runs; no item text
+is written into git. (Owner, 2026-12-31: auto mode shall replace the delegation
+of a Claude session, and is tested on its real decisions first. Bar: at least
+90 % same or safer, and none of the critical items decided differently.)
+
 ## Feature 184: limit what a step reaches and pushes
 
 From [the feature](../features/184/feature.md). ASSUMPTION: not approved by the

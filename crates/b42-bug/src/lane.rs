@@ -600,11 +600,17 @@ impl Lane {
         let policy = self.policy(repo).await?;
         let hpath = handoff::path(Work::Bug, bug.issue_number, Step::Reproduce)
             .expect("reproduce has a handoff");
+        // Read before the text is taken: a failure here must leave no mark.
+        let mut answers = Vec::new();
+        self.add_answers(bug, &mut answers).await?;
+        b42_store::unsaved::mark(&self.pool).await?;
+        // ADR-0065 decision 7: the prompt is built from what the statement that marks the
+        // text read back.
+        (bug.title, bug.body) = store::take_text(&self.pool, bug.id).await?;
         let (prompt, mut pack) =
             prompts::reproduce(&Self::issue(bug), &policy, bug.input.as_deref(), &hpath);
-        self.add_answers(bug, &mut pack).await?;
-        b42_store::unsaved::mark(&self.pool).await?;
-        let res = self
+        pack.append(&mut answers);
+        let run = self
             .ports
             .runner
             .run(&StepRequest {
@@ -618,7 +624,17 @@ impl Lane {
                 merge_branch: None,
                 handoff: Some(hpath.clone()),
             })
-            .await?;
+            .await;
+        let res = match run {
+            Ok(res) => res,
+            Err(e) => {
+                // The run's error goes on as it is: its caller tells a held window by type.
+                if let Err(release) = store::release_text(&self.pool, bug.id).await {
+                    eprintln!("b42: bug {}: {release:#}", bug.id);
+                }
+                return Err(e);
+            }
+        };
         if let StepStatus::Failed { reason, detail } = res.status {
             return self
                 .step_failed(bug, State::Recorded, Step::Reproduce, reason, detail)
