@@ -240,6 +240,11 @@ pub trait Writer {
         milestone: Option<i64>,
         text: &str,
     ) -> anyhow::Result<()>;
+    /// `s` on a selected bug: put the bug with issue number `issue` of the repository named
+    /// `repo` first, as `b42 bug start` does.
+    fn start_bug(&mut self, _issue: i32, _repo: &str) -> anyhow::Result<()> {
+        anyhow::bail!("this pane starts no bug")
+    }
 }
 
 /// The repository (`owner/name`) a new idea goes to: the selected feature's, else the only
@@ -463,6 +468,20 @@ impl PlanApp {
             },
             _ => {}
         }
+    }
+
+    /// `s`: put the selected bug first. Without a selected bug it does nothing.
+    fn start_bug(&mut self) {
+        let Some(bug) = self.selected_bug() else {
+            return;
+        };
+        let issue = bug.issue;
+        let repo = bug
+            .reference
+            .rsplit_once('#')
+            .map_or("", |(r, _)| r)
+            .to_owned();
+        self.write(|w| w.start_bug(issue, &repo));
     }
 
     /// A key while a question is open.
@@ -701,6 +720,10 @@ impl PlanApp {
         }
         if let Key::Char(c @ ('K' | 'J' | 'p' | 'm' | 'n' | 'i')) = key {
             self.plan(c);
+            return false;
+        }
+        if key == Key::Char('s') {
+            self.start_bug();
             return false;
         }
         if let Some(to) = self.target(key) {

@@ -36,6 +36,9 @@ enum Command {
     },
     /// End the pause
     Resume,
+    /// Auto mode: bureau42 decides while the owner is away, and the owner reviews
+    #[command(subcommand)]
+    Auto(b42::auto::AutoCommand),
     /// Repositories
     #[command(subcommand)]
     Repo(b42_queue::RepoCmd),
@@ -432,6 +435,28 @@ impl b42_board::plan::Shared for PlanSelection {
     }
 }
 
+/// The key `p` of the board: the pause and resume of the commands, via `board`.
+struct BoardWriter(sqlx::PgPool);
+
+/// The login name, found as `b42 pause` finds it.
+fn login() -> String {
+    ["USER", "LOGNAME"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+impl b42_board::model::Writer for BoardWriter {
+    fn pause(&mut self, note: Option<&str>) -> anyhow::Result<()> {
+        block(b42_board::db::pause_from_board(&self.0, &login(), note))
+    }
+
+    fn resume(&mut self) -> anyhow::Result<()> {
+        block(b42_board::db::resume_from_board(&self.0, &login()))
+    }
+}
+
 /// The planning keys of the Plan tab: the same functions the commands call.
 struct PlanWriter(sqlx::PgPool);
 
@@ -479,6 +504,13 @@ impl b42_board::plan::Writer for PlanWriter {
             let repo = b42_board::plan::idea_repo(&self.0, feature).await?;
             let milestone = milestone.map(|m| (&self.0, m));
             b42::feature::new_idea(&GhCli, &repo, text, milestone).await?;
+            Ok(())
+        })
+    }
+
+    fn start_bug(&mut self, issue: i32, repo: &str) -> anyhow::Result<()> {
+        block(async {
+            b42_store::first::choose(&self.0, issue, Some(repo)).await?;
             Ok(())
         })
     }
@@ -551,6 +583,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Pause { note } => b42::pause::pause_command(note.as_deref()).await,
         Command::Resume => b42::pause::resume_command().await,
+        Command::Auto(c) => b42::auto::command(c).await,
         Command::Repo(c) => {
             c.execute(&b42_store::connect_from_env().await?).await?;
             Ok(0)
@@ -578,7 +611,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             } else {
                 let pool = b42_store::connect_pane_from_env().await?;
                 // A first read that fails is an error; later ones show in the pane.
-                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
+                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?)
+                    .with_writer(Box::new(BoardWriter(pool.clone())));
                 if let Some(link) = HerdrLink::from_env(Role::Panel) {
                     app = app.with_link(Rc::new(RefCell::new(link)));
                 }

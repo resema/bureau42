@@ -33,7 +33,7 @@ impl<'a> SessionTail<'a> {
 
     pub fn poll(&mut self) -> std::io::Result<Vec<String>> {
         if self.path.is_none() {
-            self.path = self.agent.transcript(&self.home_dir, &self.session);
+            self.path = self.agent.transcript(&self.home_dir, Some(&self.session));
         }
         let Some(path) = &self.path else {
             return Ok(vec![]);

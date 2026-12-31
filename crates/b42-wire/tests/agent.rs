@@ -508,8 +508,17 @@ mod runner_limit {
         fn decoder(&self) -> Box<dyn EventDecoder> {
             self.inner.decoder()
         }
-        fn transcript(&self, home: &Path, session: &SessionRef) -> Option<PathBuf> {
+        fn transcript(&self, home: &Path, session: Option<&SessionRef>) -> Option<PathBuf> {
             self.inner.transcript(home, session)
+        }
+        fn defaults(&self) -> (&'static str, &'static str) {
+            self.inner.defaults()
+        }
+        fn api_hosts(&self) -> &'static [&'static str] {
+            self.inner.api_hosts()
+        }
+        fn login_forms(&self, login: &str) -> Vec<String> {
+            self.inner.login_forms(login)
         }
         fn plan_reading_file(&self) -> Option<&'static str> {
             None

@@ -204,7 +204,7 @@ async fn tick_feature(lane: &FeatureLane, id: i64) -> bool {
             Ok(_) => break,
             Err(e) if e.downcast_ref::<b42_bug::ports::PlanWindowHeld>().is_some() => {
                 // SYS-38: the state is unchanged; the next pass asks again.
-                eprintln!("b42d: feature {id}: run waits for the plan window: {e:#}");
+                eprintln!("b42d: feature {id}: run waits: {e:#}");
                 return false;
             }
             Err(e) => {
