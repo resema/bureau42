@@ -415,6 +415,14 @@ impl b42_board::plan::Shared for PlanSelection {
         block(b42_board::db::save_selected(&self.0, feature))
     }
 
+    fn selected_bug(&mut self) -> anyhow::Result<Option<i64>> {
+        block(b42_board::db::load_selected_bug(&self.0))
+    }
+
+    fn select_bug(&mut self, bug: i64) -> anyhow::Result<()> {
+        block(b42_board::db::save_selected_bug(&self.0, bug))
+    }
+
     fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
         block(b42_board::db::load_window(&self.0))
     }
