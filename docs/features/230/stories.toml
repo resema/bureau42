@@ -21,6 +21,8 @@ paths = [
     "crates/b42-runner/src/runner.rs",
     "crates/b42-runner/src/session.rs",
     "crates/b42-runner/src/egress.rs",
+    "crates/b42-runner/tests/decide.rs",
+    "crates/b42-runner/tests/runner.rs",
 ]
 changes_tests = [
     "crates/b42-agent/tests/contract.rs::fake_agent_passes_headless_and_interactive",
