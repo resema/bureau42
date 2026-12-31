@@ -1,6 +1,7 @@
 //! Which agent CLI runs which step: the `[agent]` table of the host's settings file (Q4 A of the
 //! design, `docs/design/codex-cli-adapter.md` §4) and the one place that maps a name to an
-//! adapter.
+//! adapter. The known names: `claude`, `codex` (design `docs/design/codex-cli-adapter.md`) and
+//! `kimi` (F367, design `docs/design/kimi-cli-adapter.md`).
 //!
 //! ```toml
 //! [agent]
@@ -113,6 +114,13 @@ fn adapter(name: &str) -> Option<Adapter> {
                 b42_agent_codex::DEFAULT_EFFORT,
             )),
         )),
+        "kimi" => Some((
+            Arc::new(b42_agent_kimi::KimiAgent),
+            Some((
+                b42_agent_kimi::DEFAULT_MODEL,
+                b42_agent_kimi::DEFAULT_EFFORT,
+            )),
+        )),
         _ => None,
     }
 }
@@ -160,7 +168,7 @@ impl Registry {
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
         for name in names {
             let Some((a, _)) = adapter(name) else {
-                bail!("unknown agent {name:?} in the config file (known: claude, codex)");
+                bail!("unknown agent {name:?} in the config file (known: claude, codex, kimi)");
             };
             agents.insert(name.clone(), a);
         }
@@ -244,6 +252,17 @@ mod tests {
         let route = r.route("fix");
         assert_eq!(route.agent.id().0, "codex");
         assert_eq!(route.model.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_step_runs_on_kimi_with_its_own_defaults() {
+        let r = reg("[agent.steps.test]\nagent = \"kimi\"\n");
+        let route = r.route("test");
+        assert_eq!(route.agent.id().0, "kimi");
+        // Empty defaults: the home config's default_model decides, and Kimi has no effort flag.
+        assert_eq!(route.model.as_deref(), Some(""));
+        assert_eq!(route.effort.as_deref(), Some(""));
+        assert_eq!(r.route("build").agent.id().0, "claude");
     }
 
     #[test]

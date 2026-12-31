@@ -34,6 +34,7 @@
   the default; the runner still refuses every run.
 
 ## Owner answers
+
 - Claude on the owner's behalf (delegation to ~17:40 CET): build only the
   changed crates and run only this story's test files once; leave the
   workspace run to CI.
