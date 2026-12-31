@@ -42,7 +42,8 @@ fn env_u64(key: &str, default: u64) -> Result<u64> {
 }
 
 impl AgentRunner<DockerCli, Keychain> {
-    /// Docker and the Keychain item of `agent`; budget and timeout from the environment.
+    /// Docker and the Keychain item of `agent`; budget and timeout from the environment, the
+    /// budget else from `step_budget_tokens` of the settings file.
     pub fn from_env(pool: PgPool, agent: Arc<dyn AgentCli>) -> Result<Self> {
         Ok(AgentRunner {
             pool,
@@ -51,7 +52,10 @@ impl AgentRunner<DockerCli, Keychain> {
             agent,
             image: std::env::var(IMAGE_ENV).unwrap_or_else(|_| "b42-agent:dev".into()),
             runs_dir: b42_runner::runner::default_runs_dir(),
-            budget_tokens: env_u64(BUDGET_ENV, 5_000_000)?,
+            budget_tokens: env_u64(
+                BUDGET_ENV,
+                b42_store::settings::step_budget_tokens()?.unwrap_or(5_000_000),
+            )?,
             timeout: Duration::from_secs(env_u64(TIMEOUT_ENV, 1200)?),
             git_base: "https://github.com".into(),
         })
@@ -301,8 +305,10 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     // SYS-64: a deploy's hold waits the same way.
                     // #159: so does a hit usage limit.
                     // F188: and a bug put first.
+                    // SYS-120: and a budget with no room.
                     Some(
                         RunnerError::UsageGuard { .. }
+                        | RunnerError::Budget(_)
                         | RunnerError::Held { .. }
                         | RunnerError::BugFirst { .. }
                         | RunnerError::UsageLimit(_),

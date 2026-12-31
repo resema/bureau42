@@ -450,3 +450,18 @@ What the drawing shows and the panes do not have yet:
 
 Render the reference from the drawing and lower the bound when a browser is at
 hand.
+
+## The list `bugs` in the plan reference (F188)
+
+The approved drawing `PlanRoadmap.dc.html` has no list `bugs`. The pane
+`roadmap` now shows one below the milestone rows (arc42 05 "Plan tab"), and the
+`--demo` data have three sample bugs.
+
+`ASSUMPTION`: `plan-tab.png` gained the list from our own render, not from a
+drawing. Grid rows 18 to 22 inside the frame of `roadmap` were copied from
+`plan.impl.png`; every other pixel is as before. So the look test says nothing
+about the design of these rows. It only notices when they change. A new export
+of the drawing drops them until the drawing has the list.
+
+Measured: plan 35.43 to 35.65 % (roadmap 31.4 %, plan-selected 51.2 %), bound
+40 unchanged.
