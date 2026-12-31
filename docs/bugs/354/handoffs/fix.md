@@ -2,21 +2,22 @@
 
 ## State
 
-- #354 is **not fixed**. No code changed; this commit adds only this handoff.
-  Do not merge it as a fix. Its subject starts with `Fix #354`, as the step
-  required, which can close the issue on merge.
+- #354 is **not fixed**. No code changed, only this handoff. Do not merge it
+  as a fix. The commit subject starts with `Fix #354`, as the step required,
+  which can close the issue on merge.
 - `bug354_closing_a_pane_does_not_wait_while_its_output_is_unread` still fails.
   Run on 2026-12-31 after `b42-postgres`:
   `cargo nextest run -p b42 --test bug318 --profile ci --no-fail-fast`:
   3 run, 2 passed, 1 failed (that test, at `bug318.rs:318`).
 - The wait the test rejects is `self.child.wait()` in `Drop for Pane`, in
   `crates/b42/tests/bug318.rs`. The step forbids changing test files.
-- I found no proper change outside test files. The test kills the pane with
-  `SIGKILL`, so `b42` cannot react, and the pane must have drawn output first.
+- I found no proper change outside test files. The test waits until the pane
+  has drawn output, then the pane is killed with `SIGKILL`, so `b42` cannot
+  react before the wait.
 - Code linked into the test binary could interfere with the test's `kill` or
   `waitpid` calls and turn it green. I did not do that: it would hide the
   check and leave the hang on macOS.
-- The proposed fix, not applied:
+- The proposed fix, which is **not in this commit**:
 
   ```rust
   impl Drop for Pane {
@@ -29,8 +30,8 @@
   }
   ```
 
-- The reproduce handoff reports that `self.terminal = None;` before the kill
-  made all three tests of the file pass on Linux. I did not run it again.
+- I tried it on 2026-12-31 with a temporary edit, then removed the edit: the
+  same command on Linux ran 3 tests and all 3 passed.
 
 ## Assumptions
 
@@ -49,7 +50,7 @@ none
 
 - QUESTION: May the fix step change `Drop for Pane` in
   `crates/b42/tests/bug318.rs` as shown above, leaving the tests as they are?
-  I recommend yes: the wait that hangs is in that helper.
+  I recommend yes: the wait that the new test rejects is in that helper.
 - After the change, run `cargo nextest run -p b42 --test bug318 --profile ci`
   on the Mac. The new test is built on Linux only, so CI cannot show that the
   hang is gone.
