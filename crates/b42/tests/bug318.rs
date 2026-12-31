@@ -249,6 +249,78 @@ fn workspace(db: &Db, n: &str) -> [Pane; 2] {
     ]
 }
 
+/// Bug #354, on Linux. `ASSUMPTION`: on macOS a session leader does not finish exiting while its
+/// terminal holds output that nobody read, so a blocking wait for it never returns. Linux does
+/// not do that, so this `waitpid`, which stands in front of the one of libc, looks for that state
+/// and notes it instead of hanging.
+#[cfg(target_os = "linux")]
+mod as_on_macos {
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
+
+    static PID: AtomicI32 = AtomicI32::new(0);
+    static TERMINAL: AtomicI32 = AtomicI32::new(-1);
+    pub static WOULD_HANG: AtomicBool = AtomicBool::new(false);
+
+    /// Watch the waits for `pid`, whose terminal has its other end at `terminal`.
+    pub fn watch(pid: u32, terminal: i32) {
+        TERMINAL.store(terminal, SeqCst);
+        PID.store(pid as i32, SeqCst);
+    }
+
+    /// Whether `terminal` is open and has output to read within `ms` milliseconds.
+    pub fn unread(terminal: i32, ms: i32) -> bool {
+        let mut fd = libc::pollfd {
+            fd: terminal,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd; a closed descriptor only sets POLLNVAL.
+        let n = unsafe { libc::poll(&mut fd, 1, ms) };
+        n == 1 && fd.revents & libc::POLLIN != 0
+    }
+
+    /// # Safety
+    /// As `waitpid(2)`.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn waitpid(
+        pid: libc::pid_t,
+        status: *mut libc::c_int,
+        options: libc::c_int,
+    ) -> libc::pid_t {
+        if pid == PID.load(SeqCst)
+            && options & libc::WNOHANG == 0
+            && unread(TERMINAL.load(SeqCst), 0)
+        {
+            WOULD_HANG.store(true, SeqCst);
+        }
+        let usage = std::ptr::null_mut::<libc::rusage>();
+        // SAFETY: the arguments of the caller, passed on to the kernel.
+        unsafe { libc::syscall(libc::SYS_wait4, pid, status, options, usage) as libc::pid_t }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bug354_closing_a_pane_does_not_wait_while_its_output_is_unread() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let db = Db::new("unread").await;
+    db.seed(1).await;
+    let pane = Pane::open(&db, &["board"], false);
+    let terminal = pane.terminal.as_ref().unwrap().as_raw_fd();
+    assert!(
+        as_on_macos::unread(terminal, 20_000),
+        "the pane drew nothing"
+    );
+    as_on_macos::watch(pane.child.id(), terminal);
+    drop(pane);
+    // A close that only polls with `try_wait` never blocks, and is fine too.
+    assert!(
+        !as_on_macos::WOULD_HANG.load(SeqCst),
+        "waited for the pane while its terminal held unread output: this hangs on macOS"
+    );
+}
+
 #[tokio::test]
 async fn bug318_each_pane_of_the_full_layout_holds_one_named_connection() {
     let db = Db::new("layout").await;
