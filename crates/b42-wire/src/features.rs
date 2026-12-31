@@ -8,6 +8,7 @@ use b42_bug::policy::Policy;
 use b42_bug::ports::RepoRef;
 use b42_feature::accept::AcceptLane;
 use b42_feature::monitor::Monitor;
+use b42_feature::ports::StepGate;
 use b42_feature::sched::{Scheduler, StoryStepper};
 use b42_feature::story::StoryLane;
 use b42_feature::{FeatureLane, Outcome, roadmap};
@@ -89,6 +90,15 @@ impl FeatureLoop {
             code,
             in_flight: Arc::default(),
             scheduling: Arc::default(),
+        }
+    }
+
+    /// Give the scheduler its gate (#190, SYS-122). Call before the loop is cloned or used.
+    pub fn with_gate(self, gate: Arc<dyn StepGate>) -> FeatureLoop {
+        let sched = Arc::into_inner(self.sched).expect("the loop is not shared yet");
+        FeatureLoop {
+            sched: Arc::new(sched.with_gate(gate)),
+            ..self
         }
     }
 

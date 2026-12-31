@@ -1,7 +1,7 @@
 # ADR-0053: A limit per agent CLI
 
-- Status: proposed (`ASSUMPTION`: the owner accepts it with the design). The
-  two budget keys and the $10 default are the owner's (2026-12-27, #190).
+- Status: superseded by
+  [ADR-0054](ADR-0054-a-limit-and-run-mode-per-agent-cli.md) (number kept)
 - Builds on [ADR-0016](ADR-0016-agent-cli-adapter-seam.md); narrows the usage
   guard of
   [ADR-0013](ADR-0013-slice-prs-from-main-and-dag-scheduling.md) to Claude
