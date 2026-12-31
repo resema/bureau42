@@ -206,6 +206,8 @@ impl Pane {
 
 impl Drop for Pane {
     fn drop(&mut self) {
+        // macOS: a pane does not finish exiting while its output is unread (#354).
+        self.terminal = None;
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
