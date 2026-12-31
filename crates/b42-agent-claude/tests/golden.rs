@@ -21,6 +21,65 @@ fn argv(name: &str) -> Vec<String> {
     serde_json::from_str(&golden(name)).unwrap()
 }
 
+/// The fixtures were captured with the old home; the agent's home is `/home/agent` now.
+fn at_agent_home(text: &str) -> String {
+    text.replace("/home/claude", "/home/agent")
+}
+
+/// Every `/home/...` path in `text` is in `/home/agent`.
+fn assert_names_only_agent_home(what: &str, text: &str) {
+    for (at, _) in text.match_indices("/home/") {
+        let user: String = text[at + "/home/".len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        assert_eq!(user, "agent", "{what} names /home/{user}: {text}");
+    }
+}
+
+/// The contents of every file under `dir`.
+fn files(dir: &Path, out: &mut Vec<(String, String)>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            files(&p, out);
+        } else {
+            out.push((
+                p.display().to_string(),
+                std::fs::read_to_string(&p).unwrap(),
+            ));
+        }
+    }
+}
+
+#[test]
+fn agent_user_agent_home_is_home_agent() {
+    assert_eq!(b42_agent::AGENT_HOME, "/home/agent");
+}
+
+#[test]
+fn agent_user_the_launch_files_and_commands_name_only_home_agent() {
+    for mode in [RunMode::Headless, RunMode::Interactive] {
+        let l = launch("m", "e", mode);
+        let command = l.command.join("\n");
+        assert_names_only_agent_home("the command", &command);
+        let home = tempfile::tempdir().unwrap();
+        l.install(home.path()).unwrap();
+        let mut installed = Vec::new();
+        files(home.path(), &mut installed);
+        for (path, text) in &installed {
+            assert_names_only_agent_home(path, text);
+        }
+        if mode == RunMode::Interactive {
+            assert!(command.contains("sh /home/agent/.b42/permission-hook.sh"));
+            assert!(command.contains("sh /home/agent/.b42/statusline.sh"));
+            let read = |rel: &str| std::fs::read_to_string(home.path().join(rel)).unwrap();
+            assert!(read(".b42/permission-hook.sh").contains("/home/agent/.b42/permission"));
+            assert!(read(".b42/statusline.sh").contains("/home/agent/.b42"));
+        }
+    }
+}
+
 fn launch(model: &str, effort: &str, mode: RunMode) -> Launch {
     let req = StepRequest {
         prompt: PROMPT.into(),
@@ -62,7 +121,11 @@ fn the_headless_argv_is_what_main_produced() {
 #[test]
 fn the_interactive_argv_is_what_main_produced() {
     let l = launch("claude-opus-5-5", "high", RunMode::Interactive);
-    assert_eq!(l.command, argv("interactive.argv.json"));
+    let want: Vec<String> = argv("interactive.argv.json")
+        .iter()
+        .map(|a| at_agent_home(a))
+        .collect();
+    assert_eq!(l.command, want);
 }
 
 #[test]
@@ -88,9 +151,12 @@ fn the_interactive_home_is_what_main_produced() {
     assert_eq!(read(".claude.json"), golden("claude.json"));
     assert_eq!(
         read(".b42/permission-hook.sh"),
-        golden("permission-hook.sh")
+        at_agent_home(&golden("permission-hook.sh"))
     );
-    assert_eq!(read(".b42/statusline.sh"), golden("statusline.sh"));
+    assert_eq!(
+        read(".b42/statusline.sh"),
+        at_agent_home(&golden("statusline.sh"))
+    );
 }
 
 #[test]
