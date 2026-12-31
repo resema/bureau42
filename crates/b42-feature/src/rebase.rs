@@ -15,7 +15,7 @@
 
 use crate::design::section_of;
 use crate::shape::{FeatureLane, Outcome, allowed_path, branch};
-use crate::store::{self, Feature};
+use crate::store::Feature;
 use anyhow::{Context, Result};
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -176,6 +176,11 @@ impl FeatureLane {
                 .join("\n")
         );
         let hpath = handoff::path(Work::Feature, n, Step::Rebase).expect("rebase has a handoff");
+        let mut pack = vec![
+            ("00-issue.md".into(), issue_block.clone()),
+            ("10-pr-files.md".into(), listing),
+        ];
+        pack.extend(self.answers_file(f).await?);
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
@@ -186,10 +191,7 @@ impl FeatureLane {
                 bug_id: f.id,
                 story_id: None,
                 prompt: prompt(f, repo, &issue_block, None, &hpath),
-                context_pack: vec![
-                    ("00-issue.md".into(), issue_block.clone()),
-                    ("10-pr-files.md".into(), listing),
-                ],
+                context_pack: pack,
                 base_branch: br.clone(),
                 merge_branch: Some(repo.default_branch.clone()),
                 handoff: Some(hpath.clone()),
@@ -216,7 +218,6 @@ impl FeatureLane {
             Ok(t) => t,
             Err(m) => return self.retry_or_raise(f, "Rebase", "Rebase rejected", m).await,
         };
-        self.keep_handoff(f, Step::Rebase, &brief).await?;
         // A merge on top of the branch: only add, never force.
         code.push_branch(repo, &res.repo_dir, &br, false).await?;
         self.refresh_brief(f, repo, &br, Step::Rebase).await;
@@ -235,7 +236,7 @@ impl FeatureLane {
         f.retries = 0;
         f.rebased = true;
         f.queue_entry_id = None;
-        store::save(&self.pool, f).await?;
+        self.save_step(f, Step::Rebase, &hpath, &brief).await?;
         Ok(Outcome::Advanced)
     }
 }
