@@ -415,12 +415,42 @@ impl b42_board::plan::Shared for PlanSelection {
         block(b42_board::db::save_selected(&self.0, feature))
     }
 
+    fn selected_bug(&mut self) -> anyhow::Result<Option<i64>> {
+        block(b42_board::db::load_selected_bug(&self.0))
+    }
+
+    fn select_bug(&mut self, bug: i64) -> anyhow::Result<()> {
+        block(b42_board::db::save_selected_bug(&self.0, bug))
+    }
+
     fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
         block(b42_board::db::load_window(&self.0))
     }
 
     fn set_window(&mut self, link: Option<&str>, open: Option<&str>) -> anyhow::Result<()> {
         block(b42_board::db::save_window(&self.0, link, open))
+    }
+}
+
+/// The key `p` of the board: the pause and resume of the commands, via `board`.
+struct BoardWriter(sqlx::PgPool);
+
+/// The login name, found as `b42 pause` finds it.
+fn login() -> String {
+    ["USER", "LOGNAME"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+impl b42_board::model::Writer for BoardWriter {
+    fn pause(&mut self, note: Option<&str>) -> anyhow::Result<()> {
+        block(b42_board::db::pause_from_board(&self.0, &login(), note))
+    }
+
+    fn resume(&mut self) -> anyhow::Result<()> {
+        block(b42_board::db::resume_from_board(&self.0, &login()))
     }
 }
 
@@ -570,7 +600,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             } else {
                 let pool = b42_store::connect_pane_from_env().await?;
                 // A first read that fails is an error; later ones show in the pane.
-                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
+                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?)
+                    .with_writer(Box::new(BoardWriter(pool.clone())));
                 if let Some(link) = HerdrLink::from_env(Role::Panel) {
                     app = app.with_link(Rc::new(RefCell::new(link)));
                 }
@@ -662,10 +693,18 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                     block_answer(b42_inbox::store::answer(&p, id, option, note))
                 });
                 let mut pane = InboxPane::new(items, answer);
+                pane.set_pause(b42_board::db::load_pause(&pool).await?);
                 if let Some(link) = HerdrLink::from_env(Role::Inbox) {
                     pane = pane.with_link(Rc::new(RefCell::new(link)));
                 }
-                b42_board::tui::run(pane, || block(b42_board::db::load_inbox(&pool)))?;
+                b42_board::tui::run(b42_board::tui::PausedInbox(pane), || {
+                    block(async {
+                        Ok((
+                            b42_board::db::load_inbox(&pool).await?,
+                            b42_board::db::load_pause(&pool).await?,
+                        ))
+                    })
+                })?;
             }
             Ok(0)
         }

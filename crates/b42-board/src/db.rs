@@ -1,13 +1,14 @@
 //! Reads the two views from Postgres (SYS-28). The only writes here are the
 //! selection and the window of the Plan tab ([`save_selected`],
-//! [`save_window`]). The state-to-step mapping lives in [`crate::steps`].
+//! [`save_window`]) and the board's pause and resume ([`pause_from_board`],
+//! [`resume_from_board`]). The state-to-step mapping lives in [`crate::steps`].
 
 use crate::cost::{self, Codex, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, Limits, NeedsYou, Running, Shipped};
-use crate::plan::{self, Feature, MilestoneNode, PlanView, Story, Waiting};
+use crate::plan::{self, Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use anyhow::Context;
@@ -29,6 +30,7 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
         first: first_line(pool).await?,
+        paused: load_pause(pool).await?.map(Into::into),
         limits: Some(Limits {
             window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
             codex: codex(pool).await?,
@@ -85,6 +87,23 @@ pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
             })
         })
         .collect()
+}
+
+/// The open pause, for the pane of `b42 inbox`; `None` when not paused.
+pub async fn load_pause(pool: &PgPool) -> anyhow::Result<Option<b42_store::pause::Pause>> {
+    b42_store::pause::current(pool).await
+}
+
+/// Pause as `b42 pause` does, recorded as made from the board by `who`.
+pub async fn pause_from_board(pool: &PgPool, who: &str, note: Option<&str>) -> anyhow::Result<()> {
+    b42_store::pause::pause(pool, who, "board", note).await?;
+    Ok(())
+}
+
+/// Resume as `b42 resume` does, recorded as made from the board by `who`.
+pub async fn resume_from_board(pool: &PgPool, who: &str) -> anyhow::Result<()> {
+    b42_store::pause::resume(pool, who, "board").await?;
+    Ok(())
 }
 
 /// The milestones, each with its features and their stories, as of now; the
@@ -220,6 +239,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     Ok(PlanView {
         milestones: nodes,
         requirements,
+        bugs: open_bugs(pool).await?,
     })
 }
 
@@ -280,16 +300,65 @@ pub async fn load_selected(pool: &PgPool) -> anyhow::Result<Option<i64>> {
     Ok(row.flatten())
 }
 
-/// Store the selected feature in the one row of `plan_view`.
+/// Store the selected feature in the one row of `plan_view`, instead of a bug.
 pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
     sqlx::query(
         "insert into plan_view (id, feature_id) values (1, $1) \
-         on conflict (id) do update set feature_id = excluded.feature_id",
+         on conflict (id) do update set feature_id = excluded.feature_id, bug_id = null",
     )
     .bind(feature)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The selected bug of `plan_view`, if one is stored.
+pub async fn load_selected_bug(pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    let row: Option<Option<i64>> = sqlx::query_scalar("select bug_id from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.flatten())
+}
+
+/// Store the selected bug in the one row of `plan_view`, instead of a feature.
+pub async fn save_selected_bug(pool: &PgPool, bug: i64) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into plan_view (id, bug_id) values (1, $1) \
+         on conflict (id) do update set bug_id = excluded.bug_id, feature_id = null",
+    )
+    .bind(bug)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Every bug that is neither done nor dropped, by number. Dropped is what
+/// `Bug::dropped` of `b42-bug` says.
+async fn open_bugs(pool: &PgPool) -> anyhow::Result<Vec<Bug>> {
+    let rows = sqlx::query(
+        "select b.id, b.issue_number, r.name || '#' || b.issue_number as reference, \
+                b.title, b.state, \
+                exists (select 1 from bug_first f where f.bug_id = b.id) as chosen \
+         from bugs b join repos r on r.id = b.repo_id \
+         where b.state <> 'done' \
+           and not (b.state = 'exception' and coalesce(b.detail = 'dropped' \
+                    or (b.resume_state is null and b.detail like 'dropped: %'), false)) \
+         order by b.issue_number, b.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(Bug {
+                id: r.try_get("id")?,
+                issue: r.try_get("issue_number")?,
+                reference: r.try_get("reference")?,
+                title: r.try_get("title")?,
+                state: r.try_get("state")?,
+                chosen: r.try_get("chosen")?,
+            })
+        })
+        .collect()
 }
 
 /// The link in focus and the open window of `plan_view`.

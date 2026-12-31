@@ -1,7 +1,8 @@
 //! Draws the bureau42 panel. Pure: no I/O, so it renders into any buffer.
 //! Colours are the click dummy's (Tokyo Night).
 
-use crate::model::{App, BoardView, Limits, Row, Tone, View};
+use crate::model::{App, BoardView, Limits, Prompt, Row, Tone, View};
+use crate::plan_render::prompt_line;
 use crate::prs_render::wrap;
 use ratatui::{
     buffer::Buffer,
@@ -218,14 +219,20 @@ impl Widget for Screen<'_> {
         let w = area.width as usize;
         let h = area.height;
         put(buf, area, 0, tabs(&app.data, app.view, w), None);
-        // The chosen bug takes the free row under the tabs (F188).
-        if let Some(first) = &app.data.first {
-            put(buf, area, 1, Line::styled(clip(first, w), fg(YELLOW)), None);
+        // The banners start in the free row under the tabs: the pause (SYS-175), then the
+        // chosen bug (F188). With both, all that follows moves one row down.
+        let mut title = 1u16;
+        let paused = app.data.paused.as_ref().map(|p| p.fit(w));
+        let first = app.data.first.as_ref().map(|f| clip(f, w));
+        for banner in [paused, first].into_iter().flatten() {
+            put(buf, area, title, Line::styled(banner, fg(YELLOW)), None);
+            title += 1;
         }
+        let title = title.max(2);
         put(
             buf,
             area,
-            2,
+            title,
             Line::styled(
                 clip(&app.data.title(app.view), w),
                 fg(BLUE).add_modifier(Modifier::BOLD),
@@ -234,7 +241,7 @@ impl Widget for Screen<'_> {
         );
 
         // Rows: two lines each, between the title and the limits above the two footer lines.
-        let first = 3u16;
+        let first = title + 1;
         let footer = h.saturating_sub(2);
         let limits = app
             .data
@@ -268,11 +275,15 @@ impl Widget for Screen<'_> {
             put(buf, area, y + 1, b, bg);
         }
 
-        // Footer: hint (or the command Enter named), then the daemon line, as in the drawing
-        // (no rule between them).
+        // Footer: the prompt line of `p`, the message (e.g. the command Enter named) or the
+        // hint, then the daemon line, as in the drawing (no rule between them).
         if h >= 2 {
-            let hint = match &app.message {
-                Some(m) => Line::styled(clip(m, w), fg(YELLOW)),
+            let prompt = app.prompt().map(|p| match p {
+                Prompt::Pause(note) => prompt_line("pause, note", note, w),
+                Prompt::Resume => clip("resume? enter yes · esc no", w),
+            });
+            let hint = match prompt.or_else(|| app.message.as_ref().map(|m| clip(m, w))) {
+                Some(text) => Line::styled(text, fg(YELLOW)),
                 None => spread(
                     vec![],
                     Span::styled("enter answer · tab view · prefix+i", fg(DIM)),

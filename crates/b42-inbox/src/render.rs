@@ -11,9 +11,13 @@ pub fn list_line(i: &Item) -> String {
     }
 }
 
-/// The open items as one Markdown summary, grouped by subject.
-pub fn batch(items: &[Item]) -> String {
+/// The open items as one Markdown summary, grouped by subject; `pause` is a
+/// line above them.
+pub fn batch(items: &[Item], pause: Option<&str>) -> String {
     let mut out = format!("# Inbox: {} open\n", items.len());
+    if let Some(line) = pause {
+        out.push_str(&format!("\n{line}\n"));
+    }
     let mut groups: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for i in items {
         groups.entry(i.subject.as_str()).or_default().push(i);
