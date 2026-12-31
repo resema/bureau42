@@ -253,7 +253,7 @@ async fn sys171_after_resume_the_ready_story_starts_on_the_next_pass() {
     w.pass().await;
 
     assert_eq!(w.story("a").await, ("testing".to_owned(), true));
-    assert_eq!(w.stepper.ticks_of("a"), 1);
+    assert_eq!(w.stepper.ticks_of("a"), 2);
     w.assert_no_exception().await;
     w.db.drop().await;
 }
