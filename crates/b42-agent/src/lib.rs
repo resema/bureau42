@@ -1,7 +1,7 @@
 //! The seam between the runner and the agent CLI it runs (ADR-0016).
 //!
 //! The runner knows containers, workspaces, the run loop and the database; it does not know
-//! any CLI. An adapter crate (`b42-agent-claude`) implements [`AgentCli`]: how to start the CLI
+//! any CLI. An adapter crate implements [`AgentCli`]: how to start the CLI
 //! (argv and the files it needs in its home), where its credential comes from, how to read its
 //! output into [`AgentEvent`]s, and where an interactive session writes its transcript. The
 //! runner takes `&dyn AgentCli`.
@@ -39,10 +39,14 @@ pub struct Capabilities {
     pub interactive: bool,
     /// Interactive runs ask the owner through a hook the runner watches.
     pub permission_prompts: bool,
-    /// Interactive runs report the plan's real usage (see [`AgentCli::plan_reading_file`]).
-    pub plan_readings: bool,
+    /// The CLI can say how much of its plan is used: the adapter has a
+    /// [`AgentCli::usage_query`].
+    pub usage_readings: bool,
     /// The caller chooses the session id (Claude); otherwise the CLI reports its own.
     pub chooses_session_id: bool,
+    /// Its runs are paid per token, so a money budget limits them and not a plan window
+    /// (ADR-0070).
+    pub billed_per_token: bool,
 }
 
 /// How a step's session runs (ADR-0009).
@@ -190,6 +194,8 @@ pub enum AgentEvent {
     /// The CLI itself says the plan's usage limit is hit (#159), with the reset time it named;
     /// `None` when that time cannot be read.
     UsageLimit(Option<ResetClock>),
+    /// The id the CLI chose for its session, from one that does not take the caller's.
+    Session(String),
 }
 
 /// A reset time as a CLI names it: a time of day in a named time zone, without a date.
@@ -282,19 +288,24 @@ pub trait AgentCli: Send + Sync {
     fn id(&self) -> AgentId;
     fn capabilities(&self) -> Capabilities;
 
-    /// The model and the effort of a step whose settings name none.
+    /// The model and the effort of a step whose settings name none; empty leaves the choice
+    /// to the CLI.
+    ///
+    /// Every adapter writes this, [`AgentCli::api_hosts`] and [`AgentCli::login_forms`]
+    /// itself. The default bodies are only there for wrappers that do not yet.
     fn defaults(&self) -> (&'static str, &'static str) {
-        todo!()
+        ("", "")
     }
 
     /// The hosts a run of this CLI has to reach.
     fn api_hosts(&self) -> &'static [&'static str] {
-        todo!()
+        &[]
     }
 
-    /// Further forms of the login `_login` that a push scan looks for.
+    /// Further forms of the login that a push scan looks for, besides the raw value and its
+    /// usual encodings. None of them is empty.
     fn login_forms(&self, _login: &str) -> Vec<String> {
-        todo!()
+        Vec::new()
     }
 
     /// Let an interactive run use `tools` without asking, besides the adapter's own list. A CLI

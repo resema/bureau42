@@ -32,8 +32,9 @@ impl FakeAgent {
             capabilities: Capabilities {
                 interactive: false,
                 permission_prompts: false,
-                plan_readings: false,
+                usage_readings: false,
                 chooses_session_id: false,
+                billed_per_token: false,
             },
         }
     }
@@ -44,8 +45,9 @@ impl FakeAgent {
             capabilities: Capabilities {
                 interactive: true,
                 permission_prompts: true,
-                plan_readings: false,
+                usage_readings: false,
                 chooses_session_id: true,
+                billed_per_token: false,
             },
         }
     }
@@ -58,6 +60,18 @@ impl AgentCli for FakeAgent {
 
     fn capabilities(&self) -> Capabilities {
         self.capabilities
+    }
+
+    fn defaults(&self) -> (&'static str, &'static str) {
+        ("fake-model", "medium")
+    }
+
+    fn api_hosts(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn login_forms(&self, _login: &str) -> Vec<String> {
+        Vec::new()
     }
 
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch> {

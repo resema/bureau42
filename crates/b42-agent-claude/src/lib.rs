@@ -23,6 +23,10 @@ use std::path::{Path, PathBuf};
 pub const TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 /// The macOS Keychain item holding that token.
 pub const KEYCHAIN_ITEM: &str = "bureau42-claude-token";
+/// The model a step gets when the config names none.
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
+/// The effort a step gets when the config names none.
+pub const DEFAULT_EFFORT: &str = "medium";
 
 pub struct ClaudeAgent;
 
@@ -44,9 +48,23 @@ impl AgentCli for ClaudeAgent {
         Capabilities {
             interactive: true,
             permission_prompts: true,
-            plan_readings: true,
+            usage_readings: true,
             chooses_session_id: true,
+            billed_per_token: false,
         }
+    }
+
+    fn defaults(&self) -> (&'static str, &'static str) {
+        (DEFAULT_MODEL, DEFAULT_EFFORT)
+    }
+
+    fn api_hosts(&self) -> &'static [&'static str] {
+        &["api.anthropic.com"]
+    }
+
+    /// The OAuth token is one plain string: no further form.
+    fn login_forms(&self, _login: &str) -> Vec<String> {
+        Vec::new()
     }
 
     fn restricted_launch(&self, req: &StepRequest) -> Result<Launch> {

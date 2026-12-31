@@ -38,9 +38,23 @@ impl AgentCli for CodexAgent {
         Capabilities {
             interactive: false,
             permission_prompts: false,
-            plan_readings: false,
+            usage_readings: false,
             chooses_session_id: false,
+            billed_per_token: true,
         }
+    }
+
+    fn defaults(&self) -> (&'static str, &'static str) {
+        (DEFAULT_MODEL, DEFAULT_EFFORT)
+    }
+
+    fn api_hosts(&self) -> &'static [&'static str] {
+        &["api.openai.com"]
+    }
+
+    /// The API key is one plain string: no further form.
+    fn login_forms(&self, _login: &str) -> Vec<String> {
+        Vec::new()
     }
 
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch> {
