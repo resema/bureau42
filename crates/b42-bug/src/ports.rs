@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
+use b42_inbox::Answered;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -354,6 +355,15 @@ pub trait Queue: Send + Sync {
     async fn entry(&self, id: i64) -> Result<QueueEntryState>;
 }
 
+/// An answer to an Inbox item: one of its options, the note that went with it and who gave
+/// it (F179).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub option: String,
+    pub note: Option<String>,
+    pub author: Answered,
+}
+
 #[async_trait]
 pub trait Inbox: Send + Sync {
     /// Raise an item of kind `exception`; returns its id.
@@ -366,6 +376,15 @@ pub trait Inbox: Send + Sync {
     ) -> Result<i64>;
     /// The owner's answer, if given.
     async fn answer(&self, item: i64) -> Result<Option<String>>;
+    /// The answer with its note and author, if given. An Inbox that keeps neither says the
+    /// owner answered without a note.
+    async fn answer_with_author(&self, item: i64) -> Result<Option<Answer>> {
+        Ok(self.answer(item).await?.map(|option| Answer {
+            option,
+            note: None,
+            author: b42_inbox::answered("owner", None, None),
+        }))
+    }
     /// Show the toast of an item that is already inserted (SYS-11).
     async fn toast(&self, _item: i64) -> Result<()> {
         Ok(())

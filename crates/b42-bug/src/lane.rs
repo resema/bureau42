@@ -79,7 +79,20 @@ fn fix_summary(commits: &[CommitInfo]) -> String {
     )
 }
 
-/// The owner's note, when it asks for a test (SYS-62).
+/// The input of a retried step: the error text, then the answer's note and author. bureau42 is
+/// named even without a note: its decision number makes the input new (SYS-9).
+fn retry_input(detail: String, answer: &Answer) -> String {
+    let note = answer.note.as_deref().filter(|n| !n.trim().is_empty());
+    let words = &answer.author.words;
+    match (answer.author.unconfirmed, note) {
+        (true, Some(note)) => format!("{detail}\n\nRetry answered by {words}. Note:\n{note}"),
+        (true, None) => format!("{detail}\n\nRetry answered by {words}."),
+        (false, Some(note)) => format!("{detail}\n\nOwner's note:\n{note}"),
+        (false, None) => detail,
+    }
+}
+
+/// The note of a send-back, when it asks for a test (SYS-62).
 fn test_request(bug: &Bug) -> Option<&str> {
     bug.owner_note
         .as_deref()
@@ -271,6 +284,10 @@ impl Lane {
             ""
         };
         let unmet = match test_request(bug) {
+            Some(note) if !bug.owner_test_added && prompts::by_bureau42(note) => format!(
+                "Not done: the pull request was sent back with a request for a test, and no \
+                 pushed fix adds one. {note}\n\n"
+            ),
             Some(note) if !bug.owner_test_added => format!(
                 "Not done: you sent the pull request back with a request for a test, and no \
                  pushed fix adds one. Your note: {note}\n\n"
@@ -740,7 +757,12 @@ impl Lane {
         // Kept apart from `input`, which a rejected fix or a red CI overwrites.
         if let Some(note) = &bug.owner_note {
             prompt.push_str(&prompts::send_back(note, &bug.repro_files));
-            pack.push(("owner-note.txt".into(), note.clone()));
+            let file = if prompts::by_bureau42(note) {
+                "auto-note.txt"
+            } else {
+                "owner-note.txt"
+            };
+            pack.push((file.into(), note.clone()));
         }
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
@@ -857,10 +879,12 @@ impl Lane {
         if let Some(note) = test_request(bug).filter(|_| !bug.owner_test_added) {
             // One line: the item shows only the first lines of the description.
             let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
-            top = format!(
-                "**Not done: you asked for a test, and the fix adds none.** Your note: {note}\n\n\
-                 {top}"
-            );
+            let head = if prompts::by_bureau42(&note) {
+                "**Not done: the send-back asked for a test, and the fix adds none.**"
+            } else {
+                "**Not done: you asked for a test, and the fix adds none.** Your note:"
+            };
+            top = format!("{head} {note}\n\n{top}");
         }
         let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
         let line = handoff::run_line(Step::Fix, run);
@@ -1099,6 +1123,8 @@ impl Lane {
                         bug.pr_number.unwrap_or_default(),
                         bug.detail,
                         match test_request(bug) {
+                            Some(note) if !bug.owner_test_added && prompts::by_bureau42(note) =>
+                                " The test the send-back asked for was not added.",
                             Some(_) if !bug.owner_test_added =>
                                 " The test the owner asked for was not added.",
                             _ => "",
@@ -1198,23 +1224,26 @@ impl Lane {
         }
     }
 
-    // exception: wait for the owner's answer (SYS-8).
+    // exception: wait for the answer (SYS-8).
     async fn exception(&self, bug: &mut Bug) -> Result<Outcome> {
         if bug.dropped() {
             return Ok(Outcome::Stopped);
         }
         let item = bug.inbox_item_id.context("exception without inbox item")?;
-        match self.ports.inbox.answer(item).await?.as_deref() {
-            Some(RETRY) => {
+        let Some(answer) = self.ports.inbox.answer_with_author(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match answer.option.as_str() {
+            RETRY => {
                 let resume = bug.resume_state.take().unwrap_or_else(|| "red".into());
-                bug.input = Some(std::mem::take(&mut bug.detail));
+                bug.input = Some(retry_input(std::mem::take(&mut bug.detail), &answer));
                 bug.retries = 0;
                 bug.queue_retries = 0;
                 bug.inbox_item_id = None;
                 bug.set_state(State::parse(&resume)?);
                 Ok(Outcome::Advanced)
             }
-            Some(DROP) => {
+            DROP => {
                 bug.detail = DROPPED.into();
                 bug.resume_state = None;
                 Ok(Outcome::Stopped)
