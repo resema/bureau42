@@ -40,6 +40,16 @@ Answer:
 Yes, the change is approved: count only client backends (where datname = $1 and backend_type = 'client backend'), matching the product count in crates/b42-store/src/connections.rs; the pane-catching property of the test is kept. Per #366/#382 the Fix step may not change tests: record this as a TEST CHANGE question (TEST CHANGE: crates/b42/tests/bug318.rs:<line>: count only client backend rows, as the product does) and have the change made by the Reproduce step or by hand on bug/375 — exactly one commit, test files only. Kimi 3 on the owner's behalf.
 ```
 
+Inbox item 596:
+
+```text
+Question:
+TEST CHANGE: crates/b42/tests/bug318.rs:94: count only client backend rows, as the product does
+
+Answer:
+Claude on the owner's behalf: yes, as approved in Inbox 585. crates/b42/tests/bug318.rs line 94 becomes: where datname = $1 and backend_type = 'client backend' group by 1 (as crates/b42-store/src/connections.rs counts). Unnamed client connections stay counted, so bug #318 is still caught. The step that may change tests (Reproduce) makes it as one test-only commit on bug/375; a person does not, since Reproduce force-pushes that branch.
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42/tests/bug318.rs:94: count only client
