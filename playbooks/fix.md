@@ -10,7 +10,7 @@ Failing tests:
 CI failure output (last {max_lines} lines at most):
 {ci_output}
 
-Make these tests pass without changing any test file.
+Make these tests pass without changing any test file. If a test has to change, do not change it: ask in the handoff with one `QUESTION:` item for each file, written `QUESTION: TEST CHANGE: <path>:<line>: <what>`. When the owner answers yes, another step makes the change.
 
 Run the tests of what you changed, not the whole repository: CI runs the full test command on your commit. Run the failing tests named above, if any, and the tests of every part you changed and of every part that depends on one. In a Cargo workspace, keep the test command and replace `--workspace` with `-p <crate>` for each crate you changed, each crate that depends on one (`cargo tree --workspace --invert <crate> --prefix none` lists them) and the crate of each failing test.
 
