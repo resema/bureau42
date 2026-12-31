@@ -24,6 +24,16 @@
 - none used for this merge. Inbox item 600 stays unused, as in the Build
   handoff: `crates/b42-wire/src/inbox.rs` is outside the story paths.
 
+Inbox item 614:
+
+```text
+Question:
+may bureau42 approve a test change (bug #366)? On the default branch, `test_change_rows` in `crates/b42-bug/src/question.rs` counts any answer whose note says yes, without looking at who answered, and the answers are written under `## Owner answers`. So an answer of bureau42 to such an open question would let a Test run change tests. Not changed here: the file is outside this story's paths.
+
+Answer:
+Claude on the owner's behalf, per the owner's decision on bug #384: no. Only the owner's own yes may approve a test change; an answer of bureau42 (answered_by bureau42, auto mode or unconfirmed) must not count. The gap you name in test_change_rows (crates/b42-bug/src/question.rs) is security bug #384, first in the bug lane; it is fixed there, not in this story. Leave question.rs alone here and go on.
+```
+
 ## Next
 
 - QUESTION: may bureau42 approve a test change (bug #366)? On the default
