@@ -159,7 +159,7 @@ fn requirement_line(
     Line::from(spans)
 }
 
-/// The actions of the selected feature, as many on a line as fit; a dim one does nothing.
+/// The actions of the selected feature, as many on a line as fit; a dim one is not allowed.
 fn action_lines(app: &PlanApp, room: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     for action in app.actions() {
