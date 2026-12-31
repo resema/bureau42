@@ -348,6 +348,58 @@ async fn bug318_each_pane_of_the_full_layout_holds_one_named_connection() {
     assert_eq!(db.connections().await, one_each(&panes));
 }
 
+/// Bug #375: an autovacuum worker is in `pg_stat_activity` with the database it cleans and
+/// without an `application_name`. It is no connection of a pane, so it must not be counted.
+/// One is made to start at once and to stay: the server looks every second instead of every
+/// minute (reset before the assertion), and the table it cleans makes it sleep.
+#[tokio::test]
+async fn bug375_an_autovacuum_worker_is_not_counted_as_a_connection() {
+    let db = Db::new("vacuum").await;
+    let mut c = PgConnection::connect(&db.url).await.unwrap();
+    for sql in [
+        "create table t (n int) with (autovacuum_vacuum_threshold = 0, \
+         autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_cost_delay = 100, \
+         autovacuum_vacuum_cost_limit = 1)",
+        "insert into t select generate_series(1, 100000)",
+        "delete from t",
+    ] {
+        c.execute(sql).await.unwrap();
+    }
+    c.close().await.unwrap();
+
+    let mut admin = PgConnection::connect(&db.admin).await.unwrap();
+    for sql in [
+        "alter system set autovacuum_naptime = '1s'",
+        "select pg_reload_conf()",
+    ] {
+        admin.execute(sql).await.unwrap();
+    }
+    let start = Instant::now();
+    let mut seen = false;
+    while !seen && start.elapsed() < Duration::from_secs(30) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        seen = sqlx::query_scalar(
+            "select exists (select from pg_stat_activity \
+             where datname = $1 and backend_type = 'autovacuum worker')",
+        )
+        .bind(&db.name)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+    }
+    let counted = db.connections().await;
+    for sql in [
+        "alter system reset autovacuum_naptime",
+        "select pg_reload_conf()",
+    ] {
+        admin.execute(sql).await.unwrap();
+    }
+    admin.close().await.unwrap();
+
+    assert!(seen, "no autovacuum worker came");
+    assert_eq!(counted, BTreeMap::new());
+}
+
 #[tokio::test]
 async fn bug318_closing_a_feature_workspace_closes_the_connections_of_its_panes() {
     let db = Db::new("close").await;
