@@ -33,8 +33,25 @@ clippy on the tests of `b42-bug` and `b42-feature`.
   how that limit is enforced is not designed.
 
 ## Owner answers
+Inbox item 565:
 
-none
+```text
+Question:
+How does the lane know that a yes approves a test change? The new tests give it only a question that names the test file and line, and the note "Yes, change that line." If you want an explicit marker or option, both tests must be changed before Fix runs, because Fix may not change them.
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): an explicit marker. A step that needs a test change writes its question as 'TEST CHANGE: <path>:<line>: <what>' (the playbooks of Build and Fix say so). The lane routes a yes (answer option 'answer' with a note starting 'yes') to such a question to Test (story) or Reproduce (bug), with the note in the pack. This Reproduce step changes its two tests to use the marker.
+```
+
+Inbox item 566:
+
+```text
+Question:
+Must the daemon reject a Test or Reproduce run that changes more than the named lines, or is telling the step in its prompt enough? The new tests check neither.
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): the daemon rejects it, fail closed: a Test or Reproduce run started for an approved test change may change only the test files named in the approved questions; any other file changed rejects the run, as the path check does today. Line-level checks are not needed; the prompt names the lines.
+```
 
 ## Next
 
