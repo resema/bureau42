@@ -206,8 +206,29 @@ async fn offer_loop(pool: sqlx::PgPool) {
     }
 }
 
+/// #386: a step routed to a CLI the budget can never price would hold its work for ever. The
+/// daemon does not start with one.
+fn check_prices(agents: &b42_agents::Registry) -> anyhow::Result<()> {
+    let mut unpriced = Vec::new();
+    for (step, model) in agents.billed_steps() {
+        if let Err(why) = b42_store::budget::price(model.as_deref())? {
+            unpriced.push(format!("[agent.steps.{}]: {why}", step.as_str()));
+        }
+    }
+    anyhow::ensure!(
+        unpriced.is_empty(),
+        "the config file routes steps to Codex without a price; set `model` for each step and a \
+         [codex_price.\"<model>\"] table for that model:\n{}",
+        unpriced.join("\n")
+    );
+    Ok(())
+}
+
 async fn run() -> anyhow::Result<()> {
     let _lock = lock_home()?;
+    // Which agent CLI runs which step: `[agent]` of $B42_CONFIG, Claude when absent.
+    let agents = b42_agents::Registry::from_env()?;
+    check_prices(&agents)?;
     let pool = b42_store::connect_from_env().await?;
     b42_store::migrate(&pool).await?;
     // Runs still `running` belonged to an earlier daemon: they are gone (SYS-29's 10 minute rule
@@ -219,8 +240,6 @@ async fn run() -> anyhow::Result<()> {
     }
     println!("b42d ready");
 
-    // Which agent CLI runs which step: `[agent]` of $B42_CONFIG, Claude when absent.
-    let agents = b42_agents::Registry::from_env()?;
     let notifier = Arc::new(b42_inbox::HerdrNotifier::from_env());
     let ports = b42_wire::live_ports(pool.clone(), notifier, &agents)?;
     let bugs =

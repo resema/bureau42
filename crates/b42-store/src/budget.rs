@@ -8,6 +8,7 @@ use crate::usage::IN_FLIGHT_MINUTES;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use sqlx::PgConnection;
+use std::collections::BTreeMap;
 
 /// `ASSUMPTION`: the monthly budget without `codex_monthly_budget_usd` is the OpenAI account's
 /// limit (owner, 2026-12-27).
@@ -50,6 +51,26 @@ pub enum Judgment {
     Wait(String),
 }
 
+/// The price of `model`, or why a Codex run with it has none. No such run ever has room: the
+/// daemon asks this at its start, so that the error shows before any work waits for it (#386).
+pub fn price(model: Option<&str>) -> Result<std::result::Result<Price, String>> {
+    let settings = crate::settings::codex()?;
+    Ok(price_in(&settings.prices, model))
+}
+
+fn price_in(
+    prices: &BTreeMap<String, Price>,
+    model: Option<&str>,
+) -> std::result::Result<Price, String> {
+    let Some(model) = model else {
+        return Err("the step names no model, so a Codex run of it has no price".into());
+    };
+    prices
+        .get(model)
+        .copied()
+        .ok_or_else(|| format!("the settings file has no price for the Codex model {model:?}"))
+}
+
 /// Judge a new Codex run of `step` with `model`, under the admission lock of the plan window,
 /// which `conn`'s transaction keeps until it ends: record the run (`status = 'running'`, with the
 /// expected spend as `cost_usd`) in that transaction, so no second caller can take the same room.
@@ -61,15 +82,9 @@ pub async fn judge(conn: &mut PgConnection, step: &str, model: Option<&str>) -> 
     .await
     .context("cannot lock the Codex budget")?;
     let settings = crate::settings::codex()?;
-    let Some(model) = model else {
-        return Ok(Judgment::Wait(
-            "the step names no model, so a Codex run of it has no price".into(),
-        ));
-    };
-    let Some(&price) = settings.prices.get(model) else {
-        return Ok(Judgment::Wait(format!(
-            "the settings file has no price for the Codex model {model:?}"
-        )));
+    let price = match price_in(&settings.prices, model) {
+        Ok(price) => price,
+        Err(why) => return Ok(Judgment::Wait(why)),
     };
     // `ASSUMPTION`, against the spec's "last 20 runs": a run started in the last
     // [`IN_FLIGHT_MINUTES`] is not history yet. The tests `with_none_in_flight` and
