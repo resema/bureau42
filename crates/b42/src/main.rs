@@ -432,6 +432,28 @@ impl b42_board::plan::Shared for PlanSelection {
     }
 }
 
+/// The key `p` of the board: the pause and resume of the commands, via `board`.
+struct BoardWriter(sqlx::PgPool);
+
+/// The login name, found as `b42 pause` finds it.
+fn login() -> String {
+    ["USER", "LOGNAME"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+impl b42_board::model::Writer for BoardWriter {
+    fn pause(&mut self, note: Option<&str>) -> anyhow::Result<()> {
+        block(b42_board::db::pause_from_board(&self.0, &login(), note))
+    }
+
+    fn resume(&mut self) -> anyhow::Result<()> {
+        block(b42_board::db::resume_from_board(&self.0, &login()))
+    }
+}
+
 /// The planning keys of the Plan tab: the same functions the commands call.
 struct PlanWriter(sqlx::PgPool);
 
@@ -578,7 +600,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             } else {
                 let pool = b42_store::connect_pane_from_env().await?;
                 // A first read that fails is an error; later ones show in the pane.
-                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?);
+                let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?)
+                    .with_writer(Box::new(BoardWriter(pool.clone())));
                 if let Some(link) = HerdrLink::from_env(Role::Panel) {
                     app = app.with_link(Rc::new(RefCell::new(link)));
                 }

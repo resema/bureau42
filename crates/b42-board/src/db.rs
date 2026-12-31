@@ -1,6 +1,7 @@
 //! Reads the two views from Postgres (SYS-28). The only writes here are the
 //! selection and the window of the Plan tab ([`save_selected`],
-//! [`save_window`]). The state-to-step mapping lives in [`crate::steps`].
+//! [`save_window`]) and the board's pause and resume ([`pause_from_board`],
+//! [`resume_from_board`]). The state-to-step mapping lives in [`crate::steps`].
 
 use crate::cost::{self, Codex, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
@@ -95,12 +96,14 @@ pub async fn load_pause(pool: &PgPool) -> anyhow::Result<Option<b42_store::pause
 
 /// Pause as `b42 pause` does, recorded as made from the board by `who`.
 pub async fn pause_from_board(pool: &PgPool, who: &str, note: Option<&str>) -> anyhow::Result<()> {
-    todo!()
+    b42_store::pause::pause(pool, who, "board", note).await?;
+    Ok(())
 }
 
 /// Resume as `b42 resume` does, recorded as made from the board by `who`.
 pub async fn resume_from_board(pool: &PgPool, who: &str) -> anyhow::Result<()> {
-    todo!()
+    b42_store::pause::resume(pool, who, "board").await?;
+    Ok(())
 }
 
 /// The milestones, each with its features and their stories, as of now; the
