@@ -147,3 +147,18 @@ or Codex CLI, in an easy way: by a guide, in a few known places. (Owner,
 bureau42 does not tie the owner to one vendor of an agent CLI: what runs, shows
 and limits a step works with each of them, also with one that can do less.
 (Owner, 2026-12-28, issue #230. `ASSUMPTION`: the second half.)
+
+### StR-121 Run steps on Kimi 3
+
+The owner has bureau42 run the steps they choose on Kimi 3, as a third agent CLI
+beside Claude and Codex. (Owner, 2026-12-31, issue #367.)
+
+### StR-122 A limit of its own for Kimi 3
+
+The owner bounds what Kimi 3 runs may use, apart from Claude's plan window and
+the Codex budget. (Issue #367. `ASSUMPTION`: in money per month and per day.)
+
+### StR-123 See what Kimi 3 used
+
+The owner sees what Kimi 3 runs have used against their limit, beside Claude's
+and Codex's. (Issue #367. `ASSUMPTION`: the whole entry.)
