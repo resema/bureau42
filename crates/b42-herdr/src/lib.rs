@@ -7,6 +7,7 @@ pub mod feature_ws;
 pub mod instance;
 pub mod layout;
 pub mod panes;
+pub mod test_parent;
 pub mod tokens;
 
 use anyhow::{Context, Result, bail};
