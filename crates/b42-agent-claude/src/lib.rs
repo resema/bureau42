@@ -46,6 +46,7 @@ impl AgentCli for ClaudeAgent {
             permission_prompts: true,
             plan_readings: true,
             chooses_session_id: true,
+            billed_per_token: false,
         }
     }
 
