@@ -17,6 +17,22 @@ Run the tests of what you changed, not the whole repository: CI runs the full te
 Handoff (required): write `{handoff}` and commit it together with the tests, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the Build step needs to know). Mark each question the owner must decide as a list item in `## Next` that starts with `QUESTION:`; other notes are not asked. The step fails when the file is missing or lacks a section.
 
 Commit once, with message `Test {n}/{id}: {title}`, and include the handoff in that commit.
+<!-- section: test_change -->
+{story}
+
+Test command: {test}
+
+You are the Test step of story `{id}` of feature #{n}, on the branch `story/{n}/{id}`. The owner approved these test changes, which the Build step asked for and may not make:
+{changes}
+
+The CI failure so far, or why the last attempt at this change was rejected:
+{output}
+
+Make exactly these changes, at the named lines, and nothing else; the owner's notes are in /context. Change only these files: {files}. Do not build the story: the Build step runs after you. The tests need not fail or pass after your change, and this is not a `satisfied` case: commit the change.
+
+Handoff (required): write `{handoff}` and commit it together with the change, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the Build step needs to know). The step fails when the file is missing or lacks a section.
+
+Commit once, with message `Test {n}/{id}: {title}`, and include the handoff in that commit.
 <!-- section: stubs -->
 
 Stubs: this repository allows them, and they are the only exception to "write nothing but tests". A test that does not compile leaves no report and is rejected. So where a test needs a function, type or module that does not exist yet, add an empty stub for it outside the test paths, inside the story paths, in a `.rs` file. There you may only ADD lines, never remove or change one. Allowed are signatures, `struct`, `enum`, `trait`, `type`, `impl` and `mod` items, `use` lines, `#[derive(...)]`, comments and braces; every function body is exactly `todo!()` or `unimplemented!()`. No other statement, expression, constant, attribute or string, and no change to a manifest or the lock file, with one exception: when the story starts a new Rust crate, also add its manifest `crates/<name>/Cargo.toml` (inside the story paths) and a stub target such as `src/lib.rs`. The manifest holds only `[package]`, `name = "<name>"` and the lines `version.workspace = true`, `edition.workspace = true`, `license.workspace = true` and `publish.workspace = true`: no dependencies, no other table, no comment. Name the path of every file with a stub, and of such a manifest, in `## State` of the handoff. The tests must then compile and fail by name; lint warnings about a stub do not matter.

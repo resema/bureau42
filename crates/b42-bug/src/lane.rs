@@ -819,6 +819,10 @@ impl Lane {
         if self.held(bug, repo).await? {
             return Ok(Outcome::Waiting);
         }
+        let work = question::Work::Bug(bug.id);
+        if let Some(change) = question::approved_test_change(&self.pool, &work).await? {
+            return self.change_tests(bug, repo, change).await;
+        }
         let policy = self.policy(repo).await?;
         let branch = bug.branch.clone().context("red without branch")?;
         let hpath =
@@ -904,6 +908,83 @@ impl Lane {
         bug.input = None;
         bug.set_state(State::Fixing);
         self.accept(bug, Step::Fix, &hpath, &brief).await?;
+        Ok(Outcome::Advanced)
+    }
+
+    /// Bug #366: Fix may not change tests, so an approved test change is a Reproduce run on
+    /// the bug branch, limited to the files the approved questions name. It only adds to the
+    /// branch; CI then judges it like a fix, and a red one gives Fix its input.
+    async fn change_tests(
+        &self,
+        bug: &mut Bug,
+        repo: &RepoRef,
+        change: question::TestChange,
+    ) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let branch = bug.branch.clone().context("test change without branch")?;
+        let hpath = handoff::path(Work::Bug, bug.issue_number, Step::Reproduce)
+            .expect("reproduce has a handoff");
+        let (prompt, mut pack) = prompts::test_change(
+            &Self::issue(bug),
+            &policy,
+            &change.questions,
+            &change.files,
+            bug.input.as_deref().unwrap_or(""),
+            &hpath,
+        );
+        self.add_answers(bug, &mut pack).await?;
+        b42_store::unsaved::mark(&self.pool).await?;
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Reproduce,
+                bug_id: bug.id,
+                story_id: None,
+                prompt,
+                context_pack: pack,
+                base_branch: branch.clone(),
+                merge_branch: None,
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(bug, State::Red, Step::Reproduce, reason, detail)
+                .await;
+        }
+        let commits = handoff::strip(&res.commits, &hpath);
+        let checked =
+            policy::check_test_change(&policy, &commits, &change.files).and_then(|files| {
+                handoff::read(&res.repo_dir, &res.commits, &hpath).map(|brief| (files, brief))
+            });
+        let (files, brief) = match checked {
+            Ok(c) => c,
+            Err(m) => {
+                return self
+                    .retry_or_raise(bug, State::Red, "test change rejected", m)
+                    .await;
+            }
+        };
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &branch, false)
+            .await?;
+        // They are the bug's tests now: a later fix may not change them, a merge keeps them.
+        for f in files {
+            if !bug.repro_files.contains(&f) {
+                bug.repro_files.push(f);
+            }
+        }
+        bug.green_sha = Some(sha);
+        bug.green_ci_url = None;
+        bug.input = None;
+        bug.retries = 0;
+        bug.set_state(State::Fixing);
+        self.accept(bug, Step::Reproduce, &hpath, &brief).await?;
+        question::test_change_applied(&self.pool, &change.items).await?;
         Ok(Outcome::Advanced)
     }
 
@@ -1007,6 +1088,15 @@ impl Lane {
             }
             CiStatus::Failure { failed, log, .. } => {
                 let text = failure_text(&failed, &log);
+                // A test change the fix asked for explains the red: no retry is used up, the
+                // bug waits for the answer (bug #366).
+                let work = question::Work::Bug(bug.id);
+                if question::test_change_pending(&self.pool, &work).await? {
+                    bug.input = Some(text);
+                    bug.retries = 0;
+                    bug.set_state(State::Red);
+                    return Ok(Outcome::Advanced);
+                }
                 self.retry_or_raise(bug, State::Red, "CI is red after the fix", text)
                     .await
             }
@@ -1146,6 +1236,11 @@ impl Lane {
         let branch = bug.branch.clone().context("green without branch")?;
         if self.held(bug, repo).await? {
             return Ok(Outcome::Waiting);
+        }
+        // Approved after a green fix: the change is still made before the pull request goes on.
+        let work = question::Work::Bug(bug.id);
+        if let Some(change) = question::approved_test_change(&self.pool, &work).await? {
+            return self.change_tests(bug, repo, change).await;
         }
         let pr = match bug.pr_number {
             Some(pr) => {

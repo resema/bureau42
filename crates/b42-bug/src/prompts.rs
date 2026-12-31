@@ -66,6 +66,40 @@ pub fn reproduce(
     (p, pack)
 }
 
+/// Prompt and pack of the Reproduce run that makes approved test changes (bug #366): the
+/// approved `questions`, the `files` they name and the latest `output`.
+pub fn test_change(
+    issue: &Issue,
+    policy: &Policy,
+    questions: &[String],
+    files: &[String],
+    output: &str,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = issue_block(issue);
+    let out = tail(output);
+    let n = issue.number.to_string();
+    let p = playbook::render(
+        playbook::section(playbook::REPRODUCE, "test_change").expect("reproduce playbook"),
+        &[
+            ("issue", &block),
+            ("test", &policy.test_command),
+            ("changes", &questions.join("\n")),
+            ("files", &files.join(", ")),
+            ("output", &out),
+            ("n", &n),
+            ("title", &issue.title),
+            ("handoff", handoff),
+        ],
+    )
+    .expect("reproduce playbook renders");
+    let pack = vec![
+        ("issue.md".to_string(), block),
+        ("previous-output.txt".to_string(), out),
+    ];
+    (p, pack)
+}
+
 /// Prompt and pack of the fix step (`playbooks/fix.md`). `failing` are the
 /// red test ids, `output` the latest CI failure output.
 pub fn fix(
