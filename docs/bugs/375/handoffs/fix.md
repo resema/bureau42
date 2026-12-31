@@ -29,7 +29,15 @@
 
 ## Owner answers
 
-none
+Inbox item 585:
+
+```text
+Question:
+may the query of `Db::connections` in `crates/b42/tests/bug318.rs` be changed as proposed above (by this lane or by rerunning the reproduce step)? The bug cannot be closed without it.
+
+Answer:
+Yes, the change is approved: count only client backends (where datname = $1 and backend_type = 'client backend'), matching the product count in crates/b42-store/src/connections.rs; the pane-catching property of the test is kept. Per #366/#382 the Fix step may not change tests: record this as a TEST CHANGE question (TEST CHANGE: crates/b42/tests/bug318.rs:<line>: count only client backend rows, as the product does) and have the change made by the Reproduce step or by hand on bug/375 — exactly one commit, test files only. Kimi 3 on the owner's behalf.
+```
 
 ## Next
 
