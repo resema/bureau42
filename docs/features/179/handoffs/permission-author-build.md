@@ -15,8 +15,9 @@
 
 - ASSUMPTION: an `allow` of bureau42 is written without the author. The spec
   names the deny message only, and the hook drops the message of an `allow`.
-- ASSUMPTION: `: ` between the author words and the note is free to choose. It
-  is one line, as the hook joins the message lines with spaces.
+- ASSUMPTION: the separator between the author words and the note, a colon and
+  a space, is free to choose. It is one line, as the hook joins the message
+  lines with spaces.
 - ASSUMPTION: if reading the author fails, `poll` returns the error and writes
   no answer file, so a bureau42 note never goes out unnamed.
 
