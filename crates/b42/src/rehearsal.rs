@@ -153,12 +153,14 @@ impl Rehearsal {
             .with_context(|| format!("no port of {name}: {published}"))?;
 
         let db = database_name(&self.live.database);
-        let database = PgConnectOptions::new_without_pgpass()
-            .host("127.0.0.1")
-            .port(port)
-            .username(user)
-            .password(&password)
-            .database(db);
+        let database = b42_store::connections::named(
+            PgConnectOptions::new_without_pgpass()
+                .host("127.0.0.1")
+                .port(port)
+                .username(user)
+                .password(&password)
+                .database(db),
+        );
         let url = format!(
             "postgres://{}:{password}@127.0.0.1:{port}/{}",
             encoded(user),

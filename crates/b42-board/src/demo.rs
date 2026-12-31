@@ -88,6 +88,7 @@ pub fn board() -> BoardView {
         ],
         shipped_cost_pu: 0.22,
         first: None,
+        limits: None,
         daemon: DaemonStatus {
             alive: true,
             detail: "last pass ok 18:29:40".into(),
@@ -628,6 +629,9 @@ pub fn cost_input() -> CostInput {
                 model: tokens.map(|_| "Sonnet · medium".into()),
                 has_transcript: tokens.is_some(),
                 handoff: handoff.into(),
+                cli: None,
+                cost_usd: None,
+                cost_estimated: false,
             },
         )
         .collect();
@@ -641,6 +645,7 @@ pub fn cost_input() -> CostInput {
         planned_features: 4,
         running_pu: 0.07,
         window: PlanWindow::read(0.95, 2.5, 38.0, Some("16:00".into())),
+        codex: None,
         ci: Some(CiToday {
             minutes: 27,
             free_per_month: 2000,
@@ -731,5 +736,9 @@ pub fn db() -> DbView {
             table("decision_items", 0, "bureau42 not registered"),
             table("repos", 1, "demo"),
         ],
+        connections: b42_store::connections::Connections {
+            max: 100,
+            holders: vec![("b42d".into(), 10), ("b42 db".into(), 1)],
+        },
     })
 }
