@@ -53,6 +53,86 @@ required; keep both tests in `bug387.rs`; the feature stays in its state until
 the owner answers; changes in `sched.rs` are fine where the fixture lacks a
 spec or sets `satisfied` without a `step_runs` row, without weaker assertions.
 
+Inbox item 616:
+
+```text
+Question:
+TEST CHANGE: crates/b42-feature/tests/sched.rs:143: put `docs/features/3/feature.md` (and `4` for `add_feature`) on the fake main; at lines 562 and 584 add a succeeded `test` row in `step_runs` for each story set `satisfied`
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 617:
+
+```text
+Question:
+TEST CHANGE: crates/b42-feature/tests/pause_sched.rs:92: put the specs of its features on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 618:
+
+```text
+Question:
+TEST CHANGE: crates/b42-feature/tests/question_story.rs:102: put `docs/features/3/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 619:
+
+```text
+Question:
+TEST CHANGE: crates/b42/tests/bug259.rs:71: put `docs/features/3/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 620:
+
+```text
+Question:
+TEST CHANGE: crates/b42-acceptance/tests/f188.rs:383: put `docs/features/10/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 621:
+
+```text
+Question:
+TEST CHANGE: crates/b42-acceptance/tests/f201.rs:69: put `docs/features/5/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 622:
+
+```text
+Question:
+TEST CHANGE: crates/b42-wire/tests/gate.rs:250: put `docs/features/3/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: approved as asked. Fixture only (spec file on the fake main; a succeeded test row in step_runs for each story set satisfied); no assertion changes or weakens.
+```
+
+Inbox item 623:
+
+```text
+Question:
+For a missing spec the item cannot reset the feature to `idea`, as was done by hand for F367. Is `accept` or `check again` enough, or should a `reset` be built that removes the stories and shapes the feature again?
+
+Answer:
+Claude on the owner's behalf: accept or check again is enough for this bug. Do not build a reset that removes stories and shapes the feature again here; that is a feature of its own and will be raised as one. Until then a feature without its spec waits on the owner's item, and the owner resets it by hand if needed, as for F367.
+```
+
 ## Next
 
 I changed no test file. Item 610 already approves the `sched.rs` change; the
