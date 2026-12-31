@@ -531,12 +531,13 @@ rehearsal's.
   user/                      HOME
   bin/                       stand-ins and the link to herdr
   runs/                      B42_RUNS_DIR
+  config.toml                empty: the settings file
   live.dump                  mode 0600
 ```
 
 The fixed list is `HOME`, `PATH`, `SHELL=/bin/sh`, `USER`, `LOGNAME`, `TERM`,
-`LANG`, `TZ`, `TMPDIR`, `B42_HOME`, `B42_RUNS_DIR`, `B42_CONFIG` (a file that
-is not there), `B42_REPO_DIR` (the folder), `B42_DATABASE_URL`,
+`LANG`, `TZ`, `TMPDIR`, `B42_HOME`, `B42_RUNS_DIR`, `B42_CONFIG` (the empty
+`config.toml`), `B42_REPO_DIR` (the folder), `B42_DATABASE_URL`,
 `GH_CONFIG_DIR` (empty), `DOCKER_HOST` (leads nowhere) and `B42_USAGE_CLAUDE`
 (the stand-in). `herdr` also gets `XDG_CONFIG_HOME` as always.
 
