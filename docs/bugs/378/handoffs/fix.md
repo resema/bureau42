@@ -10,6 +10,15 @@
 - `crates/b42-board/src/plan.rs`: a `K`, `J`, `p` or `m` that the selected
   feature does not allow sets the refusal line with the reason.
 - No test file and no UI element changed.
+- CI on the first fix commit failed in
+  `bug318_closing_a_feature_workspace_closes_the_connections_of_its_panes`
+  (`crates/b42/tests/bug318.rs:357`): one extra connection with an empty
+  `application_name`. No product code changed for it.
+- Run again here: `b42-feature`, `b42-board`, `b42`, `b42-wire`, `b42d` and
+  `b42-acceptance`, 1113 tests, all passed. The `bug318` tests also passed 10
+  times in a row. The CI failure did not reproduce.
+- Clippy on the three changed or directly tested crates (`b42-feature`,
+  `b42-board`, `b42`) and the format check are clean.
 
 ## Assumptions
 
@@ -23,6 +32,11 @@
   require. The pane says `is in now` or `is in done` for the same card.
 - ASSUMPTION: `b42 feature earlier` / `later` on a feature in `later` now exit
   non-zero too (before: exit 0, nothing changed).
+- ASSUMPTION: the CI failure is a flaky test, not caused by this fix. The fix
+  touches no connection code. The likely extra connection is a Postgres
+  autovacuum worker: the test counts every row of `pg_stat_activity`, while
+  `crates/b42-store/src/connections.rs` counts only `client backend` rows. Not
+  proven: the CI log does not show the backend type.
 
 ## Owner answers
 
@@ -32,3 +46,8 @@ none
 
 - With a bug selected, or an empty plan, `K`, `J`, `p` and `m` still say
   nothing: the issue speaks of a selected card only.
+- CI can fail on the same `bug318` test again; a new run should pass if the
+  assumption above holds.
+- QUESTION: should the connection query in `crates/b42/tests/bug318.rs` count
+  only `client backend` rows, as the product code does? It is a test file, so
+  this fix did not change it.
