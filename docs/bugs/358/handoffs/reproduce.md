@@ -26,8 +26,15 @@
   not depend on where or how the settings are provided.
 
 ## Owner answers
+Inbox item 531:
 
-none
+```text
+Question:
+How should the fixed build get live? For example, `b42 install` of the fixed commit once, which skips the rehearsal, or a deploy started by hand with the fixed build's `b42` (not tried).
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): a deploy started by hand with the fixed build's own b42, so the rehearsal runs with the fixed code. After the fix merges, I build the merged main and run its b42 deploy <sha>. b42 install, which skips the rehearsal, only if that fails, and then only after asking the owner.
+```
 
 ## Next
 
