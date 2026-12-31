@@ -87,6 +87,11 @@ pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
         .collect()
 }
 
+/// The open pause, for the pane of `b42 inbox`; `None` when not paused.
+pub async fn load_pause(pool: &PgPool) -> anyhow::Result<Option<b42_store::pause::Pause>> {
+    todo!()
+}
+
 /// The milestones, each with its features and their stories, as of now; the
 /// features without a milestone come last as the group `no milestone`. A dropped feature is not
 /// shown.

@@ -245,6 +245,13 @@ impl InboxPane {
     }
 }
 
+impl InboxPane {
+    /// Take the open pause from a refresh; it is no item.
+    pub fn set_pause(&mut self, pause: Option<b42_store::pause::Pause>) {
+        todo!()
+    }
+}
+
 impl Pane for InboxPane {
     type Data = Vec<InboxItem>;
 
