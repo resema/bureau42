@@ -11,6 +11,108 @@ const MARKER: &str = "QUESTION:";
 /// The most characters of a question in an item's title; the body has it whole.
 const TITLE_CHARS: usize = 200;
 
+/// What a question of Build or Fix starts with when it asks for a test change (bug #366):
+/// `TEST CHANGE: <path>:<line>: <what>`.
+const TEST_CHANGE: &str = "TEST CHANGE:";
+
+/// The test file a test change question names; `None` when the question is not one, or names
+/// no `<path>:<line>`.
+pub fn test_change_path(question: &str) -> Option<&str> {
+    let (path, rest) = question.strip_prefix(TEST_CHANGE)?.split_once(':')?;
+    let path = path.trim().trim_matches('`');
+    let line = rest.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    (line && !path.is_empty() && !path.contains(char::is_whitespace)).then_some(path)
+}
+
+/// Whether a note starts with the word `yes`, in any case.
+pub fn says_yes(note: &str) -> bool {
+    let word = note
+        .trim_start()
+        .split(|c: char| !c.is_alphanumeric())
+        .next();
+    word.is_some_and(|w| w.eq_ignore_ascii_case("yes"))
+}
+
+/// The test changes of a work that the owner approved and no run has made yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestChange {
+    pub items: Vec<i64>,
+    /// The approved questions, as asked.
+    pub questions: Vec<String>,
+    /// The files they name: all a run may change.
+    pub files: Vec<String>,
+}
+
+/// The test change questions of `work` that no run has made yet, asked by Build or Fix, each
+/// with whether the owner answered it and said yes.
+async fn test_change_rows(pool: &sqlx::PgPool, work: &Work) -> Result<Vec<(Row, bool)>> {
+    let (bug, feature, story, _) = key(work);
+    let rows: Vec<Row> = sqlx::query_as(
+        "select q.inbox_item_id as item, q.step, q.question, q.branch, q.path, i.answer, i.note \
+         from questions q join inbox_items i on i.id = q.inbox_item_id \
+         where q.applied_at is null and q.step in ('build', 'fix') \
+         and q.bug_id is not distinct from $1 and q.feature_id is not distinct from $2 \
+         and q.story_id is not distinct from $3 order by q.inbox_item_id",
+    )
+    .bind(bug)
+    .bind(feature)
+    .bind(story)
+    .fetch_all(pool)
+    .await
+    .context("cannot read the test change questions")?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| test_change_path(&r.question).is_some())
+        .map(|r| {
+            let yes =
+                r.answer.as_deref() == Some(ANSWER) && r.note.as_deref().is_some_and(says_yes);
+            (r, yes)
+        })
+        .collect())
+}
+
+/// The approved test changes of `work` that are still to be made.
+pub async fn approved_test_change(pool: &sqlx::PgPool, work: &Work) -> Result<Option<TestChange>> {
+    let rows: Vec<Row> = test_change_rows(pool, work)
+        .await?
+        .into_iter()
+        .filter_map(|(r, yes)| yes.then_some(r))
+        .collect();
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut files: Vec<String> = rows
+        .iter()
+        .filter_map(|r| test_change_path(&r.question))
+        .map(str::to_owned)
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(Some(TestChange {
+        items: rows.iter().map(|r| r.item).collect(),
+        questions: rows.into_iter().map(|r| r.question).collect(),
+        files,
+    }))
+}
+
+/// Whether a test change of `work` waits for the owner's answer or, approved, for its run.
+pub async fn test_change_pending(pool: &sqlx::PgPool, work: &Work) -> Result<bool> {
+    let rows = test_change_rows(pool, work).await?;
+    Ok(rows
+        .iter()
+        .any(|(r, yes)| *yes || r.answer.as_deref() != Some(ANSWER)))
+}
+
+/// Record that the test changes of `items` are made.
+pub async fn test_change_applied(pool: &sqlx::PgPool, items: &[i64]) -> Result<()> {
+    sqlx::query("update questions set applied_at = now() where inbox_item_id = any($1)")
+        .bind(items)
+        .execute(pool)
+        .await
+        .context("cannot record the test change")?;
+    Ok(())
+}
+
 /// The work that asked. The numbers are row ids of `bugs` and `features`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Work {
@@ -64,7 +166,7 @@ fn section<'a>(text: &'a str, name: &str) -> Vec<(&'a str, bool)> {
 }
 
 /// Every line with its line end, each with whether it belongs to a fenced block.
-fn fenced_lines(text: &str) -> Vec<(&str, bool)> {
+pub(crate) fn fenced_lines(text: &str) -> Vec<(&str, bool)> {
     // The character and length of the open fence.
     let mut fence: Option<(char, usize)> = None;
     text.split_inclusive('\n')
@@ -93,7 +195,7 @@ fn opening_fence(line: &str) -> Option<(char, usize)> {
 }
 
 /// Level and title of a heading line.
-fn heading(line: &str) -> Option<(usize, &str)> {
+pub(crate) fn heading(line: &str) -> Option<(usize, &str)> {
     let level = line.chars().take_while(|&c| c == '#').count();
     let rest = &line[level..];
     (level > 0 && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
@@ -506,6 +608,8 @@ fn with_answers(handoff: &str, rows: &[Row]) -> String {
     } else if !text.ends_with('\n') {
         text.push('\n');
     }
+    // MD022: a blank line below the heading.
+    text.push('\n');
     let kept = join(body);
     let kept = kept.trim_start_matches(['\n', '\r']).trim_end();
     let lone = kept.trim().trim_start_matches(['-', '*']).trim();
@@ -541,4 +645,33 @@ fn body(question: &str, step: &str, asker: &Asker<'_>, handoff: &str) -> String 
         state = text("State"),
         next = text("Next"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bug366_a_test_change_question_names_its_file() {
+        for q in [
+            "TEST CHANGE: tests/a.py:2: expect 0",
+            "TEST CHANGE: `tests/a.py`:2: expect 0",
+            "TEST CHANGE: `tests/a.py:2`: expect 0",
+        ] {
+            assert_eq!(test_change_path(q), Some("tests/a.py"), "{q}");
+        }
+        for q in [
+            "Change `tests/a.py` line 2?",
+            "TEST CHANGE: tests/a.py: expect 0",
+            "TEST CHANGE: the test of a:2 is wrong",
+        ] {
+            assert_eq!(test_change_path(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn bug366_only_a_note_that_starts_with_yes_approves() {
+        assert!(says_yes("yes") && says_yes(" Yes, change that line."));
+        assert!(!says_yes("no") && !says_yes("Yesterday's answer stands") && !says_yes(""));
+    }
 }

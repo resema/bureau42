@@ -109,6 +109,20 @@ fn bug198_a_failed_supervise_test_leaves_no_fake_daemon() {
     common::assert_none_left(home.path());
 }
 
+/// Bug #380: a killed test binary runs no `Drop`.
+#[test]
+fn bug380_a_killed_supervise_test_leaves_nothing_running() {
+    if let Some(home) = common::helper_home() {
+        let pane = Pane::new(supervise(&home));
+        common::stay(&home, pane.child.id());
+    }
+    let home = home("echo >>$dir/starts; while :; do sleep 0.1; done");
+    common::assert_ends_with_its_test(
+        "bug380_a_killed_supervise_test_leaves_nothing_running",
+        home.path(),
+    );
+}
+
 #[test]
 fn sys65_after_three_crashes_it_stops_and_says_why() {
     let at = Instant::now();

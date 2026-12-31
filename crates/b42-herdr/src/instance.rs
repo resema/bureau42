@@ -272,6 +272,10 @@ fn server_handle(h: &Herdr, o: &UpOpts) -> Herdr {
         }
         s = s.with_env("PATH", &path.to_string_lossy());
     }
+    // A server that a test starts: its daemon pane ends with that test (bug #380).
+    if let Some(pid) = crate::test_parent::find() {
+        s = s.with_env(crate::test_parent::VAR, &pid.to_string());
+    }
     s
 }
 

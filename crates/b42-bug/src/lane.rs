@@ -80,7 +80,20 @@ fn fix_summary(commits: &[CommitInfo]) -> String {
     )
 }
 
-/// The owner's note, when it asks for a test (SYS-62).
+/// The input of a retried step: the error text, then the answer's note and author. bureau42 is
+/// named even without a note: its decision number makes the input new (SYS-9).
+fn retry_input(detail: String, answer: &Answer) -> String {
+    let note = answer.note.as_deref().filter(|n| !n.trim().is_empty());
+    let words = &answer.author.words;
+    match (answer.author.unconfirmed, note) {
+        (true, Some(note)) => format!("{detail}\n\nRetry answered by {words}. Note:\n{note}"),
+        (true, None) => format!("{detail}\n\nRetry answered by {words}."),
+        (false, Some(note)) => format!("{detail}\n\nOwner's note:\n{note}"),
+        (false, None) => detail,
+    }
+}
+
+/// The note of a send-back, when it asks for a test (SYS-62).
 fn test_request(bug: &Bug) -> Option<&str> {
     bug.owner_note
         .as_deref()
@@ -139,12 +152,12 @@ impl Lane {
         Policy::from_toml(toml.as_deref())
     }
 
-    /// SYS-1: record every open `bug` issue not yet known; returns how many
-    /// were new. Safe to call repeatedly.
+    /// SYS-1: record every accepted open `bug` issue not yet known; returns how
+    /// many were new. Safe to call repeatedly.
     pub async fn intake(&self, repo_id: i64) -> Result<usize> {
         let repo = self.repo(repo_id).await?;
         let mut new = 0;
-        for i in self.ports.forge.open_bugs(&repo).await? {
+        for i in self.ports.forge.intake_bugs(&repo).await? {
             if store::insert_new(&self.pool, repo.id, i.number, &i.title, &i.body).await? {
                 new += 1;
             }
@@ -272,6 +285,10 @@ impl Lane {
             ""
         };
         let unmet = match test_request(bug) {
+            Some(note) if !bug.owner_test_added && prompts::by_bureau42(note) => format!(
+                "Not done: the pull request was sent back with a request for a test, and no \
+                 pushed fix adds one. {note}\n\n"
+            ),
             Some(note) if !bug.owner_test_added => format!(
                 "Not done: you sent the pull request back with a request for a test, and no \
                  pushed fix adds one. Your note: {note}\n\n"
@@ -802,6 +819,10 @@ impl Lane {
         if self.held(bug, repo).await? {
             return Ok(Outcome::Waiting);
         }
+        let work = question::Work::Bug(bug.id);
+        if let Some(change) = question::approved_test_change(&self.pool, &work).await? {
+            return self.change_tests(bug, repo, change).await;
+        }
         let policy = self.policy(repo).await?;
         let branch = bug.branch.clone().context("red without branch")?;
         let hpath =
@@ -816,7 +837,12 @@ impl Lane {
         // Kept apart from `input`, which a rejected fix or a red CI overwrites.
         if let Some(note) = &bug.owner_note {
             prompt.push_str(&prompts::send_back(note, &bug.repro_files));
-            pack.push(("owner-note.txt".into(), note.clone()));
+            let file = if prompts::by_bureau42(note) {
+                "auto-note.txt"
+            } else {
+                "owner-note.txt"
+            };
+            pack.push((file.into(), note.clone()));
         }
         self.add_answers(bug, &mut pack).await?;
         b42_store::unsaved::mark(&self.pool).await?;
@@ -885,6 +911,83 @@ impl Lane {
         Ok(Outcome::Advanced)
     }
 
+    /// Bug #366: Fix may not change tests, so an approved test change is a Reproduce run on
+    /// the bug branch, limited to the files the approved questions name. It only adds to the
+    /// branch; CI then judges it like a fix, and a red one gives Fix its input.
+    async fn change_tests(
+        &self,
+        bug: &mut Bug,
+        repo: &RepoRef,
+        change: question::TestChange,
+    ) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let branch = bug.branch.clone().context("test change without branch")?;
+        let hpath = handoff::path(Work::Bug, bug.issue_number, Step::Reproduce)
+            .expect("reproduce has a handoff");
+        let (prompt, mut pack) = prompts::test_change(
+            &Self::issue(bug),
+            &policy,
+            &change.questions,
+            &change.files,
+            bug.input.as_deref().unwrap_or(""),
+            &hpath,
+        );
+        self.add_answers(bug, &mut pack).await?;
+        b42_store::unsaved::mark(&self.pool).await?;
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Reproduce,
+                bug_id: bug.id,
+                story_id: None,
+                prompt,
+                context_pack: pack,
+                base_branch: branch.clone(),
+                merge_branch: None,
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(bug, State::Red, Step::Reproduce, reason, detail)
+                .await;
+        }
+        let commits = handoff::strip(&res.commits, &hpath);
+        let checked =
+            policy::check_test_change(&policy, &commits, &change.files).and_then(|files| {
+                handoff::read(&res.repo_dir, &res.commits, &hpath).map(|brief| (files, brief))
+            });
+        let (files, brief) = match checked {
+            Ok(c) => c,
+            Err(m) => {
+                return self
+                    .retry_or_raise(bug, State::Red, "test change rejected", m)
+                    .await;
+            }
+        };
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &branch, false)
+            .await?;
+        // They are the bug's tests now: a later fix may not change them, a merge keeps them.
+        for f in files {
+            if !bug.repro_files.contains(&f) {
+                bug.repro_files.push(f);
+            }
+        }
+        bug.green_sha = Some(sha);
+        bug.green_ci_url = None;
+        bug.input = None;
+        bug.retries = 0;
+        bug.set_state(State::Fixing);
+        self.accept(bug, Step::Reproduce, &hpath, &brief).await?;
+        question::test_change_applied(&self.pool, &change.items).await?;
+        Ok(Outcome::Advanced)
+    }
+
     /// The test files a fix may change for a note that asks for a test: a new file, one an
     /// earlier fix created for the note, or one that only gains lines. Never a file of the
     /// reproduce commit.
@@ -939,10 +1042,12 @@ impl Lane {
         if let Some(note) = test_request(bug).filter(|_| !bug.owner_test_added) {
             // One line: the item shows only the first lines of the description.
             let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
-            top = format!(
-                "**Not done: you asked for a test, and the fix adds none.** Your note: {note}\n\n\
-                 {top}"
-            );
+            let head = if prompts::by_bureau42(&note) {
+                "**Not done: the send-back asked for a test, and the fix adds none.**"
+            } else {
+                "**Not done: you asked for a test, and the fix adds none.** Your note:"
+            };
+            top = format!("{head} {note}\n\n{top}");
         }
         let run = handoff::last_run(&self.pool, Work::Bug, bug.id, Step::Fix).await;
         let line = handoff::run_line(Step::Fix, run);
@@ -983,6 +1088,15 @@ impl Lane {
             }
             CiStatus::Failure { failed, log, .. } => {
                 let text = failure_text(&failed, &log);
+                // A test change the fix asked for explains the red: no retry is used up, the
+                // bug waits for the answer (bug #366).
+                let work = question::Work::Bug(bug.id);
+                if question::test_change_pending(&self.pool, &work).await? {
+                    bug.input = Some(text);
+                    bug.retries = 0;
+                    bug.set_state(State::Red);
+                    return Ok(Outcome::Advanced);
+                }
                 self.retry_or_raise(bug, State::Red, "CI is red after the fix", text)
                     .await
             }
@@ -1123,6 +1237,11 @@ impl Lane {
         if self.held(bug, repo).await? {
             return Ok(Outcome::Waiting);
         }
+        // Approved after a green fix: the change is still made before the pull request goes on.
+        let work = question::Work::Bug(bug.id);
+        if let Some(change) = question::approved_test_change(&self.pool, &work).await? {
+            return self.change_tests(bug, repo, change).await;
+        }
         let pr = match bug.pr_number {
             Some(pr) => {
                 // Before it is queued again: the queue's item quotes the description.
@@ -1189,6 +1308,8 @@ impl Lane {
                         bug.pr_number.unwrap_or_default(),
                         bug.detail,
                         match test_request(bug) {
+                            Some(note) if !bug.owner_test_added && prompts::by_bureau42(note) =>
+                                " The test the send-back asked for was not added.",
                             Some(_) if !bug.owner_test_added =>
                                 " The test the owner asked for was not added.",
                             _ => "",
@@ -1288,23 +1409,26 @@ impl Lane {
         }
     }
 
-    // exception: wait for the owner's answer (SYS-8).
+    // exception: wait for the answer (SYS-8).
     async fn exception(&self, bug: &mut Bug) -> Result<Outcome> {
         if bug.dropped() {
             return Ok(Outcome::Stopped);
         }
         let item = bug.inbox_item_id.context("exception without inbox item")?;
-        match self.ports.inbox.answer(item).await?.as_deref() {
-            Some(RETRY) => {
+        let Some(answer) = self.ports.inbox.answer_with_author(item).await? else {
+            return Ok(Outcome::Waiting);
+        };
+        match answer.option.as_str() {
+            RETRY => {
                 let resume = bug.resume_state.take().unwrap_or_else(|| "red".into());
-                bug.input = Some(std::mem::take(&mut bug.detail));
+                bug.input = Some(retry_input(std::mem::take(&mut bug.detail), &answer));
                 bug.retries = 0;
                 bug.queue_retries = 0;
                 bug.inbox_item_id = None;
                 bug.set_state(State::parse(&resume)?);
                 Ok(Outcome::Advanced)
             }
-            Some(DROP) => {
+            DROP => {
                 bug.detail = DROPPED.into();
                 bug.resume_state = None;
                 Ok(Outcome::Stopped)

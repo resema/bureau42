@@ -4,6 +4,7 @@
 use crate::playbook;
 use crate::policy::{self, Policy};
 use crate::ports::Issue;
+use b42_inbox::{Author, author_words};
 
 const MAX_LOG_LINES: usize = 200;
 
@@ -62,6 +63,40 @@ pub fn reproduce(
             .expect("reproduce playbook renders"),
         );
     }
+    (p, pack)
+}
+
+/// Prompt and pack of the Reproduce run that makes approved test changes (bug #366): the
+/// approved `questions`, the `files` they name and the latest `output`.
+pub fn test_change(
+    issue: &Issue,
+    policy: &Policy,
+    questions: &[String],
+    files: &[String],
+    output: &str,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = issue_block(issue);
+    let out = tail(output);
+    let n = issue.number.to_string();
+    let p = playbook::render(
+        playbook::section(playbook::REPRODUCE, "test_change").expect("reproduce playbook"),
+        &[
+            ("issue", &block),
+            ("test", &policy.test_command),
+            ("changes", &questions.join("\n")),
+            ("files", &files.join(", ")),
+            ("output", &out),
+            ("n", &n),
+            ("title", &issue.title),
+            ("handoff", handoff),
+        ],
+    )
+    .expect("reproduce playbook renders");
+    let pack = vec![
+        ("issue.md".to_string(), block),
+        ("previous-output.txt".to_string(), out),
+    ];
     (p, pack)
 }
 
@@ -132,25 +167,39 @@ pub fn merge(
     (p, pack)
 }
 
-/// What the fix prompt adds after a send-back (SYS-62): the owner's note, and, when it asks for
-/// a test, what of the rule against changing test files it lifts.
+/// Is `note` one the merge queue names as bureau42's (F179)? It starts with the words of
+/// [`author_words`], whatever the decision number.
+pub fn by_bureau42(note: &str) -> bool {
+    let words = author_words(Author::Bureau42 {
+        decision: 0,
+        kept: false,
+    });
+    let name = words.split(", decision").next().unwrap_or(&words);
+    note.starts_with(name)
+}
+
+/// What the fix prompt adds after a send-back (SYS-62): the note, and, when it asks for a test,
+/// what of the rule against changing test files it lifts. bureau42's note is not put in the
+/// owner's mouth.
 pub fn send_back(note: &str, repro_files: &[String]) -> String {
     let note = tail(note);
     let files = repro_files.join(", ");
-    let mut sections = vec!["send_back"];
+    let render = |s: &str| {
+        playbook::render(
+            playbook::section(playbook::FIX, s).expect("fix playbook"),
+            &[("note", &note), ("repro_files", &files)],
+        )
+        .expect("fix playbook renders")
+    };
+    let mut out = if by_bureau42(&note) {
+        format!("\nThe pull request was sent back. {note}\n")
+    } else {
+        render("send_back")
+    };
     if policy::asks_for_test(&note) {
-        sections.push("send_back_test");
+        out.push_str(&render("send_back_test"));
     }
-    sections
-        .into_iter()
-        .map(|s| {
-            playbook::render(
-                playbook::section(playbook::FIX, s).expect("fix playbook"),
-                &[("note", &note), ("repro_files", &files)],
-            )
-            .expect("fix playbook renders")
-        })
-        .collect()
+    out
 }
 
 #[cfg(test)]

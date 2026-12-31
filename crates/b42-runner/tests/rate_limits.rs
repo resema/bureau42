@@ -89,7 +89,7 @@ fn real_usage_the_settings_json_has_the_status_line_next_to_the_hook() {
     assert_eq!(v["statusLine"]["type"], "command");
     assert_eq!(
         v["statusLine"]["command"],
-        "sh /home/claude/.b42/statusline.sh"
+        "sh /home/agent/.b42/statusline.sh"
     );
     assert_eq!(
         v["hooks"]["PermissionRequest"][0]["hooks"][0]["type"],

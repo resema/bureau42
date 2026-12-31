@@ -1,5 +1,7 @@
 //! The `b42` command line: demo reset and seed (SYS-13) and the pieces they use.
 
+pub mod adopt;
+pub mod auto;
 pub mod demo;
 pub mod deploy;
 pub mod feature;

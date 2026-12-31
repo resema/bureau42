@@ -36,6 +36,9 @@ enum Command {
     },
     /// End the pause
     Resume,
+    /// Auto mode: bureau42 decides while the owner is away, and the owner reviews
+    #[command(subcommand)]
+    Auto(b42::auto::AutoCommand),
     /// Repositories
     #[command(subcommand)]
     Repo(b42_queue::RepoCmd),
@@ -114,6 +117,14 @@ enum Command {
     },
     /// Stop bureau42's own herdr (the daemon in it stops too)
     Down,
+    /// Take on an issue someone else wrote, with its title and body as they are now
+    Adopt {
+        /// The issue's number
+        issue: i32,
+        /// The repository `owner/name`; default: the only registered repository
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// The bug lane
     Bug {
         #[command(subcommand)]
@@ -580,6 +591,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         }
         Command::Pause { note } => b42::pause::pause_command(note.as_deref()).await,
         Command::Resume => b42::pause::resume_command().await,
+        Command::Auto(c) => b42::auto::command(c).await,
         Command::Repo(c) => {
             c.execute(&b42_store::connect_from_env().await?).await?;
             Ok(0)
@@ -736,6 +748,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
+        Command::Adopt { issue, repo } => b42::adopt::command(issue, repo.as_deref()).await,
         Command::Bug { command } => {
             let pool = b42_store::connect_from_env().await?;
             match command {

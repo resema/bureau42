@@ -7,7 +7,7 @@ use b42_bug::policy::Policy;
 use b42_bug::ports as p;
 use b42_runner::runtime::{ContainerRuntime, DockerCli, Keychain, TokenSource};
 use b42_runner::trusted::Trusted;
-use b42_runner::{RunRequest, RunnerError, StepSpec, run_step, workspace};
+use b42_runner::{RunRequest, RunnerError, StepSpec, run_step_past, workspace};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -228,6 +228,17 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         model: Option<&str>,
         effort: Option<&str>,
     ) -> Result<p::StepResult> {
+        self.execute_past(req, model, effort, None).await
+    }
+
+    /// `waiting_first`: see [`run_step_past`].
+    async fn execute_past(
+        &self,
+        req: &p::StepRequest,
+        model: Option<&str>,
+        effort: Option<&str>,
+        waiting_first: Option<i64>,
+    ) -> Result<p::StepResult> {
         // Shape, Design, Cut, Rebase, Check, Test, Build, Resolve and Accept are a feature's steps: `bug_id` of the request is the
         // feature id.
         let mut spec = if matches!(
@@ -285,12 +296,13 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             commits: vec![],
             merge_head: None,
         };
-        let o = match run_step(
+        let o = match run_step_past(
             &self.pool,
             &self.runtime,
             &self.tokens,
             self.agent.as_ref(),
             &run,
+            waiting_first,
         )
         .await
         {
@@ -306,10 +318,12 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     // #159: so does a hit usage limit.
                     // F188: and a bug put first.
                     // SYS-120: and a budget with no room.
+                    // SYS-171: and the owner's pause.
                     Some(
                         RunnerError::UsageGuard { .. }
                         | RunnerError::Budget(_)
                         | RunnerError::Held { .. }
+                        | RunnerError::Paused(_)
                         | RunnerError::BugFirst { .. }
                         | RunnerError::UsageLimit(_),
                     ) => Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(
@@ -366,6 +380,21 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             base_sha: o.base_sha,
             merge_head: o.merge_head,
         })
+    }
+}
+
+impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
+    /// [`AgentRunner::execute_with`], told by `gate` whether the step of a bug put first could
+    /// start: while it could not, that bug holds no other run (#190, F188).
+    pub async fn execute_gated(
+        &self,
+        req: &p::StepRequest,
+        model: Option<&str>,
+        effort: Option<&str>,
+        gate: &dyn b42_feature::ports::StepGate,
+    ) -> Result<p::StepResult> {
+        let waiting = b42_feature::sched::waiting_bug_first(&self.pool, gate).await?;
+        self.execute_past(req, model, effort, waiting).await
     }
 }
 
