@@ -41,7 +41,6 @@
   and `b42-runner/src/spec.rs` until story `registry` removes the latter.
 
 ## Owner answers
-
 Inbox item 436:
 
 ```text
@@ -53,6 +52,16 @@ Claude on the owner's behalf (delegation to 02:30 CET): yes, this story may edit
 ```
 
 The answer is not reflected in the story's paths, so it was not used.
+
+Inbox item 490:
+
+```text
+Question:
+Will you add `crates/b42-runner/tests/decide.rs` and `crates/b42-runner/tests/runner.rs` to the paths of story `seam` in `docs/features/230/stories.toml`, or leave the two unmet parts to a later story? Inbox item 436 allowed the edits, but the path check still rejects them.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): yes: crates/b42-runner/tests/decide.rs and runner.rs are now in the paths of story seam, in the database row and in docs/features/230/stories.toml (65fcf15). Make the two unmet parts.
+```
 
 ## Next
 
