@@ -3,7 +3,7 @@
 use crate::state::{self, State};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct Feature {
@@ -103,7 +103,8 @@ pub async fn insert_new(
     Ok(r.rows_affected() == 1)
 }
 
-pub async fn save(pool: &PgPool, f: &Feature) -> Result<()> {
+/// Write `f` back, on the pool or in the caller's transaction.
+pub async fn save<'e>(db: impl PgExecutor<'e>, f: &Feature) -> Result<()> {
     sqlx::query(
         "update features set state=$2, resume_state=$3, pr_number=$4, inbox_item_id=$5, \
          retries=$6, input=$7, detail=$8, queue_entry_id=$9, rebased=$10, \
@@ -121,7 +122,7 @@ pub async fn save(pool: &PgPool, f: &Feature) -> Result<()> {
     .bind(&f.detail)
     .bind(f.queue_entry_id)
     .bind(f.rebased)
-    .execute(pool)
+    .execute(db)
     .await
     .context("cannot save feature")?;
     Ok(())
