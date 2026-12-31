@@ -1,9 +1,10 @@
 //! An in-memory forge for tests.
 
-use crate::ports::{Answer, DesignHost, FeatureForge, FeatureInbox};
+use crate::ports::{Answer, AuthoredAnswer, DesignHost, FeatureForge, FeatureInbox};
 use anyhow::Result;
 use async_trait::async_trait;
 use b42_bug::ports::{Issue, RepoRef};
+use b42_inbox::{Answered, Author, author_words};
 use std::sync::Mutex;
 
 #[derive(Debug, Clone)]
@@ -60,6 +61,8 @@ pub struct DesignState {
     /// (kind, subject, title, body, options); item id = index + 1.
     pub items: Vec<(String, String, String, String, Vec<String>)>,
     pub answers: std::collections::HashMap<i64, Answer>,
+    /// The author of each answer that is bureau42's.
+    pub bureau42: std::collections::HashMap<i64, Answered>,
     /// (pr, comment)
     pub closed_prs: Vec<(i32, String)>,
     /// Branches `delete_branch` was asked to delete.
@@ -85,6 +88,7 @@ impl FakeDesign {
 
     pub fn answer(&self, item: i64, option: &str, note: Option<&str>) {
         self.with(|s| {
+            s.bureau42.remove(&item);
             s.answers.insert(
                 item,
                 Answer {
@@ -99,7 +103,20 @@ impl FakeDesign {
 impl FakeDesign {
     /// bureau42's unkept answer to item `item`, recorded as decision `decision`.
     pub fn answer_as_bureau42(&self, item: i64, option: &str, note: Option<&str>, decision: i64) {
-        todo!()
+        self.answer(item, option, note);
+        let words = author_words(Author::Bureau42 {
+            decision,
+            kept: false,
+        });
+        self.with(|s| {
+            s.bureau42.insert(
+                item,
+                Answered {
+                    words,
+                    unconfirmed: true,
+                },
+            )
+        });
     }
 }
 
@@ -127,6 +144,21 @@ impl FeatureInbox for FakeDesign {
 
     async fn answer(&self, item: i64) -> Result<Option<Answer>> {
         Ok(self.with(|s| s.answers.get(&item).cloned()))
+    }
+
+    async fn answer_with_author(&self, item: i64) -> Result<Option<AuthoredAnswer>> {
+        Ok(self.with(|s| {
+            let a = s.answers.get(&item)?.clone();
+            let author = s.bureau42.get(&item).cloned().unwrap_or_else(|| Answered {
+                words: author_words(Author::Owner),
+                unconfirmed: false,
+            });
+            Some(AuthoredAnswer {
+                option: a.option,
+                note: a.note,
+                author,
+            })
+        }))
     }
 }
 
