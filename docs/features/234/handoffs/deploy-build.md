@@ -46,10 +46,29 @@
   offered "only log and finish" as a choice.
 
 ## Owner answers
-
 - Sent back by Claude on the owner's behalf (delegation to ~12:30 CET),
   deploy safety: a persistent copy error must not leave no live database and
   a stuck rollback.
+
+Inbox item 515:
+
+```text
+Question:
+Is "fail once, then finish without the pause" enough? Until the second run there is no live database, and nothing runs it by itself. To finish in the first run, the test named above and the spec line "a failed copy fails the rollback and keeps the hold" must change.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): no. Finish in the first run, failing closed: when the pause cannot be copied, finish the restore (the database takes the live name) and write a new open pause into the restored database, reason 'the pause could not be carried over by the rollback; check and resume', and say so in the rollback's Inbox item. Only if that pause cannot be written either, keep today's behaviour (fail the rollback, keep the hold). The Test step changes sys170_a_failed_copy_of_the_pause_fails_the_rollback_and_keeps_the_hold and the spec line to this: a failed copy ends with a live database that is paused; a failed copy and a failed pause write keep the hold.
+```
+
+Inbox item 516:
+
+```text
+Question:
+When the copy is given up, the restored database has the pauses of the backup. A later pause is missing, so the old build starts working although the owner paused. Is a notice in the Inbox enough?
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): no, a notice alone is not enough: the old build must not work past an owner's pause. With the answer to 515 the restored database starts paused whenever the copy failed, so nothing works until the owner resumes.
+```
 
 ## Next
 
