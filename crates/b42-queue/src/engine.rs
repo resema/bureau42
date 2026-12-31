@@ -179,11 +179,14 @@ async fn set_state(pool: &PgPool, id: i64, state: &str, detail: &str) -> Result<
     Ok(())
 }
 
-/// Put the entry in flight; false while a deploy holds new merges (SYS-64).
+/// Put the entry in flight; false while a deploy holds new merges (SYS-64) or the owner has
+/// paused.
 async fn claim(pool: &PgPool, id: i64) -> Result<bool> {
     let mut tx = pool.begin().await?;
     b42_store::hold::lock(&mut tx).await?;
-    if b42_store::hold::held(&mut *tx).await?.is_some() {
+    if b42_store::hold::held(&mut *tx).await?.is_some()
+        || b42_store::pause::current(&mut *tx).await?.is_some()
+    {
         return Ok(false);
     }
     sqlx::query("update queue_entries set state = 'updating', updated_at = now() where id = $1")

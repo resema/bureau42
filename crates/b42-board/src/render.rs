@@ -218,14 +218,20 @@ impl Widget for Screen<'_> {
         let w = area.width as usize;
         let h = area.height;
         put(buf, area, 0, tabs(&app.data, app.view, w), None);
-        // The chosen bug takes the free row under the tabs (F188).
-        if let Some(first) = &app.data.first {
-            put(buf, area, 1, Line::styled(clip(first, w), fg(YELLOW)), None);
+        // The banners start in the free row under the tabs: the pause (SYS-175), then the
+        // chosen bug (F188). With both, all that follows moves one row down.
+        let mut title = 1u16;
+        let paused = app.data.paused.as_ref().map(|p| p.fit(w));
+        let first = app.data.first.as_ref().map(|f| clip(f, w));
+        for banner in [paused, first].into_iter().flatten() {
+            put(buf, area, title, Line::styled(banner, fg(YELLOW)), None);
+            title += 1;
         }
+        let title = title.max(2);
         put(
             buf,
             area,
-            2,
+            title,
             Line::styled(
                 clip(&app.data.title(app.view), w),
                 fg(BLUE).add_modifier(Modifier::BOLD),
@@ -234,7 +240,7 @@ impl Widget for Screen<'_> {
         );
 
         // Rows: two lines each, between the title and the limits above the two footer lines.
-        let first = 3u16;
+        let first = title + 1;
         let footer = h.saturating_sub(2);
         let limits = app
             .data
