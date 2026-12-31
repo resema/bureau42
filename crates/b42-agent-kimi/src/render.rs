@@ -30,7 +30,10 @@ pub fn render_line(line: &str) -> Vec<String> {
     }
     if let Some(calls) = v.get("tool_calls").and_then(Value::as_array) {
         for call in calls {
-            let name = call.get("function").and_then(|f| f.get("name")).and_then(Value::as_str);
+            let name = call
+                .get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(Value::as_str);
             let args = call
                 .get("function")
                 .and_then(|f| f.get("arguments"))

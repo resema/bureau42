@@ -66,11 +66,7 @@ fn capabilities_are_honest() {
     assert!(caps.contains("usage_readings: false"), "{caps}");
     assert!(caps.contains("billed_per_token: true"), "{caps}");
     assert!(KimiAgent.usage_query().is_none());
-    assert!(
-        KimiAgent
-            .launch(&req("k3"), RunMode::Interactive)
-            .is_err()
-    );
+    assert!(KimiAgent.launch(&req("k3"), RunMode::Interactive).is_err());
     assert_eq!(KimiAgent.plan_reading_file(), None);
 }
 
@@ -186,7 +182,10 @@ fn the_home_config_reads_the_key_from_the_env_and_names_the_default_model() {
         config_setting("providers.moonshot.base_url").as_deref(),
         Some("\"https://api.moonshot.ai/v1\"")
     );
-    assert_eq!(config_setting("default_model").as_deref(), Some("\"kimi-k3\""));
+    assert_eq!(
+        config_setting("default_model").as_deref(),
+        Some("\"kimi-k3\"")
+    );
     // The persistent telemetry switch: the runner cannot pass KIMI_DISABLE_TELEMETRY.
     assert_eq!(config_setting("telemetry").as_deref(), Some("false"));
     // The key itself is never in a file.

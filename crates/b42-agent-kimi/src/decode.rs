@@ -33,7 +33,10 @@ impl EventDecoder for KimiDecoder {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
-        match (v.get("role").and_then(Value::as_str), v.get("type").and_then(Value::as_str)) {
+        match (
+            v.get("role").and_then(Value::as_str),
+            v.get("type").and_then(Value::as_str),
+        ) {
             (Some("meta"), Some("session.resume_hint")) if !self.session_seen => {
                 self.session_seen = true;
                 v.get("session_id")
@@ -43,7 +46,10 @@ impl EventDecoder for KimiDecoder {
                     .collect()
             }
             (Some("assistant"), _) if !self.turn_ended => {
-                if v.get("content").and_then(Value::as_str).is_some_and(|c| !c.is_empty()) {
+                if v.get("content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| !c.is_empty())
+                {
                     self.turn_ended = true;
                     vec![AgentEvent::TurnEnded]
                 } else {
