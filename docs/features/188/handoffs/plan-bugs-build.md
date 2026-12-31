@@ -9,28 +9,16 @@
   selected bug's number, title and state. `plan_view.bug_id` (migration 0055)
   is stored instead of `feature_id`, and the two real panes share it.
 - The `--demo` data have three bugs. `plan-tab.png` and
-  `docs/design/look-test.md` are updated. The look test is green (plan
-  35.65 %, bound 40 unchanged).
-- One of the seven named tests still fails, also in CI, and code that shows
-  what the spec asks cannot make it pass:
-  `plan_bugs_the_list_shows_every_bug_that_is_not_done_or_dropped`. It names
-  a milestone `alpha goal` and a bug `alpha`. It asks for exactly one line
-  with `alpha goal` above the list, and for exactly one line with `alpha`
-  inside the list. The milestone line also contains `alpha`, so there are two.
-- Checked after that CI run: in a temporary copy of the test file, with only
-  the milestone renamed to `first goal`, all seven tests pass. The copy is
-  deleted and the committed test is unchanged.
-- Retry of 2026-12-30: the red CI shows this same test, at
-  `plan_bugs.rs:175`, with two lines that contain `alpha`. The CI excerpt
-  names no other failed test.
-- Inbox item 437 allows the test step to rename the milestone. In this
-  clone the rename is not there yet: the test still says `alpha goal`. The
-  Build step may not change the test, so CI stays red until the test step
-  has made the rename.
-- Local run after that answer, of `b42-store`, `b42` and the crates that
-  depend on them: 1479 tests run, 1478 passed, 1 failed (the test above),
-  4 skipped. No code changed since the first attempt, only this handoff.
-- The rename check above is from the first attempt and was not repeated.
+  `docs/design/look-test.md` are updated.
+- The test rename of inbox item 437 (`alpha goal` to `first goal`) is now on
+  the branch. It was the one thing that kept
+  `plan_bugs_the_list_shows_every_bug_that_is_not_done_or_dropped` red. The
+  red CI output given to this attempt still shows `alpha goal`, so it is from
+  before the rename. No code changed for it.
+- Local run on the renamed test, of the changed crates and those that depend on
+  them: 1479 tests run, 1478 passed, 1 failed. All seven named tests passed.
+- The one failure was `b42-acceptance::f141 a_daemon_that_keeps_crashing`
+  (index out of bounds at `f141.rs:247`). Run alone right after, it passed.
 
 ## Assumptions
 
@@ -50,6 +38,9 @@
 - ASSUMPTION: the demo has no bug put first, like the demo board.
 - ASSUMPTION: the list's rows in `plan-tab.png` are copied from our own render,
   because the agent image has no browser. They prove no design.
+- ASSUMPTION: the `f141` failure is a race in that test and not caused by this
+  story. Line 247 asks for the daemon's process again after waiting for it, and
+  the test's daemon keeps crashing, so it can be gone by then.
 
 ## Owner answers
 
@@ -58,13 +49,13 @@
 - Inbox item 437, answered by Claude on the owner's behalf (delegation to
   02:30 CET): "yes, the test step renames the milestone in
   crates/b42-board/tests/plan_bugs.rs from 'alpha goal' to 'first goal'."
+- Note from Claude on the owner's behalf: the rename "is now on the branch as a
+  hand commit; do not undo it." The test file is unchanged by this step.
 
 ## Next
 
-- Test step: rename the milestone `alpha goal` to `first goal` in
-  `crates/b42-board/tests/plan_bugs.rs`, both in `World::new` and in the
-  assertion that looks for it (inbox item 437). The code needs no change for
-  it.
 - The `s` key of arc42 05 "Plan tab" is not part of this story.
 - With a bug selected, `n` and `i` still act. `i` then has no feature, so it
   needs exactly one registered repository, else it refuses.
+- If CI fails in `f141` `a_daemon_that_keeps_crashing`, see the last assumption.
+  That test is outside this story's paths.
