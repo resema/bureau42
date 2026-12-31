@@ -69,7 +69,11 @@ fn no_secret_on_the_argv() {
 #[test]
 fn capabilities_are_honest() {
     let c = CodexAgent.capabilities();
-    assert!(!c.interactive && !c.permission_prompts && !c.plan_readings && !c.chooses_session_id);
+    assert!(!c.interactive && !c.permission_prompts && !c.chooses_session_id);
+    let caps = format!("{c:?}");
+    assert!(caps.contains("usage_readings: false"), "{caps}");
+    assert!(caps.contains("billed_per_token: true"), "{caps}");
+    assert!(CodexAgent.usage_query().is_none());
     assert!(
         CodexAgent
             .launch(&req("m", "e"), RunMode::Interactive)
@@ -94,7 +98,33 @@ fn decoder_counts_usage_once_per_turn() {
             ..Usage::default()
         })
     };
-    assert_eq!(events, vec![u(315, 122, 24448), u(1000, 50, 0)]);
+    // `thread.started` comes first: the id Codex chose for its session.
+    let first = format!("{:?}", events.first());
+    assert!(first.starts_with("Some(Session("), "{first}");
+    assert!(
+        first.contains("0199a213-81c0-7800-8aa1-bbab2a035a53"),
+        "{first}"
+    );
+    assert_eq!(events[1..], [u(315, 122, 24448), u(1000, 50, 0)]);
+}
+
+#[test]
+fn codex_declares_its_own_model_and_effort_as_its_defaults() {
+    assert_eq!(CodexAgent.defaults(), ("", "medium"));
+}
+
+#[test]
+fn codex_declares_its_api_host() {
+    let hosts = CodexAgent.api_hosts();
+    assert!(hosts.contains(&"api.openai.com"), "{hosts:?}");
+    assert!(!hosts.contains(&"api.anthropic.com"), "{hosts:?}");
+}
+
+#[test]
+fn codex_declares_no_empty_login_form() {
+    // An empty form would be found in every file a push scan reads.
+    let forms = CodexAgent.login_forms("dummy-login-value");
+    assert!(forms.iter().all(|f| !f.is_empty()), "{forms:?}");
 }
 
 #[test]

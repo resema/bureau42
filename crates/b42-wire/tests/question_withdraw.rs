@@ -41,6 +41,10 @@ impl IssueForge for Forge {
         Ok(vec![])
     }
 
+    async fn intake_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
+        Ok(vec![])
+    }
+
     async fn create_bug(&self, _repo: &RepoRef, _title: &str, _body: &str) -> Result<i32> {
         bail!("a withdrawal opens no issue")
     }
@@ -69,6 +73,10 @@ struct CannotTell;
 #[async_trait]
 impl IssueForge for CannotTell {
     async fn open_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
+        Ok(vec![])
+    }
+
+    async fn intake_bugs(&self, _repo: &RepoRef) -> Result<Vec<Issue>> {
         Ok(vec![])
     }
 

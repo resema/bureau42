@@ -217,6 +217,10 @@ pub struct Inputs<'a> {
     pub limit: usize,
 }
 
+/// What a note of bureau42 says about its author (F179). A note that holds it is not packed
+/// as the owner's.
+pub const BUREAU42_MARKER: &str = "bureau42 in auto mode, unconfirmed";
+
 /// Default limit per step (SYS-25, ASSUMPTION: 40 000 characters).
 pub const DEFAULT_LIMIT: usize = 40_000;
 
@@ -246,6 +250,7 @@ impl Part {
             PartKind::Issue => "00-issue.md".into(),
             PartKind::Cited(id) => format!("10-{id}.md"),
             PartKind::Previous => "20-previous-result.md".into(),
+            PartKind::Note if self.content.contains(BUREAU42_MARKER) => "30-auto-note.md".into(),
             PartKind::Note => "30-owner-note.md".into(),
         }
     }

@@ -43,7 +43,10 @@ impl World {
                 "timelineItems": {"nodes": []},
                 "renames": {"pageInfo": {"hasPreviousPage": false}, "nodes": []}}}}"#,
             )
-            .build();
+            .build_by_number(&[(
+                7,
+                issue_answer("wrong total", "The total is wrong.", Some("o"), &[]),
+            )]);
         let fake = Arc::new(Fake::default());
         fake.with(|s| {
             s.config = Some("test = \"uv run pytest\"\n".into());

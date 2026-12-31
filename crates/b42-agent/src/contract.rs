@@ -97,6 +97,14 @@ pub fn check_adapter(a: &dyn AgentCli, f: &Fixtures) -> Result<(), Vec<String>> 
         }
     }
 
+    // Login forms: an empty one would be found in every file a push scan reads.
+    if a.login_forms("dummy-login-value")
+        .iter()
+        .any(String::is_empty)
+    {
+        bad.push("login_forms gives an empty form".into());
+    }
+
     // Identity and credential.
     if a.id().0.is_empty() {
         bad.push("id is empty".into());
@@ -153,23 +161,38 @@ pub fn check_adapter(a: &dyn AgentCli, f: &Fixtures) -> Result<(), Vec<String>> 
                 ));
             }
         }
-        if mode == RunMode::Interactive
-            && caps.permission_prompts
-            && !launch
-                .dirs
-                .iter()
-                .any(|d| d == Path::new(crate::PERMISSION_DIR_REL))
-        {
+        let permission_dir = launch
+            .dirs
+            .iter()
+            .any(|d| d == Path::new(crate::PERMISSION_DIR_REL));
+        if mode == RunMode::Interactive && caps.permission_prompts && !permission_dir {
             bad.push("permission_prompts is set, but interactive launch does not create the permission dir".into());
+        }
+        if !caps.permission_prompts && permission_dir {
+            bad.push(format!(
+                "launch {mode:?} creates the permission dir without permission_prompts: \
+                 nobody watches it"
+            ));
         }
     }
 
     // Capabilities against the rest of the trait.
-    if caps.plan_readings != a.plan_reading_file().is_some() {
-        bad.push("plan_readings and plan_reading_file disagree".into());
+    if caps.usage_readings != a.usage_query().is_some() {
+        bad.push("usage_readings and usage_query disagree".into());
     }
-    if !caps.interactive && (caps.permission_prompts || caps.plan_readings) {
-        bad.push("permission prompts and plan readings need interactive".into());
+    // A run's reading file is one source of readings, of an interactive session only.
+    if a.plan_reading_file().is_some() && !(caps.usage_readings && caps.interactive) {
+        bad.push("plan_reading_file needs usage_readings and interactive".into());
+    }
+    if !caps.interactive && caps.permission_prompts {
+        bad.push("permission prompts need interactive".into());
+    }
+    // ADR-0070: a billed CLI, and one without readings, has no plan usage.
+    if (caps.billed_per_token || !caps.usage_readings) && once.plan_usage != 0.0 {
+        bad.push(format!(
+            "plan usage {} from an adapter that is billed per token or has no usage readings",
+            once.plan_usage
+        ));
     }
     if caps.chooses_session_id
         && caps.interactive

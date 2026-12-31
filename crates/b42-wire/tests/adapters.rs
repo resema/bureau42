@@ -144,3 +144,129 @@ async fn sys20_the_feature_inbox_raises_an_intent_and_reads_the_answer_with_its_
     );
     db.drop().await;
 }
+
+/// bureau42 answers `item` as auto mode does: the row and the record of the decision.
+/// Returns the words that name it.
+async fn bureau42_answers(db: &TestDb, item: i64, option: &str, note: &str) -> String {
+    let mut conn = db.pool.acquire().await.unwrap();
+    b42_inbox::store::answer_as_bureau42(&mut conn, item, option, Some(note))
+        .await
+        .unwrap();
+    let decision: i64 = sqlx::query_scalar(
+        "insert into auto_decisions \
+         (period, item_id, item_case, thing, asked, answer, note, why, undo, critical) \
+         values (1, $1, 'c', 't', 'a', $2, $3, 'w', 'u', false) returning number",
+    )
+    .bind(item)
+    .bind(option)
+    .bind(note)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    b42_inbox::author_words(b42_inbox::Author::Bureau42 {
+        decision,
+        kept: false,
+    })
+}
+
+#[tokio::test]
+async fn f179_the_bug_lanes_inbox_passes_note_and_author_into_the_rerun() {
+    use b42_bug::fakes::{Fake, StepScript};
+    let db = TestDb::migrated().await;
+    let repo_id = db.repo("demo", "o/r").await;
+    let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        s.issues.push(Issue {
+            number: 7,
+            title: "t".into(),
+            body: "b".into(),
+        });
+        for _ in 0..2 {
+            s.reproduce
+                .push_back(StepScript::failed(FailReason::Budget, "over budget"));
+        }
+    });
+    let lane = b42_bug::Lane::new(
+        db.pool.clone(),
+        b42_bug::Ports {
+            forge: fake.clone(),
+            code: fake.clone(),
+            runner: fake.clone(),
+            queue: fake.clone(),
+            inbox: Arc::new(DbInbox::new(db.pool.clone(), Arc::new(Rec::default()))),
+        },
+    );
+    lane.intake(repo_id).await.unwrap();
+    let id = b42_bug::store::list(&db.pool).await.unwrap()[0].id;
+    lane.tick(id).await.unwrap();
+    let item = b42_bug::store::get(&db.pool, id)
+        .await
+        .unwrap()
+        .unwrap()
+        .inbox_item_id
+        .unwrap();
+    let words = bureau42_answers(&db, item, "retry", "try a smaller test").await;
+    lane.tick(id).await.unwrap();
+    lane.tick(id).await.unwrap();
+    let runs = fake.with(|s| s.runs.clone());
+    assert_eq!(runs.len(), 2);
+    assert!(runs[1].prompt.contains(&words), "{}", runs[1].prompt);
+    assert!(runs[1].prompt.contains("try a smaller test"));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn f179_the_feature_inbox_passes_the_author_into_the_shape_rerun() {
+    use b42_bug::fakes::{Fake, StepScript};
+    let db = TestDb::migrated().await;
+    let repo_id = db.repo("demo", "o/r").await;
+    b42_feature::store::insert_new(&db.pool, repo_id, 3, "Export", "body")
+        .await
+        .unwrap();
+    let id = b42_feature::store::list(&db.pool).await.unwrap()[0].id;
+    sqlx::query("update features set state = 'shaped', pr_number = 101 where id = $1")
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        s.shape
+            .push_back(StepScript::failed(FailReason::Budget, "over budget"));
+    });
+    let design = Arc::new(b42_feature::fakes::FakeDesign::default());
+    let lane = b42_feature::FeatureLane::new(
+        db.pool.clone(),
+        b42_feature::Ports {
+            forge: fake.clone(),
+            code: fake.clone(),
+            runner: fake.clone(),
+            inbox: Arc::new(DbInbox::new(db.pool.clone(), Arc::new(Rec::default()))),
+            host: design.clone(),
+            queue: fake.clone(),
+        },
+    );
+    lane.tick(id).await.unwrap();
+    let item = b42_feature::store::get(&db.pool, id)
+        .await
+        .unwrap()
+        .unwrap()
+        .inbox_item_id
+        .unwrap();
+    let words = bureau42_answers(&db, item, "send back", "Also TSV").await;
+    lane.tick(id).await.unwrap();
+    lane.tick(id).await.unwrap();
+    let runs = fake.with(|s| s.runs.clone());
+    let shape = runs.iter().find(|r| r.step == Step::Shape).unwrap();
+    let note = shape
+        .context_pack
+        .iter()
+        .find(|(n, _)| n == "30-auto-note.md")
+        .unwrap_or_else(|| panic!("no 30-auto-note.md"));
+    assert!(
+        note.1.contains(&words) && note.1.contains("Also TSV"),
+        "{}",
+        note.1
+    );
+    db.drop().await;
+}

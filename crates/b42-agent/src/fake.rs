@@ -9,7 +9,7 @@
 
 use crate::{
     AgentCli, AgentEvent, AgentId, Capabilities, CredentialSpec, EventDecoder, Launch,
-    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionRef, StepRequest, Usage,
+    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionArg, StepRequest, Usage,
 };
 use anyhow::{Result, bail};
 use std::collections::HashSet;
@@ -32,7 +32,7 @@ impl FakeAgent {
             capabilities: Capabilities {
                 interactive: false,
                 permission_prompts: false,
-                plan_readings: false,
+                usage_readings: false,
                 chooses_session_id: false,
                 billed_per_token: false,
             },
@@ -45,7 +45,7 @@ impl FakeAgent {
             capabilities: Capabilities {
                 interactive: true,
                 permission_prompts: true,
-                plan_readings: false,
+                usage_readings: false,
                 chooses_session_id: true,
                 billed_per_token: false,
             },
@@ -60,6 +60,18 @@ impl AgentCli for FakeAgent {
 
     fn capabilities(&self) -> Capabilities {
         self.capabilities
+    }
+
+    fn defaults(&self) -> (&'static str, &'static str) {
+        ("fake-model", "medium")
+    }
+
+    fn api_hosts(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn login_forms(&self, _login: &str) -> Vec<String> {
+        Vec::new()
     }
 
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch> {
@@ -94,7 +106,7 @@ impl AgentCli for FakeAgent {
         Box::new(FakeDecoder::default())
     }
 
-    fn transcript(&self, _home: &Path, _session: &SessionRef) -> Option<PathBuf> {
+    fn transcript(&self, _home: &Path, _session: SessionArg<'_>) -> Option<PathBuf> {
         None
     }
 
