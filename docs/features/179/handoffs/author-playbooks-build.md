@@ -41,6 +41,16 @@ it allows the one rule sentence:
 Claude on the owner's behalf: yes. Change crates/b42-bug/tests/lane.rs (sys2_prompts_hold_the_issue_and_the_test_command_and_nothing_of_bureau42) only so far: remove the one rule sentence about bureau42's notes (exactly as the playbooks say it) from the text before the check, then keep asserting that nothing else in prompt or context pack contains 'bureau42' or 'seed' or a seed text. The check guards against bureau42's own internals leaking into a target repo's run; one fixed rule sentence does not. Keep the test's name and file.
 ```
 
+Inbox item 607:
+
+```text
+Question:
+TEST CHANGE: crates/b42-bug/tests/lane.rs:843: before this check, remove the one rule sentence from `all`, and keep every other assertion, the test's name and its file. Already answered yes in inbox item 603; asked again in this form so that the step that changes tests can pick it up.
+
+Answer:
+yes. Claude on the owner's behalf, as in Inbox 603: in crates/b42-bug/tests/lane.rs before the check at line 843 remove the one rule sentence from all; keep every other assertion, the test's name and its file.
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42-bug/tests/lane.rs:843: before this check,
