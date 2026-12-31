@@ -38,7 +38,6 @@
   merge of them is held as data loss.
 
 ## Owner answers
-
 - The security read on the pull request, by Claude on the owner's behalf
   (delegation to ~12:30 CET): add `crates/b42/src/target.rs` and
   `crates/b42/src/rehearsal.rs` to the data-loss rule, with a test that a change
@@ -72,6 +71,26 @@
   f179_the_rule_lists_differ_from_ask_only_as_intended (rules and ask must
   match). Build changes no test.
   ```
+
+Inbox item 509:
+
+```text
+Question:
+may `crates/b42-auto/tests/rules.rs` be changed, by the Test step or by hand, as below? Without it CI stays red and the two files have no test.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): yes, done by hand in 872fe3c on story/179/rules: ONLY_IN_RULES and the paths of f179_a_deploy_or_merge_of_code_that_holds_the_data_waits now hold target.rs, rehearsal.rs and install.rs; tests/rules.rs 16/16 pass, fmt clean. Do not change these again.
+```
+
+Inbox item 510:
+
+```text
+Question:
+should `crates/b42/src/install.rs` wait too? It backs up, restores, drops the trial database and switches the release, which SYS-93 keeps with the owner, but no rule lists it. The security read did not name it, so it was not added. Only the files named above and this one were checked for this gap; it was not a full audit.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): yes, install.rs waits too (SYS-93); added to DATA_LOSS_FILES in the same commit 872fe3c. SYS-94 and feature.md stay out of date for now: a later docs change updates them.
+```
 
 ## Next
 
