@@ -122,6 +122,8 @@ impl Hub {
              case \"$3 $4\" in\n\
              'GET '*labels=bug*) cat \"$d/bug\" ;;\n\
              'GET '*labels=feature*) cat \"$d/feature\" ;;\n\
+             'GET user') echo '{{\"login\":\"b42\"}}' ;;\n\
+             'POST repos/o/r/issues') echo '{{\"number\":77}}' ;;\n\
              'POST graphql') cat \"$d/other\" ;;\n\
              *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n",
             dir.display()
@@ -740,6 +742,83 @@ async fn sys49_accept_does_not_report_an_edited_bug_as_dropped() {
 
     let row = accept::get(&w.db.pool, id).await.unwrap().unwrap();
     assert_eq!(row.state, accept::state::FIXING, "{}", row.detail);
+    assert!(design.of_kind("exception").is_empty());
+    assert!(w.items().await.is_empty());
+    w.db.drop().await;
+}
+
+/// A stranger's `bug` issue 41 that carries the marker of the red test of feature 3.
+fn strangers_marker_bug() -> Shown {
+    let mut issue = shown(41, "mallory");
+    issue.listed.1 = bug_marker(3, TEST);
+    issue.read.1 = bug_marker(3, TEST);
+    issue
+}
+
+#[tokio::test]
+async fn sys157_a_strangers_marked_bug_does_not_stand_in_for_the_monitors_bug() {
+    let w = World::new().await;
+    feature(&w, "accepted").await;
+    w.hub.show("bug", &[strangers_marker_bug()]);
+    let fake = Arc::new(Fake::default());
+    let watch = Arc::new(Watch::default());
+    *watch.head.lock().unwrap() = "aaaaaaa1".into();
+    fake.with(|s| s.main_ci = ci_red(vec![failed_test(CLASS, "test_two_lines")]));
+    let monitor = Monitor::new(w.db.pool.clone(), fake, Arc::new(w.github()), watch);
+
+    monitor.repo_pass(w.repo).await.unwrap();
+
+    let open: Vec<(i32, bool)> =
+        sqlx::query_as("select issue_number, closed_at is null from monitor_bugs")
+            .fetch_all(&w.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(open, [(77, true)]);
+    let calls = w.hub.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("api -X POST repos/o/r/issues ")),
+        "{calls:?}"
+    );
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys157_accept_opens_its_own_bug_beside_a_strangers_marked_one() {
+    let w = World::new().await;
+    let id = feature(&w, "built").await;
+    w.hub.show("bug", &[strangers_marker_bug()]);
+    sqlx::query("insert into accepts (feature_id, state, head_sha) values ($1, 'testing', 'abc')")
+        .bind(id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        s.ci.insert(
+            "abc".into(),
+            ci_red(vec![failed_test(CLASS, "test_two_lines")]),
+        );
+    });
+    let design = Arc::new(FakeDesign::default());
+    let lane = AcceptLane::new(
+        w.db.pool.clone(),
+        accept::Ports {
+            code: fake.clone(),
+            runner: fake.clone(),
+            queue: fake.clone(),
+            inbox: design.clone(),
+            host: design.clone(),
+        },
+        Arc::new(w.github()),
+    );
+
+    assert_eq!(lane.tick(id).await.unwrap(), b42_feature::Outcome::Waiting);
+
+    let row = accept::get(&w.db.pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, accept::state::FIXING, "{}", row.detail);
+    assert_eq!(row.bug_issues, [77]);
     assert!(design.of_kind("exception").is_empty());
     assert!(w.items().await.is_empty());
     w.db.drop().await;
