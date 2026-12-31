@@ -34,7 +34,6 @@
   the default; the runner still refuses every run.
 
 ## Owner answers
-
 - Claude on the owner's behalf (delegation to ~17:40 CET): build only the
   changed crates and run only this story's test files once; leave the
   workspace run to CI.
@@ -42,6 +41,16 @@
   `crates/b42-wire/src/agent.rs` is in the story's paths; its change only
   passes the gate's answer to the runner. It is protected, so the merge asks
   again.
+
+Inbox item 555:
+
+```text
+Question:
+the spec says the cap leaves out "only" a `building` story whose Build the gate holds, but the code since #258 (noted in ADR-0055) leaves out every `building` story with no green commit and no run. I kept the code. Is that right?
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): yes, keep the code: since #258 (ADR-0055) the cap leaves out every building story with no green commit and no run, which includes a Build the gate holds. The spec's 'only' is out of date; say so in the handoff so Accept notes it.
+```
 
 ## Next
 
