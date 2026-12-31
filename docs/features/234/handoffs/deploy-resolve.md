@@ -34,6 +34,7 @@
   when the merge had no conflict in them.
 
 ## Owner answers
+
 Read, but not acted on in this step:
 
 - Inbox item 515: finish the rollback in the first run, and write a new open
