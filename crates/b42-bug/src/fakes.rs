@@ -5,6 +5,7 @@
 use crate::ports::*;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use b42_inbox::{Answered, answered};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -237,6 +238,8 @@ pub struct FakeState {
     /// (subject, title, body, options)
     pub inbox: Vec<(String, String, String, Vec<String>)>,
     pub answers: HashMap<i64, String>,
+    /// Note and author of the answers scripted with them.
+    notes: HashMap<i64, (Option<String>, Answered)>,
     last_head: String,
     counter: u32,
 }
@@ -299,6 +302,7 @@ impl Default for Fake {
                 entries: HashMap::new(),
                 inbox: vec![],
                 answers: HashMap::new(),
+                notes: HashMap::new(),
                 last_head: "base0".into(),
                 counter: 0,
             }),
@@ -309,6 +313,26 @@ impl Default for Fake {
 impl Fake {
     pub fn with<R>(&self, f: impl FnOnce(&mut FakeState) -> R) -> R {
         f(&mut self.state.lock().unwrap())
+    }
+}
+
+impl Fake {
+    /// The owner's answer to item `item`, with its note.
+    pub fn answer_with_note(&self, item: i64, option: &str, note: Option<&str>) {
+        self.script_answer(item, option, note, answered("owner", None, None));
+    }
+
+    /// bureau42's unkept answer to item `item`, recorded as decision `decision`.
+    pub fn answer_as_bureau42(&self, item: i64, option: &str, note: Option<&str>, decision: i64) {
+        let author = answered("bureau42", Some(decision), None);
+        self.script_answer(item, option, note, author);
+    }
+
+    fn script_answer(&self, item: i64, option: &str, note: Option<&str>, author: Answered) {
+        self.with(|s| {
+            s.answers.insert(item, option.into());
+            s.notes.insert(item, (note.map(str::to_owned), author));
+        });
     }
 }
 
@@ -734,5 +758,20 @@ impl Inbox for Fake {
 
     async fn answer(&self, item: i64) -> Result<Option<String>> {
         Ok(self.with(|s| s.answers.get(&item).cloned()))
+    }
+
+    async fn answer_with_author(&self, item: i64) -> Result<Option<Answer>> {
+        Ok(self.with(|s| {
+            let option = s.answers.get(&item)?.clone();
+            let (note, author) = match s.notes.get(&item) {
+                Some(n) => n.clone(),
+                None => (None, answered("owner", None, None)),
+            };
+            Some(Answer {
+                option,
+                note,
+                author,
+            })
+        }))
     }
 }
