@@ -654,6 +654,39 @@ pub fn test_prompt(
     (p, pack)
 }
 
+/// Prompt and pack of the Test run that makes approved test changes (bug #366).
+fn test_change_prompt(
+    n: i32,
+    s: &StoryRow,
+    policy: &Policy,
+    change: &question::TestChange,
+    handoff: &str,
+) -> (String, Vec<(String, String)>) {
+    let block = story_block(n, s);
+    let out = tail(s.input.as_deref().unwrap_or(""));
+    let n = n.to_string();
+    let p = playbook::render(
+        playbook::section(TEST, "test_change").expect("test playbook"),
+        &[
+            ("story", &block),
+            ("test", &policy.test_command),
+            ("changes", &change.questions.join("\n")),
+            ("files", &change.files.join(", ")),
+            ("output", &out),
+            ("id", &s.story_id),
+            ("n", &n),
+            ("title", &s.title),
+            ("handoff", handoff),
+        ],
+    )
+    .expect("test playbook renders");
+    let pack = vec![
+        ("00-story.md".to_string(), block),
+        ("20-previous-output.txt".to_string(), out),
+    ];
+    (p, pack)
+}
+
 /// Prompt and pack of the Build step (`playbooks/build.md`). `output` is the latest CI failure
 /// or the reason the last attempt was rejected.
 pub fn build_prompt(
@@ -981,6 +1014,22 @@ impl StoryLane {
         };
         if gated && self.gate_row(&s, &repo, n, &f.title).await? {
             return Ok(Outcome::Waiting);
+        }
+        // Bug #366: an approved test change is made before Build runs again or the pull
+        // request is queued.
+        let change = match s.state.as_str() {
+            state::BUILDING if s.green_sha.is_none() => {
+                question::approved_test_change(&self.pool, &work(&s)).await?
+            }
+            state::GREEN => question::approved_test_change(&self.pool, &work(&s)).await?,
+            _ => None,
+        };
+        if let Some(change) = change {
+            let out = self
+                .change_tests(&mut s, &repo, n, feature_id, change)
+                .await?;
+            save(&self.pool, &s).await?;
+            return Ok(out);
         }
         let out = match s.state.as_str() {
             state::READY => self.test(&mut s, &repo, n, feature_id).await?,
@@ -1376,6 +1425,79 @@ impl StoryLane {
         Ok(Outcome::Advanced)
     }
 
+    /// Bug #366: Build may not change tests, so an approved test change is a Test run on the
+    /// story branch, limited to the files the approved questions name (in the story's `paths`
+    /// or not). It only adds to the branch; CI then judges it like a Build, and a red one gives
+    /// Build its input.
+    async fn change_tests(
+        &self,
+        s: &mut StoryRow,
+        repo: &RepoRef,
+        n: i32,
+        feature_id: i64,
+        change: question::TestChange,
+    ) -> Result<Outcome> {
+        let policy = self.policy(repo).await?;
+        let br = s.branch.clone().context("test change without branch")?;
+        let hpath = handoff_path(n, &s.story_id, Step::Test);
+        let (prompt, mut pack) = test_change_prompt(n, s, &policy, &change, &hpath);
+        self.add_answers(s, &mut pack).await?;
+        b42_store::unsaved::mark(&self.pool).await?;
+        let res = self
+            .ports
+            .runner
+            .run(&StepRequest {
+                repo: repo.clone(),
+                step: Step::Test,
+                bug_id: feature_id,
+                story_id: Some(s.story_id.clone()),
+                prompt,
+                context_pack: pack,
+                base_branch: br.clone(),
+                merge_branch: None,
+                handoff: Some(hpath.clone()),
+            })
+            .await?;
+        if let StepStatus::Failed { reason, detail } = res.status {
+            return self
+                .step_failed(s, n, state::BUILDING, Step::Test, reason, detail)
+                .await;
+        }
+        let commits = handoff::strip(&res.commits, &hpath);
+        let checked =
+            policy::check_test_change(&policy, &commits, &change.files).and_then(|files| {
+                handoff::read(&res.repo_dir, &res.commits, &hpath).map(|brief| (files, brief))
+            });
+        let (files, brief) = match checked {
+            Ok(c) => c,
+            Err(m) => {
+                return self
+                    .retry_or_raise(s, n, state::BUILDING, "Test rejected", m)
+                    .await;
+            }
+        };
+        let sha = self
+            .ports
+            .code
+            .push_branch(repo, &res.repo_dir, &br, false)
+            .await?;
+        // They are the story's tests now: Build may not change them.
+        for f in files {
+            if !s.test_files.contains(&f) {
+                s.test_files.push(f);
+            }
+        }
+        s.green_sha = Some(sha);
+        s.green_ci_url = None;
+        s.input = None;
+        s.retries = 0;
+        s.state = state::BUILDING.into();
+        self.accept(s, Step::Test, Some(&br), &hpath, &brief)
+            .await?;
+        question::test_change_applied(&self.pool, &change.items).await?;
+        Ok(Outcome::Advanced)
+    }
+
     // testing: wait for CI on the Test commit (red proof, SYS-35).
     async fn check_red(&self, s: &mut StoryRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let sha = s.red_sha.clone().context("testing without red_sha")?;
@@ -1631,6 +1753,14 @@ impl StoryLane {
                 let mut text = failure_text(&failed, &log);
                 if let Some(note) = outside_tests_note(&failed, &own_test_files(s), &s.paths) {
                     text = format!("{note}\n\n{text}");
+                }
+                // A test change Build asked for explains the red: no rerun is used up, the
+                // story waits for the answer (bug #366).
+                if question::test_change_pending(&self.pool, &work(s)).await? {
+                    s.input = Some(text);
+                    s.retries = 0;
+                    s.green_sha = None;
+                    return Ok(Outcome::Advanced);
                 }
                 self.retry_or_raise(s, n, state::BUILDING, "CI is red after Build", text)
                     .await
@@ -1895,9 +2025,12 @@ impl StoryLane {
             .fold(handoff::strip(&res.commits, &hpath), |c, step| {
                 handoff::strip(&c, &handoff_path(n, &s.story_id, step))
             });
+        // An approved test change may lie outside the story's paths (bug #366).
+        let mut paths = s.paths.clone();
+        paths.extend(s.test_files.iter().map(|f| globset::escape(f)));
         if let Err(m) = check_resolve(
             &policy,
-            &s.paths,
+            &paths,
             &res.base_sha,
             res.merge_head.as_deref(),
             &commits,

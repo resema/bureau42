@@ -2,9 +2,26 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
+use b42_bug::ports::Step;
 use b42_bug::ports::{Issue, RepoRef};
 use b42_inbox::{Answered, Author, author_words, store};
 use sqlx::PgPool;
+use std::pin::Pin;
+
+/// Why a run of a step would wait now, or nothing (#190, SYS-122).
+///
+/// The method has the form `#[async_trait]` expands to, so it is usable as `dyn StepGate` and
+/// an `#[async_trait] impl` fits it.
+pub trait StepGate: Send + Sync {
+    /// `Some(reason)`: a run of `step` would wait for it. Records no run.
+    fn waits<'life0, 'async_trait>(
+        &'life0 self,
+        step: Step,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait;
+}
 
 #[async_trait]
 pub trait FeatureForge: Send + Sync {

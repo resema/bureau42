@@ -831,3 +831,241 @@ async fn sys47_one_accept_run_per_feature_across_passes() {
     sched.idle().await;
     w.db.drop().await;
 }
+
+// #190, story story-gate: the scheduler asks a gate per story step (SYS-122).
+
+use b42_bug::ports::Step;
+use b42_feature::ports::StepGate;
+
+/// A gate that holds the steps it was told to, each with its reason.
+struct FakeGate {
+    holds: Mutex<Vec<(Step, &'static str)>>,
+}
+
+impl FakeGate {
+    fn holding(holds: &[(Step, &'static str)]) -> Arc<FakeGate> {
+        Arc::new(FakeGate {
+            holds: Mutex::new(holds.to_vec()),
+        })
+    }
+
+    fn set(&self, holds: &[(Step, &'static str)]) {
+        *self.holds.lock().unwrap() = holds.to_vec();
+    }
+}
+
+#[async_trait]
+impl StepGate for FakeGate {
+    async fn waits(&self, step: Step) -> Result<Option<String>> {
+        Ok(self
+            .holds
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(s, _)| *s == step)
+            .map(|(_, why)| (*why).to_owned()))
+    }
+}
+
+impl World {
+    fn gated(self, gate: Arc<FakeGate>) -> World {
+        World {
+            sched: self.sched.with_gate(gate),
+            ..self
+        }
+    }
+
+    async fn sql(&self, sql: &str) {
+        sqlx::query(sql).execute(&self.db.pool).await.unwrap();
+    }
+
+    fn cap(&self, cap: usize) {
+        self.fake
+            .with(|s| s.config = Some(format!("story_cap = {cap}\n")));
+    }
+}
+
+const FULL: &str = "Claude's window is full";
+
+#[tokio::test]
+async fn gate_three_stories_waiting_to_build_do_not_stop_a_fourth_stories_test() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false)
+        .await
+        .gated(FakeGate::holding(&[(Step::Build, FULL)]));
+    w.sql("update stories set state = 'building' where story_id <> 'd'")
+        .await;
+    // Claude's window is full; the gate lets a Test, routed to Codex, start all the same.
+    b42_testdb::seed_usage_reading(&w.db.pool, 99.0).await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "d"), "testing");
+    for story in ["a", "b", "c"] {
+        assert_eq!(w.stepper.ticks_of(story), 0, "{story} waits to Build");
+        assert_eq!(st(&w.states().await, story), "building");
+    }
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn gate_stories_waiting_for_ci_on_their_build_head_still_fill_the_cap() {
+    let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("d", &[])], false)
+        .await
+        .gated(FakeGate::holding(&[(Step::Build, FULL)]));
+    w.sql("update stories set state = 'building', green_sha = 'abc' where story_id <> 'd'")
+        .await;
+    b42_testdb::seed_usage_reading(&w.db.pool, 99.0).await;
+    w.pass().await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "d"), "ready");
+    assert_eq!(w.stepper.ticks_of("d"), 0);
+    // One of them moves on: its place is free.
+    w.set("a", "green").await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "d"), "testing");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn gate_runs_never_exceed_the_cap_while_other_stories_wait() {
+    let stories: [(&str, &[&str]); 8] = [
+        ("a", &[]),
+        ("b", &[]),
+        ("c", &[]),
+        ("d", &[]),
+        ("e", &[]),
+        ("f", &[]),
+        ("g", &[]),
+        ("h", &[]),
+    ];
+    let w = world(&stories, false)
+        .await
+        .gated(FakeGate::holding(&[(Step::Build, FULL)]));
+    w.sql("update stories set state = 'building' where story_id in ('a', 'b', 'c')")
+        .await;
+    b42_testdb::seed_usage_reading(&w.db.pool, 99.0).await;
+    *w.stepper.run_to.lock().unwrap() = Some("green");
+    w.pass().await;
+    assert_eq!(w.stepper.runs.lock().unwrap().1, 3);
+    w.pass().await;
+    assert_eq!(w.stepper.runs.lock().unwrap().1, 3);
+    let s = w.states().await;
+    for story in ["d", "e", "f", "g", "h"] {
+        assert_eq!(st(&s, story), "green", "{story}: {s:?}");
+    }
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn gate_a_held_test_takes_no_slot() {
+    let gate = FakeGate::holding(&[(Step::Test, FULL)]);
+    let w = world(&[("a", &[]), ("b", &[])], false)
+        .await
+        .gated(gate.clone());
+    w.cap(1);
+    w.sql("update stories set state = 'building' where story_id = 'b'")
+        .await;
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "ready");
+    assert_eq!(w.stepper.ticks_of("a"), 0);
+    assert_eq!(w.stepper.ticks_of("b"), 1, "b's Build has the one slot");
+    let started: bool =
+        sqlx::query_scalar("select started_at is not null from stories where story_id = 'a'")
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+    assert!(!started, "a held story is not started");
+    // A later pass asks the gate again.
+    w.set("b", "shipped").await;
+    gate.set(&[]);
+    w.pass().await;
+    assert_eq!(st(&w.states().await, "a"), "testing");
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn gate_a_held_resolve_takes_no_slot_and_runs_once_the_gate_lets_it() {
+    let gate = FakeGate::holding(&[(Step::Resolve, FULL)]);
+    let w = world(&[("a", &[]), ("b", &[])], false)
+        .await
+        .gated(gate.clone());
+    w.cap(1);
+    w.sql("update stories set state = 'queued', input = 'conflict' where story_id = 'a'")
+        .await;
+    w.pass().await;
+    assert_eq!(w.stepper.ticks_of("a"), 0, "a's Resolve waits");
+    assert_eq!(st(&w.states().await, "b"), "testing");
+    w.set("b", "green").await;
+    gate.set(&[]);
+    w.pass().await;
+    assert!(w.stepper.ticks_of("a") >= 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn gate_the_reason_is_logged_once_per_pass_and_reason() {
+    const NAME: &str = "gate_the_reason_is_logged_once_per_pass_and_reason";
+    const CHILD: &str = "B42_TEST_STORY_GATE_LOG_CHILD";
+    const BUILD: &str = "no room for any Build";
+    const RESOLVE: &str = "no budget for any Resolve";
+    if std::env::var_os(CHILD).is_some() {
+        let w = world(&[("a", &[]), ("b", &[]), ("c", &[]), ("r", &[])], false)
+            .await
+            .gated(FakeGate::holding(&[
+                (Step::Build, BUILD),
+                (Step::Resolve, RESOLVE),
+            ]));
+        w.sql("update stories set state = 'building' where story_id <> 'r'")
+            .await;
+        w.sql("update stories set state = 'queued', input = 'conflict' where story_id = 'r'")
+            .await;
+        w.pass().await;
+        w.pass().await;
+        assert!(w.stepper.ticks.lock().unwrap().is_empty());
+        w.db.drop().await;
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "{log}");
+    for reason in [BUILD, RESOLVE] {
+        let lines = log.lines().filter(|l| l.contains(reason)).count();
+        assert_eq!(lines, 2, "two passes, one line each for {reason:?}: {log}");
+    }
+}
+
+#[tokio::test]
+async fn gate_f188_a_bug_put_first_holds_stories_only_while_the_gate_lets_its_step_start() {
+    for (state, own, other) in [
+        ("recorded", Step::Reproduce, Step::Fix),
+        ("red", Step::Fix, Step::Reproduce),
+    ] {
+        let gate = FakeGate::holding(&[(own, FULL)]);
+        let w = world(&[("a", &[]), ("b", &["a"])], false)
+            .await
+            .gated(gate.clone());
+        sqlx::query(
+            "insert into bugs (repo_id, issue_number, title, state) values ($1, 9, 't', $2)",
+        )
+        .bind(w.repo)
+        .bind(state)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+        b42_store::first::choose(&w.db.pool, 9, None).await.unwrap();
+
+        // The bug's own step waits: it holds no story.
+        w.pass().await;
+        assert_eq!(st(&w.states().await, "a"), "testing", "{state}");
+
+        // The gate would let it start: it holds the stories again, whatever other step waits.
+        gate.set(&[(other, FULL)]);
+        w.set("a", "shipped").await;
+        w.pass().await;
+        assert_eq!(st(&w.states().await, "b"), "ready", "{state}");
+        assert_eq!(w.stepper.ticks_of("b"), 0, "{state}");
+        w.db.drop().await;
+    }
+}
