@@ -23,6 +23,7 @@
   steps of this story.
 
 ## Owner answers
+
 Inbox item 497:
 
 ```text
