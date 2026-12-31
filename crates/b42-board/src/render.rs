@@ -1,7 +1,8 @@
 //! Draws the bureau42 panel. Pure: no I/O, so it renders into any buffer.
 //! Colours are the click dummy's (Tokyo Night).
 
-use crate::model::{App, BoardView, Row, Tone, View};
+use crate::model::{App, BoardView, Limits, Row, Tone, View};
+use crate::prs_render::wrap;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -164,6 +165,51 @@ fn row_lines(r: &Row, width: usize) -> [Line<'static>; 2] {
     [first, Line::from(sub)]
 }
 
+/// Claude's plan window, then the Codex spend of this month and of today (#190). A limit that
+/// makes new runs wait says so after its figure, in red; a narrow pane wraps, never cuts.
+fn limit_lines(limits: &Limits, width: usize) -> Vec<Line<'static>> {
+    let w = &limits.window;
+    let mut claude = match w.claude_pct {
+        Some(pct) => format!("claude 5 h {pct:.0}%"),
+        None => "claude 5 h not read".to_owned(),
+    };
+    if let Some(week) = &w.seven_day {
+        claude.push_str(&format!(" · 7 days {:.0}%", week.pct));
+    }
+    if w.usage_limit.is_some() {
+        claude.push_str(" · usage limit hit");
+    }
+    // As in the cost pane: a reading that failed makes runs wait too.
+    let claude_waits = w.held() || (w.claude_pct.is_none() && w.unread.is_some());
+
+    let codex = &limits.codex;
+    let spend = |name: &str, spent: f64, budget: Option<f64>| {
+        let of = budget.map_or(String::new(), |b| format!(" of ${b:.2}"));
+        (
+            format!("codex {name} ${spent:.2}{of}"),
+            budget.is_some_and(|b| spent >= b),
+        )
+    };
+    [
+        (claude, claude_waits),
+        spend("month", codex.month_usd, Some(codex.month_budget_usd)),
+        spend("today", codex.day_usd, codex.day_budget_usd),
+    ]
+    .into_iter()
+    .flat_map(|(mut text, waits)| {
+        let style = if waits {
+            text.push_str(" (runs wait)");
+            fg(RED).add_modifier(Modifier::BOLD)
+        } else {
+            fg(TEXT)
+        };
+        wrap(&text, width)
+            .into_iter()
+            .map(move |l| Line::styled(l, style))
+    })
+    .collect()
+}
+
 pub struct Screen<'a>(pub &'a App);
 
 impl Widget for Screen<'_> {
@@ -172,14 +218,20 @@ impl Widget for Screen<'_> {
         let w = area.width as usize;
         let h = area.height;
         put(buf, area, 0, tabs(&app.data, app.view, w), None);
-        // The chosen bug takes the free row under the tabs (F188).
-        if let Some(first) = &app.data.first {
-            put(buf, area, 1, Line::styled(clip(first, w), fg(YELLOW)), None);
+        // The banners start in the free row under the tabs: the pause (SYS-175), then the
+        // chosen bug (F188). With both, all that follows moves one row down.
+        let mut title = 1u16;
+        let paused = app.data.paused.as_ref().map(|p| p.fit(w));
+        let first = app.data.first.as_ref().map(|f| clip(f, w));
+        for banner in [paused, first].into_iter().flatten() {
+            put(buf, area, title, Line::styled(banner, fg(YELLOW)), None);
+            title += 1;
         }
+        let title = title.max(2);
         put(
             buf,
             area,
-            2,
+            title,
             Line::styled(
                 clip(&app.data.title(app.view), w),
                 fg(BLUE).add_modifier(Modifier::BOLD),
@@ -187,9 +239,21 @@ impl Widget for Screen<'_> {
             None,
         );
 
-        // Rows: two lines each, between the title and the two footer lines.
-        let first = 3u16;
-        let last = h.saturating_sub(2);
+        // Rows: two lines each, between the title and the limits above the two footer lines.
+        let first = title + 1;
+        let footer = h.saturating_sub(2);
+        let limits = app
+            .data
+            .limits
+            .as_ref()
+            .map_or_else(Vec::new, |l| limit_lines(l, w));
+        // A low pane keeps room for one row before it shows the limits.
+        let last = footer
+            .saturating_sub(limits.len() as u16)
+            .max((first + 2).min(footer));
+        for (y, line) in (last..footer).zip(limits) {
+            put(buf, area, y, line, None);
+        }
         let capacity = (last.saturating_sub(first) / 2) as usize;
         let rows = app.data.rows(app.view);
         if rows.is_empty() {

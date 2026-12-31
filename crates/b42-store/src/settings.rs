@@ -28,6 +28,8 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 struct Settings {
     /// From how many percent of the plan window on new runs wait (SYS-38).
     usage_limit_percent: Option<f64>,
+    /// The token budget of one step run; `B42_STEP_BUDGET_TOKENS` wins.
+    step_budget_tokens: Option<u64>,
     /// Hosts that step containers may reach besides the built-in ones (SYS-101).
     #[serde(default)]
     allowed_hosts: Vec<String>,
@@ -104,6 +106,11 @@ pub fn usage_limit() -> Result<Option<f64>> {
     read(usage_limit_in)
 }
 
+/// The token budget of one step run; `None`: not set (the runner's default holds).
+pub fn step_budget_tokens() -> Result<Option<u64>> {
+    read(step_budget_tokens_in)
+}
+
 /// The `[deploy]` table; all `None`: not set.
 pub fn deploy() -> Result<DeploySettings> {
     read(deploy_in)
@@ -162,6 +169,12 @@ fn codex_in(text: &str) -> Result<CodexSettings> {
         daily_budget_usd: settings.codex_daily_budget_usd,
         prices: settings.codex_price,
     })
+}
+
+fn step_budget_tokens_in(text: &str) -> Result<Option<u64>> {
+    let budget = settings_in(text)?.step_budget_tokens;
+    anyhow::ensure!(budget != Some(0), "step_budget_tokens must be more than 0");
+    Ok(budget)
 }
 
 fn deploy_in(text: &str) -> Result<DeploySettings> {
@@ -238,6 +251,23 @@ mod tests {
             "nonsense",
         ] {
             assert!(usage_limit_in(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_step_budget_is_read_and_nonsense_refused() {
+        assert_eq!(step_budget_tokens_in("").unwrap(), None);
+        assert_eq!(
+            step_budget_tokens_in("step_budget_tokens = 8000000").unwrap(),
+            Some(8_000_000)
+        );
+        for bad in [
+            "step_budget_tokens = 0",
+            "step_budget_tokens = -1",
+            "step_budget_tokens = 1.5",
+            "step_budget_tokens = \"8000000\"",
+        ] {
+            assert!(step_budget_tokens_in(bad).is_err(), "{bad}");
         }
     }
 
