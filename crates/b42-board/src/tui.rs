@@ -226,7 +226,8 @@ impl Pane for SelectedPane {
     }
 }
 
-/// The pane `roadmap`: j/k and h/l select a card, `K J p m n i` plan, `q` quits.
+/// The pane `roadmap`: j/k and h/l select a card or a bug, `K J p m n i` plan, `s` puts the
+/// selected bug first, `q` quits.
 impl Pane for PlanApp {
     type Data = PlanView;
     fn draw(&self, area: Rect, buf: &mut Buffer) {
@@ -250,7 +251,7 @@ impl Pane for PlanApp {
         self.asking()
     }
     fn letters(&self) -> &'static str {
-        "hlKJpmni"
+        "hlKJpmnis"
     }
 }
 

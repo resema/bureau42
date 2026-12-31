@@ -482,6 +482,13 @@ impl b42_board::plan::Writer for PlanWriter {
             Ok(())
         })
     }
+
+    fn start_bug(&mut self, issue: i32, repo: &str) -> anyhow::Result<()> {
+        block(async {
+            b42_store::first::choose(&self.0, issue, Some(repo)).await?;
+            Ok(())
+        })
+    }
 }
 
 /// `b42 plan` and `b42 plan-selected`: the same data and keys, drawn by `wrap`'s pane.
