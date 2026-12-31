@@ -36,7 +36,6 @@ its section headings tight below still passes here and fails in CI.
   backtick.
 
 ## Owner answers
-
 Inbox item 529:
 
 ```text
@@ -45,6 +44,16 @@ Should `handoff::read` apply MD022 in full? Test files with tight headings would
 
 Answer:
 Claude on the owner's behalf (delegation to ~12:30 CET): yes, apply MD022 in full, as CI does: a partial check still lets CI go red, which is the bug. Change the test files and fixtures with tight headings first (in this fix, they are test data, not behaviour).
+```
+
+Inbox item 559:
+
+```text
+Question:
+The yes to full MD022 (inbox item 529) cannot be applied here, as the fix step may not change test files. Should this fix merge with the partial check, and a separate change space the test headings and apply MD022 in full?
+
+Answer:
+Claude on the owner's behalf (delegation to ~17:40 CET): yes, merge this fix with the partial check; it already fixes the most common case (the blank line below '## Owner answers'). The full MD022 check and the spaced test headings follow in a separate change once #366 (approved test changes made by a step) lets a step change those tests.
 ```
 
 ## Next
