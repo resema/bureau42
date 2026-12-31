@@ -24,6 +24,8 @@ enum Command {
     },
     /// Build a commit of bureau42's own repository, back up, switch to it, roll back if unhealthy
     Deploy(b42::deploy::DeployArgs),
+    /// Install a built release by hand: stop, back up, switch, roll back if unhealthy
+    Install(b42::install::InstallArgs),
     /// Run the daemon and restart it after a crash (what the daemon pane runs)
     Supervise,
     /// Pause bureau42
@@ -413,6 +415,14 @@ impl b42_board::plan::Shared for PlanSelection {
         block(b42_board::db::save_selected(&self.0, feature))
     }
 
+    fn selected_bug(&mut self) -> anyhow::Result<Option<i64>> {
+        block(b42_board::db::load_selected_bug(&self.0))
+    }
+
+    fn select_bug(&mut self, bug: i64) -> anyhow::Result<()> {
+        block(b42_board::db::save_selected_bug(&self.0, bug))
+    }
+
     fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
         block(b42_board::db::load_window(&self.0))
     }
@@ -520,6 +530,7 @@ async fn cost_line(demo: bool, watch: bool) -> anyhow::Result<i32> {
 async fn run(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
         Command::Deploy(args) => b42::deploy::command(args).await,
+        Command::Install(args) => b42::install::command(args).await,
         Command::Supervise => b42::supervise::command().await,
         Command::Migrate { database } => {
             let pool = match database {

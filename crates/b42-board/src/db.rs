@@ -2,14 +2,15 @@
 //! selection and the window of the Plan tab ([`save_selected`],
 //! [`save_window`]). The state-to-step mapping lives in [`crate::steps`].
 
-use crate::cost::{self, CostInput, CostView, KindInput, RunInput};
+use crate::cost::{self, Codex, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
-use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
-use crate::plan::{self, Feature, MilestoneNode, PlanView, Story, Waiting};
+use crate::model::{BoardView, DaemonStatus, Limits, NeedsYou, Running, Shipped};
+use crate::plan::{self, Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
+use anyhow::Context;
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
@@ -17,6 +18,7 @@ use b42_store::first::{self, Wait};
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
 /// The panel's data, as of now.
 pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
@@ -27,6 +29,10 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
         first: first_line(pool).await?,
+        limits: Some(Limits {
+            window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
+            codex: codex(pool).await?,
+        }),
     })
 }
 
@@ -214,6 +220,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     Ok(PlanView {
         milestones: nodes,
         requirements,
+        bugs: open_bugs(pool).await?,
     })
 }
 
@@ -274,16 +281,65 @@ pub async fn load_selected(pool: &PgPool) -> anyhow::Result<Option<i64>> {
     Ok(row.flatten())
 }
 
-/// Store the selected feature in the one row of `plan_view`.
+/// Store the selected feature in the one row of `plan_view`, instead of a bug.
 pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
     sqlx::query(
         "insert into plan_view (id, feature_id) values (1, $1) \
-         on conflict (id) do update set feature_id = excluded.feature_id",
+         on conflict (id) do update set feature_id = excluded.feature_id, bug_id = null",
     )
     .bind(feature)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The selected bug of `plan_view`, if one is stored.
+pub async fn load_selected_bug(pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    let row: Option<Option<i64>> = sqlx::query_scalar("select bug_id from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.flatten())
+}
+
+/// Store the selected bug in the one row of `plan_view`, instead of a feature.
+pub async fn save_selected_bug(pool: &PgPool, bug: i64) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into plan_view (id, bug_id) values (1, $1) \
+         on conflict (id) do update set bug_id = excluded.bug_id, feature_id = null",
+    )
+    .bind(bug)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Every bug that is neither done nor dropped, by number. Dropped is what
+/// `Bug::dropped` of `b42-bug` says.
+async fn open_bugs(pool: &PgPool) -> anyhow::Result<Vec<Bug>> {
+    let rows = sqlx::query(
+        "select b.id, b.issue_number, r.name || '#' || b.issue_number as reference, \
+                b.title, b.state, \
+                exists (select 1 from bug_first f where f.bug_id = b.id) as chosen \
+         from bugs b join repos r on r.id = b.repo_id \
+         where b.state <> 'done' \
+           and not (b.state = 'exception' and coalesce(b.detail = 'dropped' \
+                    or (b.resume_state is null and b.detail like 'dropped: %'), false)) \
+         order by b.issue_number, b.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(Bug {
+                id: r.try_get("id")?,
+                issue: r.try_get("issue_number")?,
+                reference: r.try_get("reference")?,
+                title: r.try_get("title")?,
+                state: r.try_get("state")?,
+                chosen: r.try_get("chosen")?,
+            })
+        })
+        .collect()
 }
 
 /// The link in focus and the open window of `plan_view`.
@@ -824,11 +880,94 @@ async fn today_and_running(pool: &PgPool) -> anyhow::Result<(f64, f64)> {
     .await?)
 }
 
+/// `ASSUMPTION`: the monthly Codex budget without its key (owner, 2026-12-27), as in
+/// `b42_store::budget`.
+const CODEX_MONTHLY_BUDGET_USD: f64 = 10.0;
+
+/// The Codex spend of this month and of today against the budgets (#190). The spend is what
+/// `b42_store::budget` counts: a run in flight is not spend yet. Change both together.
+async fn codex(pool: &PgPool) -> anyhow::Result<Codex> {
+    let (month_budget, day_budget_usd) = codex_budgets()?;
+    let (month_usd, day_usd): (f64, f64) = sqlx::query_as(&format!(
+        "select coalesce(sum(cost_usd) filter (where started_at >= {month}), 0)::float8, \
+                coalesce(sum(cost_usd) filter (where started_at >= {today}), 0)::float8 \
+         from step_runs \
+         where agent = 'codex' and not (status = 'running' \
+               and started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes')",
+        month = month_start(),
+        today = today_start(),
+        IN_FLIGHT_MINUTES = usage::IN_FLIGHT_MINUTES,
+    ))
+    .bind(b42_store::heartbeat::local_zone())
+    .fetch_one(pool)
+    .await?;
+    Ok(Codex {
+        month_usd,
+        day_usd,
+        month_budget_usd: month_budget.unwrap_or(CODEX_MONTHLY_BUDGET_USD),
+        day_budget_usd,
+    })
+}
+
+/// The monthly and the daily Codex budget of the settings file, read at each call.
+///
+/// `ASSUMPTION`: `b42_store` keeps its reader of these keys to itself, so the file is found by
+/// the rule of `b42_store::settings::enable` and only the two keys are taken from it, after
+/// `b42_store` checked the file.
+fn codex_budgets() -> anyhow::Result<(Option<f64>, Option<f64>)> {
+    b42_store::settings::usage_limit()?;
+    let set = |v: &str| std::env::var_os(v).filter(|p| !p.is_empty());
+    let Some(file) = set(b42_store::settings::FILE_ENV)
+        .map(PathBuf::from)
+        .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".config/bureau42/config.toml")))
+    else {
+        return Ok((None, None));
+    };
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
+    };
+    Ok((
+        top_level_number(&text, "codex_monthly_budget_usd")?,
+        top_level_number(&text, "codex_daily_budget_usd")?,
+    ))
+}
+
+/// The number of `key` among the top-level keys of a TOML file, those before its first table.
+fn top_level_number(text: &str, key: &str) -> anyhow::Result<Option<f64>> {
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            break;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if name.trim().trim_matches(['"', '\'']) != key {
+            continue;
+        }
+        let value = value.split('#').next().unwrap_or_default();
+        let value = value.trim().replace('_', "");
+        let radix = [("0x", 16), ("0o", 8), ("0b", 2)]
+            .iter()
+            .find_map(|(prefix, radix)| value.strip_prefix(prefix).map(|d| (d, *radix)));
+        let number = match radix {
+            Some((digits, radix)) => i64::from_str_radix(digits, radix).ok().map(|n| n as f64),
+            None => value.parse().ok(),
+        };
+        return number
+            .map(Some)
+            .with_context(|| format!("cannot read {key} from the settings file"));
+    }
+    Ok(None)
+}
+
 /// The one line of the runs tab (`b42 cost --line`).
 pub async fn load_cost_line(pool: &PgPool) -> anyhow::Result<String> {
     let (today, running) = today_and_running(pool).await?;
     let window = usage::plan_window(pool, usage::window_pu_from_env()?).await?;
-    Ok(cost::line(today, running, &window))
+    let codex = codex(pool).await?;
+    Ok(cost::line_with_codex(today, running, &window, Some(&codex)))
 }
 
 /// The cost pane's data, as of now. Read only.
@@ -887,6 +1026,7 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                 s.tokens_in, s.tokens_out, s.cache_read, s.cache_write, \
                 s.plan_usage::float8 as plan_usage, s.wall_s::float8 as wall_s, \
                 s.status, s.exit_reason, s.model, s.transcript_path is not null as has_transcript, \
+                s.agent, s.cost_usd, s.cost_estimated, \
                 case when s.id = (select max(x.id) from step_runs x where x.step = s.step \
                                   and x.feature_id is not distinct from s.feature_id \
                                   and x.bug_id is not distinct from s.bug_id) \
@@ -922,6 +1062,9 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                 model: r.try_get("model")?,
                 has_transcript: r.try_get("has_transcript")?,
                 handoff: r.try_get("handoff")?,
+                cli: Some(r.try_get("agent")?),
+                cost_usd: r.try_get("cost_usd")?,
+                cost_estimated: r.try_get("cost_estimated")?,
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -935,6 +1078,7 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
         planned_features,
         running_pu,
         window,
+        codex: Some(codex(pool).await?),
         ci: None,
         extra_kinds: vec![],
         kinds,
