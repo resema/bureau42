@@ -40,6 +40,7 @@ impl AgentCli for CodexAgent {
             permission_prompts: false,
             plan_readings: false,
             chooses_session_id: false,
+            billed_per_token: true,
         }
     }
 

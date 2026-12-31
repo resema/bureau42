@@ -54,9 +54,20 @@ b42 down          # stop it
 
 ### Deploy
 
-`b42 deploy <sha|--main>` builds a commit, backs up the database, switches and
-goes back by itself when the new build is unhealthy (ADR-0022). The first
-release is installed by hand, with the daemon stopped:
+`b42 deploy <sha|--main>` builds a commit, rehearses it, backs up the database,
+switches and goes back by itself when the new build is unhealthy (ADR-0022).
+
+The rehearsal (ADR-0058) runs after the build, while bureau42 works on. A second
+instance under `$B42_HOME/rehearsal`, with its own herdr and an emptied copy of
+the database in a container of its own, starts the running build, then the new
+one, then the running one again, and waits for a heartbeat each time. It needs
+Docker and `herdr` on the `PATH`, takes 10 minutes at most and is removed
+afterwards. If a step fails or cannot run, the deploy ends as `failed`: no work
+is held and the daemon keeps running. The Inbox item names the step, the reason,
+the last log lines and the `b42 install` command that installs the release by
+hand and skips the rehearsal. No option of `b42 deploy` skips it.
+
+The first release is installed by hand, with the daemon stopped:
 
 ```sh
 sha=$(git rev-parse HEAD)
@@ -82,6 +93,23 @@ refuses, and changes nothing, unless the deploy is rolling back, `current` is th
 old release and the database has the migrations of the backup. The `b42` you run
 must be new enough to know the flag: after a rollback, `current/b42` is the old
 one.
+
+A release that is built can be installed by hand, for example when a deploy
+that would repair the running build is blocked (ADR-0059). `<sha>` is the full
+name of its folder in `releases`:
+
+```sh
+~/.local/share/bureau42/current/b42 install <sha>
+```
+
+It holds new work, stops the daemon, backs up the database and restores that
+backup once, switches and waits 2 minutes for the heartbeat. It neither
+rehearses nor waits for running work: a step that runs is cut off. bureau42 is
+down while the backup is made and checked. When the backup fails, the old
+release starts again. When the new build does not beat, it goes back as a
+deploy does and exits with 1. It refuses while a deploy runs, and first ends one
+that died. If an install dies, run it again: `b42 install` and `b42 deploy` both
+finish it. Given the running commit, it backs up and restarts it.
 
 What the deploy needs can be stored in the settings file (below), so that it
 does not depend on the shell. An environment variable wins over the file:

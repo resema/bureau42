@@ -1,14 +1,20 @@
 //! SYS-64: `b42 deploy` end to end: a fake source repository whose commits hold small `b42` and
 //! `b42d` scripts, a fake `cargo` that "builds" them, and a real database of its own, dumped and
-//! restored through the container of the test database. No herdr, no live system.
+//! restored through the container of the test database. No live system. Each deploy is rehearsed
+//! first (#199).
 //!
-//! The container is `$B42_TEST_DB_CONTAINER`, else compose's `test-db`; without it (a container
-//! without Docker) the tests say so and pass.
+//! A test that deploys runs again in a child process of this test binary, with a `herdr` that
+//! does nothing and a noting `docker` first on `PATH`. The container is
+//! `$B42_TEST_DB_CONTAINER`, else compose's `test-db`; then the `docker` hands each call to
+//! Docker. Without it, the `docker` makes each "container" a Postgres server of its own with the
+//! local `initdb`. With neither the tests say so and pass.
 
 mod common;
 
 use b42::deploy::{Journal, Settings, Source, State, abandon, deploy, journal_path};
+use b42::rehearsal::{Limits, Rehearsal};
 use b42::release;
+use b42::target::{Environment, Target};
 use b42_bug::fakes::{Fake, StepScript, commit};
 use b42_feature::cut::{Story, load_stories};
 use b42_feature::fakes::FakeDesign;
@@ -28,7 +34,107 @@ impl Notifier for Quiet {
     fn notify(&self, _: &str, _: &str) {}
 }
 
+/// Set on the child run: the folder of its `docker` and `herdr`, and of what they note.
+const NOTES: &str = "B42_DEPLOY_TEST_NOTES";
+
+/// The fake `docker` when there is none: a "container" is a Postgres server of its own, and
+/// `the-live` is the server of the test database.
+const FAKE_DOCKER: &str = r#"bin="@PGBIN@"
+boxes="@NOTES@/boxes"
+if ! getent passwd "$(id -u)" >/dev/null; then
+  echo "postgres:x:$(id -u):$(id -g):postgres:@NOTES@:/bin/false" >"@NOTES@/passwd"
+  echo "postgres:x:$(id -g):" >"@NOTES@/group"
+  export NSS_WRAPPER_PASSWD="@NOTES@/passwd" NSS_WRAPPER_GROUP="@NOTES@/group"
+  export LD_PRELOAD=libnss_wrapper.so
+fi
+case "$1" in
+inspect) echo fake-image ;;
+port) echo "127.0.0.1:@PORT@" ;;
+run)
+  shift
+  name= label= user=
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name) name=$2; shift ;;
+      --label) label=$2; shift ;;
+      -e) case "$2" in POSTGRES_USER=*) user=${2#*=} ;; esac; shift ;;
+    esac
+    shift
+  done
+  box="$boxes/$name"
+  mkdir -p "$box"
+  echo "$label" >"$box/label"
+  echo "$POSTGRES_PASSWORD" >"$box/password"
+  "$bin/initdb" -D "$box/data" -U "$user" --auth=scram-sha-256 --pwfile="$box/password" \
+    --no-sync --locale=C.UTF-8 --encoding=UTF8 >&2 || exit 1
+  "$bin/pg_ctl" -D "$box/data" -l "$box/log" -w start >&2 \
+    -o "-c port=@PORT@ -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off" ||
+    exit 1
+  echo "$name" ;;
+ps)
+  label=
+  for a; do case "$a" in label=*) label=${a#label=} ;; esac; done
+  for box in "$boxes"/*; do
+    [ -d "$box" ] && [ "$(cat "$box/label")" = "$label" ] && basename "$box"
+  done
+  exit 0 ;;
+rm)
+  shift
+  for a; do
+    case "$a" in -*) continue ;; esac
+    "$bin/pg_ctl" -D "$boxes/$a/data" -m immediate -w stop >&2
+    rm -rf "$boxes/$a"
+  done ;;
+exec)
+  shift
+  [ "$1" != -i ] || shift
+  box=$1 program=$2
+  shift 2
+  if [ "$box" = the-live ]; then
+    export PGHOST='@HOST@' PGPORT='@LIVEPORT@' PGPASSWORD='@PASSWORD@'
+  else
+    export PGHOST=127.0.0.1 PGPORT=@PORT@
+    PGPASSWORD=$(cat "$boxes/$box/password") && export PGPASSWORD
+  fi
+  exec "$bin/$program" "$@" ;;
+*) echo "the fake docker does not know: $*" >&2; exit 1 ;;
+esac"#;
+
+/// The folder of the newest local Postgres server programs.
+fn pg_bin() -> Option<PathBuf> {
+    std::fs::read_dir("/usr/lib/postgresql")
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join("bin/initdb").is_file())
+        .max_by_key(|e| e.file_name().to_string_lossy().parse::<u32>().unwrap_or(0))
+        .map(|e| e.path().join("bin"))
+}
+
+/// What the child run of a test has besides the usual.
+#[derive(Default)]
+struct Child {
+    /// No `herdr` on `PATH` at all.
+    no_herdr: bool,
+    /// `HOME` is a folder of its own, and `B42_HOME` is not set.
+    own_home: bool,
+    env: Vec<(&'static str, &'static str)>,
+}
+
+/// The folder of the notes of this child run.
+fn notes() -> PathBuf {
+    std::env::var_os(NOTES).expect("in the child run").into()
+}
+
+/// In the child run: the container of the "live" database. Else the test runs as that child, and
+/// there is nothing more to do here.
 fn container() -> Option<String> {
+    container_with(Child::default())
+}
+
+fn container_with(child: Child) -> Option<String> {
+    if let Some(notes) = std::env::var_os(NOTES) {
+        return Some(std::fs::read_to_string(Path::new(&notes).join("container")).unwrap());
+    }
     let name = std::env::var("B42_TEST_DB_CONTAINER");
     let set = name.is_ok();
     let name = name.unwrap_or_else(|_| "bureau42-v2-test-db-1".into());
@@ -37,21 +143,126 @@ fn container() -> Option<String> {
         .output()
         .is_ok_and(|o| o.status.success());
     assert!(there || !set, "B42_TEST_DB_CONTAINER {name} is not running");
-    if !there {
-        eprintln!("skipped: no container {name}");
+    if !there && pg_bin().is_none() {
+        eprintln!("skipped: neither the container {name} nor initdb");
+        return None;
     }
-    there.then_some(name)
+    run_child(there.then_some(name), child);
+    None
 }
 
-/// The `b42` of a release: `up` starts `current/b42d`, `down` stops it, `migrate` runs
-/// `@MIGRATE@` on the database named.
+/// Run this test again in a process of its own; it must pass there.
+fn run_child(real: Option<String>, child: Child) {
+    let test = std::thread::current().name().unwrap().to_owned();
+    assert_ne!(test, "main", "the test's name is not known");
+    let notes = tempfile::tempdir().unwrap();
+    let at = notes.path().display().to_string();
+    let path = std::env::var_os("PATH").unwrap();
+    let (container, backend) = match &real {
+        Some(name) => {
+            let docker = std::env::split_paths(&path)
+                .map(|dir| dir.join("docker"))
+                .find(|p| p.is_file())
+                .expect("docker on PATH");
+            (
+                name.clone(),
+                format!("exec \"{}\" \"$@\"", docker.display()),
+            )
+        }
+        None => {
+            let url = std::env::var("B42_TEST_DATABASE_URL").expect("B42_TEST_DATABASE_URL");
+            let admin: PgConnectOptions = url.parse().unwrap();
+            let password = url
+                .split_once("://")
+                .and_then(|(_, rest)| rest.rsplit_once('@'))
+                .and_then(|(login, _)| login.split_once(':'))
+                .map(|(_, password)| password)
+                .expect("a password in B42_TEST_DATABASE_URL");
+            // A port that is free now, for the one rehearsal at a time of this test.
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let backend = FAKE_DOCKER
+                .replace("@PGBIN@", &pg_bin().unwrap().display().to_string())
+                .replace("@HOST@", admin.get_host())
+                .replace("@LIVEPORT@", &admin.get_port().to_string())
+                .replace("@PASSWORD@", password)
+                .replace("@PORT@", &port.to_string());
+            ("the-live".to_owned(), backend)
+        }
+    };
+    std::fs::write(notes.path().join("container"), container).unwrap();
+    let bin = notes.path().join("bin");
+    let docker = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"@NOTES@/docker.args\"\n\
+         if [ \"$1\" = run ] && [ -f \"@NOTES@/no-run\" ]; then\n\
+         echo 'no container can be made' >&2; exit 1\nfi\n{backend}\n"
+    )
+    .replace("@NOTES@", &at);
+    script(&bin.join("docker"), &docker);
+    let mut dirs = vec![bin.clone()];
+    if child.no_herdr {
+        dirs.extend(std::env::split_paths(&path).filter(|dir| !dir.join("herdr").exists()));
+    } else {
+        script(&bin.join("herdr"), "#!/bin/sh\nexit 0\n");
+        dirs.extend(std::env::split_paths(&path));
+    }
+
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([&test, "--exact", "--nocapture", "--test-threads=1"])
+        .env(NOTES, notes.path())
+        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .envs(child.env.iter().copied());
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("HERDR_") {
+            command.env_remove(name);
+        }
+    }
+    if child.own_home {
+        let user = notes.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        // The real Docker keeps its settings under the real home.
+        if let Some(home) = std::env::var_os("HOME")
+            && std::env::var_os("DOCKER_CONFIG").is_none()
+        {
+            command.env("DOCKER_CONFIG", Path::new(&home).join(".docker"));
+        }
+        command.env("HOME", user).env_remove("B42_HOME");
+    }
+    let out = command.output().unwrap();
+    // A fake "container" that a failed test left.
+    if let (Some(bin), Ok(boxes)) = (pg_bin(), std::fs::read_dir(notes.path().join("boxes"))) {
+        for left in boxes.flatten() {
+            let _ = Command::new(bin.join("pg_ctl"))
+                .arg("-D")
+                .arg(left.path().join("data"))
+                .args(["-m", "immediate", "stop"])
+                .output();
+        }
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The `b42` of a release: `up` runs `@UP@` and starts `current/b42d`, `down` stops it and runs
+/// `@DOWN@`, `migrate` runs `@MIGRATE@` on the database named, and `install` is the real one.
+/// Each call is noted with the build's name and the home.
 const B42: &str = r#"#!/bin/sh
+echo "@NAME@ $1 $B42_HOME" >>"@CALLS@"
 case "$1" in
 up)
   # What the deploy sets for itself must not reach the daemon.
   [ -z "$B42_DEPLOY_WORKER" ] || exit 1
   # A test makes herdr unreachable: `up` fails, as the real one does then.
   [ ! -f "$B42_HOME/herdr-broken" ] || { echo "herdr cannot reach a pane it lists" >&2; exit 1; }
+  @UP@
   nohup "$B42_HOME/current/b42d" </dev/null >>"$B42_HOME/daemon.log" 2>&1 &
   echo $! >"$B42_HOME/daemon.pid" ;;
 down)
@@ -59,10 +270,13 @@ down)
     pid=$(cat "$B42_HOME/daemon.pid"); kill "$pid" 2>/dev/null
     while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
     rm "$B42_HOME/daemon.pid"
-  fi ;;
+  fi
+  @DOWN@ ;;
 migrate)
   db=$3
   @MIGRATE@ ;;
+install)
+  exec "$B42_BIN" "$@" ;;
 esac
 "#;
 
@@ -77,6 +291,67 @@ while :; do
   sleep 0.3
 done
 "#;
+
+/// Healthy in a rehearsal; on the live instance it exits at once.
+const EXITS_ON_LIVE: &str = r#"#!/bin/sh
+case "$B42_HOME" in */rehearsal) ;; *) echo 'no config' >&2; exit 1 ;; esac
+sha=$(basename "$(cd "$(dirname "$0")" && pwd -P)")
+while :; do
+  psql -qc "insert into daemon_heartbeat (id, at, sha) values (1, now(), '$sha')
+    on conflict (id) do update set at = now(), sha = '$sha'"
+  sleep 0.3
+done
+"#;
+
+/// Healthy in a rehearsal; on the live instance it migrates and never beats.
+const SILENT_ON_LIVE: &str = r#"#!/bin/sh
+db=@DB@
+@MIGRATE@
+case "$B42_HOME" in */rehearsal) ;; *) exec sleep 600 ;; esac
+sha=$(basename "$(cd "$(dirname "$0")" && pwd -P)")
+while :; do
+  psql -qc "insert into daemon_heartbeat (id, at, sha) values (1, now(), '$sha')
+    on conflict (id) do update set at = now(), sha = '$sha'"
+  sleep 0.3
+done
+"#;
+
+/// Healthy; after its migration it runs `note` once, then beats.
+fn noting(note: &str) -> String {
+    HEALTHY.replace("@MIGRATE@\n", &format!("@MIGRATE@\n{note}\n"))
+}
+
+const STEPS: [&str; 10] = [
+    "database",
+    "dump",
+    "restore",
+    "empty",
+    "start old",
+    "stop old",
+    "start new",
+    "stop new",
+    "start old again",
+    "remove",
+];
+
+/// Each of `parts` is in `text`, after the one before it.
+fn assert_in_order(text: &str, parts: &[String]) {
+    let mut rest = text;
+    for part in parts {
+        let at = rest
+            .find(part.as_str())
+            .unwrap_or_else(|| panic!("no `{part}` (in this order) in:\n{text}"));
+        rest = &rest[at + part.len()..];
+    }
+}
+
+/// The line of each step of a passed rehearsal.
+fn passed_steps() -> Vec<String> {
+    STEPS
+        .iter()
+        .map(|step| format!("rehearsal: {step}: passed"))
+        .collect()
+}
 
 struct World {
     _root: tempfile::TempDir,
@@ -158,8 +433,12 @@ impl World {
     }
 
     fn psql(&self) -> String {
+        // A rehearsal has no Docker: there the fakes use the database of their environment.
         format!(
-            "psql() {{ docker exec {} psql -U postgres -v ON_ERROR_STOP=1 -d \"$db\" \"$@\"; }}\n",
+            "psql() {{ case \"$B42_HOME\" in */rehearsal) \
+             command psql -d \"$B42_DATABASE_URL\" -v ON_ERROR_STOP=1 \"$@\" ;; \
+             *) docker exec {} psql -U postgres -v ON_ERROR_STOP=1 -d \"$db\" \"$@\" ;; \
+             esac; }}\n",
             self.container
         )
     }
@@ -175,14 +454,26 @@ impl World {
 
     /// A commit whose release migrates with `migrate` and runs `b42d`.
     fn commit(&self, name: &str, migrate: &str, b42d: &str) -> String {
+        self.commit_with(name, migrate, b42d, ":", ":")
+    }
+
+    /// [`World::commit`] whose `b42` also runs `up` before it starts the daemon and `down`
+    /// after it stopped it.
+    fn commit_with(&self, name: &str, migrate: &str, b42d: &str, up: &str, down: &str) -> String {
         let psql = self.psql();
-        let b42 = B42
-            .replace("#!/bin/sh\n", &format!("#!/bin/sh\n# {name}\n{psql}"))
-            .replace("@MIGRATE@", migrate);
-        let b42d = b42d
-            .replace("#!/bin/sh\n", &format!("#!/bin/sh\n{psql}"))
-            .replace("@DB@", &self.db)
-            .replace("@MIGRATE@", migrate);
+        let calls = self.calls_path().display().to_string();
+        let fill = |text: &str| {
+            text.replace("@DB@", &self.db)
+                .replace("@MIGRATE@", migrate)
+                .replace("@NAME@", name)
+                .replace("@CALLS@", &calls)
+        };
+        let b42 = fill(
+            &B42.replace("#!/bin/sh\n", &format!("#!/bin/sh\n# {name}\n{psql}"))
+                .replace("@UP@", up)
+                .replace("@DOWN@", down),
+        );
+        let b42d = fill(&b42d.replace("#!/bin/sh\n", &format!("#!/bin/sh\n{psql}")));
         script(&self.repo.join("bin/b42"), &b42);
         script(&self.repo.join("bin/b42d"), &b42d);
         git(&self.repo, &["add", "-A"]);
@@ -269,6 +560,145 @@ impl World {
             .await
     }
 
+    fn calls_path(&self) -> PathBuf {
+        self.repo.parent().unwrap().join("calls")
+    }
+
+    /// What the releases' scripts noted.
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.calls_path())
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The notes of the rehearsal's daemons and `b42`, without their home.
+    fn rehearsed(&self) -> Vec<String> {
+        let home = format!(" {}", self.settings.home.join("rehearsal").display());
+        self.calls()
+            .iter()
+            .filter_map(|line| line.strip_suffix(&home).map(str::to_owned))
+            .collect()
+    }
+
+    /// How often the live instance was told to stop.
+    fn live_stops(&self) -> usize {
+        let end = format!(" down {}", self.settings.home.display());
+        self.calls().iter().filter(|l| l.ends_with(&end)).count()
+    }
+
+    fn pid(&self) -> String {
+        std::fs::read_to_string(self.settings.home.join("daemon.pid")).unwrap()
+    }
+
+    /// The logs of all deploys, in the order of their ids.
+    fn logs(&self) -> String {
+        let mut logs: Vec<PathBuf> = std::fs::read_dir(self.settings.home.join("deploys"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "log"))
+            .collect();
+        logs.sort();
+        logs.iter()
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect()
+    }
+
+    /// Note every state that a deploy's row takes and every hold that is set.
+    async fn watch(&self) {
+        self.pool
+            .execute(
+                "create table seen_states (n serial, state text);
+                 create table seen_holds (sha text);
+                 create function see_state() returns trigger language plpgsql as
+                 $$ begin insert into seen_states (state) values (new.state); return new; end $$;
+                 create function see_hold() returns trigger language plpgsql as
+                 $$ begin insert into seen_holds values (new.sha); return new; end $$;
+                 create trigger see_state after insert or update on deploys
+                 for each row execute function see_state();
+                 create trigger see_hold after insert or update on deploy_hold
+                 for each row execute function see_hold();",
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The states the deploys' rows took, a repeated one once.
+    async fn states(&self) -> Vec<String> {
+        let mut states: Vec<String> =
+            sqlx::query_scalar("select state from seen_states order by n")
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+        states.dedup();
+        states
+    }
+
+    /// The body of the one Inbox exception.
+    async fn exception(&self) -> String {
+        let mut bodies: Vec<String> =
+            sqlx::query_scalar("select body from inbox_items where kind = 'exception'")
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        bodies.remove(0)
+    }
+
+    /// The command that installs `new` by hand with the release of `old`.
+    fn install_command(&self, old: &str, new: &str) -> String {
+        format!(
+            "{}/releases/{old}/b42 install {new}",
+            self.settings.home.display()
+        )
+    }
+
+    /// The containers, running or not, with the label of the live home.
+    fn rehearsal_containers(&self) -> String {
+        let filter = format!("label=b42.rehearsal={}", self.settings.home.display());
+        let out = Command::new("docker")
+            .args(["ps", "-a", "--filter", &filter, "--format", "{{.Names}}"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// No rehearsal process, folder (with its dump) or container.
+    fn assert_no_rehearsal_left(&self) {
+        let folder = self.settings.home.join("rehearsal");
+        assert!(!folder.exists(), "the rehearsal folder is left");
+        assert_eq!(self.rehearsal_containers(), "", "a container is left");
+        common::assert_none_left(&folder);
+    }
+
+    /// The deploy of `new` was stopped by its rehearsal at `step`: `old`, whose daemon had the
+    /// process `pid`, never stopped, no hold was set and the Inbox says what to do.
+    async fn assert_blocked(&self, state: State, step: &str, old: &str, new: &str, pid: &str) {
+        let log = self.logs();
+        assert_eq!(state, State::Failed, "{log}");
+        assert_eq!(self.live_stops(), 0, "the live daemon was stopped:\n{log}");
+        assert_eq!(self.pid(), pid, "the live daemon was restarted");
+        assert_eq!(
+            self.scalar("select count(*) from seen_holds").await,
+            0,
+            "a hold was set"
+        );
+        self.runs(old).await;
+        assert_eq!(self.states().await, ["building", "rehearsing", "failed"]);
+        let body = self.exception().await;
+        assert!(body.contains(step), "no step `{step}`: {body}");
+        assert!(body.contains(&self.install_command(old, new)), "{body}");
+        assert!(body.contains("B42_HOME="), "not the default home: {body}");
+        assert!(
+            body.to_lowercase().contains("skips the rehearsal"),
+            "{body}"
+        );
+        self.assert_no_rehearsal_left();
+    }
+
     async fn done(self) {
         self.b42("down");
         self.pool.close().await;
@@ -293,7 +723,16 @@ async fn sys64_deploy_goes_live_or_goes_back() {
         &w.migration(9002),
         "#!/bin/sh\ndb=@DB@\n@MIGRATE@\nexec sleep 600\n",
     );
-    let badmig = w.commit("badmig", "echo 'bad migration' >&2; exit 1", HEALTHY);
+    // Its migration fails where the deploy tries it, on the copy of the live database; the
+    // rehearsal, on a copy without rows, does not see that.
+    let badmig = w.commit(
+        "badmig",
+        "echo 'bad migration' >&2; exit 1",
+        &HEALTHY.replace("@MIGRATE@", "true"),
+    );
+    // These two pass the rehearsal and are unhealthy on the live instance only.
+    let exits_live = w.commit("exits_live", "true", EXITS_ON_LIVE);
+    let silent_live = w.commit("silent_live", &w.migration(9003), SILENT_ON_LIVE);
     w.install_and_start(&first);
     // Ten dumps of earlier deploys, older than any of this run.
     let backups = w.settings.home.join("backups");
@@ -317,8 +756,10 @@ async fn sys64_deploy_goes_live_or_goes_back() {
         1
     );
 
-    // A build that exits at once: back to the old one, no restore.
-    assert_eq!(w.deploy(&exits).await, State::RolledBack);
+    // A build that exits at once: the rehearsal stops it, the old one is never touched.
+    let pid = w.pid();
+    assert_eq!(w.deploy(&exits).await, State::Failed);
+    assert_eq!(w.pid(), pid, "the live daemon was stopped");
     w.runs(&good).await;
     assert_eq!(w.exceptions().await, 1);
     let body: String = sqlx::query_scalar("select body from inbox_items where kind = 'exception'")
@@ -334,12 +775,24 @@ async fn sys64_deploy_goes_live_or_goes_back() {
         .await
         .unwrap();
 
-    // A build that migrates and never beats: the old one and the dump come back.
-    assert_eq!(w.deploy(&silent).await, State::RolledBack);
+    // A build that migrates and never beats: stopped by the rehearsal too.
+    assert_eq!(w.deploy(&silent).await, State::Failed);
+    assert_eq!(w.pid(), pid, "the live daemon was stopped");
     w.runs(&good).await;
-    assert!(!w.table("m9002").await, "the dump is back");
-    assert!(w.table("m9001").await);
+    assert!(!w.table("m9002").await, "the live database was migrated");
     assert_eq!(w.exceptions().await, 2);
+
+    // A build that exits at once on the live instance: back to the old one, no restore.
+    assert_eq!(w.deploy(&exits_live).await, State::RolledBack);
+    w.runs(&good).await;
+    assert_eq!(w.exceptions().await, 3);
+
+    // One that migrates and never beats there: the old one and the dump come back.
+    assert_eq!(w.deploy(&silent_live).await, State::RolledBack);
+    w.runs(&good).await;
+    assert!(!w.table("m9003").await, "the dump is back");
+    assert!(w.table("m9001").await);
+    assert_eq!(w.exceptions().await, 4);
     assert_eq!(
         w.scalar("select count(*) from deploys where state = 'rolled_back'")
             .await,
@@ -411,8 +864,8 @@ async fn bug198_a_deploy_test_that_ends_early_leaves_no_daemon() {
 #[tokio::test(flavor = "multi_thread")]
 async fn sys64_bug175_a_deploy_waits_until_a_finished_step_is_saved() {
     const HOLD_SAVE: i64 = 175;
-    let container = container();
-    let mut w = World::new("save", container.clone().unwrap_or_else(|| "none".into())).await;
+    let Some(container) = container() else { return };
+    let mut w = World::new("save", container).await;
     w.settings.wait_limit = Duration::from_secs(60);
     let old = w.commit("old", "true", HEALTHY);
     let new = w.commit("new", "true", HEALTHY);
@@ -533,7 +986,7 @@ async fn sys64_bug175_a_deploy_waits_until_a_finished_step_is_saved() {
     let mut waiting_since = None;
     let mut ended = None;
     while ended.is_none()
-        && start.elapsed() < Duration::from_secs(30)
+        && start.elapsed() < Duration::from_secs(90)
         && waiting_since.is_none_or(|t: std::time::Instant| t.elapsed() < Duration::from_secs(3))
     {
         ended = tokio::time::timeout(Duration::from_millis(100), &mut running)
@@ -582,10 +1035,12 @@ async fn sys64_bug175_a_deploy_waits_until_a_finished_step_is_saved() {
         Some(State::Waiting),
         "the deploy did not wait for the save of the finished step:\n{log}"
     );
+    assert_in_order(
+        &log,
+        &["rehearsal: remove: passed".into(), "waiting: ".into()],
+    );
     assert!(log.contains("backup: "), "{log}");
-    if container.is_some() {
-        assert_eq!(result, State::Done, "{log}");
-    }
+    assert_eq!(result, State::Done, "{log}");
     assert!(green.is_some(), "the result of the step is saved");
     assert_eq!(fake.with(|f| f.runs.len()), 1, "the step is not run again");
 }
@@ -649,6 +1104,40 @@ async fn sys64_a_deploy_that_died_is_finished_or_undone() {
         release::switch(&w.settings.home, &old).unwrap();
         w.b42("up");
     };
+
+    // While rehearsing: the leftover goes, and the same commit starts afresh.
+    journal(&new, State::Building);
+    let path = journal_path(&w.settings.home);
+    let mut died: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    died["state"] = "rehearsing".into();
+    std::fs::write(&path, serde_json::to_vec(&died).unwrap()).unwrap();
+    sqlx::query("insert into deploys (id, sha, prev_sha, state) values (1, $1, $2, 'rehearsing')")
+        .bind(&new)
+        .bind(&old)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let folder = w.settings.home.join("rehearsal");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("live.dump"), "rows").unwrap();
+    assert_eq!(w.deploy(&new).await, State::Done, "rehearsing");
+    w.runs(&new).await;
+    w.assert_no_rehearsal_left();
+    assert_eq!(
+        w.scalar("select count(*) from deploys where id = 1 and state = 'failed'")
+            .await,
+        1,
+        "the dead deploy is given up"
+    );
+    assert_in_order(
+        &w.logs(),
+        &[
+            "stopped while rehearsing".into(),
+            "rehearsal: start old again: passed".into(),
+        ],
+    );
+    back_to_old();
 
     // Before the switch: the hold goes, and the same commit starts afresh.
     for state in [State::Building, State::Waiting, State::Backup, State::Trial] {
@@ -878,4 +1367,541 @@ async fn sys64_bug243_a_failed_rollback_is_ended_by_abandon() {
     abandon(&w.settings).await.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
     w.done().await;
+}
+
+/// Demo "A good build is rehearsed, then goes live".
+#[tokio::test]
+async fn a_good_build_is_rehearsed_then_goes_live() {
+    let Some(container) = container() else { return };
+    let w = World::new("rehearsed", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    w.watch().await;
+
+    assert_eq!(w.deploy(&new).await, State::Done, "{}", w.logs());
+
+    w.runs(&new).await;
+    assert_eq!(
+        w.states().await,
+        [
+            "building",
+            "rehearsing",
+            "waiting",
+            "backup",
+            "trial",
+            "switching",
+            "checking",
+            "done"
+        ]
+    );
+    let mut order = vec!["building: ".to_owned(), "rehearsing: ".to_owned()];
+    order.extend(passed_steps());
+    order.extend(["waiting: ".to_owned(), "switching: ".to_owned()]);
+    assert_in_order(&w.logs(), &order);
+    // Every start and stop of the rehearsal comes before the live instance is told to stop.
+    let calls = w.calls();
+    let stop = format!("old down {}", w.settings.home.display());
+    let live_stop = calls.iter().position(|l| *l == stop).expect("a live stop");
+    let rehearsal = w.settings.home.join("rehearsal").display().to_string();
+    let last = calls
+        .iter()
+        .rposition(|l| l.ends_with(&rehearsal))
+        .expect("no rehearsal ran");
+    assert!(last < live_stop, "{calls:#?}");
+    assert_eq!(w.exceptions().await, 0);
+    w.assert_no_rehearsal_left();
+    let dumps: Vec<PathBuf> = std::fs::read_dir(w.settings.home.join("backups"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(dumps.len(), 1, "only the backup: {dumps:?}");
+    w.done().await;
+}
+
+/// Demo "A build with a migration passes the rehearsal".
+#[tokio::test]
+async fn a_build_with_a_migration_passes_the_rehearsal_and_goes_live() {
+    let Some(container) = container() else { return };
+    let w = World::new("rehearsed_mig", container).await;
+    let note = |name: &str| {
+        noting(&format!(
+            "echo \"{name} daemon m=$(psql -Atc \"select to_regclass('m9001') is not null\") \
+             $B42_HOME\" >>\"@CALLS@\""
+        ))
+    };
+    let old = w.commit("old", "true", &note("old"));
+    let new = w.commit("new", &w.migration(9001), &note("new"));
+    w.install_and_start(&old);
+
+    assert_eq!(w.deploy(&new).await, State::Done, "{}", w.logs());
+
+    let daemons: Vec<String> = w
+        .rehearsed()
+        .into_iter()
+        .filter(|l| l.contains(" daemon "))
+        .collect();
+    assert_eq!(
+        daemons,
+        ["old daemon m=f", "new daemon m=t", "old daemon m=f"],
+        "old, new migrating the copy, old on the restored dump"
+    );
+    assert_in_order(&w.logs(), &passed_steps());
+    w.runs(&new).await;
+    assert!(w.table("m9001").await);
+    w.assert_no_rehearsal_left();
+    w.done().await;
+}
+
+/// Demo "A build that starts no daemon never reaches live".
+#[tokio::test]
+async fn a_build_that_starts_no_daemon_never_reaches_live() {
+    let Some(container) = container() else { return };
+    let w = World::new("nodaemon", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit_with(
+        "new",
+        "true",
+        HEALTHY,
+        "echo 'last-words-of-the-new-build' >>\"$B42_HOME/daemon.log\"; exit 0",
+        ":",
+    );
+    w.install_and_start(&old);
+    w.watch().await;
+    let pid = w.pid();
+
+    let state = w.deploy(&new).await;
+
+    w.assert_blocked(state, "start new", &old, &new, &pid).await;
+    let body = w.exception().await;
+    assert!(body.contains("no heartbeat"), "no reason: {body}");
+    assert!(
+        body.contains("last-words-of-the-new-build"),
+        "no last log lines: {body}"
+    );
+    w.done().await;
+}
+
+/// Demo "A rollback that cannot work never reaches live".
+#[tokio::test]
+async fn a_rollback_that_cannot_work_never_reaches_live() {
+    let Some(container) = container() else { return };
+    let w = World::new("noback", container).await;
+    // The old build starts once, but not again after the new one has run in its home.
+    let old = w.commit(
+        "old",
+        "true",
+        &noting("[ ! -f \"$B42_HOME/new-ran\" ] || { echo 'cannot start again' >&2; exit 1; }"),
+    );
+    let new = w.commit("new", "true", &noting(": >\"$B42_HOME/new-ran\""));
+    w.install_and_start(&old);
+    w.watch().await;
+    let pid = w.pid();
+
+    let state = w.deploy(&new).await;
+
+    w.assert_blocked(state, "start old again", &old, &new, &pid)
+        .await;
+    let body = w.exception().await;
+    assert!(body.contains("cannot start again"), "{body}");
+    w.done().await;
+}
+
+/// Demo "The rehearsal acts on nothing".
+#[tokio::test]
+async fn the_rehearsal_of_a_deploy_acts_on_nothing() {
+    let child = Child {
+        env: vec![("GH_TOKEN", "the-live-token")],
+        ..Child::default()
+    };
+    let Some(container) = container_with(child) else {
+        return;
+    };
+    let w = World::new("inert", container).await;
+    let probe = "case \"$B42_HOME\" in */rehearsal)\n\
+         n=$(psql -Atc \"select (select count(*) from repos) || ' ' || \
+         (select count(*) from step_runs) || ' ' || (select count(*) from queue_entries)\")\n\
+         echo \"rows $n $B42_HOME\" >>\"@CALLS@\"\n\
+         for p in gh git docker claude codex; do\n\
+         if \"$p\" --version >/dev/null 2>&1; then r=ran; else r=refused; fi\n\
+         echo \"$p $r $B42_HOME\" >>\"@CALLS@\"\n\
+         done\n\
+         echo \"token=${GH_TOKEN-unset} $B42_HOME\" >>\"@CALLS@\" ;;\n\
+         esac";
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", &noting(probe));
+    w.install_and_start(&old);
+    for sql in [
+        "insert into repos (name, github) values ('one', 'someone/one')",
+        "insert into bugs (repo_id, issue_number, title, state) \
+         select id, 7, 'a bug', 'recorded' from repos",
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         select id, 'reproduce', 'h', 'running' from bugs",
+        "insert into queue_entries (repo_id, pr_number, branch, state) \
+         select id, 3, 'b', 'queued' from repos",
+    ] {
+        w.pool.execute(sql).await.unwrap();
+    }
+    let rows = || async {
+        let mut all: Vec<Vec<String>> = Vec::new();
+        for table in ["repos", "bugs", "step_runs", "queue_entries"] {
+            let sql = format!("select t::text from {table} t order by 1");
+            all.push(sqlx::query_scalar(&sql).fetch_all(&w.pool).await.unwrap());
+        }
+        all
+    };
+    let before = rows().await;
+    // The container of the `running` step run; only the real Docker can have one.
+    let step = format!("b42-step-of-a-deploy-test-{}", std::process::id());
+    let real = w.container != "the-live";
+    let docker = |args: &[&str]| {
+        let out = Command::new("docker").args(args).output().unwrap();
+        assert!(out.status.success(), "docker {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    if real {
+        let image = docker(&["inspect", "-f", "{{.Image}}", &w.container]);
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &step,
+            "--entrypoint",
+            "sleep",
+            &image,
+            "600",
+        ]);
+    }
+
+    // The running step then keeps the deploy from going further than its wait.
+    let state = w.deploy(&new).await;
+
+    let still_runs = real.then(|| docker(&["inspect", "-f", "{{.State.Running}}", &step]));
+    if real {
+        docker(&["rm", "-f", "-v", &step]);
+    }
+    let log = w.logs();
+    assert_eq!(state, State::Failed, "{log}");
+    let mut order = passed_steps();
+    order.push("still 1 steps running".into());
+    assert_in_order(&log, &order);
+    let probed: Vec<String> = w
+        .rehearsed()
+        .into_iter()
+        .filter(|l| !l.starts_with("old ") && !l.starts_with("new "))
+        .collect();
+    assert_eq!(
+        probed,
+        [
+            "rows 0 0 0",
+            "gh refused",
+            "git refused",
+            "docker refused",
+            "claude refused",
+            "codex refused",
+            "token=unset"
+        ]
+    );
+    if let Some(still_runs) = still_runs {
+        assert_eq!(still_runs, "true", "the container of the live run");
+    }
+    // Only the three calls of this test name the live run's container.
+    let docker_calls = std::fs::read_to_string(notes().join("docker.args")).unwrap();
+    let named = docker_calls.lines().filter(|l| l.contains(&step)).count();
+    assert_eq!(named, if real { 3 } else { 0 }, "{docker_calls}");
+    assert_eq!(rows().await, before, "the live rows");
+    w.done().await;
+}
+
+/// Demo "No known password opens the copy": on the copy that a deploy rehearses on. The login
+/// from another container is checked in `rehearsal.rs`.
+#[tokio::test]
+async fn no_known_password_opens_the_copy_a_deploy_rehearses_on() {
+    let Some(container) = container() else { return };
+    let w = World::new("password", container).await;
+    let probe = "case \"$B42_HOME\" in */rehearsal)\n\
+         url=$(echo \"$B42_DATABASE_URL\" | sed 's#//[^@]*@#//postgres@#')\n\
+         if psql -c 'select 1' >/dev/null 2>&1; then r=opened; else r=refused; fi\n\
+         echo \"own $r $B42_HOME\" >>\"@CALLS@\"\n\
+         if PGPASSWORD=b42test command psql -w -d \"$url\" -c 'select 1' >/dev/null 2>&1\n\
+         then r=opened; else r=refused; fi\n\
+         echo \"b42test $r $B42_HOME\" >>\"@CALLS@\"\n\
+         if command psql -w -d \"$url\" -c 'select 1' >/dev/null 2>&1\n\
+         then r=opened; else r=refused; fi\n\
+         echo \"none $r $B42_HOME\" >>\"@CALLS@\" ;;\n\
+         esac";
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", &noting(probe));
+    w.install_and_start(&old);
+
+    assert_eq!(w.deploy(&new).await, State::Done, "{}", w.logs());
+
+    let logins: Vec<String> = w
+        .rehearsed()
+        .into_iter()
+        .filter(|l| l.ends_with(" opened") || l.ends_with(" refused"))
+        .collect();
+    assert_eq!(logins, ["own opened", "b42test refused", "none refused"]);
+    let copies: i64 = sqlx::query_scalar("select count(*) from pg_database where datname like $1")
+        .bind(format!("{}\\_%", w.db))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(copies, 0, "test-db holds a copy of live");
+    w.assert_no_rehearsal_left();
+    w.done().await;
+}
+
+/// Demo "A blocked deploy is installed by hand".
+#[tokio::test]
+async fn a_blocked_deploy_is_installed_by_hand_with_the_command_of_the_inbox_item() {
+    let Some(container) = container() else { return };
+    let w = World::new("byhand", container).await;
+    // The old build cannot restart: its daemon does not start anew, here in the rehearsal.
+    let old = w.commit_with(
+        "old",
+        "true",
+        &noting("case \"$B42_HOME\" in */rehearsal) echo 'cannot restart' >&2; exit 1 ;; esac"),
+        ":",
+        "case \"$B42_HOME\" in */rehearsal) ;; *) db=@DB@; \
+         psql -qc 'create table if not exists at_stop ()' ;; esac",
+    );
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    w.watch().await;
+    let pid = w.pid();
+
+    let state = w.deploy(&new).await;
+    w.assert_blocked(state, "start old", &old, &new, &pid).await;
+    let body = w.exception().await;
+    assert!(!body.contains("start old again: "), "{body}");
+    assert!(!w.table("at_stop").await);
+
+    // The command as the item gives it.
+    let install = format!("b42 install {new}");
+    let line = body
+        .lines()
+        .find(|l| l.contains(&install) && l.contains("B42_HOME="))
+        .unwrap_or_else(|| panic!("no line with B42_HOME= and `{install}`: {body}"));
+    let from = line.find("B42_HOME=").unwrap();
+    let to = line.find(&install).unwrap() + install.len();
+    let url = std::env::var("B42_TEST_DATABASE_URL").unwrap();
+    let (server, _) = url.rsplit_once('/').unwrap();
+    let out = Command::new("sh")
+        .args(["-c", &line[from..to]])
+        .env("B42_BIN", env!("CARGO_BIN_EXE_b42"))
+        .env("B42_DATABASE_URL", format!("{server}/{}", w.db))
+        .env("B42_DB_CONTAINER", &w.container)
+        .env("B42_CONFIG", w.settings.home.join("no-config.toml"))
+        .env("XDG_CONFIG_HOME", w.settings.home.join("xdg"))
+        .env_remove("B42_HOME")
+        .env_remove("B42_DEPLOY_WORKER")
+        .env_remove("B42_SUPERVISED")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}: {out:?}", &line[from..to]);
+
+    assert!(w.live_stops() >= 1, "the old build was not stopped");
+    w.runs(&new).await;
+    let dumps: Vec<PathBuf> = std::fs::read_dir(w.settings.home.join("backups"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(dumps.len(), 1, "{dumps:?}");
+    let list = Command::new("docker")
+        .args(["exec", "-i", &w.container, "pg_restore", "-l"])
+        .stdin(std::fs::File::open(&dumps[0]).unwrap())
+        .output()
+        .unwrap();
+    assert!(list.status.success(), "{list:?}");
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(
+        list.contains("at_stop"),
+        "the backup was taken before the old build stopped: {list}"
+    );
+    w.done().await;
+}
+
+/// SYS-134: the default home needs no `B42_HOME=` before the command.
+#[tokio::test]
+async fn the_command_of_a_default_home_has_no_b42_home_before_it() {
+    let child = Child {
+        own_home: true,
+        ..Child::default()
+    };
+    let Some(container) = container_with(child) else {
+        return;
+    };
+    let mut w = World::new("defaulthome", container).await;
+    let user = PathBuf::from(std::env::var_os("HOME").unwrap());
+    w.settings.home = user.join(".local/share/bureau42");
+    std::fs::create_dir_all(&w.settings.home).unwrap();
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit_with("new", "true", HEALTHY, "exit 0", ":");
+    w.install_and_start(&old);
+
+    assert_eq!(w.deploy(&new).await, State::Failed, "{}", w.logs());
+
+    let body = w.exception().await;
+    assert!(body.contains(&w.install_command(&old, &new)), "{body}");
+    assert!(!body.contains("B42_HOME="), "{body}");
+    w.done().await;
+}
+
+/// SYS-134: a rehearsal that cannot make its container counts as failed.
+#[tokio::test]
+async fn a_rehearsal_without_a_container_ends_the_deploy_as_failed() {
+    let Some(container) = container() else { return };
+    let w = World::new("nocontainer", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    w.watch().await;
+    let pid = w.pid();
+    std::fs::write(notes().join("no-run"), "").unwrap();
+
+    let state = w.deploy(&new).await;
+
+    w.assert_blocked(state, "database", &old, &new, &pid).await;
+    w.done().await;
+}
+
+/// SYS-134: a rehearsal that finds no herdr counts as failed.
+#[tokio::test]
+async fn a_rehearsal_without_a_herdr_ends_the_deploy_as_failed() {
+    let child = Child {
+        no_herdr: true,
+        ..Child::default()
+    };
+    let Some(container) = container_with(child) else {
+        return;
+    };
+    let path = std::env::var_os("PATH").unwrap();
+    if std::env::split_paths(&path).any(|dir| dir.join("herdr").exists()) {
+        eprintln!("skipped: herdr cannot be hidden");
+        return;
+    }
+    let w = World::new("noherdr", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    w.watch().await;
+    let pid = w.pid();
+
+    let state = w.deploy(&new).await;
+
+    let log = w.logs();
+    assert_eq!(state, State::Failed, "{log}");
+    assert_eq!(w.live_stops(), 0, "{log}");
+    assert_eq!(w.pid(), pid);
+    assert_eq!(w.scalar("select count(*) from seen_holds").await, 0);
+    w.runs(&old).await;
+    let body = w.exception().await;
+    assert!(body.contains("herdr"), "{body}");
+    assert!(body.contains(&w.install_command(&old, &new)), "{body}");
+    w.assert_no_rehearsal_left();
+    w.done().await;
+}
+
+/// SYS-136: a leftover rehearsal is removed before anything else.
+#[tokio::test]
+async fn a_leftover_rehearsal_is_removed_before_anything_else() {
+    let Some(container) = container() else { return };
+    let mut w = World::new("leftover", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    let folder = w.settings.home.join("rehearsal");
+    let leave = || {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("live.dump"), "rows").unwrap();
+    };
+
+    // Before the commit is even looked for.
+    leave();
+    let unknown = "0000000000000000000000000000000000000000";
+    assert!(deploy(&w.settings, Some(unknown), &Quiet).await.is_err());
+    assert!(!folder.exists(), "the leftover rehearsal is still there");
+
+    // A build that fails never comes to a rehearsal, and there is no release to install.
+    leave();
+    w.settings.cargo = "false".into();
+    assert_eq!(w.deploy(&new).await, State::Failed);
+    assert!(!folder.exists(), "the leftover rehearsal is still there");
+    let body = w.exception().await;
+    assert!(!body.contains("b42 install"), "{body}");
+    w.runs(&old).await;
+    w.done().await;
+}
+
+/// The story's "Done when": real builds with a real herdr where both are there.
+#[tokio::test]
+async fn real_builds_are_rehearsed_with_a_real_herdr_where_both_are_there() {
+    let Some(container) = container() else { return };
+    let w = World::new("real", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    // A deploy rehearses; the real builds below go through the same rehearsal.
+    assert_eq!(w.deploy(&new).await, State::Done, "{}", w.logs());
+    assert_in_order(&w.logs(), &passed_steps());
+
+    let stand_in = notes().join("bin");
+    let herdr = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .filter(|dir| *dir != stand_in)
+        .map(|dir| dir.join("herdr"))
+        .find(|p| p.is_file());
+    let b42 = PathBuf::from(env!("CARGO_BIN_EXE_b42"));
+    let b42d = b42.with_file_name("b42d");
+    let Some(herdr) = herdr.filter(|_| b42d.is_file()) else {
+        eprintln!("real builds not rehearsed: no herdr, or no b42d beside b42");
+        w.done().await;
+        return;
+    };
+    let built = notes().join("built");
+    std::fs::create_dir_all(&built).unwrap();
+    std::fs::copy(&b42, built.join("b42")).unwrap();
+    std::fs::copy(&b42d, built.join("b42d")).unwrap();
+    let (a, b) = ("e".repeat(40), "f".repeat(40));
+    let home = &w.settings.home;
+    release::install(home, &a, &built).unwrap();
+    release::install(home, &b, &built).unwrap();
+    let live = Target {
+        home: home.clone(),
+        env: Environment::Deploy(Vec::new()),
+        database: w.settings.database.clone(),
+        container: w.container.clone(),
+        dump: home.join("backups/none.dump"),
+        log: home.join("deploys/real.log"),
+        deadline: None,
+    };
+    let lines = std::sync::Mutex::new(Vec::new());
+    let log = |line: &str| lines.lock().unwrap().push(line.to_owned());
+    let limits = Limits {
+        all: Duration::from_secs(90),
+        remove: Duration::from_secs(20),
+        heartbeat: Duration::from_secs(30),
+    };
+    let id = i64::from(std::process::id());
+    let result = Rehearsal::new(live, id, &a, &b, herdr, Vec::new())
+        .run(limits, &log)
+        .await;
+    let lines = lines.into_inner().unwrap();
+    result.unwrap_or_else(|f| panic!("{f:?}\n{lines:#?}"));
+    w.assert_no_rehearsal_left();
+    w.done().await;
+}
+
+#[test]
+fn the_readme_tells_of_the_rehearsal_under_deploy() {
+    let readme =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+    let deploy = readme
+        .split_once("\n### Deploy\n")
+        .expect("README has a Deploy section")
+        .1;
+    let deploy = deploy.split("\n### ").next().unwrap();
+    let deploy = deploy.split("\n## ").next().unwrap();
+    assert!(deploy.to_lowercase().contains("rehearsal"), "{deploy}");
 }

@@ -36,6 +36,24 @@ pub struct PlanView {
     /// The requirements the features fulfil and those linked from them, by the repository's
     /// name and the requirement's id.
     pub requirements: BTreeMap<(String, String), Requirement>,
+    /// Every bug that is neither done nor dropped, in the order of the list `bugs`.
+    pub bugs: Vec<Bug>,
+}
+
+/// One line of the list `bugs`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bug {
+    /// The bug's row id, what `plan_view` holds.
+    pub id: i64,
+    /// The GitHub issue number: `#7`.
+    pub issue: i32,
+    /// `demo#7`.
+    pub reference: String,
+    pub title: String,
+    /// The bug's state as stored.
+    pub state: String,
+    /// It is the bug put first.
+    pub chosen: bool,
 }
 
 /// The name of the feature's repository.
@@ -61,6 +79,20 @@ impl PlanView {
             format!("F{}", feature.issue)
         } else {
             feature.reference.clone()
+        }
+    }
+
+    /// `#7`; with the repository (`demo#7`) once the tab holds more than one.
+    pub fn short_bug(&self, bug: &Bug) -> String {
+        fn of(bug: &Bug) -> &str {
+            bug.reference.rsplit_once('#').map_or("", |(r, _)| r)
+        }
+        let mine = of(bug);
+        if self.features().all(|f| repo_name(f) == mine) && self.bugs.iter().all(|b| of(b) == mine)
+        {
+            format!("#{}", bug.issue)
+        } else {
+            bug.reference.clone()
         }
     }
 }
@@ -171,6 +203,15 @@ pub trait Shared {
     fn set_window(&mut self, _link: Option<&str>, _open: Option<&str>) -> anyhow::Result<()> {
         Ok(())
     }
+    /// The id of the selected bug (`plan_view.bug_id`), if one is stored.
+    fn selected_bug(&mut self) -> anyhow::Result<Option<i64>> {
+        Ok(None)
+    }
+    /// Store the selected bug instead of the selected feature. A pane selects only a bug that
+    /// is stored, so without an own method the selection stays on the features.
+    fn select_bug(&mut self, _bug: i64) -> anyhow::Result<()> {
+        anyhow::bail!("this pane shares no bug")
+    }
 }
 
 /// What the planning keys write through (arc42 05 "One rule for both ways in"): one method per
@@ -262,11 +303,20 @@ struct At {
     feature: i64,
 }
 
+/// What `j`, `k`, `h` or `l` moves to.
+#[derive(Clone, Copy)]
+enum To {
+    Feature(i64),
+    Bug(i64),
+}
+
 /// The state of a pane of the Plan tab: the data and the selection.
 #[derive(Default)]
 pub struct PlanApp {
     pub view: PlanView,
     selected: Option<i64>,
+    /// The selected bug; while it is in the list, no feature is selected.
+    bug: Option<i64>,
     pub message: Option<String>,
     shared: Option<Box<dyn Shared>>,
     read_at: Option<Instant>,
@@ -483,8 +533,21 @@ impl PlanApp {
             .copied()
     }
 
-    /// The selected feature and its row.
+    /// Where the selected bug stands in the list.
+    fn bug_at(&self) -> Option<usize> {
+        self.view.bugs.iter().position(|b| Some(b.id) == self.bug)
+    }
+
+    /// The selected bug.
+    pub fn selected_bug(&self) -> Option<&Bug> {
+        self.bug_at().map(|i| &self.view.bugs[i])
+    }
+
+    /// The selected feature and its row; `None` while a bug is selected.
     pub fn selected(&self) -> Option<(&MilestoneNode, &Feature)> {
+        if self.bug_at().is_some() {
+            return None;
+        }
         let at = self.at()?;
         let milestone = &self.view.milestones[at.row];
         let feature = milestone.features.iter().find(|f| f.id == at.feature)?;
@@ -507,15 +570,29 @@ impl PlanApp {
         None
     }
 
-    /// `j`/`k`: the card below or above in the same column, also in another row.
+    /// `j`/`k`: the card below or above in the same column, also in another row. When the column
+    /// has none that way, a card of the next row that way that has one, in the nearest column
+    /// (ties: the left one): its first card going down, its last going up.
     fn along(&self, from: At, step: isize) -> Option<i64> {
-        let column: Vec<At> = self
-            .places()
-            .into_iter()
-            .filter(|p| p.column == from.column)
-            .collect();
-        let i = column.iter().position(|p| p.feature == from.feature)?;
-        column.get(i.checked_add_signed(step)?).map(|p| p.feature)
+        let mut places = self.places();
+        // Going up is going down the list backwards.
+        if step < 0 {
+            places.reverse();
+        }
+        let ahead = places
+            .iter()
+            .skip_while(|p| p.feature != from.feature)
+            .skip(1);
+        ahead
+            .clone()
+            .find(|p| p.column == from.column)
+            .or_else(|| {
+                ahead.filter(|p| p.row != from.row).min_by_key(|p| {
+                    let row = p.row.abs_diff(from.row);
+                    (row, p.column.abs_diff(from.column), p.column)
+                })
+            })
+            .map(|p| p.feature)
     }
 
     /// The requirement `id` of the selected feature's repository.
@@ -626,30 +703,75 @@ impl PlanApp {
             self.plan(c);
             return false;
         }
-        let Some(from) = self.at() else {
-            return false;
-        };
-        let to = match key {
-            Key::Down => self.along(from, 1),
-            Key::Up => self.along(from, -1),
-            Key::Char('l') => self.across(from, 1),
-            Key::Char('h') => self.across(from, -1),
-            _ => None,
-        };
-        if let Some(to) = to {
-            self.selected = Some(to);
-            if let Some(shared) = self.shared.as_mut() {
-                if let Err(e) = shared.select(to) {
-                    self.message = Some(format!("selection not shared: {e:#}"));
-                }
-                self.read_at = Some(Instant::now());
-            }
-            // The links were the other feature's.
-            if self.link.is_some() || self.open.is_some() {
-                self.show(None, None);
-            }
+        if let Some(to) = self.target(key) {
+            self.select(to);
         }
         false
+    }
+
+    /// Where a movement key leads. The list `bugs` comes after the cards: `j` with no card
+    /// below reaches its first bug, `k` on that bug goes back to the feature.
+    fn target(&self, key: Key) -> Option<To> {
+        let bugs = &self.view.bugs;
+        if let Some(i) = self.bug_at() {
+            let bug = |i: usize| bugs.get(i).map(|b| To::Bug(b.id));
+            return match key {
+                Key::Down => bug(i + 1),
+                Key::Up => match i.checked_sub(1) {
+                    Some(above) => bug(above),
+                    // The feature selected before, else the last card.
+                    None => {
+                        let places = self.places();
+                        places
+                            .iter()
+                            .find(|p| Some(p.feature) == self.selected)
+                            .or(places.last())
+                            .map(|p| To::Feature(p.feature))
+                    }
+                },
+                _ => None,
+            };
+        }
+        let first_bug = || bugs.first().map(|b| To::Bug(b.id));
+        let Some(from) = self.at() else {
+            return first_bug().filter(|_| key == Key::Down);
+        };
+        let feature = |id: Option<i64>| id.map(To::Feature);
+        match key {
+            Key::Down => feature(self.along(from, 1)).or_else(first_bug),
+            Key::Up => feature(self.along(from, -1)),
+            Key::Char('l') => feature(self.across(from, 1)),
+            Key::Char('h') => feature(self.across(from, -1)),
+            _ => None,
+        }
+    }
+
+    /// Select from a key and share it. A bug that cannot be stored is not selected.
+    fn select(&mut self, to: To) {
+        if let Some(shared) = self.shared.as_mut() {
+            let stored = match to {
+                To::Feature(id) => shared.select(id),
+                To::Bug(id) => shared.select_bug(id),
+            };
+            self.read_at = Some(Instant::now());
+            if let Err(e) = stored {
+                self.message = Some(format!("selection not shared: {e:#}"));
+                if matches!(to, To::Bug(_)) {
+                    return;
+                }
+            }
+        }
+        match to {
+            To::Feature(id) => {
+                self.selected = Some(id);
+                self.bug = None;
+            }
+            To::Bug(id) => self.bug = Some(id),
+        }
+        // The links were the other feature's.
+        if self.link.is_some() || self.open.is_some() {
+            self.show(None, None);
+        }
     }
 
     /// Read what the panes share; `true` when the selection changed.
@@ -659,6 +781,7 @@ impl PlanApp {
         };
         self.read_at = Some(Instant::now());
         let selected = shared.selected();
+        let bug = shared.selected_bug();
         match shared.window() {
             Ok((link, open)) if (&link, &open) != (&self.link, &self.open) => {
                 self.take_window(link, open);
@@ -666,21 +789,28 @@ impl PlanApp {
             Ok(_) => {}
             Err(e) => self.message = Some(format!("window not read: {e:#}")),
         }
+        let mut changed = false;
         match selected {
             Ok(Some(id)) if self.selected != Some(id) => {
                 self.selected = Some(id);
-                true
+                changed = true;
             }
-            Ok(_) => false,
-            Err(e) => {
-                self.message = Some(format!("selection not read: {e:#}"));
-                false
-            }
+            Ok(_) => {}
+            Err(e) => self.message = Some(format!("selection not read: {e:#}")),
         }
+        match bug {
+            Ok(bug) if bug != self.bug => {
+                self.bug = bug;
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(e) => self.message = Some(format!("selection not read: {e:#}")),
+        }
+        changed
     }
 
     /// Take the other pane's selection; `true` when the data must be loaded again: after a write,
-    /// or when the selection is a feature this pane does not have yet.
+    /// or when the selection is a feature or bug this pane does not have yet.
     pub fn sync(&mut self) -> bool {
         if std::mem::take(&mut self.written) {
             return true;
@@ -688,7 +818,10 @@ impl PlanApp {
         if self.read_at.is_some_and(|t| t.elapsed() < SYNC) || !self.read() {
             return false;
         }
-        !self.view.features().any(|f| Some(f.id) == self.selected)
+        match self.bug {
+            Some(_) => self.bug_at().is_none(),
+            None => !self.view.features().any(|f| Some(f.id) == self.selected),
+        }
     }
 }
 

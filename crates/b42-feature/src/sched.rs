@@ -18,6 +18,13 @@
 //!   features. With no slot or a held window nothing changes and a later pass asks again. The
 //!   runner asks the window once more, counting the runs in flight
 //!   (`b42_store::usage::guard`);
+//! - while bureau42 is paused no story gets a slot, so no run starts and every story keeps its
+//!   state; a run in flight finishes (SYS-171);
+//! - a story with an unsettled question is held (SYS-142): no run starts for it and it holds no
+//!   slot. A `satisfied` one is not done until the question is settled, which this scheduler
+//!   does ([`StoryStepper::gate`]);
+//! - a story the cap leaves without a slot is logged once per wait, and since when it has
+//!   waited is kept in `stories.slot_wait_since` for the stuck-check (#259);
 //! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
 //!   feature is `built` (SYS-41);
 //! - when a story is `dropped` and no other story can move on, one Inbox item asks the owner
@@ -71,6 +78,22 @@ pub const GO_ON_WITHOUT: &str = "go on without";
 /// A tick that keeps advancing stops after this many, until the next pass.
 const MAX_TICKS_PER_STORY: usize = 8;
 
+/// SQL, true when the next tick of the row of `stories` called `s` starts a run: Test, Build
+/// or Resolve.
+pub const NEEDS_RUN: &str = "(s.state = 'ready' \
+     or (s.state = 'building' and s.green_sha is null) \
+     or (s.state = 'queued' and s.queue_entry_id is null and s.input is not null))";
+
+/// What [`Slots::take`] says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    Taken,
+    /// The cap is reached: the story waits.
+    Full,
+    /// A deploy, a pause, a bug put first or the plan window holds every new run.
+    Held,
+}
+
 /// Does one unit of work for one story (B2's `StoryLane::tick`). A story handed over is `ready`
 /// or already `testing`/`building`; the stepper moves it on. Returns
 /// [`PlanWindowHeld`](b42_bug::ports::PlanWindowHeld) (as an
@@ -82,6 +105,11 @@ pub trait StoryStepper: Send + Sync {
         true
     }
     async fn tick(&self, feature_id: i64, story_id: &str) -> Result<Outcome>;
+    /// Write the owner's answers that are in, then say whether a question still holds the
+    /// story (SYS-142).
+    async fn gate(&self, _feature_id: i64, _story_id: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Does one unit of work of the Accept lane for one `built` feature (G4 B2, `AcceptLane::tick`).
@@ -173,12 +201,14 @@ struct StoryRow {
     state: String,
     /// Dropped, and the owner said to go on without it.
     left_out: bool,
+    /// `satisfied`, with a question that is not settled.
+    unsettled: bool,
 }
 
 impl StoryRow {
     /// Nothing of it is left to wait for before the feature is `built`.
     fn done(&self) -> bool {
-        self.state == SHIPPED || self.state == SATISFIED || self.left_out
+        self.state == SHIPPED || (self.state == SATISFIED && !self.unsettled) || self.left_out
     }
 }
 
@@ -256,13 +286,16 @@ impl Scheduler {
         Ok(got)
     }
 
-    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already.
+    /// Drive the Accept step of every `built` feature of `repo_id` that is not driven already,
+    /// and of every `accepted` one whose issue is still to be closed (#319).
     async fn run_accepts(&self, repo_id: i64) -> Result<()> {
         let Some(acceptor) = &self.acceptor else {
             return Ok(());
         };
         let ids: Vec<i64> = sqlx::query_scalar(
-            "select id from features where repo_id = $1 and state = 'built' order by id",
+            "select f.id from features f left join accepts a on a.feature_id = f.id \
+             where f.repo_id = $1 and (f.state = 'built' or (f.state = 'accepted' \
+             and a.pr_number is not null and not a.issue_closed)) order by f.id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
@@ -276,6 +309,15 @@ impl Scheduler {
     }
 
     async fn run_stories(&self, repo_id: i64) -> Result<()> {
+        // A wait ends also without a slot: the story, or its feature, moved on.
+        sqlx::query(&format!(
+            "update stories s set slot_wait_since = null from features f \
+             where f.id = s.feature_id and f.repo_id = $1 and s.slot_wait_since is not null \
+             and not (f.state in ('planned', 'building') and {NEEDS_RUN})"
+        ))
+        .bind(repo_id)
+        .execute(&self.pool)
+        .await?;
         let ids: Vec<i64> = sqlx::query_scalar(
             "select id from features where repo_id = $1 and state in ('planned', 'building') \
              order by id",
@@ -335,6 +377,7 @@ impl Scheduler {
                 after,
                 state,
                 left_out,
+                unsettled: false,
             })
             .collect())
     }
@@ -360,10 +403,19 @@ impl Scheduler {
                 .await;
         }
 
-        // waiting -> ready: every `after` story is shipped or satisfied.
+        // No lane ticks a `satisfied` story: settle its questions here.
+        for s in stories.iter_mut().filter(|s| s.state == SATISFIED) {
+            s.unsettled = match Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
+                Some(_claim) => held(self.stepper.as_ref(), id, &s.id).await,
+                // Its task has not ended yet: a later pass looks.
+                None => true,
+            };
+        }
+
+        // waiting -> ready: every `after` story is shipped or satisfied, with no open question.
         let shipped: HashSet<String> = stories
             .iter()
-            .filter(|s| s.state == SHIPPED || s.state == SATISFIED)
+            .filter(|s| s.state == SHIPPED || (s.state == SATISFIED && !s.unsettled))
             .map(|s| s.id.clone())
             .collect();
         for s in stories.iter_mut().filter(|s| s.state == WAITING) {
@@ -385,7 +437,9 @@ impl Scheduler {
         }
 
         // A story is dropped and no other can move on: every unfinished one waits for it.
+        // A story may also wait for an answer: then nothing is stuck yet.
         let stuck = stories.iter().any(|s| s.state == DROPPED)
+            && !stories.iter().any(|s| s.unsettled)
             && stories
                 .iter()
                 .all(|s| [SHIPPED, SATISFIED, DROPPED, WAITING].contains(&s.state.as_str()));
@@ -433,23 +487,37 @@ impl Scheduler {
 
         // Ready stories, started while there is a slot and the window is open.
         if self.stepper.enabled() {
+            // Once the cap is reached, the younger stories wait too: none overtakes.
+            let mut full = false;
             for s in stories.iter().filter(|s| s.state == READY) {
                 let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                     continue;
                 };
-                if !self.start(slots, &claim).await? {
-                    break;
+                // A held story takes no slot, and the next one is looked at.
+                if held(self.stepper.as_ref(), id, &s.id).await {
+                    continue;
                 }
-                tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
+                if full {
+                    slots.waits(&claim).await?;
+                    continue;
+                }
+                match self.start(slots, &claim).await? {
+                    Slot::Taken => {
+                        tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
+                    }
+                    Slot::Full => full = true,
+                    Slot::Held => break,
+                }
             }
         }
         Ok(())
     }
 
     /// Take a slot for a `ready` story and stamp its start (SYS-37).
-    async fn start(&self, slots: &Slots, claim: &Claim) -> Result<bool> {
-        if !slots.take(claim).await? {
-            return Ok(false);
+    async fn start(&self, slots: &Slots, claim: &Claim) -> Result<Slot> {
+        let slot = slots.take(claim).await?;
+        if slot != Slot::Taken {
+            return Ok(slot);
         }
         sqlx::query(
             "update stories set started_at = coalesce(started_at, now()) \
@@ -459,7 +527,7 @@ impl Scheduler {
         .bind(&claim.job.1)
         .execute(&self.pool)
         .await?;
-        Ok(true)
+        Ok(Slot::Taken)
     }
 
     /// Ask the owner, once, how a feature with a dropped story goes on, and act on the answer
@@ -655,6 +723,17 @@ async fn tick(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> Op
     }
 }
 
+/// Whether a question holds the story. An error is logged and holds it until a later pass.
+async fn held(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> bool {
+    stepper
+        .gate(feature_id, story_id)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
+            true
+        })
+}
+
 /// Tick one story until it stops advancing, or its next step is a run that has to wait.
 async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) {
     let (feature_id, Some(story_id)) = &claim.job else {
@@ -662,7 +741,9 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
     };
     for _ in 0..MAX_TICKS_PER_STORY {
         let go = match slots.runs_next(*feature_id, story_id).await {
-            Ok(true) => slots.take(&claim).await,
+            // Only this task adds questions to the story, so none appears after the gate.
+            Ok(true) if held(stepper.as_ref(), *feature_id, story_id).await => break,
+            Ok(true) => slots.take(&claim).await.map(|s| s == Slot::Taken),
             Ok(false) => Ok(true),
             Err(e) => Err(e),
         };
@@ -711,12 +792,9 @@ struct Slots {
 impl Slots {
     /// True when the next tick of the story starts a run: Test, Build or Resolve.
     async fn runs_next(&self, feature_id: i64, story_id: &str) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "select state = 'ready' \
-             or (state = 'building' and green_sha is null) \
-             or (state = 'queued' and queue_entry_id is null and input is not null) \
-             from stories where feature_id = $1 and story_id = $2",
-        )
+        Ok(sqlx::query_scalar(&format!(
+            "select {NEEDS_RUN} from stories s where s.feature_id = $1 and s.story_id = $2"
+        ))
         .bind(feature_id)
         .bind(story_id)
         .fetch_one(&self.pool)
@@ -724,16 +802,21 @@ impl Slots {
     }
 
     /// Whether a run of the claimed story may start now (SYS-37, SYS-38); takes its slot if so.
-    /// The slot is free again when the claim drops.
-    async fn take(&self, claim: &Claim) -> Result<bool> {
+    /// The slot is free again when the claim drops. Notes when the story's wait for a slot
+    /// begins and ends.
+    async fn take(&self, claim: &Claim) -> Result<Slot> {
         let _taking = self.live.taking.lock().await;
         // SYS-64: no story starts while a deploy holds new steps.
         if b42_store::hold::held(&self.pool).await?.is_some() {
-            return Ok(false);
+            return Ok(Slot::Held);
+        }
+        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
+        if b42_store::pause::current(&self.pool).await?.is_some() {
+            return Ok(Slot::Held);
         }
         // F188: nor while a bug put first holds other runs.
         if b42_store::first::holds(&self.pool).await? {
-            return Ok(false);
+            return Ok(Slot::Held);
         }
         let window = usage::plan_window(&self.pool, self.window_pu).await?;
         if window.held() {
@@ -748,12 +831,12 @@ impl Slots {
                     self.repo
                 );
             }
-            return Ok(false);
+            return Ok(Slot::Held);
         }
         let (features, stories): (Vec<i64>, Vec<String>) = {
             let jobs = self.live.jobs();
             if jobs.get(&claim.job).is_some_and(|h| h.slot) {
-                return Ok(true);
+                return Ok(Slot::Taken);
             }
             jobs.iter()
                 .filter(|(_, h)| h.slot && h.repo_id == self.repo_id)
@@ -761,11 +844,13 @@ impl Slots {
                 .unzip()
         };
         // Without a run, a story holds a slot only while its CI is waited for (#258). One that
-        // waits for its Build (also a retry of it) holds none.
+        // waits for its Build (also a retry of it) holds none, nor does a held one (SYS-142).
         let others: i64 = sqlx::query_scalar(
             "select count(*) from stories s join features f on f.id = s.feature_id \
              where f.repo_id = $1 \
              and (s.state = 'testing' or (s.state = 'building' and s.green_sha is not null)) \
+             and not exists (select 1 from questions q where q.feature_id = s.feature_id \
+             and q.story_id = s.story_id and q.settled_at is null) \
              and (s.feature_id, s.story_id) not in (select * from unnest($2::bigint[], $3::text[]))",
         )
         .bind(self.repo_id)
@@ -774,12 +859,41 @@ impl Slots {
         .fetch_one(&self.pool)
         .await?;
         if others as usize + stories.len() >= self.cap {
-            return Ok(false);
+            self.waits(claim).await?;
+            return Ok(Slot::Full);
         }
+        sqlx::query(
+            "update stories set slot_wait_since = null \
+             where feature_id = $1 and story_id = $2 and slot_wait_since is not null",
+        )
+        .bind(claim.job.0)
+        .bind(&claim.job.1)
+        .execute(&self.pool)
+        .await?;
         if let Some(h) = self.live.jobs().get_mut(&claim.job) {
             h.slot = true;
         }
-        Ok(true)
+        Ok(Slot::Taken)
+    }
+
+    /// Note that the claimed story waits for a slot: the time and the log line, once per wait.
+    async fn waits(&self, claim: &Claim) -> Result<()> {
+        let began = sqlx::query(
+            "update stories set slot_wait_since = now() \
+             where feature_id = $1 and story_id = $2 and slot_wait_since is null",
+        )
+        .bind(claim.job.0)
+        .bind(&claim.job.1)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        if let (1, Some(story)) = (began, &claim.job.1) {
+            eprintln!(
+                "b42d: story {}/{story}: waits for a story slot, the cap of {} is reached (SYS-37)",
+                claim.job.0, self.cap
+            );
+        }
+        Ok(())
     }
 }
 

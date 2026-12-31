@@ -4,8 +4,10 @@
 //!
 //! Only a program that called [`enable`] reads it, so that no test depends on the host's file.
 
+use crate::budget::Price;
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -26,6 +28,8 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 struct Settings {
     /// From how many percent of the plan window on new runs wait (SYS-38).
     usage_limit_percent: Option<f64>,
+    /// The token budget of one step run; `B42_STEP_BUDGET_TOKENS` wins.
+    step_budget_tokens: Option<u64>,
     /// Hosts that step containers may reach besides the built-in ones (SYS-101).
     #[serde(default)]
     allowed_hosts: Vec<String>,
@@ -35,6 +39,21 @@ struct Settings {
     /// The `[deploy]` table (#243).
     #[serde(default)]
     deploy: DeploySettings,
+    /// Dollars the Codex runs may cost in a calendar month (#190).
+    codex_monthly_budget_usd: Option<f64>,
+    /// Dollars the Codex runs may cost in a calendar day (#190).
+    codex_daily_budget_usd: Option<f64>,
+    /// The prices of the Codex models, by name (#190).
+    #[serde(default)]
+    codex_price: BTreeMap<String, Price>,
+}
+
+/// The Codex keys of the file (#190); a budget `None`: not set.
+#[derive(Debug, Default)]
+pub(crate) struct CodexSettings {
+    pub monthly_budget_usd: Option<f64>,
+    pub daily_budget_usd: Option<f64>,
+    pub prices: BTreeMap<String, Price>,
 }
 
 /// What `b42 deploy` and the daemon's deploy offer take from the file when the environment
@@ -87,6 +106,11 @@ pub fn usage_limit() -> Result<Option<f64>> {
     read(usage_limit_in)
 }
 
+/// The token budget of one step run; `None`: not set (the runner's default holds).
+pub fn step_budget_tokens() -> Result<Option<u64>> {
+    read(step_budget_tokens_in)
+}
+
 /// The `[deploy]` table; all `None`: not set.
 pub fn deploy() -> Result<DeploySettings> {
     read(deploy_in)
@@ -105,12 +129,60 @@ fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
     parse(&text).with_context(|| format!("invalid settings in {}", file.display()))
 }
 
+/// The Codex budgets and prices.
+pub(crate) fn codex() -> Result<CodexSettings> {
+    read(codex_in)
+}
+
+/// The whole file, as every reader takes it: an invalid Codex figure stops each of them.
+fn settings_in(text: &str) -> Result<Settings> {
+    let settings = toml::from_str::<Settings>(text)?;
+    let valid = |key: &str, v: f64| {
+        anyhow::ensure!(
+            v.is_finite() && v >= 0.0,
+            "{key} must be 0 or more, got {v}"
+        );
+        Ok(())
+    };
+    if let Some(usd) = settings.codex_monthly_budget_usd {
+        valid("codex_monthly_budget_usd", usd)?;
+    }
+    if let Some(usd) = settings.codex_daily_budget_usd {
+        valid("codex_daily_budget_usd", usd)?;
+    }
+    for (model, price) in &settings.codex_price {
+        for (field, v) in [
+            ("input", price.input),
+            ("cached_input", price.cached_input),
+            ("output", price.output),
+        ] {
+            valid(&format!("codex_price.{model:?}.{field}"), v)?;
+        }
+    }
+    Ok(settings)
+}
+
+fn codex_in(text: &str) -> Result<CodexSettings> {
+    let settings = settings_in(text)?;
+    Ok(CodexSettings {
+        monthly_budget_usd: settings.codex_monthly_budget_usd,
+        daily_budget_usd: settings.codex_daily_budget_usd,
+        prices: settings.codex_price,
+    })
+}
+
+fn step_budget_tokens_in(text: &str) -> Result<Option<u64>> {
+    let budget = settings_in(text)?.step_budget_tokens;
+    anyhow::ensure!(budget != Some(0), "step_budget_tokens must be more than 0");
+    Ok(budget)
+}
+
 fn deploy_in(text: &str) -> Result<DeploySettings> {
-    Ok(toml::from_str::<Settings>(text)?.deploy)
+    Ok(settings_in(text)?.deploy)
 }
 
 fn usage_limit_in(text: &str) -> Result<Option<f64>> {
-    let Some(pct) = toml::from_str::<Settings>(text)?.usage_limit_percent else {
+    let Some(pct) = settings_in(text)?.usage_limit_percent else {
         return Ok(None);
     };
     anyhow::ensure!(
@@ -127,7 +199,7 @@ pub fn allowed_hosts() -> Result<Vec<String>> {
 }
 
 fn allowed_hosts_in(text: &str) -> Result<Vec<String>> {
-    let hosts = toml::from_str::<Settings>(text)?.allowed_hosts;
+    let hosts = settings_in(text)?.allowed_hosts;
     for host in &hosts {
         anyhow::ensure!(
             is_host_name(host),
@@ -179,6 +251,23 @@ mod tests {
             "nonsense",
         ] {
             assert!(usage_limit_in(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_step_budget_is_read_and_nonsense_refused() {
+        assert_eq!(step_budget_tokens_in("").unwrap(), None);
+        assert_eq!(
+            step_budget_tokens_in("step_budget_tokens = 8000000").unwrap(),
+            Some(8_000_000)
+        );
+        for bad in [
+            "step_budget_tokens = 0",
+            "step_budget_tokens = -1",
+            "step_budget_tokens = 1.5",
+            "step_budget_tokens = \"8000000\"",
+        ] {
+            assert!(step_budget_tokens_in(bad).is_err(), "{bad}");
         }
     }
 

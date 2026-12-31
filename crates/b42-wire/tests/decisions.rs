@@ -46,8 +46,8 @@ fn fake(name: &str, doc: &str) -> FakeGh {
         .route(
             "GET repos/o/r/pulls?state=open&per_page=100",
             &format!(
-                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr"}}}},
-                    {{"number": 30, "labels": [{{"name": "bug"}}], "head": {{"ref": "other"}}}}]"#
+                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr", "repo": {{"full_name": "o/r"}}}}}},
+                    {{"number": 30, "labels": [{{"name": "bug"}}], "head": {{"ref": "other", "repo": {{"full_name": "o/r"}}}}}}]"#
             ),
         )
         .route(
@@ -61,7 +61,7 @@ fn fake(name: &str, doc: &str) -> FakeGh {
         )
         .route(
             "GET repos/o/r/pulls/29",
-            r#"{"state": "open", "head": {"ref": "ui-board-herdr"}}"#,
+            r#"{"state": "open", "head": {"ref": "ui-board-herdr", "repo": {"full_name": "o/r"}}}"#,
         )
         .route(
             &format!("GET repos/o/r/contents/{PATH}?ref=ui-board-herdr"),
@@ -273,13 +273,13 @@ async fn u10_a_failed_commit_is_reported_and_retried() {
         .route(
             "GET repos/o/r/pulls?state=open&per_page=100",
             &format!(
-                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr"}}}}]"#
+                r#"[{{"number": 29, "labels": [{{"name": "{LABEL}"}}], "head": {{"ref": "ui-board-herdr", "repo": {{"full_name": "o/r"}}}}}}]"#
             ),
         )
         .route("GET repos/o/r/pulls/29/files?per_page=100&page=1", "[]")
         .route(
             "GET repos/o/r/pulls/29",
-            r#"{"state": "closed", "head": {"ref": "ui-board-herdr"}}"#,
+            r#"{"state": "closed", "head": {"ref": "ui-board-herdr", "repo": {"full_name": "o/r"}}}"#,
         );
     let (s, _) = sync(&db.pool, broken, &rec);
     let errors = s.pass().await;
@@ -297,5 +297,136 @@ async fn u10_a_failed_commit_is_reported_and_retried() {
     let (s, f) = sync(&db.pool, fake("u10-d3", DOC), &rec);
     assert!(s.pass().await.is_empty());
     assert!(f.calls().iter().any(|c| c.contains("-X PUT")));
+    db.drop().await;
+}
+
+/// bureau42 answers a decision item and records it. Returns the record's number.
+async fn bureau42(
+    pool: &PgPool,
+    item: i64,
+    letter: &str,
+    note: Option<&str>,
+    review: Option<&str>,
+) -> i64 {
+    let mut conn = pool.acquire().await.unwrap();
+    b42_inbox::store::answer_as_bureau42(&mut conn, item, letter, note)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "insert into auto_decisions (period, item_id, item_case, thing, asked, answer, note, \
+         why, undo, critical, review) \
+         values (1, $1, 'question', 't', 'a', $2, $3, 'w', 'u', true, $4) returning number",
+    )
+    .bind(item)
+    .bind(letter)
+    .bind(note)
+    .bind(review)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap()
+}
+
+/// The PUT of `q_id`'s commit and the document it writes.
+fn put_of(f: &FakeGh, q_id: &str) -> (String, String) {
+    let put = f
+        .calls()
+        .into_iter()
+        .find(|c| c.contains("-X PUT") && c.contains(&format!("-f message={q_id} ")))
+        .unwrap_or_else(|| panic!("no commit for {q_id}: {:?}", f.calls()));
+    let content = put
+        .split("-f content=")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap();
+    let text = base64::engine::general_purpose::STANDARD
+        .decode(content)
+        .unwrap();
+    (put, String::from_utf8(text).unwrap())
+}
+
+async fn day_of(pool: &PgPool, item: i64) -> String {
+    sqlx::query_scalar(
+        "select to_char(answered_at at time zone 'UTC', 'YYYY-MM-DD') from inbox_items \
+         where id = $1",
+    )
+    .bind(item)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sys95_the_commit_and_the_line_under_the_table_name_who_decided() {
+    let db = TestDb::migrated().await;
+    db.repo("demo", "o/r").await;
+    let rec = Arc::new(Rec::default());
+    let (s, _) = sync(&db.pool, fake("f179-a", DOC), &rec);
+    s.pass().await;
+    let got = items(&db.pool).await;
+    let (q2, q3) = (got[0].0, got[1].0);
+    let n = bureau42(&db.pool, q2, "A", Some("read-only first"), None).await;
+    bureau42(&db.pool, q3, "B", Some("sooner"), Some("kept")).await;
+
+    let (s, f) = sync(&db.pool, fake("f179-a2", DOC), &rec);
+    assert_eq!(s.pass().await, Vec::<String>::new());
+
+    let (put, text) = put_of(&f, "Q2");
+    assert!(
+        put.contains("-f message=Q2 A decided by bureau42 in auto mode (ASSUMPTION) -f "),
+        "{put}"
+    );
+    assert!(!put.contains("decided by the owner"), "{put}");
+    assert!(text.contains("### Q2: May the board chat act? Decided: A\n"));
+    assert!(!text.contains("Owner's note"), "{text}");
+    let lines: Vec<_> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains("read-only first"))
+        .unwrap_or_else(|| panic!("no note: {text}"));
+    assert!(lines[at].starts_with("ASSUMPTION"), "{}", lines[at]);
+    let author = format!("bureau42 in auto mode, unconfirmed (ASSUMPTION), decision {n}");
+    assert!(lines[at].contains(&author), "{}", lines[at]);
+    // Under the table of Q2.
+    assert_eq!(lines[at - 2], "| C. Act freely | It answers itself |");
+    assert_eq!(lines[at - 1], "");
+
+    // A decision the owner kept reads as the owner's.
+    let (put, text) = put_of(&f, "Q3");
+    assert!(
+        put.contains("-f message=Q3 B decided by the owner -f "),
+        "{put}"
+    );
+    let day = day_of(&db.pool, q3).await;
+    assert!(
+        text.contains(&format!("Owner's note ({day}): sooner")),
+        "{text}"
+    );
+    assert!(!text.contains("bureau42"), "{text}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys95_a_decision_of_bureau42_without_a_note_is_still_marked_in_the_document() {
+    let db = TestDb::migrated().await;
+    db.repo("demo", "o/r").await;
+    let rec = Arc::new(Rec::default());
+    let (s, _) = sync(&db.pool, fake("f179-b", DOC), &rec);
+    s.pass().await;
+    let q3 = items(&db.pool).await[1].0;
+    let n = bureau42(&db.pool, q3, "B", None, None).await;
+
+    let (s, f) = sync(&db.pool, fake("f179-b2", DOC), &rec);
+    assert_eq!(s.pass().await, Vec::<String>::new());
+    let (_, text) = put_of(&f, "Q3");
+    let author = format!("bureau42 in auto mode, unconfirmed (ASSUMPTION), decision {n}");
+    let under_q3 = text.split("### Q3").nth(1).unwrap();
+    assert!(
+        under_q3
+            .lines()
+            .any(|l| l.starts_with("ASSUMPTION") && l.contains(&author)),
+        "{text}"
+    );
     db.drop().await;
 }

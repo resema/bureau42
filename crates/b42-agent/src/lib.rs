@@ -22,7 +22,7 @@ pub const AGENT_HOME: &str = "/home/claude";
 /// (`PermissionWatch`); an adapter's hook script speaks it.
 pub const PERMISSION_DIR_REL: &str = ".b42/permission";
 
-/// Which CLI: a string in config and (from S4) in the `agent` column.
+/// Which CLI: a string in config and in `step_runs.agent`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentId(pub &'static str);
 
@@ -43,6 +43,8 @@ pub struct Capabilities {
     pub plan_readings: bool,
     /// The caller chooses the session id (Claude); otherwise the CLI reports its own.
     pub chooses_session_id: bool,
+    /// Runs cost money per token: a run asks the budget, not the plan window (SYS-120).
+    pub billed_per_token: bool,
 }
 
 /// How a step's session runs (ADR-0009).

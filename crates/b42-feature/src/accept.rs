@@ -24,6 +24,14 @@
 //! (owner decision 2026-12-25). Which scenario a test covers is not checked: nothing records it in
 //! a form the daemon can read.
 //!
+//! An accepted feature's issue gets one comment naming the pull request and the merge commit and
+//! is closed as completed (#319). The feature is `accepted` first: a close that fails is tried
+//! again on a later pass, and an issue that is closed already is left as it is.
+//!
+//! A question of an accepted Accept handoff holds the next Accept run and the queueing of the
+//! pull request until its answer is written (SYS-141 to SYS-143); CI waits, bugs and queue polls
+//! go on.
+//!
 //! A red `main` at the merge commit on an acceptance test is the monitor's (SYS-54): it opens the
 //! `bug` issue, and the lane waits in `queued` until the head of `main` is green. Any other red
 //! `main` there is an Inbox exception.
@@ -49,6 +57,7 @@ use b42_bug::ports::{
     StepRequest, StepStatus, TestCase, TestOutcome,
 };
 use b42_bug::prompts::tail;
+use b42_bug::question;
 use b42_bug::testid::{self, Acceptance};
 use sqlx::PgPool;
 use std::collections::{BTreeMap, HashMap};
@@ -293,11 +302,13 @@ pub struct AcceptRow {
     pub queue_retries: i32,
     pub red_rounds: i32,
     pub bug_issues: Vec<i32>,
+    /// The feature's issue is closed, or was found closed (#319).
+    pub issue_closed: bool,
 }
 
 const SELECT: &str = "select feature_id, state, branch, pr_number, head_sha, ci_url, test_files, \
     inbox_item_id, retries, input, resume_state, detail, queue_entry_id, merge_sha, queue_retries, \
-    red_rounds, bug_issues from accepts";
+    red_rounds, bug_issues, issue_closed from accepts";
 
 pub async fn get(pool: &PgPool, feature_id: i64) -> Result<Option<AcceptRow>> {
     Ok(
@@ -308,7 +319,7 @@ pub async fn get(pool: &PgPool, feature_id: i64) -> Result<Option<AcceptRow>> {
     )
 }
 
-async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
+async fn save(db: impl sqlx::PgExecutor<'_>, a: &AcceptRow) -> Result<()> {
     sqlx::query(
         "update accepts set state=$2, branch=$3, pr_number=$4, head_sha=$5, ci_url=$6, \
          test_files=$7, inbox_item_id=$8, retries=$9, input=$10, resume_state=$11, detail=$12, \
@@ -333,17 +344,17 @@ async fn save(pool: &PgPool, a: &AcceptRow) -> Result<()> {
     .bind(a.queue_retries)
     .bind(a.red_rounds)
     .bind(&a.bug_issues)
-    .execute(pool)
+    .execute(db)
     .await
     .context("cannot save accept")?;
     Ok(())
 }
 
-async fn set_handoff(pool: &PgPool, feature_id: i64, text: &str) -> Result<()> {
+async fn set_handoff(db: impl sqlx::PgExecutor<'_>, feature_id: i64, text: &str) -> Result<()> {
     sqlx::query("update accepts set handoff = $2 where feature_id = $1")
         .bind(feature_id)
         .bind(text)
-        .execute(pool)
+        .execute(db)
         .await
         .context("cannot save the handoff")?;
     Ok(())
@@ -355,7 +366,7 @@ pub type Ports = crate::story::Ports;
 pub struct AcceptLane {
     pool: PgPool,
     ports: Ports,
-    /// Opens the `bug` issues of red acceptance tests.
+    /// Opens the `bug` issues of red acceptance tests and closes accepted features' issues.
     forge: Arc<dyn IssueForge>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// When each (feature, commit) was first seen waiting for CI. Lost on a restart, which only
@@ -389,9 +400,53 @@ impl AcceptLane {
 
     /// Do the next unit of work for `feature_id`, a `built` feature. `Advanced`: tick again.
     /// `Waiting`: CI, the queue or the owner's answer is not in yet. `Stopped`: nothing more
-    /// happens (`accepted`, `dropped`, or a feature that is not `built`).
+    /// happens (`accepted`, `dropped`, or a feature that is not `built`). An error after the
+    /// feature became `accepted` means its issue is still to be closed.
     pub async fn tick(&self, feature_id: i64) -> Result<Outcome> {
-        b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await
+        let out = b42_store::unsaved::until_saved(self.tick_marked(feature_id)).await?;
+        if out == Outcome::Stopped {
+            self.close_issue(feature_id).await?;
+        }
+        Ok(out)
+    }
+
+    /// #319: close the issue of an `accepted` feature with one comment, unless that is done.
+    async fn close_issue(&self, feature_id: i64) -> Result<()> {
+        let Some(a) = get(&self.pool, feature_id).await? else {
+            return Ok(());
+        };
+        let Some(pr) = a.pr_number.filter(|_| !a.issue_closed) else {
+            return Ok(());
+        };
+        let f = feature_store::get(&self.pool, feature_id)
+            .await?
+            .with_context(|| format!("no feature {feature_id}"))?;
+        if f.state()? != State::Accepted {
+            return Ok(());
+        }
+        let repo = self.repo(f.repo_id).await?;
+        let n = f.issue_number;
+        // Closed by hand, or by an attempt whose answer was lost: no second comment.
+        if self.forge.closed_as(&repo, n).await?.is_none() {
+            // The row has no merge commit if the daemon stopped between the two saves.
+            let sha = match a.merge_sha {
+                Some(sha) => sha,
+                None => self
+                    .ports
+                    .code
+                    .pr_merge_sha(&repo, pr)
+                    .await?
+                    .with_context(|| format!("pull request {pr} has no merge commit"))?,
+            };
+            let comment = format!("Accepted in #{pr} ({sha}).");
+            self.forge.close_once(&repo, n, &comment).await?;
+        }
+        sqlx::query("update accepts set issue_closed = true where feature_id = $1")
+            .bind(feature_id)
+            .execute(&self.pool)
+            .await
+            .context("cannot save that the issue is closed")?;
+        Ok(())
     }
 
     async fn tick_marked(&self, feature_id: i64) -> Result<Outcome> {
@@ -414,7 +469,7 @@ impl AcceptLane {
             state::READY => self.accept(&mut a, &repo, &f).await?,
             state::TESTING => self.check_ci(&mut a, &repo, &f).await?,
             state::FIXING => self.fixing(&mut a, &repo, n).await?,
-            state::GREEN => self.enqueue(&mut a, &repo).await?,
+            state::GREEN => self.enqueue(&mut a, &repo, &f).await?,
             state::QUEUED => self.queued(&mut a, &repo, &mut f).await?,
             state::EXCEPTION => self.exception(&mut a, &repo, n).await?,
             state::ACCEPTED | state::DROPPED => Outcome::Stopped,
@@ -590,6 +645,9 @@ impl AcceptLane {
         f: &feature_store::Feature,
     ) -> Result<Outcome> {
         let n = f.issue_number;
+        if self.held(a, repo, f).await? {
+            return Ok(Outcome::Waiting);
+        }
         let policy = self.policy(repo).await?;
         let hpath = handoff_path(n);
         let feature_md = self
@@ -611,7 +669,11 @@ impl AcceptLane {
                 .raise(a, n, state::READY, "no acceptance demo", text)
                 .await;
         };
-        let (prompt, pack) = accept_prompt(n, &f.title, &demo, &policy, a.input.as_deref());
+        let (prompt, mut pack) = accept_prompt(n, &f.title, &demo, &policy, a.input.as_deref());
+        let work = question::Work::Acceptance(f.id);
+        if let Some(answers) = question::answers(&self.pool, &work).await? {
+            pack.push(("30-owner-answers.md".into(), answers));
+        }
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
             .ports
@@ -645,7 +707,6 @@ impl AcceptLane {
                     .await;
             }
         };
-        set_handoff(&self.pool, f.id, &brief).await?;
         let br = branch(n);
         // The branch may hold an earlier attempt: replace it.
         let sha = self
@@ -661,7 +722,51 @@ impl AcceptLane {
         a.head_sha = Some(sha);
         a.input = None;
         a.state = state::TESTING.into();
+        // One transaction: a question is recorded exactly when its run is.
+        let mut transaction = self.pool.begin().await?;
+        set_handoff(&mut *transaction, f.id, &brief).await?;
+        let items = question::record(
+            &mut transaction,
+            &work,
+            Step::Accept,
+            a.branch.as_deref(),
+            &hpath,
+            &brief,
+        )
+        .await?;
+        save(&mut *transaction, a).await?;
+        transaction.commit().await?;
+        for item in items {
+            if let Err(e) = self.ports.inbox.toast(item).await {
+                eprintln!("b42: toast of inbox item {item}: {e:#}");
+            }
+        }
         Ok(Outcome::Advanced)
+    }
+
+    /// The answer gate of the acceptance: write what is answered, rebuild the description of an
+    /// open pull request if that changed it, and say whether a question still holds the lane.
+    async fn held(
+        &self,
+        a: &AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+    ) -> Result<bool> {
+        let work = question::Work::Acceptance(f.id);
+        let gate = question::gate(&self.pool, &*self.ports.code, repo, &work).await?;
+        if gate.wrote
+            && let Some(pr) = a.pr_number
+        {
+            // The answers are written either way: a stale description does not stop the lane.
+            let rebuilt = async {
+                let body = self.pr_description(a, repo, f).await?;
+                self.ports.code.edit_pr_body(repo, pr, &body).await
+            };
+            if let Err(e) = rebuilt.await {
+                eprintln!("b42: description of pull request {pr}: {e:#}");
+            }
+        }
+        Ok(gate.held)
     }
 
     // testing: wait for CI on the pushed branch; green opens the pull request.
@@ -819,9 +924,10 @@ impl AcceptLane {
     // All it needs is in `accepts` and `bugs`, so a restart of the daemon changes nothing.
     async fn fixing(&self, a: &mut AcceptRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         // A bug the lane has not taken in yet has no row: it is not done.
-        let bugs: Vec<(i32, String, String)> = sqlx::query_as(
-            "select issue_number, state, detail from bugs \
-             where repo_id = $1 and issue_number = any($2)",
+        let bugs: Vec<(i32, String, bool)> = sqlx::query_as(
+            "select issue_number, state, coalesce(detail = 'dropped' \
+                    or (resume_state is null and detail like 'dropped: %'), false) \
+             from bugs where repo_id = $1 and issue_number = any($2)",
         )
         .bind(repo.id)
         .bind(&a.bug_issues)
@@ -832,7 +938,7 @@ impl AcceptLane {
         for issue in &a.bug_issues {
             match bugs.iter().find(|b| b.0 == *issue) {
                 Some((_, s, _)) if s == "done" => {}
-                Some((_, s, d)) if s == "exception" && d == "dropped" => dropped.push(*issue),
+                Some((_, s, true)) if s == "exception" => dropped.push(*issue),
                 Some(_) => return Ok(Outcome::Waiting),
                 None => {
                     if open.is_none() {
@@ -875,6 +981,27 @@ impl AcceptLane {
         }
         let n = f.issue_number;
         let br = a.branch.clone().context("green without branch")?;
+        let body = self.pr_description(a, repo, f).await?;
+        let pr = self
+            .ports
+            .code
+            .open_pr(repo, &br, &format!("Accept {n}: {}", f.title), &body)
+            .await?;
+        // Persist at once: a crash after this must not open a second PR.
+        a.pr_number = Some(pr);
+        save(&self.pool, a).await?;
+        Ok(())
+    }
+
+    /// The description of the pull request of `accept/<n>`, from the handoff on the branch.
+    async fn pr_description(
+        &self,
+        a: &AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+    ) -> Result<String> {
+        let n = f.issue_number;
+        let br = a.branch.clone().context("a pull request without branch")?;
         let top = format!(
             "Acceptance tests of feature #{n} \"{}\", written from its acceptance demo without \
              the story tests.\n\n\
@@ -896,26 +1023,25 @@ impl AcceptLane {
             .collect();
         let run = handoff::last_run(&self.pool, Work::Feature, a.feature_id, Step::Accept).await;
         let line = handoff::run_line(Step::Accept, run);
-        let body = match self.ports.code.branch_commits(repo, &br).await {
+        Ok(match self.ports.code.branch_commits(repo, &br).await {
             Ok(commits) => handoff::pr_body(&top, &line, &commits, &handoffs),
             Err(e) => {
                 eprintln!("b42: brief of accept {n}: {e:#}");
                 top
             }
-        };
-        let pr = self
-            .ports
-            .code
-            .open_pr(repo, &br, &format!("Accept {n}: {}", f.title), &body)
-            .await?;
-        // Persist at once: a crash after this must not open a second PR.
-        a.pr_number = Some(pr);
-        save(&self.pool, a).await?;
-        Ok(())
+        })
     }
 
     // green: put the pull request into the merge queue.
-    async fn enqueue(&self, a: &mut AcceptRow, repo: &RepoRef) -> Result<Outcome> {
+    async fn enqueue(
+        &self,
+        a: &mut AcceptRow,
+        repo: &RepoRef,
+        f: &feature_store::Feature,
+    ) -> Result<Outcome> {
+        if self.held(a, repo, f).await? {
+            return Ok(Outcome::Waiting);
+        }
         let pr = a.pr_number.context("green without a pull request")?;
         let br = a.branch.clone().context("green without branch")?;
         a.queue_entry_id = Some(self.ports.queue.enqueue(repo, pr, &br).await?);
@@ -937,7 +1063,7 @@ impl AcceptLane {
     ) -> Result<Outcome> {
         let n = f.issue_number;
         let Some(id) = a.queue_entry_id else {
-            return self.enqueue(a, repo).await;
+            return self.enqueue(a, repo, f).await;
         };
         let e = self.ports.queue.entry(id).await?;
         match e.state {

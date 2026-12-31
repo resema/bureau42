@@ -5,7 +5,7 @@ use crate::cost::{self, CiToday, CostInput, CostView, ExtraKind, KindInput, RunI
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::inbox::InboxItem;
 use crate::model::*;
-use crate::plan::{Feature, MilestoneNode, PlanView, Story, Waiting};
+use crate::plan::{Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow};
 use b42_feature::requirements::{Requirement, RequirementStory, Status};
@@ -87,6 +87,9 @@ pub fn board() -> BoardView {
             shipped("demo#14", "odd VAT rates rounded", 3.0, 15, "b25bcb1"),
         ],
         shipped_cost_pu: 0.22,
+        first: None,
+        paused: None,
+        limits: None,
         daemon: DaemonStatus {
             alive: true,
             detail: "last pass ok 18:29:40".into(),
@@ -328,7 +331,21 @@ pub fn plan() -> PlanView {
             "Gift wrapping at checkout for a fixed fee.",
         )
     };
+    // The open bugs of the demo's steps and PRs panes.
+    let bug = |issue: i32, title: &str, state: &str| Bug {
+        id: issue.into(),
+        issue,
+        reference: format!("demo#{issue}"),
+        title: title.into(),
+        state: state.into(),
+        chosen: false,
+    };
     PlanView {
+        bugs: vec![
+            bug(16, "CI red after retry", "exception"),
+            bug(17, "round per line", "fixing"),
+            bug(19, "zero discount", "queued"),
+        ],
         requirements: vat_requirements(),
         milestones: vec![
             milestone(
@@ -613,6 +630,9 @@ pub fn cost_input() -> CostInput {
                 model: tokens.map(|_| "Sonnet · medium".into()),
                 has_transcript: tokens.is_some(),
                 handoff: handoff.into(),
+                cli: None,
+                cost_usd: None,
+                cost_estimated: false,
             },
         )
         .collect();
@@ -626,6 +646,7 @@ pub fn cost_input() -> CostInput {
         planned_features: 4,
         running_pu: 0.07,
         window: PlanWindow::read(0.95, 2.5, 38.0, Some("16:00".into())),
+        codex: None,
         ci: Some(CiToday {
             minutes: 27,
             free_per_month: 2000,
@@ -716,5 +737,9 @@ pub fn db() -> DbView {
             table("decision_items", 0, "bureau42 not registered"),
             table("repos", 1, "demo"),
         ],
+        connections: b42_store::connections::Connections {
+            max: 100,
+            holders: vec![("b42d".into(), 10), ("b42 db".into(), 1)],
+        },
     })
 }
