@@ -51,7 +51,8 @@ pub fn of_item(i: &str) -> String {
              (select r.name || '#' || b.issue_number from bugs b \
               join repos r on r.id = b.repo_id where b.inbox_item_id = {i}.id limit 1), \
              (select r.name || ' F' || f.issue_number from features f \
-              join repos r on r.id = f.repo_id where f.inbox_item_id = {i}.id limit 1), \
+              join repos r on r.id = f.repo_id \
+              where f.inbox_item_id = {i}.id or f.rows_item_id = {i}.id limit 1), \
              (select r.name || ' F' || f.issue_number || '.' || coalesce(t.n, t.position + 1) \
               from stories t join features f on f.id = t.feature_id \
               join repos r on r.id = f.repo_id where t.inbox_item_id = {i}.id limit 1), \
