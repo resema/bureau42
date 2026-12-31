@@ -23,8 +23,15 @@
   steps of this story.
 
 ## Owner answers
+Inbox item 497:
 
-none
+```text
+Question:
+May the two lint errors in `inbox-cli-test.md` be fixed, by hand or by a step that is allowed to change that file? The fix: on line 17 drop the space before the closing backtick after `bureau42 is`, and on line 21 the space before the closing backtick after `##`.
+
+Answer:
+Claude on the owner's behalf (delegation to ~12:30 CET): done by hand: debbbd2 on story/234/inbox-cli removes the MD038 spaces; markdownlint clean.
+```
 
 ## Next
 
