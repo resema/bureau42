@@ -4,6 +4,7 @@
 
 mod adoption;
 pub mod agent;
+pub mod auto;
 pub mod daemon;
 pub mod decisions;
 pub mod deploy;
