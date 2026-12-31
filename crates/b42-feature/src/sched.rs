@@ -18,6 +18,8 @@
 //!   features. With no slot or a held window nothing changes and a later pass asks again. The
 //!   runner asks the window once more, counting the runs in flight
 //!   (`b42_store::usage::guard`);
+//! - while bureau42 is paused no story gets a slot, so no run starts and every story keeps its
+//!   state; a run in flight finishes (SYS-171);
 //! - a story with an unsettled question is held (SYS-142): no run starts for it and it holds no
 //!   slot. A `satisfied` one is not done until the question is settled, which this scheduler
 //!   does ([`StoryStepper::gate`]);
@@ -88,7 +90,7 @@ enum Slot {
     Taken,
     /// The cap is reached: the story waits.
     Full,
-    /// A deploy or the plan window holds every new run.
+    /// A deploy, a pause, a bug put first or the plan window holds every new run.
     Held,
 }
 
@@ -806,6 +808,10 @@ impl Slots {
         let _taking = self.live.taking.lock().await;
         // SYS-64: no story starts while a deploy holds new steps.
         if b42_store::hold::held(&self.pool).await?.is_some() {
+            return Ok(Slot::Held);
+        }
+        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
+        if b42_store::pause::current(&self.pool).await?.is_some() {
             return Ok(Slot::Held);
         }
         // F188: nor while a bug put first holds other runs.

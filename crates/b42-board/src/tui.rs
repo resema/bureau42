@@ -3,10 +3,12 @@
 use crate::cost::{CostApp, CostView};
 use crate::dbpane::{DbApp, DbView};
 use crate::feature::{FeatureApp, FeatureView};
+use crate::inbox::{InboxItem, InboxPane};
 use crate::model::{App, BoardView, Key};
 use crate::plan::{PlanApp, PlanView};
 use crate::prs::{PrsApp, PrsView};
 use crate::steps::StepsView;
+use b42_store::pause::Pause;
 use ratatui::{
     Terminal,
     buffer::Buffer,
@@ -69,6 +71,38 @@ impl Pane for App {
         if let Some(e) = error {
             self.message = Some(e);
         }
+    }
+}
+
+/// The inbox pane of `b42 inbox`: a refresh brings the items and the open pause.
+pub struct PausedInbox(pub InboxPane);
+
+impl Pane for PausedInbox {
+    type Data = (Vec<InboxItem>, Option<Pause>);
+    fn draw(&self, area: Rect, buf: &mut Buffer) {
+        self.0.draw(area, buf);
+    }
+    fn set_data(&mut self, (items, pause): Self::Data) {
+        self.0.set_data(items);
+        self.0.set_pause(pause);
+    }
+    fn sync(&mut self) -> bool {
+        self.0.sync()
+    }
+    fn take_replaced(&mut self) -> bool {
+        self.0.take_replaced()
+    }
+    fn key(&mut self, key: Key) -> bool {
+        self.0.key(key)
+    }
+    fn set_error(&mut self, error: Option<String>) {
+        self.0.set_error(error);
+    }
+    fn editing(&self) -> bool {
+        self.0.editing()
+    }
+    fn letters(&self) -> &'static str {
+        self.0.letters()
     }
 }
 

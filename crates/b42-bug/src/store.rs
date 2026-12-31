@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use serde::Serialize;
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -148,7 +148,35 @@ pub async fn insert_new(
     Ok(r.rows_affected() == 1)
 }
 
-pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
+/// Fix the text of bug `id` for a step (ADR-0065 decision 7): set `text_taken_at` if empty and
+/// read title and body back, in one statement.
+pub async fn take_text(pool: &PgPool, id: i64) -> Result<(String, String)> {
+    sqlx::query_as(
+        "update bugs set text_taken_at = coalesce(text_taken_at, now()) where id = $1 \
+         returning title, body",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .context("cannot take the bug's text")
+}
+
+/// Clear the mark of [`take_text`], unless the bug has a row in `step_runs`.
+pub async fn release_text(pool: &PgPool, id: i64) -> Result<()> {
+    sqlx::query(
+        "update bugs set text_taken_at = null where id = $1 \
+         and not exists (select 1 from step_runs where bug_id = $1)",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .context("cannot clear the mark on the bug's text")?;
+    Ok(())
+}
+
+/// Save what a tick changed; `db` is the pool or the caller's transaction. Title, body and
+/// `text_taken_at` are not written.
+pub async fn save(db: impl PgExecutor<'_>, b: &Bug) -> Result<()> {
     sqlx::query(
         "update bugs set state=$2, branch=$3, red_sha=$4, green_sha=$5, red_ci_url=$6, \
          green_ci_url=$7, pr_number=$8, queue_entry_id=$9, inbox_item_id=$10, merge_sha=$11, \
@@ -179,7 +207,7 @@ pub async fn save(pool: &PgPool, b: &Bug) -> Result<()> {
     .bind(&b.owner_note)
     .bind(&b.owner_new_tests)
     .bind(b.owner_test_added)
-    .execute(pool)
+    .execute(db)
     .await
     .context("cannot save bug")?;
     Ok(())
@@ -200,12 +228,12 @@ pub async fn marked_tests(pool: &PgPool, repo_id: i64) -> Result<Vec<String>> {
 }
 
 /// Keep the newest handoff of bug `id` for the board (SYS-32, SYS-33).
-pub async fn set_handoff(pool: &PgPool, id: i64, step: &str, text: &str) -> Result<()> {
+pub async fn set_handoff(db: impl PgExecutor<'_>, id: i64, step: &str, text: &str) -> Result<()> {
     sqlx::query("update bugs set handoff = $2, handoff_step = $3 where id = $1")
         .bind(id)
         .bind(text)
         .bind(step)
-        .execute(pool)
+        .execute(db)
         .await
         .context("cannot save the handoff")?;
     Ok(())
