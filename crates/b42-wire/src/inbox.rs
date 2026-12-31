@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use b42_bug::ports::Inbox;
+use b42_bug::ports::{Answer, Inbox};
 use b42_inbox::Notifier;
 use b42_inbox::store::{self, NewItem};
 use sqlx::PgPool;
@@ -37,6 +37,25 @@ impl DbInbox {
                 .with_context(|| format!("no inbox item {item}"))?;
         self.show(&subject, &title).await;
         Ok(())
+    }
+
+    /// The item's answer with its note and who gave it; `None` while it is open.
+    async fn read_answer(&self, item: i64) -> Result<Option<Answer>> {
+        let row: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("select answer, note from inbox_items where id = $1")
+                .bind(item)
+                .fetch_optional(&self.pool)
+                .await?;
+        let (answer, note) = row.with_context(|| format!("no inbox item {item}"))?;
+        let Some(option) = answer else {
+            return Ok(None);
+        };
+        let author = store::answered_by(&self.pool, item).await?;
+        Ok(Some(Answer {
+            option,
+            note,
+            author,
+        }))
     }
 }
 
@@ -74,6 +93,10 @@ impl Inbox for DbInbox {
                 .await?;
         row.with_context(|| format!("no inbox item {item}"))
     }
+
+    async fn answer_with_author(&self, item: i64) -> Result<Option<Answer>> {
+        self.read_answer(item).await
+    }
 }
 
 #[async_trait]
@@ -104,12 +127,18 @@ impl b42_feature::FeatureInbox for DbInbox {
     }
 
     async fn answer(&self, item: i64) -> Result<Option<b42_feature::Answer>> {
-        let row: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as("select answer, note from inbox_items where id = $1")
-                .bind(item)
-                .fetch_optional(&self.pool)
-                .await?;
-        let (answer, note) = row.with_context(|| format!("no inbox item {item}"))?;
-        Ok(answer.map(|option| b42_feature::Answer { option, note }))
+        // This port has no author yet, so bureau42's note names it itself (F179).
+        Ok(self.read_answer(item).await?.map(|a| {
+            let note = match a.note {
+                Some(n) if a.author.unconfirmed && !n.trim().is_empty() => {
+                    Some(format!("{}: {n}", a.author.words))
+                }
+                note => note,
+            };
+            b42_feature::Answer {
+                option: a.option,
+                note,
+            }
+        }))
     }
 }

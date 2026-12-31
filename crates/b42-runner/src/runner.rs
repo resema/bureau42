@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use b42_agent::{AgentCli, AgentEvent, ResetClock, SessionRef, StepRequest, Usage};
 use b42_store::budget::{self, Price};
 use b42_store::usage::{self, window_pu_from_env};
-use b42_store::{first, hold};
+use b42_store::{first, hold, pause};
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 use std::io::Write;
@@ -175,6 +175,17 @@ fn refused(g: usage::Guard) -> anyhow::Error {
     .into()
 }
 
+/// Refuse the run while a deploy holds new steps (SYS-64) or bureau42 is paused (SYS-171).
+async fn refuse_stopped(conn: &mut PgConnection) -> Result<()> {
+    if let Some(sha) = hold::held(&mut *conn).await? {
+        return Err(RunnerError::Held { sha }.into());
+    }
+    if let Some(p) = pause::current(&mut *conn).await? {
+        return Err(RunnerError::Paused(p.text()).into());
+    }
+    Ok(())
+}
+
 /// Refuse the run while a bug put first holds other runs (F188, ADR-0043). True when it is
 /// that bug's own reproduce or fix run: recording it ends the choice.
 async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
@@ -268,9 +279,7 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     window_pu: f64,
 ) -> Result<StepOutcome> {
     let step = req.spec.step.as_str();
-    if let Some(sha) = hold::held(pool).await? {
-        return Err(RunnerError::Held { sha }.into());
-    }
+    refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec).await?;
     let billed = agent.capabilities().billed_per_token;
     if billed {
@@ -407,12 +416,11 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
             Err(e) => Err(e),
         }
     };
-    // Both take the lock a deploy sets its hold under, and `first::choose` its choice: read
-    // both after it.
+    // Both take the lock a deploy sets its hold under, a pause is set under, and
+    // `first::choose` its choice: read all after it.
     let guard = match room {
-        Ok(room) => match hold::held(&mut *tx).await {
-            Ok(None) => judge_first(&mut tx, spec).await.map(|ends| (ends, room)),
-            Ok(Some(sha)) => Err(RunnerError::Held { sha }.into()),
+        Ok(room) => match refuse_stopped(&mut tx).await {
+            Ok(()) => judge_first(&mut tx, spec).await.map(|ends| (ends, room)),
             Err(e) => Err(e),
         },
         Err(e) => Err(e),
@@ -649,7 +657,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             .then(|| PermissionWatch::new(agent, run_id, &home_dir));
         let mut rates = agent
             .plan_reading_file()
-            .filter(|_| caps.plan_readings)
+            .filter(|_| caps.usage_readings)
             .map(|f| RateLimitWatch::new(run_id, &home_dir, f));
         'run: loop {
             tokio::select! {
@@ -691,6 +699,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                         AgentEvent::BackgroundEnded(id) => {
                             background.remove(&id);
                         }
+                        // An interactive run so far has the id the runner chose.
+                        AgentEvent::Session(_) => {}
                     }
                 }
                 if typed_text.len() != typed_before {
