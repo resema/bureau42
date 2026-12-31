@@ -3,6 +3,8 @@
 
 use crate::cost::Codex;
 use crate::link::{Link, Shared};
+use crate::render::clip;
+use b42_store::pause::Pause;
 use b42_store::usage::PlanWindow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,9 +21,46 @@ pub struct BoardView {
     /// The line that names the chosen bug and what it waits for (F188);
     /// `None` without a choice.
     pub first: Option<String>,
+    /// The open pause (SYS-175); `None` when bureau42 is not paused.
+    pub paused: Option<PauseLine>,
     /// Claude's plan window and the Codex spend (#190); `None` in the `--demo` data, and nothing
     /// of them is drawn then.
     pub limits: Option<Limits>,
+}
+
+/// Since when and why bureau42 is paused, as both panes show it (SYS-175).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PauseLine {
+    /// `YYYY-MM-DD HH:MM`.
+    pub since: String,
+    /// The note, or `no note`.
+    pub reason: String,
+}
+
+impl From<Pause> for PauseLine {
+    fn from(p: Pause) -> PauseLine {
+        PauseLine {
+            reason: p.reason().to_owned(),
+            since: p.since,
+        }
+    }
+}
+
+impl PauseLine {
+    /// One line of at most `width` columns. A pane too narrow to show some of the reason
+    /// after the full words drops `since` and the year.
+    pub fn fit(&self, width: usize) -> String {
+        /// The fewest columns of the reason worth keeping the full words for.
+        const MIN_REASON: usize = 8;
+        let PauseLine { since, reason } = self;
+        let full = format!("bureau42 is paused since {since}: {reason}");
+        let length = full.chars().count();
+        if length <= width || length - reason.chars().count() + MIN_REASON <= width {
+            return clip(&full, width);
+        }
+        let day = since.get(5..).unwrap_or(since);
+        clip(&format!("bureau42 is paused {day}: {reason}"), width)
+    }
 }
 
 /// What can make new runs wait, from the same source as the cost pane.
