@@ -21,6 +21,11 @@ ARG CODEX_VERSION=0.180.0
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
 	&& codex --version \
 	&& npm cache clean --force
+# Kimi Code CLI, as in images/agent: change both together.
+ARG KIMI_VERSION=2.11.1
+RUN npm install -g @moonshot-ai/kimi-code@${KIMI_VERSION} \
+	&& kimi --version \
+	&& npm cache clean --force
 # The version of .github/workflows/ci.yml.
 ARG NEXTEST_VERSION=0.9.154
 RUN set -eu; arch=$(uname -m); \

@@ -18,6 +18,14 @@ ARG CODEX_VERSION=0.180.0
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
 	&& codex --version \
 	&& npm cache clean --force
+# Kimi Code CLI. The package name `@moonshot-ai/kimi-code` (bin `kimi`) is confirmed with
+# `npm view @moonshot-ai/kimi-code@2.11.1`; 2.11.1 is the version on the owner's machine and the
+# one the adapter's fixture was recorded with. Verified: the build and `kimi --version` work on
+# this Alpine base (arm64); not tried on x86-64.
+ARG KIMI_VERSION=2.11.1
+RUN npm install -g @moonshot-ai/kimi-code@${KIMI_VERSION} \
+	&& kimi --version \
+	&& npm cache clean --force
 USER claude
 ENV HOME=/home/claude
 WORKDIR /work
