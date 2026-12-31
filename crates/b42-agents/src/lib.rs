@@ -205,6 +205,18 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// The adapter of a name, whether or not a step is routed to it.
+    pub fn adapter(name: &str) -> Option<Arc<dyn AgentCli>> {
+        todo!()
+    }
+
+    /// The name of every adapter of the list.
+    pub fn names() -> Vec<&'static str> {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
