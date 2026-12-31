@@ -3,6 +3,7 @@
 use crate::notify::Notifier;
 use crate::store::{self, AnswerError, NewItem};
 use crate::{render, tui};
+use b42_store::pause;
 use clap::{Args, Subcommand};
 use sqlx::PgPool;
 use std::io::Write;
@@ -122,6 +123,9 @@ pub async fn execute(
             if json {
                 writeln!(out, "{}", serde_json::to_string(&items)?)?;
             } else {
+                if let Some(p) = pause::current(pool).await? {
+                    writeln!(out, "{}", p.text())?;
+                }
                 for i in &items {
                     writeln!(out, "{}", render::list_line(i))?;
                 }
@@ -152,7 +156,8 @@ pub async fn execute(
         }
         InboxCommand::Batch => {
             let items = store::list(pool, false).await?;
-            write!(out, "{}", render::batch(&items))?;
+            let pause = pause::current(pool).await?.map(|p| p.text());
+            write!(out, "{}", render::batch(&items, pause.as_deref()))?;
             Ok(0)
         }
         InboxCommand::Tui {

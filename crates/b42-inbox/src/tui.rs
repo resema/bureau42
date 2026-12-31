@@ -1,6 +1,7 @@
 //! The Inbox as a terminal UI (ratatui + crossterm).
 
 use crate::store::{self, AnswerError, Item};
+use b42_store::pause;
 use ratatui::{
     Terminal,
     buffer::Buffer,
@@ -27,6 +28,8 @@ pub struct State {
     /// `Some(i)`: choosing option `i` of the selected item.
     pub option: Option<usize>,
     pub message: String,
+    /// The line above the items while bureau42 is paused.
+    pub pause: Option<String>,
 }
 
 impl State {
@@ -36,6 +39,7 @@ impl State {
             selected: 0,
             option: None,
             message: String::new(),
+            pause: None,
         }
     }
 
@@ -87,8 +91,17 @@ impl Widget for Screen<'_> {
             FOOTER_LIST
         };
         put(buf, area, area.height - 1, footer, Style::default());
-        let rows = (area.height - 2) as usize;
-        let first_row = 1u16;
+        let mut first_row = 1u16;
+        if let Some(line) = &s.pause {
+            // One row: what is wider than the pane is cut.
+            put(buf, area, first_row, line, bold);
+            first_row += 1;
+        }
+        // The rows between what is above the items and the footer.
+        let rows = (area.height - 1 - first_row) as usize;
+        if rows == 0 {
+            return;
+        }
         match (s.items.get(s.selected), s.option) {
             (None, _) => put(buf, area, first_row, "Nothing needs you.", Style::default()),
             (Some(item), Some(opt)) => {
@@ -165,15 +178,21 @@ pub fn frame_text(state: &State, width: u16, height: u16) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The open items and the pause, as they are now.
+async fn load(pool: &PgPool) -> anyhow::Result<State> {
+    let mut state = State::new(store::list(pool, false).await?);
+    state.pause = pause::current(pool).await?.map(|p| p.text());
+    Ok(state)
+}
+
 /// Print the first frame and return (for tests).
 pub async fn render_once(pool: &PgPool, width: u16, height: u16) -> anyhow::Result<String> {
-    let state = State::new(store::list(pool, false).await?);
-    Ok(frame_text(&state, width, height))
+    Ok(frame_text(&load(pool).await?, width, height))
 }
 
 /// Run the interactive UI until `q`.
 pub async fn run(pool: &PgPool) -> anyhow::Result<()> {
-    let mut state = State::new(store::list(pool, false).await?);
+    let mut state = load(pool).await?;
     enable_raw_mode()?;
     execute!(std::io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
@@ -231,6 +250,7 @@ async fn event_loop(
                     Err(e) => format!("#{id}: {e:?}"),
                 };
                 state.set_items(store::list(pool, false).await?);
+                state.pause = pause::current(pool).await?.map(|p| p.text());
             }
             _ => {}
         }
