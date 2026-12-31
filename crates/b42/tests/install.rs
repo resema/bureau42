@@ -1120,3 +1120,41 @@ fn the_readme_documents_b42_install_under_deploy() {
     let deploy = deploy.split("\n## ").next().unwrap();
     assert!(deploy.contains("b42 install"), "{deploy}");
 }
+
+/// #199: a deploy that died while rehearsing is given up by an install too.
+#[tokio::test]
+async fn an_install_ends_a_deploy_that_died_while_rehearsing() {
+    let Some(container) = container("an_install_ends_a_deploy_that_died_while_rehearsing") else {
+        return;
+    };
+    let w = World::new("rehearsing", container).await;
+    w.release(A, HEALTHY, "true");
+    w.release(B, HEALTHY, "true");
+    w.release(C, HEALTHY, "true");
+    w.running(A).await;
+    w.died(B, State::Building, Path::new(""), false).await;
+    // A rehearsal comes before the hold.
+    b42_store::hold::lift(&w.pool).await.unwrap();
+    let mut journal = w.json("deploys/journal.json");
+    journal["state"] = Value::String("rehearsing".into());
+    std::fs::write(
+        journal_path(w.home()),
+        serde_json::to_vec(&journal).unwrap(),
+    )
+    .unwrap();
+    sqlx::query("update deploys set state = 'rehearsing' where id = 1")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let folder = w.home().join("rehearsal");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("live.dump"), "rows").unwrap();
+
+    assert_eq!(w.install(C).await, State::Done);
+
+    w.runs(C).await;
+    assert!(!folder.exists(), "the leftover rehearsal is still there");
+    assert_eq!(w.row_of_the_dead().await, "failed");
+    assert_eq!(w.journal().prev, A);
+    w.done().await;
+}

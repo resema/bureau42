@@ -179,11 +179,14 @@ async fn set_state(pool: &PgPool, id: i64, state: &str, detail: &str) -> Result<
     Ok(())
 }
 
-/// Put the entry in flight; false while a deploy holds new merges (SYS-64).
+/// Put the entry in flight; false while a deploy holds new merges (SYS-64) or the owner has
+/// paused.
 async fn claim(pool: &PgPool, id: i64) -> Result<bool> {
     let mut tx = pool.begin().await?;
     b42_store::hold::lock(&mut tx).await?;
-    if b42_store::hold::held(&mut *tx).await?.is_some() {
+    if b42_store::hold::held(&mut *tx).await?.is_some()
+        || b42_store::pause::current(&mut *tx).await?.is_some()
+    {
         return Ok(false);
     }
     sqlx::query("update queue_entries set state = 'updating', updated_at = now() where id = $1")
@@ -370,7 +373,7 @@ async fn process<F: QueueForge>(
     let github = &repo.github;
     let mut head_changes = 0;
     let mut renumberings = 0;
-    loop {
+    'entry: loop {
         set_state(pool, id, "updating", "").await?;
         let info = forge.pr(github, pr).await?;
         match &info.state {
@@ -552,6 +555,13 @@ async fn process<F: QueueForge>(
                     break;
                 }
                 CheckStatus::Failure(names) => {
+                    // A newer push cancels the run of the old head (#329): start over with
+                    // the new one. Before `not_started`: such a job may have run no step.
+                    if forge.only_cancelled(github, &head).await?
+                        && forge.pr(github, pr).await?.head_sha != head
+                    {
+                        continue 'entry;
+                    }
                     if let Some(n) = forge.not_started(github, &head).await? {
                         no_ci(pool, forge, repo, &head, &n).await?;
                         let detail = format!("CI does not run: {}", n.reason);
