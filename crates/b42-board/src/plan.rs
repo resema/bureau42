@@ -277,7 +277,7 @@ pub async fn idea_repo(pool: &sqlx::PgPool, feature: Option<i64>) -> anyhow::Res
 pub struct Action {
     pub key: char,
     pub label: String,
-    /// `false` when the feature's column does not allow it: the key then does nothing.
+    /// `false` when the feature's column does not allow it: the key then only says why.
     pub allowed: bool,
 }
 
@@ -426,6 +426,21 @@ impl PlanApp {
         ]
     }
 
+    /// Why `key` is not allowed for the selected feature; `None` without one.
+    fn why_not(&self, key: char) -> Option<String> {
+        let (_, feature) = self.selected()?;
+        let name = self.view.short(feature);
+        let column = column_name(feature.column);
+        let why = match key {
+            'K' | 'J' => "only features in next have an order",
+            'p' => "p works only in next and later",
+            'm' if feature.column == Column::Done => "its milestone stays",
+            'm' => return Some(format!("{name} cannot move: there is no milestone")),
+            _ => return None,
+        };
+        Some(format!("{name} is in {column}: {why}"))
+    }
+
     /// Call the writer. Success makes the next [`PlanApp::sync`] reload; an error is shown.
     fn write(&mut self, call: impl FnOnce(&mut dyn Writer) -> anyhow::Result<()>) {
         let result = match self.writer.as_mut() {
@@ -441,6 +456,7 @@ impl PlanApp {
     /// One planning key: `K`, `J`, `p`, `m`, `n` or `i`.
     fn plan(&mut self, key: char) {
         if !self.actions().iter().any(|a| a.key == key && a.allowed) {
+            self.refusal = self.why_not(key);
             return;
         }
         let selected = self.selected();

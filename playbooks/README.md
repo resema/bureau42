@@ -22,6 +22,8 @@ between the steps is the playbook: a step type is a playbook.
 - `check.md` reviews a feature's design pull request against the ADRs, the
   requirements, the code and the upcoming work before T1 and T2, and writes
   its findings to `.b42/check.json` without a commit.
+- `decide.md` is the deciding run of auto mode (ADR-0035): it judges one Inbox
+  item and writes its proposal to `.b42/decide.json` without a commit.
 
 The playbook text is the whole instruction an agent gets, besides its
 context pack. It holds named placeholders such as `{issue}`; rendering

@@ -18,6 +18,10 @@
 //!   features. With no slot or a held window nothing changes and a later pass asks again. The
 //!   runner asks the window once more, counting the runs in flight
 //!   (`b42_store::usage::guard`);
+//! - with a [`StepGate`] (the daemon's, #190) the gate judges each such step by the limit of
+//!   its CLI, in place of Claude's window: a step it holds takes no slot, its reason is logged
+//!   once per pass, and the next story is looked at. A bug put first (F188) then holds only
+//!   while the gate would let its own step start;
 //! - while bureau42 is paused no story gets a slot, so no run starts and every story keeps its
 //!   state; a run in flight finishes (SYS-171);
 //! - a story with an unsettled question is held (SYS-142): no run starts for it and it holds no
@@ -56,19 +60,20 @@
 //! and `shipped`), and the scheduler ticks `green`, `queued` and `exception` stories too.
 
 use crate::ports::FeatureInbox;
+use crate::ports::StepGate;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_bug::policy::Policy;
-use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef};
+use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef, Step};
 use b42_store::usage;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::Notify;
 
 pub const READY: &str = "ready";
@@ -96,6 +101,8 @@ enum Slot {
     Full,
     /// A deploy, a pause, a bug put first or the plan window holds every new run.
     Held,
+    /// The gate holds this story's next step; another story's may start.
+    Gated,
 }
 
 /// Does one unit of work for one story (B2's `StoryLane::tick`). A story handed over is `ready`
@@ -132,6 +139,8 @@ pub struct Scheduler {
     /// The Accept lane, when the daemon runs one (G4 B2).
     acceptor: Option<Arc<dyn AcceptStepper>>,
     window_pu: f64,
+    /// Judges each step that starts a run; `None`: Claude's window does.
+    gate: Option<Arc<dyn StepGate>>,
     live: Arc<Live>,
     /// The connections holding this process's lock on each repository it schedules.
     owned: tokio::sync::Mutex<HashMap<i64, PgConnection>>,
@@ -240,6 +249,7 @@ impl Scheduler {
             stepper,
             acceptor: None,
             window_pu,
+            gate: None,
             live: Arc::default(),
             owned: Default::default(),
         }
@@ -374,8 +384,10 @@ impl Scheduler {
             repo_id: repo.id,
             repo: repo.name.clone(),
             window_pu: self.window_pu,
+            gate: self.gate.clone(),
             cap,
             logged: AtomicBool::default(),
+            reasons: Mutex::default(),
         });
         let mut refused = Vec::new();
         for id in ids {
@@ -400,17 +412,13 @@ impl Scheduler {
                     slots.forget_refusal(*feature_id, story_id).await?;
                     continue;
                 }
-                if full {
-                    slots.waits(&claim).await?;
-                    continue;
-                }
-                match self.start(slots, &claim).await? {
+                match self.start(slots, &claim, full).await? {
                     Slot::Taken => {}
                     Slot::Full => {
                         full = true;
                         continue;
                     }
-                    Slot::Held => continue,
+                    Slot::Held | Slot::Gated => continue,
                 }
             }
             tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
@@ -579,16 +587,13 @@ impl Scheduler {
                 if held(self.stepper.as_ref(), id, &s.id).await {
                     continue;
                 }
-                if full {
-                    slots.waits(&claim).await?;
-                    continue;
-                }
-                match self.start(slots, &claim).await? {
+                match self.start(slots, &claim, full).await? {
                     Slot::Taken => {
                         tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
                     }
                     Slot::Full => full = true,
                     Slot::Held => break,
+                    Slot::Gated => {}
                 }
             }
         }
@@ -596,8 +601,8 @@ impl Scheduler {
     }
 
     /// Take a slot for a `ready` story and stamp its start (SYS-37).
-    async fn start(&self, slots: &Slots, claim: &Claim) -> Result<Slot> {
-        let slot = slots.take(claim).await?;
+    async fn start(&self, slots: &Slots, claim: &Claim, full: bool) -> Result<Slot> {
+        let slot = slots.take(claim, full).await?;
         if slot != Slot::Taken {
             return Ok(slot);
         }
@@ -825,7 +830,7 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
         let go = match slots.runs_next(*feature_id, story_id).await {
             // Only this task adds questions to the story, so none appears after the gate.
             Ok(true) if held(stepper.as_ref(), *feature_id, story_id).await => break,
-            Ok(true) => slots.take(&claim).await.map(|s| s == Slot::Taken),
+            Ok(true) => slots.take(&claim, false).await.map(|s| s == Slot::Taken),
             Ok(false) => Ok(true),
             Err(e) => Err(e),
         };
@@ -870,6 +875,26 @@ async fn drive_accept(acceptor: Arc<dyn AcceptStepper>, claim: Claim) {
     }
 }
 
+/// The bug put first (F188) whose own next step `gate` holds now, if there is one: while it
+/// waits it holds no other run (#190).
+pub async fn waiting_bug_first(pool: &PgPool, gate: &dyn StepGate) -> Result<Option<i64>> {
+    let chosen: Option<(i64, String)> =
+        sqlx::query_as("select b.id, b.state from bug_first f join bugs b on b.id = f.bug_id")
+            .fetch_optional(pool)
+            .await
+            .context("cannot read the chosen bug")?;
+    let Some((bug_id, state)) = chosen else {
+        return Ok(None);
+    };
+    // As `b42_store::first::waits_for` picks it.
+    let step = if state == "recorded" {
+        Step::Reproduce
+    } else {
+        Step::Fix
+    };
+    Ok(gate.waits(step).await?.map(|_| bug_id))
+}
+
 /// The cap and the plan window, asked before each step that starts a run. One per pass; the
 /// slots themselves are in `Live`.
 struct Slots {
@@ -878,9 +903,12 @@ struct Slots {
     repo_id: i64,
     repo: String,
     window_pu: f64,
+    gate: Option<Arc<dyn StepGate>>,
     cap: usize,
     /// The held window is logged once per pass.
     logged: AtomicBool,
+    /// The gate's reasons logged in this pass.
+    reasons: Mutex<HashSet<String>>,
 }
 
 impl Slots {
@@ -906,20 +934,22 @@ impl Slots {
         let Some(why) = error.and_then(|e| e.downcast_ref::<PlanWindowHeld>()) else {
             return self.forget_refusal(feature_id, story_id).await;
         };
-        if b42_store::hold::held(&self.pool).await?.is_some()
-            || b42_store::pause::current(&self.pool).await?.is_some()
-            || b42_store::first::holds(&self.pool).await?
-            || usage::plan_window(&self.pool, self.window_pu).await?.held()
+        if self.held_for_all().await?
+            || (self.gate.is_none() && usage::plan_window(&self.pool, self.window_pu).await?.held())
         {
             return Ok(());
         }
+        self.record_refusal(feature_id, story_id, &why.0).await
+    }
+
+    async fn record_refusal(&self, feature_id: i64, story_id: &str, why: &str) -> Result<()> {
         sqlx::query(
             "update stories set refusal = $3, refused_since = coalesce(refused_since, now()), \
-             refused_at = now() where feature_id = $1 and story_id = $2",
+             refused_at = now(), slot_wait_since = null where feature_id = $1 and story_id = $2",
         )
         .bind(feature_id)
         .bind(story_id)
-        .bind(&why.0)
+        .bind(why)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -937,25 +967,42 @@ impl Slots {
         Ok(())
     }
 
+    async fn held_for_all(&self) -> Result<bool> {
+        // SYS-64: no story starts while a deploy holds new steps.
+        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
+        if b42_store::hold::held(&self.pool).await?.is_some()
+            || b42_store::pause::current(&self.pool).await?.is_some()
+        {
+            return Ok(true);
+        }
+        // F188: nor while a bug put first holds other runs.
+        if !b42_store::first::holds(&self.pool).await? {
+            return Ok(false);
+        }
+        // With a gate, only while the bug's own step could start.
+        match &self.gate {
+            Some(gate) => Ok(waiting_bug_first(&self.pool, gate.as_ref())
+                .await?
+                .is_none()),
+            None => Ok(true),
+        }
+    }
+
     /// Whether a run of the claimed story may start now (SYS-37, SYS-38); takes its slot if so.
     /// The slot is free again when the claim drops. Notes when the story's wait for a slot
     /// begins and ends.
-    async fn take(&self, claim: &Claim) -> Result<Slot> {
+    async fn take(&self, claim: &Claim, full: bool) -> Result<Slot> {
         let _taking = self.live.taking.lock().await;
-        // SYS-64: no story starts while a deploy holds new steps.
-        if b42_store::hold::held(&self.pool).await?.is_some() {
+        if self.held_for_all().await? {
             return Ok(Slot::Held);
         }
-        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
-        if b42_store::pause::current(&self.pool).await?.is_some() {
-            return Ok(Slot::Held);
-        }
-        // F188: nor while a bug put first holds other runs.
-        if b42_store::first::holds(&self.pool).await? {
-            return Ok(Slot::Held);
-        }
-        let window = usage::plan_window(&self.pool, self.window_pu).await?;
-        if window.held() {
+        if let Some(gate) = &self.gate {
+            if self.gated(gate.as_ref(), claim).await? {
+                return Ok(Slot::Gated);
+            }
+        } else if let window = usage::plan_window(&self.pool, self.window_pu).await?
+            && window.held()
+        {
             if !self.logged.swap(true, Ordering::Relaxed) {
                 let why = match (window.week_hold(), &window.usage_limit) {
                     (Some(week), _) => format!(": {week}, free {}", week.frees_at),
@@ -968,6 +1015,11 @@ impl Slots {
                 );
             }
             return Ok(Slot::Held);
+        }
+        // An older story in this pass already reached the cap (SYS-37).
+        if full {
+            self.waits(claim).await?;
+            return Ok(Slot::Full);
         }
         let (features, stories): (Vec<i64>, Vec<String>) = {
             let jobs = self.live.jobs();
@@ -1012,6 +1064,41 @@ impl Slots {
         Ok(Slot::Taken)
     }
 
+    /// Whether `gate` holds the claimed story's next run; logs each reason once per pass.
+    async fn gated(&self, gate: &dyn StepGate, claim: &Claim) -> Result<bool> {
+        let (feature_id, Some(story_id)) = &claim.job else {
+            return Ok(false);
+        };
+        let state: String =
+            sqlx::query_scalar("select state from stories where feature_id = $1 and story_id = $2")
+                .bind(feature_id)
+                .bind(story_id)
+                .fetch_one(&self.pool)
+                .await?;
+        // The states of `NEEDS_RUN`.
+        let step = match state.as_str() {
+            READY => Step::Test,
+            "building" => Step::Build,
+            _ => Step::Resolve,
+        };
+        let Some(why) = gate.waits(step).await? else {
+            return Ok(false);
+        };
+        self.record_refusal(*feature_id, story_id, &why).await?;
+        let new = self
+            .reasons
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(why.clone());
+        if new {
+            eprintln!(
+                "b42d: repo {}: a story run waits (SYS-122): {why}",
+                self.repo
+            );
+        }
+        Ok(true)
+    }
+
     /// Note that the claimed story waits for a slot: the time and the log line, once per wait.
     async fn waits(&self, claim: &Claim) -> Result<()> {
         let began = sqlx::query(
@@ -1030,6 +1117,14 @@ impl Slots {
             );
         }
         Ok(())
+    }
+}
+
+impl Scheduler {
+    /// Judge each step that starts a run by `gate`, not by Claude's window (#190, SYS-122).
+    pub fn with_gate(mut self, gate: Arc<dyn StepGate>) -> Scheduler {
+        self.gate = Some(gate);
+        self
     }
 }
 

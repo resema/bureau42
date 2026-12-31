@@ -44,9 +44,9 @@ pub async fn place(pool: &PgPool, feature: i64) -> Result<Option<i64>> {
     .await?)
 }
 
-/// Lock a feature that has not started and return its rank. A started or
-/// dropped one is refused.
-async fn lock_unstarted(tx: &mut PgConnection, feature: i64) -> Result<Option<i64>> {
+/// Lock a feature that has not started and return its issue number and rank. A
+/// started or dropped one is refused.
+async fn lock_unstarted(tx: &mut PgConnection, feature: i64) -> Result<(i32, Option<i64>)> {
     let row: Option<(String, i32, String, bool, Option<i64>)> = sqlx::query_as(
         "select r.name, f.issue_number, f.state, f.started_at is not null, f.next_rank \
          from features f join repos r on r.id = f.repo_id where f.id = $1 for update of f",
@@ -58,7 +58,7 @@ async fn lock_unstarted(tx: &mut PgConnection, feature: i64) -> Result<Option<i6
         bail!("no feature {feature}");
     };
     match column(State::parse(&state)?, started, rank.is_some()) {
-        Some(Column::Next | Column::Later) => Ok(rank),
+        Some(Column::Next | Column::Later) => Ok((issue, rank)),
         Some(Column::Now | Column::Done) => bail!("{repo} F{issue} has started"),
         None => bail!("{repo} F{issue} is dropped"),
     }
@@ -67,7 +67,7 @@ async fn lock_unstarted(tx: &mut PgConnection, feature: i64) -> Result<Option<i6
 /// Put a feature of `later` at the end of `next`.
 pub async fn release(pool: &PgPool, feature: i64) -> Result<()> {
     let mut tx = pool.begin().await?;
-    if lock_unstarted(&mut tx, feature).await?.is_none() {
+    if lock_unstarted(&mut tx, feature).await?.1.is_none() {
         sqlx::query(
             "update features set next_rank = nextval('features_next_rank_seq') where id = $1",
         )
@@ -103,11 +103,13 @@ async fn lock_order(pool: &PgPool) -> Result<Transaction<'static, Postgres>> {
 }
 
 /// Swap a feature with its neighbour in `next`: `side` and `order` say which.
-/// Without a neighbour, or out of `next`, nothing changes.
-async fn swap(pool: &PgPool, feature: i64, side: &str, order: &str) -> Result<()> {
+/// Without a neighbour (the feature is already at that `end`), or out of
+/// `next`, it is refused and nothing changes.
+async fn swap(pool: &PgPool, feature: i64, side: &str, order: &str, end: &str) -> Result<()> {
     let mut tx = lock_order(pool).await?;
-    let Some(rank) = lock_unstarted(&mut tx, feature).await? else {
-        return Ok(());
+    let (issue, rank) = lock_unstarted(&mut tx, feature).await?;
+    let Some(rank) = rank else {
+        bail!("F{issue} is in later: only features in next have an order");
     };
     let neighbour: Option<(i64, i64)> = sqlx::query_as(&format!(
         "select id, next_rank from features where {IN_NEXT} and next_rank {side} $1 \
@@ -117,7 +119,7 @@ async fn swap(pool: &PgPool, feature: i64, side: &str, order: &str) -> Result<()
     .fetch_optional(&mut *tx)
     .await?;
     let Some((other, other_rank)) = neighbour else {
-        return Ok(());
+        bail!("F{issue} is already {end} in next");
     };
     for (id, new_rank) in [(feature, other_rank), (other, rank)] {
         sqlx::query("update features set next_rank = $2 where id = $1")
@@ -132,12 +134,12 @@ async fn swap(pool: &PgPool, feature: i64, side: &str, order: &str) -> Result<()
 
 /// Swap a feature with the one before it in `next`.
 pub async fn earlier(pool: &PgPool, feature: i64) -> Result<()> {
-    swap(pool, feature, "<", "desc").await
+    swap(pool, feature, "<", "desc", "first").await
 }
 
 /// Swap a feature with the one after it in `next`.
 pub async fn later(pool: &PgPool, feature: i64) -> Result<()> {
-    swap(pool, feature, ">", "asc").await
+    swap(pool, feature, ">", "asc", "last").await
 }
 
 /// Start the first feature of `next` of one repository; returns its id.
