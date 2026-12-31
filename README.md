@@ -54,9 +54,20 @@ b42 down          # stop it
 
 ### Deploy
 
-`b42 deploy <sha|--main>` builds a commit, backs up the database, switches and
-goes back by itself when the new build is unhealthy (ADR-0022). The first
-release is installed by hand, with the daemon stopped:
+`b42 deploy <sha|--main>` builds a commit, rehearses it, backs up the database,
+switches and goes back by itself when the new build is unhealthy (ADR-0022).
+
+The rehearsal (ADR-0058) runs after the build, while bureau42 works on. A second
+instance under `$B42_HOME/rehearsal`, with its own herdr and an emptied copy of
+the database in a container of its own, starts the running build, then the new
+one, then the running one again, and waits for a heartbeat each time. It needs
+Docker and `herdr` on the `PATH`, takes 10 minutes at most and is removed
+afterwards. If a step fails or cannot run, the deploy ends as `failed`: no work
+is held and the daemon keeps running. The Inbox item names the step, the reason,
+the last log lines and the `b42 install` command that installs the release by
+hand and skips the rehearsal. No option of `b42 deploy` skips it.
+
+The first release is installed by hand, with the daemon stopped:
 
 ```sh
 sha=$(git rev-parse HEAD)

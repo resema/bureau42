@@ -7,7 +7,7 @@ use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
 use crate::model::{BoardView, DaemonStatus, Limits, NeedsYou, Running, Shipped};
-use crate::plan::{self, Feature, MilestoneNode, PlanView, Story, Waiting};
+use crate::plan::{self, Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 use anyhow::Context;
@@ -220,6 +220,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
     Ok(PlanView {
         milestones: nodes,
         requirements,
+        bugs: open_bugs(pool).await?,
     })
 }
 
@@ -280,16 +281,65 @@ pub async fn load_selected(pool: &PgPool) -> anyhow::Result<Option<i64>> {
     Ok(row.flatten())
 }
 
-/// Store the selected feature in the one row of `plan_view`.
+/// Store the selected feature in the one row of `plan_view`, instead of a bug.
 pub async fn save_selected(pool: &PgPool, feature: i64) -> anyhow::Result<()> {
     sqlx::query(
         "insert into plan_view (id, feature_id) values (1, $1) \
-         on conflict (id) do update set feature_id = excluded.feature_id",
+         on conflict (id) do update set feature_id = excluded.feature_id, bug_id = null",
     )
     .bind(feature)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The selected bug of `plan_view`, if one is stored.
+pub async fn load_selected_bug(pool: &PgPool) -> anyhow::Result<Option<i64>> {
+    let row: Option<Option<i64>> = sqlx::query_scalar("select bug_id from plan_view")
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.flatten())
+}
+
+/// Store the selected bug in the one row of `plan_view`, instead of a feature.
+pub async fn save_selected_bug(pool: &PgPool, bug: i64) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into plan_view (id, bug_id) values (1, $1) \
+         on conflict (id) do update set bug_id = excluded.bug_id, feature_id = null",
+    )
+    .bind(bug)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Every bug that is neither done nor dropped, by number. Dropped is what
+/// `Bug::dropped` of `b42-bug` says.
+async fn open_bugs(pool: &PgPool) -> anyhow::Result<Vec<Bug>> {
+    let rows = sqlx::query(
+        "select b.id, b.issue_number, r.name || '#' || b.issue_number as reference, \
+                b.title, b.state, \
+                exists (select 1 from bug_first f where f.bug_id = b.id) as chosen \
+         from bugs b join repos r on r.id = b.repo_id \
+         where b.state <> 'done' \
+           and not (b.state = 'exception' and coalesce(b.detail = 'dropped' \
+                    or (b.resume_state is null and b.detail like 'dropped: %'), false)) \
+         order by b.issue_number, b.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(Bug {
+                id: r.try_get("id")?,
+                issue: r.try_get("issue_number")?,
+                reference: r.try_get("reference")?,
+                title: r.try_get("title")?,
+                state: r.try_get("state")?,
+                chosen: r.try_get("chosen")?,
+            })
+        })
+        .collect()
 }
 
 /// The link in focus and the open window of `plan_view`.
