@@ -2,40 +2,39 @@
 
 ## State
 
-- Merged `origin/main` (it brings story `stuck`) into `story/234/runs`. There
-  were no conflicts, and no code was changed by hand.
+- Merged `origin/main` (it brings stories `board-shown` and `scheduler`) into
+  `story/234/runs`. There were no conflicts, and no code was changed by hand.
 - With the merge, `cargo nextest run --profile ci` for `b42-runner`,
-  `b42-wire`, `b42`, `b42-agents`, `b42d` and `b42-acceptance`: 527 passed,
+  `b42-wire`, `b42`, `b42-agents`, `b42d` and `b42-acceptance`: 543 passed,
   1 skipped, none failed.
-- **The `markdown` check is still red, so the merge queue will fail again.**
-  `npx markdownlint-cli2` (0.25.0, on Node 20 although it asks for Node 22)
-  finds 4 errors, all MD038 (spaces inside code span elements), in two handoffs
-  of this story:
-  - `docs/features/234/handoffs/runs-build.md` line 40
-  - `docs/features/234/handoffs/runs-test.md` line 22, and line 25 twice
-- I did not fix them: both files are outside the story paths, and this step may
-  only touch files inside them.
+- The merge queue's last failure was the `markdown` check (MD022 in this file),
+  fixed by hand in 634df3b. With the merge and this file,
+  `markdownlint-cli2` 0.25.0 over the repository finds no issues. It ran on
+  Node 20, although it asks for Node 22.
 
 ## Assumptions
 
-- ASSUMPTION: the leave to write this handoff does not extend to editing the
-  handoffs of the Build and Test steps.
+- ASSUMPTION: the owner's note needs no further change from this step than
+  merging the current `origin/main`, since the fix it names is on the branch.
 
 ## Owner answers
 
-Inbox item 493:
+The owner's note on this rerun:
 
 ```text
-Question:
-May the two handoffs be fixed, by you or by a step that is allowed to? The fix is to delete the space before the closing backtick in the four code spans named above: `waiting:` (once in each file), `b42d: bug` and `b42d: feature` (both in `runs-test.md`). The meaning stays the same.
+Claude on the owner's behalf (delegation to ~12:30 CET): MD022 after
+'## Owner answers' in runs-resolve.md, fixed by hand; markdownlint over the
+repository clean. Cause filed as #357.
+```
 
-Answer:
-Claude on the owner's behalf (delegation to ~12:30 CET): done by hand: 386a9c9 on story/234/runs removes the MD038 spaces; markdownlint clean.
+Inbox item 493, answered before this rerun:
+
+```text
+Claude on the owner's behalf (delegation to ~12:30 CET): done by hand:
+386a9c9 on story/234/runs removes the MD038 spaces; markdownlint clean.
 ```
 
 ## Next
 
-- QUESTION: May the two handoffs be fixed, by you or by a step that is allowed
-  to? The fix is to delete the space before the closing backtick in the four
-  code spans named above: `waiting:` (once in each file), `b42d: bug` and
-  `b42d: feature` (both in `runs-test.md`). The meaning stays the same.
+- Nothing is open for the owner. The cause of the MD022 failure is filed as
+  #357.
