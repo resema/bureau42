@@ -2,12 +2,14 @@
 //! feature, `demo F54.2` for a story. The SQL counterpart of `b42_feature::names`, as columns to
 //! put into a query.
 
-/// The reference of the row of `step_runs` called `s`; null when it belongs to nothing.
+/// The reference of the row of `step_runs` called `s`; `auto mode` for a deciding run, which
+/// has no bug and no feature; null for any other that belongs to nothing.
 pub fn of_run(s: &str) -> String {
     format!(
         "(select coalesce(rb.name || '#' || b.issue_number, \
                           rf.name || ' F' || f.issue_number \
-                              || coalesce('.' || coalesce(t.n, t.position + 1), '')) \
+                              || coalesce('.' || coalesce(t.n, t.position + 1), ''), \
+                          case when {s}.step = 'decide' then 'auto mode' end) \
           from (select) one \
           left join bugs b on b.id = {s}.bug_id \
           left join repos rb on rb.id = b.repo_id \

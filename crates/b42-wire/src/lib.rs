@@ -4,11 +4,13 @@
 
 mod adoption;
 pub mod agent;
+pub mod auto;
 pub mod daemon;
 pub mod decisions;
 pub mod deploy;
 pub mod excerpt;
 pub mod features;
+pub mod gate;
 pub mod gh;
 pub mod github;
 pub mod inbox;

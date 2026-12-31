@@ -117,6 +117,14 @@ enum Command {
     },
     /// Stop bureau42's own herdr (the daemon in it stops too)
     Down,
+    /// Take on an issue someone else wrote, with its title and body as they are now
+    Adopt {
+        /// The issue's number
+        issue: i32,
+        /// The repository `owner/name`; default: the only registered repository
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// The bug lane
     Bug {
         #[command(subcommand)]
@@ -740,6 +748,7 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
+        Command::Adopt { issue, repo } => b42::adopt::command(issue, repo.as_deref()).await,
         Command::Bug { command } => {
             let pool = b42_store::connect_from_env().await?;
             match command {

@@ -276,7 +276,132 @@ fn perm_the_interactive_command_adds_context_cd_and_the_permission_hook() {
     let v: serde_json::Value = serde_json::from_str(settings).unwrap();
     let h = &v["hooks"]["PermissionRequest"][0]["hooks"][0];
     assert_eq!(h["type"], "command");
-    assert_eq!(h["command"], "sh /home/claude/.b42/permission-hook.sh");
+    assert_eq!(h["command"], "sh /home/agent/.b42/permission-hook.sh");
     assert_eq!(h["timeout"], 86400);
     assert!(c.contains(&"--setting-sources".to_owned()));
+}
+
+#[test]
+fn agent_user_the_container_of_a_run_has_home_agent_as_its_home() {
+    let s = ContainerSpec {
+        name: "b42-run-9".into(),
+        image: "b42-agent:dev".into(),
+        work_dir: "/r/work".into(),
+        context_dir: "/r/context".into(),
+        home_dir: "/r/home".into(),
+        command: claude_interactive_command("do it", "m", "medium", "sid-1"),
+        token: Secret::new("sk-SECRETVALUE"),
+        token_env: "CLAUDE_CODE_OAUTH_TOKEN".into(),
+        user: "501:20".into(),
+        session_id: Some("sid-1".into()),
+    };
+    let args = DockerCli::run_args(&s);
+    assert!(args.contains(&"HOME=/home/agent".to_owned()), "{args:?}");
+    assert!(args.contains(&"/r/home:/home/agent".to_owned()), "{args:?}");
+    let line = args.join(" ");
+    for (at, _) in line.match_indices("/home/") {
+        assert!(line[at..].starts_with("/home/agent"), "{line}");
+    }
+}
+
+/// The instructions of an image's Dockerfile: comments dropped, continued lines joined.
+fn dockerfile(image: &str) -> Vec<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../images")
+        .join(image)
+        .join("Dockerfile");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        match line.strip_suffix('\\') {
+            Some(head) => current.push_str(head),
+            None => {
+                current.push_str(line);
+                if !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The image creates `agent` (uid 1000, home `/home/agent`), runs as that user and installs
+/// each CLI in one step with an exact pin.
+fn assert_image_runs_as_agent(image: &str) {
+    let steps = dockerfile(image);
+
+    let created: Vec<Vec<&str>> = steps
+        .iter()
+        .filter_map(|s| s.strip_prefix("RUN "))
+        .flat_map(|s| s.split("&&"))
+        .map(|c| c.split_whitespace().collect::<Vec<_>>())
+        .filter(|c| matches!(c.first(), Some(&"adduser" | &"useradd")))
+        .collect();
+    assert_eq!(created.len(), 1, "{image}: {created:?}");
+    let user = &created[0];
+    assert_eq!(user.last(), Some(&"agent"), "{image}: {user:?}");
+    assert!(
+        user.windows(2).any(|w| w == ["-u", "1000"]),
+        "{image}: {user:?}"
+    );
+    if user[0] == "useradd" {
+        assert!(user.contains(&"-m"), "{image}: no home made: {user:?}");
+    } else {
+        assert!(!user.contains(&"-H"), "{image}: no home made: {user:?}");
+    }
+    for w in user.windows(2) {
+        if matches!(w[0], "-h" | "-d" | "--home" | "--home-dir") {
+            assert_eq!(w[1], "/home/agent", "{image}: {user:?}");
+        }
+    }
+
+    let runs_as = steps.iter().rev().find_map(|s| s.strip_prefix("USER "));
+    assert_eq!(runs_as.map(str::trim), Some("agent"), "{image}");
+    assert!(
+        steps
+            .iter()
+            .filter_map(|s| s.strip_prefix("ENV "))
+            .any(|s| s.split_whitespace().any(|v| v == "HOME=/home/agent")),
+        "{image}: HOME is not /home/agent"
+    );
+    for s in &steps {
+        for (at, _) in s.match_indices("/home/") {
+            assert!(s[at..].starts_with("/home/agent"), "{image}: {s}");
+        }
+    }
+
+    for (package, arg) in [
+        ("@anthropic-ai/claude-code", "CLAUDE_CODE_VERSION"),
+        ("@openai/codex", "CODEX_VERSION"),
+    ] {
+        let install = format!("npm install -g {package}@${{{arg}}}");
+        let installs = steps.iter().filter(|s| s.contains(&install)).count();
+        assert_eq!(installs, 1, "{image}: {install}");
+        let pins: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| s.strip_prefix("ARG ")?.strip_prefix(arg)?.strip_prefix('='))
+            .collect();
+        assert_eq!(pins.len(), 1, "{image}: {arg} {pins:?}");
+        let parts: Vec<&str> = pins[0].split('.').collect();
+        assert!(
+            parts.len() == 3 && parts.iter().all(|p| p.parse::<u64>().is_ok()),
+            "{image}: {arg} is not an exact version: {}",
+            pins[0]
+        );
+    }
+}
+
+#[test]
+fn agent_user_the_agent_image_creates_the_user_agent() {
+    assert_image_runs_as_agent("agent");
+}
+
+#[test]
+fn agent_user_the_rust_agent_image_creates_the_user_agent() {
+    assert_image_runs_as_agent("agent-rust");
 }
