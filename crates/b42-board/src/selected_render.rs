@@ -85,7 +85,13 @@ impl Widget for Screen<'_> {
             put(buf, area, row, line, None);
         }
         if area.height > 2 {
-            let hint = Line::styled(" j/k h/l select · nothing here is estimated", dim);
+            // `s` acts on a bug only, so it is named only while one is selected.
+            let start = match app.selected_bug() {
+                Some(_) => " · s start first",
+                None => "",
+            };
+            let text = format!(" j/k h/l select{start} · nothing here is estimated");
+            let hint = Line::styled(text, dim);
             put(buf, area, area.height - 1, hint, None);
         }
         // An open question shows at any height; a notice only where it covers nothing.

@@ -44,8 +44,8 @@ pub struct Capabilities {
     pub usage_readings: bool,
     /// The caller chooses the session id (Claude); otherwise the CLI reports its own.
     pub chooses_session_id: bool,
-    /// Its runs are paid per token, so a money budget limits them and not a plan window
-    /// (ADR-0070).
+    /// Its runs are paid per token, so a money budget limits them and not a plan window:
+    /// a run asks the budget, not the plan window (ADR-0070, SYS-120).
     pub billed_per_token: bool,
 }
 

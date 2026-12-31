@@ -2,42 +2,59 @@
 
 ## State
 
-- Merged `origin/main` (1b068da). The branch already held it (a26ebe1), so
-  there was no conflict. This merge commit carries the fix.
-- The rejection: `docs/features/230/stories.toml` differed from main (65fcf15,
-  the owner's commit). It is now main's version again.
-- The two parts the Build handoff names as unmet are now met:
-  - `defaults`, `api_hosts` and `login_forms` are required; the default bodies
-    are gone. `NoRestricted` (`tests/decide.rs`) and `OtherAgent`
-    (`tests/runner.rs`) pass Claude's facts through. No test case changed.
-  - `SessionArg` is `Option<&SessionRef>`, and `transcript` takes it. The
-    runner passes `Some`. Claude gives no file without an id; Codex and the
-    fake have none either way.
-- Ran the nine crates that are or depend on `b42-agent`: 575 tests passed,
-  1 skipped. `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo fmt --all --check` passed.
+- **CI will be red on this commit.** `crates/b42-wire/tests/agent.rs` does
+  not compile. It is outside the story paths, so it is not changed here.
+- Merged `origin/main` (73ea90a). One conflict: the doc comment of
+  `Capabilities::billed_per_token` in `crates/b42-agent/src/lib.rs`. F190 on
+  main and this story both added the field under the same name. It is now one
+  field with one comment that names ADR-0070 and SYS-120.
+- Main's budget path in the runner merged cleanly. The story's contract is
+  unchanged.
+- The break: main added the test adapter `Probe` (`mod runner_limit`). It
+  lacks the required `defaults`, `api_hosts` and `login_forms`, and its
+  `transcript` takes `&SessionRef`, not `Option<&SessionRef>`.
+- `cargo check --workspace --all-targets --keep-going` on the merge reports
+  errors for that test target only.
+- Tried the change shown under `## Next` on a scratch copy outside the
+  repository. There, `b42-agent` and every crate that depends on it gave 607
+  tests passed, 1 skipped; `cargo clippy --workspace --all-targets -- -D
+  warnings` and `cargo fmt --all --check` passed.
+- No tests were run on the commit itself.
 
 ## Assumptions
 
-- ASSUMPTION: owner answer 490 ("Make the two unmet parts") applies to this
-  step, though the rejection itself only names `stories.toml`.
-- ASSUMPTION: the path check reads the database row, which answer 490 says
-  holds the two runner test files.
-- ASSUMPTION: "with or without a known session id" asks the signature to take
-  no id, not Claude to guess a session file without one. No test covers a call
-  without an id.
+- ASSUMPTION: "keep this story's contract" means the three methods stay
+  required and `transcript` keeps taking an optional session id. Default
+  bodies would not be enough anyway, because of `transcript`.
+- ASSUMPTION: inbox answers 436 and 490 allow edits to the two runner test
+  files only, not to `crates/b42-wire/tests/agent.rs`.
 
 ## Owner answers
 
-- Inbox item 436: this story may edit `crates/b42-runner/tests/decide.rs` and
-  `runner.rs` for the test adapter.
-- Inbox item 490: both files are in the story's paths, in the database row and
-  in `stories.toml` (65fcf15). "Make the two unmet parts."
+- The note on this rerun: resolve the conflict with the new main; keep this
+  story's contract and what main added.
 
 ## Next
 
-- The question in the Build handoff is answered and its two "unmet" points no
-  longer hold.
-- `stories.toml` on main does not list the two runner test files, although
-  answer 490 added them on this branch. A story branch cannot carry that
-  change; it needs its own pull request if the file should match the database.
+- QUESTION: May story `seam` also edit `crates/b42-wire/tests/agent.rs` (add
+  it to the story's paths)? Without that change CI cannot pass, as F190's test
+  adapter does not fit this story's contract. No test case changes.
+- The whole change, in `impl AgentCli for Probe`:
+
+```rust
+fn transcript(&self, home: &Path, session: Option<&SessionRef>)
+    -> Option<PathBuf> {
+    self.inner.transcript(home, session)
+}
+fn defaults(&self) -> (&'static str, &'static str) {
+    self.inner.defaults()
+}
+fn api_hosts(&self) -> &'static [&'static str] {
+    self.inner.api_hosts()
+}
+fn login_forms(&self, login: &str) -> Vec<String> {
+    self.inner.login_forms(login)
+}
+```
+
+- Run `cargo fmt` after pasting it.
