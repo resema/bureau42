@@ -774,6 +774,244 @@ async fn sys64_bug196_a_failed_rollback_does_not_restore_the_dump_again() {
     w.done().await;
 }
 
+/// Every row and column of `pauses`, as the database at `options` has them.
+async fn pauses(options: &PgConnectOptions) -> String {
+    let mut c = PgConnection::connect_with(options).await.unwrap();
+    let rows =
+        sqlx::query_scalar("select coalesce(json_agg(p order by id), '[]')::text from pauses p")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    c.close().await.unwrap();
+    rows
+}
+
+/// Who, since and note of the open pause.
+async fn open_pause(pool: &PgPool) -> Option<(String, String, Option<String>)> {
+    b42_store::pause::current(pool)
+        .await
+        .unwrap()
+        .map(|p| (p.by, p.since, p.note))
+}
+
+/// Story 234/deploy (SYS-170): a deploy that goes live keeps who, since and note. A rollback
+/// with a restore keeps them, and a pause made after the backup; lifting the hold leaves it.
+#[tokio::test]
+async fn sys170_a_deploy_and_a_rollback_with_a_restore_keep_the_pause() {
+    let Some(container) = container() else { return };
+    let w = World::new("pause", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let good = w.commit("good", &w.migration(9001), HEALTHY);
+    // After the backup, the new build ends the pause and makes another; it never beats.
+    let silent = w.commit(
+        "silent",
+        &w.migration(9002),
+        "#!/bin/sh\ndb=@DB@\n@MIGRATE@\n\
+         psql -qc \"update pauses set resumed_at = now(), resumed_by = 'bob', \
+         resumed_via = 'board' where resumed_at is null; \
+         insert into pauses (paused_at, paused_by, paused_via, note) \
+         values (now(), 'carol', 'board', 'after the backup')\"\n\
+         exec sleep 600\n",
+    );
+    w.install_and_start(&old);
+    b42_store::pause::pause(&w.pool, "alice", "cli", Some("weekly window at 98 %"))
+        .await
+        .unwrap();
+    let paused = pauses(&w.settings.database).await;
+    let before = open_pause(&w.pool).await;
+
+    assert_eq!(w.deploy(&good).await, State::Done);
+    w.runs(&good).await;
+    assert_eq!(pauses(&w.settings.database).await, paused);
+    assert_eq!(open_pause(&w.pool).await, before);
+
+    assert_eq!(w.deploy(&silent).await, State::RolledBack);
+    // The hold is lifted, and the pause is not.
+    w.runs(&good).await;
+    assert!(!w.table("m9002").await, "the dump is back");
+    let failed = w
+        .settings
+        .database
+        .clone()
+        .database(&format!("{}_failed", w.db));
+    assert_eq!(
+        pauses(&w.settings.database).await,
+        pauses(&failed).await,
+        "the pauses as they were at the rollback, not at the backup"
+    );
+    let (by, _, note) = open_pause(&w.pool).await.expect("still paused");
+    assert_eq!(
+        (by.as_str(), note.as_deref()),
+        ("carol", Some("after the backup"))
+    );
+    let first: (String, Option<String>, Option<String>) =
+        sqlx::query_as("select paused_by, note, resumed_by from pauses order by id limit 1")
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        first,
+        (
+            "alice".into(),
+            Some("weekly window at 98 %".into()),
+            Some("bob".into())
+        )
+    );
+    // The sequence of `id` came too: the next pause can be made.
+    b42_store::pause::resume(&w.pool, "alice", "cli")
+        .await
+        .unwrap();
+    b42_store::pause::pause(&w.pool, "alice", "cli", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        w.scalar("select count(*) from pauses where id > 2").await,
+        1
+    );
+    w.done().await;
+}
+
+/// Story 234/deploy (SYS-170): a failed copy of the pause fails the rollback and keeps the hold.
+#[tokio::test]
+async fn sys170_a_failed_copy_of_the_pause_fails_the_rollback_and_keeps_the_hold() {
+    let Some(container) = container() else { return };
+    let w = World::new("copyfail", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    // After the backup, the new build makes a pause that the backup's table refuses.
+    let new = w.commit(
+        "new",
+        &w.migration(9001),
+        "#!/bin/sh\ndb=@DB@\n@MIGRATE@\n\
+         psql -qc \"alter table pauses drop constraint refuses; \
+         insert into pauses (paused_at, paused_by, paused_via, note) \
+         values (now(), 'alice', 'cli', 'refused')\"\n\
+         exec sleep 600\n",
+    );
+    w.install_and_start(&old);
+    sqlx::query(
+        "alter table pauses add constraint refuses check (note is distinct from 'refused')",
+    )
+    .execute(&w.pool)
+    .await
+    .unwrap();
+
+    let e = deploy(&w.settings, Some(&new), &Quiet).await.unwrap_err();
+    assert!(e.to_string().contains("the rollback failed too"), "{e}");
+    let journal: Journal =
+        serde_json::from_slice(&std::fs::read(journal_path(&w.settings.home)).unwrap()).unwrap();
+    assert_eq!(journal.state, State::RollingBack);
+    assert_ne!(journal.dump, PathBuf::new(), "the rollback is not through");
+
+    // The restored database has not taken the live name, and it is still held.
+    let mut c = PgConnection::connect_with(&w.admin).await.unwrap();
+    let live: bool =
+        sqlx::query_scalar("select exists (select 1 from pg_database where datname = $1)")
+            .bind(&w.db)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(!live, "the restored database must not take the live name");
+    let restore = w
+        .settings
+        .database
+        .clone()
+        .database(&format!("{}_restore", w.db));
+    let mut restored = PgConnection::connect_with(&restore).await.unwrap();
+    let held = b42_store::hold::held(&mut restored).await.unwrap();
+    assert_eq!(held, Some(new.clone()));
+    // The cause is fixed; the same command ends the rollback, with the pause.
+    restored
+        .execute("alter table pauses drop constraint refuses")
+        .await
+        .unwrap();
+    restored.close().await.unwrap();
+
+    assert_eq!(w.deploy(&new).await, State::RolledBack);
+    w.runs(&old).await;
+    let (by, _, note) = open_pause(&w.pool).await.expect("still paused");
+    assert_eq!((by.as_str(), note.as_deref()), ("alice", Some("refused")));
+    w.done().await;
+}
+
+/// Story 234/deploy (SYS-170): a rollback that died between the two renames copies the pause
+/// again, over what the restored database holds.
+#[tokio::test]
+async fn sys170_a_rollback_that_died_between_the_renames_copies_the_pause_again() {
+    let Some(container) = container() else { return };
+    let w = World::new("between", container).await;
+    let old = w.commit("old", "true", HEALTHY);
+    let new = w.commit("new", "true", HEALTHY);
+    w.install_and_start(&old);
+    git(&w.repo, &["checkout", "--quiet", &new]);
+    release::install(&w.settings.home, &new, &w.repo.join("bin")).unwrap();
+    git(&w.repo, &["checkout", "--quiet", "main"]);
+    let versions: String = sqlx::query_scalar(
+        "select string_agg(version::text, ',' order by version) from _sqlx_migrations",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    w.b42("down");
+    release::switch(&w.settings.home, &new).unwrap();
+    b42_store::hold::set(&w.pool, &new).await.unwrap();
+    b42_store::pause::pause(&w.pool, "alice", "cli", Some("at the backup"))
+        .await
+        .unwrap();
+
+    // `<db>_restore` is the backup; the live database went on and is renamed already.
+    let db = &w.db;
+    let mut c = PgConnection::connect_with(&w.admin).await.unwrap();
+    let disconnect = "select pg_terminate_backend(pid) from pg_stat_activity where datname = $1";
+    sqlx::query(disconnect)
+        .bind(db)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.execute(format!("create database {db}_restore template {db}").as_str())
+        .await
+        .unwrap();
+    b42_store::pause::resume(&w.pool, "bob", "board")
+        .await
+        .unwrap();
+    b42_store::pause::pause(&w.pool, "carol", "board", Some("after the backup"))
+        .await
+        .unwrap();
+    let paused = pauses(&w.settings.database).await;
+    let before = open_pause(&w.pool).await;
+    sqlx::query(disconnect)
+        .bind(db)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.execute(format!("alter database {db} rename to {db}_failed").as_str())
+        .await
+        .unwrap();
+
+    std::fs::create_dir_all(w.settings.home.join("deploys")).unwrap();
+    let journal = Journal {
+        id: 1,
+        sha: new.clone(),
+        prev: old.clone(),
+        state: State::RollingBack,
+        reason: "crash".into(),
+        // Restored already: the dump is not read again.
+        dump: w.settings.home.join("crash.dump"),
+        versions,
+        migrates: true,
+    };
+    std::fs::write(
+        journal_path(&w.settings.home),
+        serde_json::to_vec(&journal).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(w.deploy(&new).await, State::RolledBack);
+    w.runs(&old).await;
+    assert_eq!(pauses(&w.settings.database).await, paused);
+    assert_eq!(open_pause(&w.pool).await, before);
+    w.done().await;
+}
+
 /// Bug #243: a rollback whose start fails keeps its state and hold, and `b42 deploy --abandon`
 /// ends it, but only with the old release and its migrations in place.
 #[tokio::test]

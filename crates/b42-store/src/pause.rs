@@ -72,6 +72,14 @@ pub async fn pause(pool: &PgPool, who: &str, via: &str, note: Option<&str>) -> R
     Ok(paused)
 }
 
+/// Replace the pauses of `to` with those of `from` (arc42 06 "A deploy during a pause").
+pub async fn carry_over(
+    _from: &mut sqlx::PgConnection,
+    _to: &mut sqlx::PgConnection,
+) -> Result<()> {
+    todo!()
+}
+
 /// End the open pause and give it; `None` when not paused.
 pub async fn resume(pool: &PgPool, who: &str, via: &str) -> Result<Option<Pause>> {
     let mut tx = pool.begin().await?;
