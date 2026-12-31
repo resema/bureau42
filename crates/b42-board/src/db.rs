@@ -29,6 +29,7 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
         first: first_line(pool).await?,
+        paused: load_pause(pool).await?.map(Into::into),
         limits: Some(Limits {
             window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
             codex: codex(pool).await?,
@@ -85,6 +86,11 @@ pub async fn load_inbox(pool: &PgPool) -> anyhow::Result<Vec<InboxItem>> {
             })
         })
         .collect()
+}
+
+/// The open pause, for the pane of `b42 inbox`; `None` when not paused.
+pub async fn load_pause(pool: &PgPool) -> anyhow::Result<Option<b42_store::pause::Pause>> {
+    b42_store::pause::current(pool).await
 }
 
 /// The milestones, each with its features and their stories, as of now; the
