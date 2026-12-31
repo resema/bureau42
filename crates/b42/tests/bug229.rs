@@ -32,7 +32,26 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// One `reproduce` run that the `[agent]` table routes to Codex.
+/// A price for the test model: a Codex run without one is refused once the runner judges
+/// cost (F190.3 `runner-limit`). The file stays for the whole test binary, since the first
+/// `enable_file` counts.
+fn price_the_test_model() {
+    static FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap().keep();
+        let file = dir.join("config.toml");
+        std::fs::write(
+            &file,
+            "[codex_price.\"gpt-test\"]\ninput = 0\ncached_input = 0\noutput = 0\n",
+        )
+        .unwrap();
+        file
+    });
+    b42_store::settings::enable_file(file.clone());
+}
+
 async fn run_on_codex() -> Ran {
+    price_the_test_model();
     let schema = TestSchema::create("bug229").await;
     let pool = b42_store::connect(&schema.url).await.unwrap();
     b42_store::migrate(&pool).await.unwrap();

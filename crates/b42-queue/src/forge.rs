@@ -110,6 +110,10 @@ pub trait QueueForge {
     async fn update_branch(&self, repo: &str, pr: i32, info: &PrInfo) -> Result<UpdateResult>;
     /// `required` must each have succeeded on `sha` (SYS-63).
     async fn checks(&self, repo: &str, sha: &str, required: &[String]) -> Result<CheckStatus>;
+    /// Whether `sha` has failed checks and each of them was cancelled (#329).
+    async fn only_cancelled(&self, _repo: &str, _sha: &str) -> Result<bool> {
+        Ok(false)
+    }
     /// Whether the failed checks of `sha` are jobs that never started.
     async fn not_started(&self, _repo: &str, _sha: &str) -> Result<Option<NotStarted>> {
         Ok(None)

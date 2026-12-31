@@ -6,7 +6,7 @@ use crate::cost::{self, Codex, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
-use crate::model::{BoardView, DaemonStatus, NeedsYou, Running, Shipped};
+use crate::model::{BoardView, DaemonStatus, Limits, NeedsYou, Running, Shipped};
 use crate::plan::{self, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
@@ -29,6 +29,10 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         shipped_cost_pu: shipped::cost(pool).await?,
         daemon: daemon(pool).await?,
         first: first_line(pool).await?,
+        limits: Some(Limits {
+            window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
+            codex: codex(pool).await?,
+        }),
     })
 }
 
