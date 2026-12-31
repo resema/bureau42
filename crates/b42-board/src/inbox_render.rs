@@ -61,10 +61,17 @@ impl Widget for Screen<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let p = self.0;
         let w = area.width as usize;
-        let h = area.height;
-        if h < 6 {
+        if area.height < 6 {
             return;
         }
+        // The pause takes the first row; the rest of the pane moves down (SYS-175).
+        let mut area = area;
+        if let Some(paused) = &p.paused {
+            put(buf, area, 0, Line::styled(paused.fit(w), fg(YELLOW)), None);
+            area.y += 1;
+            area.height -= 1;
+        }
+        let h = area.height;
         let bold_blue = fg(BLUE).add_modifier(Modifier::BOLD);
         let Some(item) = p.current() else {
             put(buf, area, 0, Line::styled("inbox", bold_blue), None);

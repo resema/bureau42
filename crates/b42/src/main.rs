@@ -415,6 +415,14 @@ impl b42_board::plan::Shared for PlanSelection {
         block(b42_board::db::save_selected(&self.0, feature))
     }
 
+    fn selected_bug(&mut self) -> anyhow::Result<Option<i64>> {
+        block(b42_board::db::load_selected_bug(&self.0))
+    }
+
+    fn select_bug(&mut self, bug: i64) -> anyhow::Result<()> {
+        block(b42_board::db::save_selected_bug(&self.0, bug))
+    }
+
     fn window(&mut self) -> anyhow::Result<(Option<String>, Option<String>)> {
         block(b42_board::db::load_window(&self.0))
     }
@@ -662,10 +670,18 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                     block_answer(b42_inbox::store::answer(&p, id, option, note))
                 });
                 let mut pane = InboxPane::new(items, answer);
+                pane.set_pause(b42_board::db::load_pause(&pool).await?);
                 if let Some(link) = HerdrLink::from_env(Role::Inbox) {
                     pane = pane.with_link(Rc::new(RefCell::new(link)));
                 }
-                b42_board::tui::run(pane, || block(b42_board::db::load_inbox(&pool)))?;
+                b42_board::tui::run(b42_board::tui::PausedInbox(pane), || {
+                    block(async {
+                        Ok((
+                            b42_board::db::load_inbox(&pool).await?,
+                            b42_board::db::load_pause(&pool).await?,
+                        ))
+                    })
+                })?;
             }
             Ok(0)
         }
