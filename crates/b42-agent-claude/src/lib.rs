@@ -14,7 +14,7 @@ pub mod usage;
 use anyhow::{Result, bail};
 use b42_agent::{
     AgentCli, AgentEvent, AgentId, Capabilities, CredentialSpec, EventDecoder, HomeFile, Launch,
-    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionRef, StepRequest, UsageQuery,
+    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionArg, StepRequest, UsageQuery,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -136,8 +136,9 @@ impl AgentCli for ClaudeAgent {
         Box::new(ClaudeDecoder::default())
     }
 
-    fn transcript(&self, home: &Path, session: &SessionRef) -> Option<PathBuf> {
-        session::find_session_file(home, &session.0)
+    /// Claude runs under the caller's id: without one there is no file to name.
+    fn transcript(&self, home: &Path, session: SessionArg<'_>) -> Option<PathBuf> {
+        session::find_session_file(home, &session?.0)
     }
 
     fn plan_reading_file(&self) -> Option<&'static str> {

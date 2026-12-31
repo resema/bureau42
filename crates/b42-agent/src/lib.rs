@@ -74,9 +74,9 @@ impl RunMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRef(pub String);
 
-/// What [`AgentCli::transcript`] is given of the session, under one name, so that an adapter
-/// written outside this crate follows the signature.
-pub type SessionArg<'a> = &'a SessionRef;
+/// What [`AgentCli::transcript`] is given of the session: its id, or `None` when it is not
+/// known.
+pub type SessionArg<'a> = Option<&'a SessionRef>;
 
 /// What the runner asks of the CLI for one step.
 #[derive(Debug, Clone)]
@@ -290,23 +290,14 @@ pub trait AgentCli: Send + Sync {
 
     /// The model and the effort of a step whose settings name none; empty leaves the choice
     /// to the CLI.
-    ///
-    /// Every adapter writes this, [`AgentCli::api_hosts`] and [`AgentCli::login_forms`]
-    /// itself. The default bodies are only there for wrappers that do not yet.
-    fn defaults(&self) -> (&'static str, &'static str) {
-        ("", "")
-    }
+    fn defaults(&self) -> (&'static str, &'static str);
 
     /// The hosts a run of this CLI has to reach.
-    fn api_hosts(&self) -> &'static [&'static str] {
-        &[]
-    }
+    fn api_hosts(&self) -> &'static [&'static str];
 
     /// Further forms of the login that a push scan looks for, besides the raw value and its
     /// usual encodings. None of them is empty.
-    fn login_forms(&self, _login: &str) -> Vec<String> {
-        Vec::new()
-    }
+    fn login_forms(&self, login: &str) -> Vec<String>;
 
     /// Let an interactive run use `tools` without asking, besides the adapter's own list. A CLI
     /// without such a list ignores them.
@@ -338,7 +329,7 @@ pub trait AgentCli: Send + Sync {
     fn decoder(&self) -> Box<dyn EventDecoder>;
 
     /// Interactive only: the file the CLI writes the session's transcript to, once it exists.
-    fn transcript(&self, home: &Path, session: &SessionRef) -> Option<PathBuf>;
+    fn transcript(&self, home: &Path, session: SessionArg<'_>) -> Option<PathBuf>;
 
     /// Interactive only: the file, relative to the run's home, that holds the CLI's own report
     /// of the plan's usage. `None` when the CLI has none.

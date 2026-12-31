@@ -10,7 +10,7 @@ pub mod render;
 use anyhow::{Result, bail};
 use b42_agent::{
     AgentCli, AgentId, Capabilities, CredentialSpec, EventDecoder, Launch, PermissionPrompt,
-    RunMode, SessionRef, StepRequest,
+    RunMode, SessionArg, StepRequest,
 };
 use std::path::{Path, PathBuf};
 
@@ -80,7 +80,7 @@ impl AgentCli for CodexAgent {
         Box::new(decode::CodexDecoder::default())
     }
 
-    fn transcript(&self, _home: &Path, _session: &SessionRef) -> Option<PathBuf> {
+    fn transcript(&self, _home: &Path, _session: SessionArg<'_>) -> Option<PathBuf> {
         None
     }
 

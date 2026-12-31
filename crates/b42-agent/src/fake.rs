@@ -9,7 +9,7 @@
 
 use crate::{
     AgentCli, AgentEvent, AgentId, Capabilities, CredentialSpec, EventDecoder, Launch,
-    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionRef, StepRequest, Usage,
+    PERMISSION_DIR_REL, PermissionPrompt, RunMode, SessionArg, StepRequest, Usage,
 };
 use anyhow::{Result, bail};
 use std::collections::HashSet;
@@ -106,7 +106,7 @@ impl AgentCli for FakeAgent {
         Box::new(FakeDecoder::default())
     }
 
-    fn transcript(&self, _home: &Path, _session: &SessionRef) -> Option<PathBuf> {
+    fn transcript(&self, _home: &Path, _session: SessionArg<'_>) -> Option<PathBuf> {
         None
     }
 

@@ -590,6 +590,18 @@ impl b42_agent::AgentCli for OtherAgent {
         ClaudeAgent.capabilities()
     }
 
+    fn defaults(&self) -> (&'static str, &'static str) {
+        ClaudeAgent.defaults()
+    }
+
+    fn api_hosts(&self) -> &'static [&'static str] {
+        ClaudeAgent.api_hosts()
+    }
+
+    fn login_forms(&self, login: &str) -> Vec<String> {
+        ClaudeAgent.login_forms(login)
+    }
+
     fn launch(
         &self,
         req: &b42_agent::StepRequest,
@@ -609,7 +621,7 @@ impl b42_agent::AgentCli for OtherAgent {
     fn transcript(
         &self,
         home: &std::path::Path,
-        session: &b42_agent::SessionRef,
+        session: b42_agent::SessionArg<'_>,
     ) -> Option<std::path::PathBuf> {
         ClaudeAgent.transcript(home, session)
     }
