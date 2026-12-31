@@ -103,14 +103,20 @@ struct Owner {
     tmp: tempfile::TempDir,
     url: String,
     pool: PgPool,
-    // Last, so that it is dropped after the processes are stopped.
-    _db: TestSchema,
+    // Last, so that it is dropped after the processes are stopped. None in the helper of bug
+    // #380, whose outer test holds the schema.
+    _db: Option<TestSchema>,
 }
 
 impl Owner {
     /// A migrated database and a home; nothing runs yet.
     async fn new() -> Owner {
         let db = TestSchema::create("f141").await;
+        Owner::on(db.url.clone(), Some(db)).await
+    }
+
+    /// [`Owner::new`] on the database `url`.
+    async fn on(url: String, db: Option<TestSchema>) -> Owner {
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -127,12 +133,12 @@ impl Owner {
             std::fs::write(&path, script).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let pool = b42_store::connect(&db.url).await.unwrap();
+        let pool = b42_store::connect(&url).await.unwrap();
         let owner = Owner {
             lines: Arc::default(),
             watching: Arc::new(AtomicBool::new(true)),
             tmp,
-            url: db.url.clone(),
+            url,
             pool,
             _db: db,
         };
@@ -345,6 +351,101 @@ fn the_daemon_item(owner: &Owner) -> serde_json::Value {
     assert_eq!(items[0]["options"], serde_json::json!(["ok"]), "{items:?}");
     assert!(items[0].to_string().contains("daemon"), "{items:?}");
     items[0].clone()
+}
+
+/// Set in the helper process of bug #380's test: its database.
+const HELPER_DB: &str = "B42_TEST_HELPER_DB";
+
+/// Whether `pid` runs; a zombie does not.
+fn runs(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, tail)| !tail.starts_with('Z'))
+    })
+}
+
+/// Bug #380: a killed test binary runs no `Drop`. The test runs itself again as a helper
+/// process, which does `b42 up` as a scenario does, and kills that helper with SIGKILL.
+#[tokio::test]
+async fn bug380_a_killed_test_binary_leaves_no_supervise_and_no_b42d() {
+    if let Ok(url) = std::env::var(HELPER_DB) {
+        let owner = Owner::on(url, None).await;
+        owner.up().await;
+        let daemon = owner.daemon().await;
+        let supervisor = std::fs::read_to_string(owner.herdr_dir().join("pane.pid")).unwrap();
+        let note = format!(
+            "{}\n{daemon}\n{}",
+            supervisor.trim(),
+            owner.herdr_dir().display()
+        );
+        let new = std::env::temp_dir().join("note.new");
+        std::fs::write(&new, note).unwrap();
+        std::fs::rename(new, std::env::temp_dir().join("note")).unwrap();
+        // Not for good: the outer test kills the helper long before.
+        tokio::time::sleep(60 * SEC).await;
+        panic!("the helper was not killed");
+    }
+
+    let db = TestSchema::create("f141").await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut helper = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "bug380_a_killed_test_binary_leaves_no_supervise_and_no_b42d",
+            "--nocapture",
+        ])
+        .env(HELPER_DB, &db.url)
+        .env("TMPDIR", tmp.path())
+        .spawn()
+        .unwrap();
+    // The helper's own waits end it well before this does.
+    let end = Instant::now() + 120 * SEC;
+    let note = loop {
+        if let Ok(note) = std::fs::read_to_string(tmp.path().join("note")) {
+            break note;
+        }
+        assert_eq!(helper.try_wait().unwrap(), None, "the helper ended");
+        assert!(Instant::now() < end, "the helper did not get b42d running");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let mut note = note.lines();
+    let supervisor: u32 = note.next().unwrap().parse().unwrap();
+    let daemon: u32 = note.next().unwrap().parse().unwrap();
+    let herdr_dir = PathBuf::from(note.next().unwrap());
+    let seen = runs(supervisor) && runs(daemon);
+
+    // SIGKILL.
+    helper.kill().unwrap();
+    helper.wait().unwrap();
+    let end = Instant::now() + 10 * SEC;
+    let daemons = loop {
+        let mut daemons = children(supervisor, "b42d");
+        if runs(daemon) && !daemons.contains(&daemon) {
+            daemons.push(daemon);
+        }
+        if (!runs(supervisor) && daemons.is_empty()) || Instant::now() >= end {
+            break daemons;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let supervised = runs(supervisor);
+    // Leave nothing behind: the supervisor first, so that it starts no new `b42d`, and the
+    // fake herdr server ends with its socket.
+    if supervised {
+        signal("-KILL", supervisor);
+    }
+    for pid in &daemons {
+        signal("-KILL", *pid);
+    }
+    let _ = std::fs::remove_file(herdr_dir.join("herdr.sock"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert!(seen, "b42 up did not leave supervise and b42d running");
+    assert!(
+        !supervised && daemons.is_empty(),
+        "still running after the test binary was killed: b42 supervise: {supervised}, \
+         b42d: {daemons:?}"
+    );
 }
 
 #[tokio::test]

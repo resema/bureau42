@@ -3,10 +3,12 @@
 //! nothing again, but keeps running until a signal ends it with exit code 1 (ADR-0023). A clean
 //! stop (a signal, or `b42d` ending with success) starts nothing again. The observer runs
 //! beside all of this, also after the give-up, until the process ends (SYS-77). A `b42d` whose
-//! supervisor is killed is killed too, if it does not end by itself (#198).
+//! supervisor is killed is killed too, if it does not end by itself (#198). A supervisor that a
+//! cargo test started stops as on a signal when that test binary is gone (#380).
 
 use crate::{observer, release};
 use anyhow::{Context, Result};
+use b42_herdr::test_parent;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -58,23 +60,45 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "b42 supervise: {line}");
 }
 
-struct Stop([Signal; 3]);
+/// What ends the supervisor: a signal, or the end of the cargo test it works for.
+struct Stop {
+    signals: [Signal; 3],
+    test: Option<u32>,
+}
 
 impl Stop {
     async fn asked(&mut self) {
-        let [a, b, c] = &mut self.0;
-        tokio::select! { _ = a.recv() => {}, _ = b.recv() => {}, _ = c.recv() => {} }
+        let [a, b, c] = &mut self.signals;
+        tokio::select! {
+            _ = a.recv() => {},
+            _ = b.recv() => {},
+            _ = c.recv() => {},
+            _ = gone(self.test) => {},
+        }
+    }
+}
+
+/// Returns when the test binary `test` is gone (bug #380); never without one.
+async fn gone(test: Option<u32>) {
+    let Some(pid) = test else {
+        return std::future::pending().await;
+    };
+    while test_parent::runs(pid) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
 pub async fn command() -> Result<i32> {
     let home = b42_herdr::home_dir();
     std::fs::create_dir_all(&home)?;
-    let mut stop = Stop([
-        signal(SignalKind::terminate())?,
-        signal(SignalKind::interrupt())?,
-        signal(SignalKind::hangup())?,
-    ]);
+    let mut stop = Stop {
+        signals: [
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::hangup())?,
+        ],
+        test: test_parent::find(),
+    };
     let log = home.join("daemon.log");
     std::fs::File::create(&log)?;
     if let Err(e) = observer::start() {
