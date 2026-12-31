@@ -50,6 +50,7 @@
   read the adoption fails the pass.
 
 ## Owner answers
+
 - Inbox item 542: no default body for `intake_bugs`.
 - Inbox item 543: the listed tests check `intake_bugs` and drop no case.
 - Inbox item 556: `bug246.rs` and `f149.rs` are in the story's paths; only
