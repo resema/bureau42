@@ -240,6 +240,11 @@ pub trait Writer {
         milestone: Option<i64>,
         text: &str,
     ) -> anyhow::Result<()>;
+    /// `s` on a selected bug: put the bug with issue number `issue` of the repository named
+    /// `repo` first, as `b42 bug start` does.
+    fn start_bug(&mut self, issue: i32, repo: &str) -> anyhow::Result<()> {
+        todo!()
+    }
 }
 
 /// The repository (`owner/name`) a new idea goes to: the selected feature's, else the only
