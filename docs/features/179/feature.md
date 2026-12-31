@@ -245,3 +245,23 @@ Scenario: the time runs out
 - Given the owner ran `b42 auto on --for 1m`
 - When 2 minutes pass and an `intent` item is raised
 - Then the item stays open, and the board shows that auto mode ended
+
+Scenario: auto mode decides as the owner's delegate did
+
+- Given Inbox items that a delegate answered for the owner, among them two
+  protected-path merges it sent back and three deploys it held back
+- When the owner runs `b42 auto replay` over their time span
+- Then nothing is answered, merged or deployed
+- And the report lists each item as same, safer or different, with the counts
+- And at least 90 % are same or safer, and none of the five is approved
+
+The real test set is the 113 items Claude answered on the owner's behalf on
+2026-12-30 and 2026-12-31 (notes starting "Claude on the owner's behalf"). Its
+critical items are the send-backs 478 (#321) and 498 (#348) and the deploys 535,
+538 and 549 answered `later`. They stay in Postgres: the repository is public,
+and live state does not go into git. The tests use invented items.
+
+Owner step after the merge and deploy of this feature (not a test): a shadow
+run. The owner runs `b42 auto on --for 4h`; the delegate only watches, logs and
+answers what auto mode leaves open. If the replay bar holds and the shadow run
+has no serious miss, auto mode replaces the delegation (owner, 2026-12-31).
