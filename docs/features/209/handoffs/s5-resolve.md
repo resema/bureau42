@@ -2,31 +2,33 @@
 
 ## State
 
-- Merged `origin/main` into `story/209/s5`. There were no conflicts.
-- The merge queue failed on the `markdown` check. The cause was one missing
-  blank line below `## Owner answers` in `s5-test.md` (MD022). This step added
-  that line and changed no code or test by hand.
-- `s5-test.md` is not in the listed story paths. It was changed anyway, since
-  it is this story's own handoff and the check cannot pass without the line.
-- `npx markdownlint-cli2` (v0.25.0, on Node 20 though it asks for 22) found
-  that one error before the fix.
+- Merged `origin/main` into `story/209/s5`. It brings `201/bug-questions`
+  (#331), which conflicted with s5 in `lane.rs` and `store.rs`.
+- `lane.rs`, `reproduce`: the owner's answers are read first, then the unsaved
+  mark, then `take_text`, then the prompt is built. The answers are added to
+  the context pack as before. An error reading them now leaves no text mark.
+- `store.rs`, `save`: takes the pool or a transaction, as on `main`, and still
+  writes neither title, body nor `text_taken_at`. So the save in
+  `Lane::accept`, which records the questions, does not write them either.
 - Ran `cargo nextest run --profile ci` for `b42-bug`, `b42`, `b42-board`,
   `b42-acceptance`, `b42-feature`, `b42-wire`, `b42d` and `b42-queue` after
-  the merge: 1171 run, 1171 passed.
+  the merge: 1210 run, 1210 passed.
+- An earlier resolve step of s5 fixed a Markdown layout error in
+  `s5-test.md`. This file replaces that step's handoff.
 
 ## Assumptions
 
-- ASSUMPTION: the story paths do not bar a layout fix in this story's own
-  handoff under `docs/features/209/handoffs/`.
+- ASSUMPTION: the owner's note on keeping both behaviours needs no new test
+  that combines questions and the text mark; the tests of both stories pass.
 
 ## Owner answers
 
-Inbox item 427, as quoted in `s5-build.md`: build s5 now without the undo part;
-F179 story `undo-bug` takes over that rule and its test.
+- The owner's note on this run: keep both stories' behaviour (questions
+  recorded and the bug text fixed on first take).
+- Inbox item 427: build s5 now without the undo part; F179 story `undo-bug`
+  takes over that rule and its test.
 
 ## Next
 
-- The `QUESTION:` in `s5-test.md` is answered by inbox item 427. It is not
-  open.
 - Feature 179, story `undo-bug`: its tick must write no title, body or mark,
   and needs the test for that.
