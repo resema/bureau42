@@ -54,6 +54,16 @@ Read, but not acted on in this step:
 - Inbox item 516: a notice alone is not enough. The answer to 515 covers it.
 - Inbox item 561: back to a Test step, then Build.
 
+Inbox item 611:
+
+```text
+Question:
+Will the Test step and Build approved in Inbox item 561 run before #348 is queued again? Without them two tests stay red, and the behaviour rejected in item 516 stays in the code.
+
+Answer:
+Claude on the owner's behalf: no, they will not run by themselves. The story lane has no route from a Resolve question back to Test or Build (crates/b42-feature/src/story.rs: queued with no entry and no input enqueues again; only a queue SentBack goes to Building). A hand reset to ready is not an option either: Test replaces the branch from main and would drop Build's work. So #348 is queued again, CI stays red on the two sys170 tests, the queue fails, and with resolves=1 the story becomes an exception; that exception will be sent back to Build with the 515/516/561 answers as input, including the approved test change (rehearsal heartbeat; failed-copy test and spec line). The missing route is filed as a bug.
+```
+
 ## Next
 
 - QUESTION: Will the Test step and Build approved in Inbox item 561 run before
