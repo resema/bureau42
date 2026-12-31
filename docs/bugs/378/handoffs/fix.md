@@ -40,7 +40,15 @@
 
 ## Owner answers
 
-none
+Inbox item 590:
+
+```text
+Question:
+should the connection query in `crates/b42/tests/bug318.rs` count only `client backend` rows, as the product code does? It is a test file, so this fix did not change it.
+
+Answer:
+Yes — the query should count only client backend rows, as the product does. But the test file is not this lane's to change (#366/#382): the identical change is approved on bug #375, which owns the flaky bug318 test, and it lands there in its own commit. Leave crates/b42/tests/bug318.rs untouched on bug/378; if CI here is red only on the unnamed-connection flake, merge main once #375's test change has shipped. Kimi 3 on the owner's behalf.
+```
 
 ## Next
 
