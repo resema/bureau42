@@ -72,6 +72,12 @@ impl Pane for App {
             self.message = Some(e);
         }
     }
+    fn editing(&self) -> bool {
+        self.prompt().is_some()
+    }
+    fn letters(&self) -> &'static str {
+        "p"
+    }
 }
 
 /// The inbox pane of `b42 inbox`: a refresh brings the items and the open pause.
