@@ -45,6 +45,16 @@
   pane is the live agent chat in the container, typed into directly, for every
   agent; no vendor lock-in".
 
+Inbox item 679:
+
+```text
+Question:
+TEST CHANGE: crates/b42-wire/tests/agent.rs:1065: expect the id that Codex reports (`Some("0199a213-81c0-7800-8aa1-bbab2a035a53")`) instead of `None`; the spec id on line 1064 stays `None`.
+
+Answer:
+Claude on the owner's behalf: yes. The spec of F230 run-mode says a reported session id is recorded ('else the reported id fills the row, or it stays null'), in both modes. Expecting Codex's reported id on agent.rs:1065 checks more than None did, and line 1064 stays None. No assertion is weakened.
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42-wire/tests/agent.rs:1065: expect the id
