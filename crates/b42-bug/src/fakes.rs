@@ -336,6 +336,27 @@ impl Fake {
     }
 }
 
+impl Undo for Fake {}
+
+impl Fake {
+    /// Every revert an undo asked for: the decision, and the merged pull requests with their
+    /// merge commits.
+    pub fn reverts(&self) -> Vec<(i64, Vec<(i32, String)>)> {
+        todo!()
+    }
+
+    /// Every change applied again on a fresh branch after a revert: the branch, and the judged
+    /// head whose change it holds.
+    pub fn reapplied(&self) -> Vec<(String, String)> {
+        todo!()
+    }
+
+    /// The head of `branch` as last pushed or put back.
+    pub fn branch_head(&self, branch: &str) -> Option<String> {
+        todo!()
+    }
+}
+
 #[async_trait]
 impl IssueForge for Fake {
     /// Only what `close` closed is closed, as completed.

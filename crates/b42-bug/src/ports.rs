@@ -362,6 +362,9 @@ pub trait Queue: Send + Sync {
     async fn entry(&self, id: i64) -> Result<QueueEntryState>;
 }
 
+/// What the bug lane needs beyond its five ports to carry out an undo (ADR-0034).
+pub trait Undo: Send + Sync {}
+
 /// An answer to an Inbox item: one of its options, the note that went with it and who gave
 /// it (F179).
 #[derive(Debug, Clone, PartialEq, Eq)]

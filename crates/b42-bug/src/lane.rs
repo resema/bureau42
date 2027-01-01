@@ -128,6 +128,11 @@ impl Lane {
         self
     }
 
+    /// The port an open undo is carried out with (F179).
+    pub fn with_undo(self, undo: Arc<dyn Undo>) -> Lane {
+        todo!()
+    }
+
     async fn repo(&self, id: i64) -> Result<RepoRef> {
         let (id, name, github, default_branch): (i64, String, String, String) =
             sqlx::query_as("select id, name, github, default_branch from repos where id = $1")
