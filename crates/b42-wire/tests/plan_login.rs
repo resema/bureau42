@@ -1,0 +1,77 @@
+//! One test process with a private Codex home. No network or host credentials.
+mod common;
+use b42_agents::{AgentTable, Registry};
+use b42_bug::ports::Step;
+use b42_feature::ports::StepGate;
+use b42_runner::fake::FakeRuntime;
+use b42_runner::runner::{RunRequest, run_step_with_window};
+use b42_runner::runtime::{Secret, TokenSource};
+use b42_runner::spec::{Step as RunStep, StepSpec};
+use b42_wire::gate::RegistryGate;
+
+struct NoApiKey;
+impl TokenSource for NoApiKey {
+    fn token(&self) -> anyhow::Result<Secret> {
+        panic!("unexpected API key lookup")
+    }
+}
+
+#[tokio::test]
+async fn parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_once() {
+    let home = tempfile::tempdir().unwrap();
+    let auth = home.path().join("auth.json");
+    let source = r#"{"auth_mode":"chatgpt","tokens":{"access_token":"access-secret","id_token":"id-secret","refresh_token":"host-only"}}"#;
+    std::fs::write(&auth, source).unwrap();
+    // This integration binary has one test and the runtime is single threaded.
+    unsafe { std::env::set_var("CODEX_HOME", home.path()) };
+    let db = common::TestDb::migrated().await;
+    let repo = db.repo("demo", "o/r").await;
+    let id=sqlx::query_scalar("insert into bugs(repo_id,issue_number,title,state) values ($1,1,'t','recorded') returning id")
+        .bind(repo).fetch_one(&db.pool).await.unwrap();
+    let registry = Registry::from_table(
+        AgentTable::parse(
+            "[agent]\ndefault='codex'\n[agent.login.codex]\nauth='plan'\nruns=2\nhours=5",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let agent = registry.default_agent();
+    let gate = RegistryGate::new(db.pool.clone(), registry, 1.0);
+    assert!(gate.waits(Step::Reproduce).await.unwrap().is_none());
+    let root = common::tmp("plan");
+    let (base, _, _) = common::remote_and_clone(&root);
+    let rt = FakeRuntime::with_lines(vec![r#"{"message":"access-secret id-secret"}"#.into()]);
+    let run = |prompt: &str| RunRequest {
+        spec: StepSpec::new(RunStep::Reproduce, id, prompt),
+        repo_url: format!("{base}/o/r.git"),
+        base_branch: "main".into(),
+        merge_branch: None,
+        image: "fake".into(),
+        runs_dir: root.join("runs"),
+    };
+    let (a, b, c) = (run("a"), run("b"), run("c"));
+    let start = |req| run_step_with_window(&db.pool, &rt, &NoApiKey, agent.as_ref(), req, 1.0);
+    let (a, b, c) = tokio::join!(start(&a), start(&b), start(&c));
+    let results = [a, b, c];
+    assert_eq!(rt.starts(), 2, "{results:?}");
+    let wait = gate.waits(Step::Reproduce).await.unwrap().unwrap();
+    assert!(wait.contains("codex plan"));
+    for result in results {
+        match result {
+            Err(e) => assert_eq!(e.to_string(), wait),
+            Ok(o) => {
+                let transcript = std::fs::read_to_string(
+                    root.join(format!("runs/{}/transcript.jsonl", o.run_id)),
+                )
+                .unwrap();
+                assert!(!transcript.contains("secret"));
+            }
+        }
+    }
+    for spec in rt.specs.lock().unwrap().iter() {
+        assert!(!spec.token.expose().contains("host-only"));
+        assert!(!spec.home_dir.join(".codex/auth.json").exists());
+    }
+    assert_eq!(std::fs::read_to_string(auth).unwrap(), source);
+    db.drop().await;
+}

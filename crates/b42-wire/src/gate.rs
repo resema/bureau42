@@ -45,7 +45,9 @@ impl StepGate for RegistryGate {
         let route = self.registry.route(step);
         // Never committed: the judgment's lock ends with it and nothing is recorded.
         let mut tx = self.pool.begin().await?;
-        let why = if route.agent.capabilities().billed_per_token {
+        let why = if let Some(limit) = route.agent.run_window() {
+            usage::judge_runs(&mut tx, route.agent.id().0, limit).await?
+        } else if route.agent.capabilities().billed_per_token {
             let model = route.model.as_deref().filter(|m| !m.is_empty());
             match budget::judge_billed(&mut tx, route.agent.id().0, step, model).await? {
                 budget::Judgment::Start { .. } => None,

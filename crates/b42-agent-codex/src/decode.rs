@@ -9,7 +9,7 @@
 //! counts once and is a delta.
 //! ASSUMPTION: `input_tokens` includes `cached_input_tokens` (OpenAI's convention), so the
 //! uncached input is the difference; `reasoning_output_tokens` is part of `output_tokens`.
-//! ASSUMPTION: no plan share: the run is on an API key, so `plan_usage` is 0.
+//! JSONL reports tokens, without a plan share.
 //!
 //! Anything else is ignored (design §8: unknown events are `Other`, and there is no such
 //! variant until a consumer needs one).
@@ -23,6 +23,16 @@ use serde_json::Value;
 #[derive(Default)]
 pub struct CodexDecoder {
     turn_open: bool,
+    plan: bool,
+}
+
+impl CodexDecoder {
+    pub fn new(plan: bool) -> Self {
+        Self {
+            plan,
+            turn_open: false,
+        }
+    }
 }
 
 fn num(v: &Value, key: &str) -> u64 {
@@ -42,6 +52,20 @@ impl EventDecoder for CodexDecoder {
                     .map(|id| AgentEvent::Session(id.to_owned()))
                     .into_iter()
                     .collect();
+            }
+            Some("turn.failed" | "error") if self.plan => {
+                let error = v.get("error").unwrap_or(&v);
+                let message = error["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if error["code"] == "usage_limit_reached"
+                    || message.contains("usage limit")
+                    || message.contains("usage_limit_reached")
+                {
+                    return vec![AgentEvent::UsageLimit(None)];
+                }
+                return vec![];
             }
             Some("turn.started") => self.turn_open = true,
             Some("turn.completed") if self.turn_open => self.turn_open = false,

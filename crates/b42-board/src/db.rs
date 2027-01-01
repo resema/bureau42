@@ -906,12 +906,23 @@ const CODEX_MONTHLY_BUDGET_USD: f64 = 10.0;
 /// The Codex spend of this month and of today against the budgets (#190). The spend is what
 /// `b42_store::budget` counts: a run in flight is not spend yet. Change both together.
 async fn codex(pool: &PgPool) -> anyhow::Result<Codex> {
+    let plan = match b42_store::settings::logins()?.get("codex") {
+        Some(b42_store::settings::Login::Plan { runs, hours }) => Some(
+            usage::run_window(
+                &mut *pool.acquire().await?,
+                "codex",
+                (runs.get(), hours.get()),
+            )
+            .await?,
+        ),
+        _ => None,
+    };
     let (month_budget, day_budget_usd) = codex_budgets()?;
     let (month_usd, day_usd): (f64, f64) = sqlx::query_as(&format!(
         "select coalesce(sum(cost_usd) filter (where started_at >= {month}), 0)::float8, \
                 coalesce(sum(cost_usd) filter (where started_at >= {today}), 0)::float8 \
          from step_runs \
-         where agent = 'codex' and not (status = 'running' \
+         where agent = 'codex' and not counted_plan and not (status = 'running' \
                and started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes')",
         month = month_start(),
         today = today_start(),
@@ -921,6 +932,7 @@ async fn codex(pool: &PgPool) -> anyhow::Result<Codex> {
     .fetch_one(pool)
     .await?;
     Ok(Codex {
+        plan,
         month_usd,
         day_usd,
         month_budget_usd: month_budget.unwrap_or(CODEX_MONTHLY_BUDGET_USD),
@@ -1043,9 +1055,9 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                 {reference} as reference, \
                 coalesce(f.title, b.title, '') as title, \
                 s.tokens_in, s.tokens_out, s.cache_read, s.cache_write, \
-                s.plan_usage::float8 as plan_usage, s.wall_s::float8 as wall_s, \
+                case when not s.counted_plan then s.plan_usage::float8 end as plan_usage, s.wall_s::float8 as wall_s, \
                 s.status, s.exit_reason, s.model, s.transcript_path is not null as has_transcript, \
-                s.agent, s.cost_usd, s.cost_estimated, \
+                s.agent, s.counted_plan, s.cost_usd, s.cost_estimated, \
                 case when s.id = (select max(x.id) from step_runs x where x.step = s.step \
                                   and x.feature_id is not distinct from s.feature_id \
                                   and x.bug_id is not distinct from s.bug_id) \
@@ -1069,7 +1081,11 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                 started: r.try_get("started")?,
                 step: r.try_get("step")?,
                 reference: r.try_get("reference")?,
-                title: r.try_get("title")?,
+                title: if r.try_get("counted_plan")? {
+                    format!("[plan] {}", r.try_get::<String, _>("title")?)
+                } else {
+                    r.try_get("title")?
+                },
                 tokens_in: r.try_get("tokens_in")?,
                 tokens_out: r.try_get("tokens_out")?,
                 cache_read: r.try_get("cache_read")?,
