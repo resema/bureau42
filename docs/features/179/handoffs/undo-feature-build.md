@@ -61,6 +61,36 @@ branch as it is and say so in the raised item. The bug lane (story undo-bug)
 does the same.
 ```
 
+Inbox item 646:
+
+```text
+Question:
+Which story records the branch head in `decide.rs` when bureau42 decides `retry`, and adds the code-doc note? Until it does, an undone `retry` leaves the branch as it is.
+
+Answer:
+Claude on the owner's behalf: No open story of F179 does. decide.rs belongs to the shipped stories pass and undo-core. Filed as bug #418 (the bug lane builds it): on a retry the pass records the branch head in auto_decisions.head, with the code-doc note. This story keeps as it is: use the head when one is recorded; with none, keep the branch and say so in the undo's Inbox text (owner, item 638). Don't touch decide.rs.
+```
+
+Inbox item 647:
+
+```text
+Question:
+Which story builds the live `UndoHost` (revert, branch restore and reapply over git) and passes it to `with_undo` in `crates/b42d/src/main.rs`?
+
+Answer:
+Claude on the owner's behalf: Story demo (F179.17). Its spec says 'wire whatever is still loose between them', and its paths hold crates/b42d/src/main.rs, crates/b42-wire/src/features.rs, daemon.rs and lib.rs. It builds the live UndoHost in b42-wire from the revert port of undo-core (crates/b42-wire/src/revert.rs) and passes it to with_undo in main.rs. This story stays with the trait, the fakes and the tests; note in the handoff that the undo is not live until demo.
+```
+
+Inbox item 648:
+
+```text
+Question:
+May bureau42 answer an item that an undo raised again? Nothing in the decision pass stops it from giving the undone answer a second time.
+
+Answer:
+Claude on the owner's behalf: No. SYS-98 (docs/requirements/system.md, 'SYS-98 Undo') says the system shall 'put the question to the owner again', so an item raised again after an undo goes to the owner and bureau42 leaves it. No ADR or StR changes. The check belongs in the pass (classify.rs and decide.rs, shipped stories), so it is filed as bug #419. This story only raises the item again; it adds no check of its own outside its paths.
+```
+
 ## Next
 
 - QUESTION: Which story records the branch head in `decide.rs` when bureau42
