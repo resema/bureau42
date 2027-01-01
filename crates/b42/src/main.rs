@@ -3,6 +3,7 @@ use b42::git::Remote;
 use b42::{Refused, demo};
 use b42_board::link::{HerdrLink, Role};
 use b42_feature::names;
+use b42_store::agent_choice::Target as AgentTarget;
 use clap::{Args, Parser, Subcommand};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -216,6 +217,9 @@ struct FeatureArgs {
     /// With `<n>`: show fake data, no database
     #[arg(long)]
     demo: bool,
+    /// With `<text>`: record the feature at once and run it on this agent CLI (F407)
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(b42_agents::AGENTS))]
+    agent: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -238,7 +242,33 @@ enum FeatureCommand {
     /// Take a feature of `next` back to `later`
     Park(FeatureRef),
     /// Put a feature of `later` at the end of `next`
-    Release(FeatureRef),
+    Release {
+        #[command(flatten)]
+        feature: FeatureRef,
+        /// Run it on this agent CLI (F407)
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(b42_agents::AGENTS))]
+        agent: Option<String>,
+    },
+    /// Choose the agent CLI of a feature (`54`) or a story (`54.2`); `none` clears (F407)
+    Agent {
+        /// `54`, `F54`, `54.2` or `F54.2`
+        #[arg(value_parser = b42::agent_choice::parse_work)]
+        work: (i32, Option<i32>),
+        #[arg(value_parser = agent_words())]
+        agent: String,
+        /// The repository `owner/name` or its name, if several have a feature <n>
+        #[arg(long)]
+        repo: Option<String>,
+    },
+}
+
+/// The CLIs and `none`.
+fn agent_words() -> clap::builder::PossibleValuesParser {
+    let words: Vec<&str> = b42_agents::AGENTS
+        .into_iter()
+        .chain([b42::agent_choice::NONE])
+        .collect();
+    clap::builder::PossibleValuesParser::new(words)
 }
 
 /// One recorded feature, as the commands that change it name it.
@@ -252,12 +282,13 @@ struct FeatureRef {
     repo: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Plan {
     Earlier,
     Later,
     Park,
-    Release,
+    /// With the agent to run the feature on, if one was given.
+    Release(Option<String>),
 }
 
 #[derive(Subcommand)]
@@ -318,6 +349,16 @@ enum BugCommand {
     },
     /// Show one bug
     Show { id: i64 },
+    /// Choose the agent CLI of a bug; `none` clears (F407)
+    Agent {
+        /// The bug's issue number (not the id of `show`)
+        issue: i32,
+        #[arg(value_parser = agent_words())]
+        agent: String,
+        /// The repository `owner/name` or its name, if several have a bug <issue>
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// Work on this bug next: its next step starts first
     Start {
         /// The bug's issue number (not the id of `show`)
@@ -331,7 +372,7 @@ enum BugCommand {
 #[derive(Subcommand)]
 enum StepCommand {
     /// Run a step in a container (exit 0 succeeded, 1 failed, 3 same input as an earlier run)
-    Run(b42_runner::cli::StepRunArgs),
+    Run(Box<b42_runner::cli::StepRunArgs>),
     /// Print a run's transcript as readable lines until the run ends
     Follow { run_id: i64 },
 }
@@ -514,6 +555,10 @@ impl b42_board::plan::Writer for PlanWriter {
             b42::feature::new_idea(&GhCli, &repo, text, milestone).await?;
             Ok(())
         })
+    }
+
+    fn set_agent(&mut self, target: &AgentTarget, agent: Option<&str>) -> anyhow::Result<()> {
+        block(b42_store::agent_choice::set(&self.0, target, agent))
     }
 
     fn start_bug(&mut self, issue: i32, repo: &str) -> anyhow::Result<()> {
@@ -730,10 +775,11 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
         Command::Inbox(args) => b42_inbox::cli::run(args).await,
         Command::Step(StepCommand::Run(mut args)) => {
             // The agent, model and effort of this step from `[agent]` of $B42_CONFIG; a flag wins.
-            let route = b42_agents::Registry::from_env()?.route(args.step.as_str());
+            let route = b42_agents::Registry::from_env()?
+                .route_for(args.step.as_str(), args.agent.as_deref());
             args.model = args.model.or(route.model);
             args.effort = args.effort.or(route.effort);
-            b42_runner::cli::run(args, route.agent.as_ref()).await
+            b42_runner::cli::run(*args, route.agent.as_ref()).await
         }
         Command::Step(StepCommand::Follow { run_id }) => {
             b42_runner::follow::run(b42_agents::recorded_agent, run_id).await
@@ -773,6 +819,12 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 }
                 BugCommand::Start { issue, repo } => {
                     start_bug(&pool, issue, repo.as_deref()).await?
+                }
+                BugCommand::Agent { issue, agent, repo } => {
+                    let agent = b42::agent_choice::choice(&agent);
+                    let said =
+                        b42::agent_choice::set_bug(&pool, issue, repo.as_deref(), agent).await?;
+                    println!("{said}");
                 }
             }
             Ok(0)
@@ -977,7 +1029,8 @@ async fn plan_feature(plan: Plan, feature: FeatureRef) -> anyhow::Result<i32> {
         Plan::Earlier => roadmap::earlier(&pool, id).await?,
         Plan::Later => roadmap::later(&pool, id).await?,
         Plan::Park => roadmap::park(&pool, id).await?,
-        Plan::Release => roadmap::release(&pool, id).await?,
+        Plan::Release(None) => roadmap::release(&pool, id).await?,
+        Plan::Release(Some(ref agent)) => b42::agent_choice::release_on(&pool, id, agent).await?,
     }
     let at = match roadmap::place(&pool, id).await? {
         Some(place) => format!("next {place}"),
@@ -1049,12 +1102,22 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
         (Some(FeatureCommand::List { json }), _) => {
             let pool = b42_store::connect_from_env().await?;
             let fs = b42_feature::store::list(&pool).await?;
+            // F407: a chosen agent is shown, and only then.
+            let agents = b42_store::agent_choice::all(&pool).await?;
+            let chosen = |id| agents.get(&b42_store::agent_choice::Target::Feature(id));
             if json {
-                println!("{}", serde_json::to_string_pretty(&fs)?);
+                let mut list = serde_json::to_value(&fs)?;
+                for (row, f) in list.as_array_mut().into_iter().flatten().zip(&fs) {
+                    if let Some(agent) = chosen(f.id) {
+                        row["agent"] = agent.as_str().into();
+                    }
+                }
+                println!("{}", serde_json::to_string_pretty(&list)?);
             } else {
                 for (f, column) in by_column(&pool, fs).await? {
+                    let agent = chosen(f.id).map_or_else(String::new, |a| format!("\t{a}"));
                     println!(
-                        "{}\t{} {}\t{}\t{}\t{column}",
+                        "{}\t{} {}\t{}\t{}\t{column}{agent}",
                         f.id,
                         f.repo_name,
                         names::feature(f.issue_number),
@@ -1068,23 +1131,38 @@ async fn feature(args: FeatureArgs) -> anyhow::Result<i32> {
         (Some(FeatureCommand::Earlier(f)), _) => plan_feature(Plan::Earlier, f).await,
         (Some(FeatureCommand::Later(f)), _) => plan_feature(Plan::Later, f).await,
         (Some(FeatureCommand::Park(f)), _) => plan_feature(Plan::Park, f).await,
-        (Some(FeatureCommand::Release(f)), _) => plan_feature(Plan::Release, f).await,
+        (Some(FeatureCommand::Release { feature, agent }), _) => {
+            plan_feature(Plan::Release(agent), feature).await
+        }
+        (Some(FeatureCommand::Agent { work, agent, repo }), _) => {
+            let pool = b42_store::connect_from_env().await?;
+            let agent = b42::agent_choice::choice(&agent);
+            let (issue, story) = work;
+            let said =
+                b42::agent_choice::set_feature(&pool, issue, story, repo.as_deref(), agent).await?;
+            println!("{said}");
+            Ok(0)
+        }
         // `b42 feature 4`: the rail of feature 4 (G3 B4). A text of only digits is no idea.
         (None, Some(text)) if names::parse_feature(&text).is_ok() => {
             if args.milestone.is_some() {
                 return b42::refuse("--milestone goes with the text of a new idea");
+            }
+            if args.agent.is_some() {
+                return b42::refuse("to choose an agent use `b42 feature agent <n> <cli>`");
             }
             let n = names::parse_feature(&text).map_err(anyhow::Error::msg)?;
             feature_pane(n, args.repo.as_deref(), args.spec, args.demo).await
         }
         (None, Some(text)) => {
             let repo = resolve_repo(args.repo).await?;
-            let pool = match args.milestone {
-                Some(m) => Some((b42_store::connect_from_env().await?, m)),
-                None => None,
+            let issue = match (args.milestone, args.agent.as_deref()) {
+                (None, None) => b42::feature::new_idea(&GhCli, &repo, &text, None).await?,
+                (milestone, agent) => {
+                    let pool = b42_store::connect_from_env().await?;
+                    b42::feature::recorded(&GhCli, &repo, &text, &pool, milestone, agent).await?
+                }
             };
-            let milestone = pool.as_ref().map(|(pool, m)| (pool, *m));
-            let issue = b42::feature::new_idea(&GhCli, &repo, &text, milestone).await?;
             println!("feature: F{} {}", issue.number, issue.url);
             Ok(0)
         }
@@ -1129,5 +1207,78 @@ async fn main() {
             };
             std::process::exit(code);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Command, clap::Error> {
+        Cli::try_parse_from(line.split_whitespace()).map(|c| c.command)
+    }
+
+    fn feature_args(line: &str) -> FeatureArgs {
+        match parse(line) {
+            Ok(Command::Feature(args)) => args,
+            _ => panic!("{line}"),
+        }
+    }
+
+    #[test]
+    fn f407_a_new_idea_and_a_release_take_an_agent() {
+        let args = feature_args("b42 feature idea --agent codex");
+        assert_eq!(args.agent.as_deref(), Some("codex"));
+        let args = feature_args("b42 feature release F54 --agent kimi");
+        assert!(matches!(
+            args.command,
+            Some(FeatureCommand::Release { agent: Some(a), .. }) if a == "kimi"
+        ));
+        let args = feature_args("b42 feature release 54");
+        assert!(matches!(
+            args.command,
+            Some(FeatureCommand::Release { agent: None, .. })
+        ));
+        assert!(parse("b42 feature idea --agent gemini").is_err());
+        assert!(parse("b42 feature release 54 --agent none").is_err());
+    }
+
+    #[test]
+    fn f407_feature_agent_names_a_feature_or_a_story() {
+        for (line, work, agent) in [
+            ("b42 feature agent 54 codex", (54, None), "codex"),
+            ("b42 feature agent F54 claude", (54, None), "claude"),
+            ("b42 feature agent 54.2 kimi", (54, Some(2)), "kimi"),
+            ("b42 feature agent F54.2 none", (54, Some(2)), "none"),
+        ] {
+            let got = feature_args(line).command;
+            assert!(
+                matches!(
+                    &got,
+                    Some(FeatureCommand::Agent { work: w, agent: a, .. }) if *w == work && a == agent
+                ),
+                "{line}"
+            );
+        }
+        assert!(parse("b42 feature agent 54 gemini").is_err());
+        assert!(parse("b42 feature agent x codex").is_err());
+        assert!(parse("b42 feature agent 54").is_err());
+    }
+
+    #[test]
+    fn f407_bug_agent_and_step_run_take_an_agent() {
+        assert!(matches!(
+            parse("b42 bug agent 7 none --repo o/r"),
+            Ok(Command::Bug {
+                command: BugCommand::Agent { issue: 7, ref agent, ref repo },
+            }) if agent == "none" && repo.as_deref() == Some("o/r")
+        ));
+        assert!(parse("b42 bug agent 7 gemini").is_err());
+        let step = "b42 step run --bug 1 --step fix --repo-url u --prompt-file p --pack-dir d";
+        assert!(matches!(
+            parse(&format!("{step} --agent codex")),
+            Ok(Command::Step(StepCommand::Run(args))) if args.agent.as_deref() == Some("codex")
+        ));
+        assert!(parse(&format!("{step} --agent gemini")).is_err());
     }
 }
