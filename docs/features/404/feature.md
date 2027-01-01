@@ -14,8 +14,15 @@ Reuses: StR-51, StR-52, StR-92, SYS-122, SYS-168
   when the step stream reports no plan share. This narrows SYS-166.
 - ASSUMPTION. The owner refreshes a file-backed login on the host.
   Work in the container can read the short-lived access token.
-- ASSUMPTION. Kimi membership billing needs verification before enabling
-  a plan route. A Moonshot API budget alone cannot establish membership.
+- The Kimi membership billing route is verified: the Kimi Code managed
+  service on `https://api.kimi.ai/coding/v1`, billed by the membership,
+  authorized by the OAuth access token of the host's file-backed login
+  passed as the provider's `api_key_env` — a real `kimi -p` prompt ran
+  this way on the owner's machine and in the agent image, 2027-01-01.
+  The Kimi plan route lives in `b42-agent-kimi` (`KimiAgent::plan`), like
+  Codex's (design `docs/design/kimi-cli-adapter.md` §4). ASSUMPTION: the
+  access token lives as long as a run; nothing refreshes it inside the
+  container.
 
 ## Acceptance demo
 
