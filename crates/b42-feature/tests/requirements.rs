@@ -986,6 +986,25 @@ async fn stories_of_another_repository_do_not_count() {
     }
 }
 
+/// Bug #408: SYS-2 and SYS-10 are older entries, in no reserved block and built
+/// by no story. The accepted feature #7 reuses them.
+#[tokio::test]
+async fn bug408_an_older_requirement_an_accepted_feature_reuses_is_fulfilled() {
+    let w = World::new().await;
+    let f = w.feature(7, "accepted", Some(70)).await;
+    w.blocks(f, 11, 80).await;
+    w.host.push_pr(70, 7, "pr1", &branch_files());
+    w.host.merge(70, "main2");
+    w.pass().await;
+
+    for id in ["SYS-2", "SYS-10"] {
+        let r = w.read(id).await;
+        assert_eq!(r.stories, [], "{id}");
+        assert_eq!(r.feature, None, "{id}");
+        assert_eq!(r.status, Status::Fulfilled, "{id}");
+    }
+}
+
 /// Feature #7 with SYS-2 and StR-1 in its blocks and no story, after a pass.
 async fn without_a_story() -> (World, i64) {
     let w = World::new().await;
