@@ -439,9 +439,9 @@ mod runner_limit {
         b42_agents::recorded_agent(Some("codex")).unwrap()
     }
 
-    fn prices(input: f64, cached: f64, output: f64) -> String {
+    fn prices(agent: &str, input: f64, cached: f64, output: f64) -> String {
         format!(
-            "[codex_price.\"{MODEL}\"]\ninput = {input}\ncached_input = {cached}\n\
+            "[{agent}_price.\"{MODEL}\"]\ninput = {input}\ncached_input = {cached}\n\
              output = {output}\n"
         )
     }
@@ -462,7 +462,10 @@ mod runner_limit {
                 std::env::temp_dir().join(format!("b42-runner-limit-{}.toml", std::process::id()));
             b42_store::settings::enable_file(file.clone());
             let config = Config { file, _turn: turn };
-            config.write(&format!("{keys}\n{}", prices(2000.0, 500.0, 8000.0)));
+            config.write(&format!(
+                "{keys}\n{}",
+                prices("codex", 2000.0, 500.0, 8000.0)
+            ));
             config
         }
 
@@ -773,7 +776,7 @@ mod runner_limit {
 
     #[tokio::test]
     async fn the_runner_branches_on_billed_per_token_and_not_on_the_name() {
-        let _config = Config::priced("").await;
+        let config = Config::priced("").await;
         let w = world("limit-name").await;
         set_window(&w, Some(99.0)).await;
 
@@ -786,7 +789,14 @@ mod runner_limit {
         assert_window_refusal(&err);
         assert_eq!(rt.starts(), 0);
 
-        // Codex's capabilities under another name: it asks the budget only.
+        // Codex's capabilities under another name: it asks the budget only. The budget
+        // settings are its own keys of the file (`other-cli_price` here), read by its name
+        // with no special-casing (F367): every billed agent judges under its own keys.
+        config.write(&format!(
+            "{}{}",
+            prices("codex", 2000.0, 500.0, 8000.0),
+            prices("other-cli", 2000.0, 500.0, 8000.0)
+        ));
         let billed = Probe::of(codex(), "other-cli");
         let rt = stream();
         let spec = codex_spec(&w, b42_runner::Step::Reproduce);
@@ -942,7 +952,7 @@ mod runner_limit {
         let mut rt = stream();
         // The price changes while the run goes on.
         rt.on_start = Some(Arc::new(move |_| {
-            std::fs::write(&file, prices(1.0, 1.0, 1.0)).unwrap();
+            std::fs::write(&file, prices("codex", 1.0, 1.0, 1.0)).unwrap();
         }));
         let spec = codex_spec(&w, b42_runner::Step::Reproduce);
         let o = run(&w, &rt, codex().as_ref(), spec).await.unwrap();
