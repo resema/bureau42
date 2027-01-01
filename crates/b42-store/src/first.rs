@@ -1,6 +1,7 @@
 //! A chosen bug first (F188, ADR-0043): the one bug put first, when it holds and
 //! what it waits for (arc42 05 "A chosen bug first").
 
+use crate::agent_choice::{self, Target};
 use crate::{hold, usage};
 use anyhow::{Context, Result, bail, ensure};
 use sqlx::{PgExecutor, PgPool};
@@ -171,6 +172,12 @@ pub async fn waits_for(pool: &PgPool, window_pu: f64) -> Result<Option<Wait>> {
     if hold::held(pool).await?.is_some() {
         return Ok(Some(Wait::Deploy));
     }
+    // F407: a bug on another CLI than Claude waits for nothing of Claude's. ASSUMPTION: that
+    // CLI's own limit is not named here, the daemon judges it.
+    let chosen = agent_choice::chosen(pool, &Target::Bug(bug_id)).await?;
+    if chosen.is_some_and(|agent| agent != "claude") {
+        return behind(pool, bug_id, repo_id, &state).await;
+    }
     // Before the hit limit, which may end earlier. A window that cannot be judged is said below.
     if let Ok(window) = usage::plan_window(pool, window_pu).await
         && let Some(week) = window.week_hold()
@@ -220,6 +227,11 @@ pub async fn waits_for(pool: &PgPool, window_pu: f64) -> Result<Option<Wait>> {
         return Ok(Some(wait));
     }
 
+    behind(pool, bug_id, repo_id, &state).await
+}
+
+/// What the chosen bug waits for that no plan or limit decides.
+async fn behind(pool: &PgPool, bug_id: i64, repo_id: i64, state: &str) -> Result<Option<Wait>> {
     if state == "reproducing" {
         return Ok(Some(Wait::Ci));
     }
