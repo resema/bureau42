@@ -1,0 +1,60 @@
+# Run up to 2 bug steps at once per repository
+
+A repository works on more than one bug at a time. Up to `bug_cap` bug agent
+steps run side by side, so one long fix no longer keeps the next bug waiting.
+The owner asked for it: "Feature, cap of 2" (2027-01-01, relayed by Claude,
+issue #441).
+
+Serves: StR-41, StR-151
+Reuses: StR-41, SYS-38, SYS-110, SYS-112, SYS-114, SYS-115
+
+## Assumptions
+
+- ASSUMPTION: the default of `bug_cap` is 2 (marked so in issue #441; the
+  owner's words are "cap of 2").
+- ASSUMPTION: the key is `bug_cap` in the repository's `bureau42.toml`, read
+  from its default branch like `story_cap`. A value that is not a whole number
+  of at least 1 is refused, as for `story_cap`. `bug_cap = 1` gives one bug step
+  at a time, as today.
+- ASSUMPTION: a bug agent step is a reproduce or a fix run of the bug lane.
+  Waiting for CI, the merge queue, an undo or the owner takes no bug slot.
+- ASSUMPTION: the cap is per repository and separate from `story_cap`. There is
+  no new cap over all repositories.
+- ASSUMPTION: "counts against the daemon's pool" means that a step in flight
+  keeps no connection of the pool for its length (#423), and that the pool's
+  size stays as it is.
+- ASSUMPTION: "at once" means by the daemon's next pass, not within the command
+  `b42 bug start`.
+- ASSUMPTION: when both slots are taken, a bug put first waits for the first one
+  to free and stops no step in flight. Meanwhile it holds every other run, as
+  ADR-0043 says.
+- ASSUMPTION: a free slot goes to the bug put first, else to the oldest recorded
+  bug with a step due.
+- ASSUMPTION: lowering `bug_cap` stops no step in flight.
+- ASSUMPTION: a manual `b42 step run` is outside the cap.
+
+## Acceptance demo
+
+Scenario: Two bugs at once
+
+- Given a repository without `bug_cap` and three new `bug` issues
+- When the daemon passes while the plan window has room
+- Then two reproduce runs are `running` at once and the third bug is `recorded`
+
+Scenario: A slot frees
+
+- Given two bug steps running and a third bug with a step due
+- When one of the two steps ends while the other goes on
+- Then the third bug's step starts by the daemon's next pass
+
+Scenario: A bug put first takes the free slot
+
+- Given one bug step running and two other bugs recorded
+- When the owner runs `b42 bug start` for the newer of the two
+- Then its step starts next, while the first step still runs
+
+Scenario: A cap of one
+
+- Given `bug_cap = 1` in `bureau42.toml` and two new `bug` issues
+- When the daemon passes
+- Then one reproduce run is `running` and the other bug waits for it
