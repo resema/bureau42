@@ -170,10 +170,11 @@ async fn sys62_an_approval_holds_only_while_the_protected_content_is_the_same() 
     db.drop().await;
 }
 
-/// Bug #443: main changes another line of the protected file, and merging main into the
-/// branch leaves the pull request's own change of it as the owner approved it.
+/// Bug #443: main changes another line of the protected file, and main is merged into the
+/// branch. The pull request's own change of it is as approved, but the file's content is
+/// not, so the owner is asked again: the same lines can act differently next to new code.
 #[tokio::test]
-async fn sys62_a_merge_of_main_that_leaves_the_own_protected_diff_keeps_the_approval() {
+async fn sys62_a_merge_of_main_that_changes_a_protected_file_asks_again() {
     // The fake forge takes a blob's name as its content.
     const BASE: &str = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
     const OWN: &str = "a\nb\nc\nd\ne\nf\ng\nh\nown\nj\n";
@@ -212,7 +213,34 @@ async fn sys62_a_merge_of_main_that_leaves_the_own_protected_diff_keeps_the_appr
     answer(&db.pool, "approve", None).await;
     f.with_pr(1, |p| p.files[0].blob = Some(MERGED.into()));
     let r = run(&db, &f).await;
+    assert_eq!((r.merged, r.asked), (0, 1));
+    assert_eq!(entry(&db.pool, a).await.0, "queued");
+    assert!(f.calls_starting("merge 1 ").is_empty());
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys62_a_merge_of_main_that_changes_no_protected_file_keeps_the_approval() {
+    let db = setup().await;
+    let a = add(&db.pool, 1).await;
+    add(&db.pool, 2).await;
+    let mut other = pr("topic", vec![file("src/a.rs", "b2")]);
+    other.head = "h2".into();
+    let f = FakeForge::with([
+        (1, pr("topic", vec![file(".github/ci.yml", "b1")])),
+        (2, other),
+    ]);
+    f.set_config(CONFIG);
+    // The protected change waits for the owner; the other one moves main.
+    let r = run(&db, &f).await;
+    assert_eq!((r.merged, r.asked), (1, 1));
+
+    // Approved, then main is merged into the branch: a new head, the same protected file.
+    answer(&db.pool, "approve", None).await;
+    let before = f.pr_state(1).head;
+    let r = run(&db, &f).await;
     assert_eq!((r.merged, r.asked), (1, 0));
+    assert_ne!(f.pr_state(1).head, before);
     assert_eq!(entry(&db.pool, a).await.0, "merged");
     db.drop().await;
 }
