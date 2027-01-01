@@ -76,7 +76,12 @@ impl Pane for App {
         self.prompt().is_some()
     }
     fn letters(&self) -> &'static str {
-        "p"
+        // In the critical list `k` keeps; the arrow still moves up.
+        if self.list_selected().is_some() {
+            "ku"
+        } else {
+            "pa"
+        }
     }
 }
 
