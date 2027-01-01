@@ -578,6 +578,22 @@ impl<D: Decider> Decider for Guarded<'_, D> {
     }
 }
 
+/// `b42 auto replay` with the live ports (F179 story `replay`).
+pub async fn replay<R, T, B>(
+    _run: &DecidingRun<R, T>,
+    _github: &LiveGitHub,
+    _build: &B,
+    _span: &b42_auto::replay::Span,
+) -> Result<b42_auto::replay::Report>
+where
+    R: ContainerRuntime + Send + Sync,
+    T: TokenSource + Send + Sync,
+    DecidingRun<R, T>: Decider,
+    B: RunningBuild,
+{
+    todo!()
+}
+
 /// One pass of auto mode with the live ports.
 pub async fn pass<R, T, B>(run: &DecidingRun<R, T>, github: &LiveGitHub, build: &B) -> Result<()>
 where
