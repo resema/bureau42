@@ -507,8 +507,9 @@ The pause changes only through `b42 pause`, `b42 resume` and the board's key.
 No step, lane or pass of the daemon calls these functions. A step container can
 reach the live database's port but gets no password for it (SYS-67). The network
 limit of ADR-0038 is not built (F184 dropped by the owner, 2026-12-30), so
-against a step "only the owner" rests on that password. Nothing stops a process on the host that runs as the
-owner, the plan chat included; it is not told these commands. A pause and a
+against a step "only the owner" rests on that password. Nothing stops a process
+on the host that runs as the owner, the plan chat included; it is not told these
+commands. A pause and a
 resume are no touch in the reports.
 
 ### How it is shown

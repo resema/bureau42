@@ -56,9 +56,10 @@ What it builds on:
   `match` with one arm per CLI, and the budget, its settings keys and its spend
   query name Codex only. F230's story `limits` keys the budget by agent id.
   This feature needs that story first, or else builds that part itself, once.
-- ASSUMPTION: the step containers' proxy (F184 dropped by the owner, 2026-12-30) is not
-  built: no code outside the adapters reads `api_hosts`. The adapter declares Kimi's
-  hosts and login forms all the same, and this feature builds no proxy.
+- ASSUMPTION: the step containers' proxy (F184 dropped by the owner,
+  2026-12-30) is not built: no code outside the adapters reads `api_hosts`. The
+  adapter declares Kimi's hosts and login forms all the same, and this feature
+  builds no proxy.
 
 Scope:
 
