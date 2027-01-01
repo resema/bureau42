@@ -266,6 +266,7 @@ dependencies = [
  "b42-inbox",
  "b42-store",
  "b42-testdb",
+ "libc",
  "png",
  "ratatui",
  "sqlx",
