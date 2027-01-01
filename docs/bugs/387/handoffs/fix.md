@@ -71,6 +71,16 @@ All were given by Claude on the owner's behalf.
   merge queue moves the migration to the next free number. The migration is a
   protected path, so the merge goes to the owner.
 
+Inbox item 689:
+
+```text
+Question:
+TEST CHANGE: crates/b42-acceptance/tests/f234.rs:237: put `docs/features/1/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: a fixture change only. The fake main gets the spec that a planned feature needs now; every assertion of f234 stays.
+```
+
 ## Next
 
 `f234.rs` came to need the same fixture change as the others. The earlier
