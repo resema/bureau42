@@ -13,6 +13,7 @@ b42-feature.workspace = true
 b42-herdr.workspace = true
 b42-store.workspace = true
 b42-inbox.workspace = true
+libc.workspace = true
 ratatui.workspace = true
 sqlx.workspace = true
 
