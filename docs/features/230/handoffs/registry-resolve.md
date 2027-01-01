@@ -38,7 +38,15 @@
 
 ## Owner answers
 
-none
+Inbox item 661:
+
+```text
+Question:
+should a follow-up make `AGENTS` and the registry's list one, as this story's spec says "the registry is one list"?
+
+Answer:
+Claude on the owner's behalf: not in this story, and not by merging them. AGENTS in crates/b42-store/src/agent_choice.rs (F407, ADR-0078) mirrors the checks of migration 0061 in the database, so a new name there needs a migration anyway; b42-store should not depend on b42-agents. Keep both lists, and make them unable to drift: story name-check (F230.8, crates/b42-agents/tests/names.rs) adds a test that every adapter of adapters() is in AGENTS and the other way round; story guide (F230.9) names both places in docs/how-to/add-an-agent-cli.md: AGENTS and a migration that widens the three check constraints. Your two test changes stand (main made them wrong; the spec says tests must not pin the list). Hiding --agent's values in the help is fine.
+```
 
 ## Next
 
