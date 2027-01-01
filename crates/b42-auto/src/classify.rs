@@ -156,7 +156,7 @@ async fn asked_feature(db: &PgPool, item: i64, unlinked_too: bool) -> Result<Opt
     Ok(thing)
 }
 
-/// What the item kept when its record unlinked it (migration 0062).
+/// What the item kept when its record unlinked it (migration 0063).
 async fn kept(db: &PgPool, item: i64) -> Result<Option<Thing>> {
     let (kind, id, story): (Option<String>, Option<i64>, Option<String>) =
         sqlx::query_as("select thing_kind, thing_id, thing_story from inbox_items where id = $1")

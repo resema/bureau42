@@ -22,7 +22,7 @@ Commit once, with message `Test {n}/{id}: {title}`, and include the handoff in t
 
 Test command: {test}
 
-You are the Test step of story `{id}` of feature #{n}, on the branch `story/{n}/{id}`. The owner approved these test changes, which the Build step asked for and may not make:
+You are the Test step of story `{id}` of feature #{n}, on the branch `story/{n}/{id}`. The owner approved these test changes, which a step of this story asked for and Build may not make:
 {changes}
 
 The CI failure so far, or why the last attempt at this change was rejected:
