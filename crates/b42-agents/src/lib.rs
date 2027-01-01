@@ -23,6 +23,7 @@
 use anyhow::{Context, Result, bail};
 use b42_agent::AgentCli;
 use b42_runner::Step;
+use b42_store::settings::Login;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -42,6 +43,7 @@ struct File {
 pub struct AgentTable {
     pub default: String,
     pub steps: BTreeMap<String, StepChoice>,
+    pub login: BTreeMap<String, Login>,
 }
 
 impl Default for AgentTable {
@@ -49,6 +51,7 @@ impl Default for AgentTable {
         AgentTable {
             default: DEFAULT_AGENT.into(),
             steps: BTreeMap::new(),
+            login: BTreeMap::new(),
         }
     }
 }
@@ -163,6 +166,18 @@ impl Registry {
                 bail!("unknown agent {name:?} in the config file (known: claude, codex)");
             };
             agents.insert(name.clone(), a);
+        }
+        for (name, login) in &table.login {
+            let (default, _) = adapter(name)
+                .with_context(|| format!("unknown agent {name:?} in [agent.login]"))?;
+            let selected = match login {
+                Login::Plan { runs, hours } => default.with_plan(runs.get(), hours.get()),
+                Login::ApiKey {} => default.capabilities().billed_per_token.then_some(default),
+            }
+            .with_context(|| format!("unsupported login for agent {name:?}"))?;
+            if let Some(agent) = agents.get_mut(name) {
+                *agent = selected;
+            }
         }
         for step in table.steps.keys() {
             step.parse::<Step>()

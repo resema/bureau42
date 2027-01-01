@@ -285,6 +285,22 @@ impl ResetTime {
 /// One agent CLI. Object safe: no generics, no `async fn`; the runner owns the async loop and
 /// calls this with plain data.
 pub trait AgentCli: Send + Sync {
+    /// Select a subscription instead of the default login. Unsupported by default:
+    /// never silently run a requested plan step against a paid API.
+    fn with_plan(&self, _runs: u32, _hours: u32) -> Option<std::sync::Arc<dyn AgentCli>> {
+        None
+    }
+
+    /// Local rolling limit (starts, hours) for plans without a usage stream.
+    fn run_window(&self) -> Option<(u32, u32)> {
+        None
+    }
+
+    /// A fresh login snapshot for this run. None uses the configured token source.
+    fn run_login(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     fn id(&self) -> AgentId;
     fn capabilities(&self) -> Capabilities;
 

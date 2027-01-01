@@ -142,3 +142,29 @@ fn render_shows_messages_and_commands() {
         ]
     );
 }
+
+#[test]
+fn only_a_plan_error_can_report_a_subscription_limit() {
+    let plan = CodexAgent::plan(3, 5);
+    let mut decoder = plan.decoder();
+    for line in [
+        r#"{"type":"turn.failed","error":{"message":"You've hit your usage limit."}}"#,
+        r#"{"type":"error","code":"usage_limit_reached"}"#,
+    ] {
+        assert!(matches!(
+            &decoder.feed(line)[..],
+            [AgentEvent::UsageLimit(None)]
+        ));
+        assert!(CodexAgent.decoder().feed(line).is_empty());
+    }
+    assert!(
+        decoder
+            .feed(r#"{"type":"item.completed","message":"usage limit"}"#)
+            .is_empty()
+    );
+    assert!(
+        decoder
+            .feed(r#"{"type":"error","message":"login expired"}"#)
+            .is_empty()
+    );
+}
