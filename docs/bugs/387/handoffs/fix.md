@@ -67,6 +67,16 @@ All were given by Claude on the owner's behalf.
   protected path, so the merge goes to the owner.
 - Item 689: yes to the spec fixture in `f234.rs`; every assertion stays.
 
+Inbox item 718:
+
+```text
+Question:
+TEST CHANGE: crates/b42-acceptance/tests/f190.rs:38: serve `docs/features/20/feature.md` from the fake `gh`
+
+Answer:
+yes. Claude on the owner's behalf: a fixture change only. Add to the fake gh of crates/b42-acceptance/tests/f190.rs (before '*) missing ;;') the case that serves docs/features/20/feature.md ('# Feature', base64), as on f234.rs (Inbox 689). No assertion changes. Run all 9 f190 tests with it in place and report the result in the handoff.
+```
+
 ## Next
 
 `f190.rs` needs the same kind of fixture change as the others. The earlier
