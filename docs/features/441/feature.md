@@ -6,7 +6,7 @@ The owner asked for it: "Feature, cap of 2" (2027-01-01, relayed by Claude,
 issue #441).
 
 Serves: StR-41, StR-151
-Reuses: StR-41, SYS-38, SYS-110, SYS-112, SYS-114, SYS-115
+Reuses: StR-41, SYS-38, SYS-64, SYS-110, SYS-112, SYS-114, SYS-115, SYS-171
 
 ## Assumptions
 
@@ -49,9 +49,9 @@ Scenario: A slot frees
 
 Scenario: A bug put first takes the free slot
 
-- Given one bug step running and two other bugs recorded
-- When the owner runs `b42 bug start` for the newer of the two
-- Then its step starts next, while the first step still runs
+- Given one bug step running, then `b42 pause`, then two new `bug` issues
+- When both are `recorded`, run `b42 bug start` on the newer, then `b42 resume`
+- Then the newer's step starts beside the first, and the older stays `recorded`
 
 Scenario: A cap of one
 

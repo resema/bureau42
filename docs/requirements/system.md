@@ -1658,15 +1658,17 @@ the CLI the settings give the step. (StR-141.)
 
 ## Feature 441: bug steps side by side
 
-From [the feature](../features/441/feature.md). SYS-38 and SYS-110 to SYS-115
-hold as before. "Bug step" is a reproduce or fix run of the bug lane, and a
-"bug slot" is room for one under the cap (`ASSUMPTION`).
+From [the feature](../features/441/feature.md). SYS-38, SYS-64, SYS-110 to
+SYS-115 and SYS-171 hold as before. "Bug step" is a reproduce or fix run of the
+bug lane, and a "bug slot" is room for one under the cap (`ASSUMPTION`).
 
 ### SYS-220 Bug steps run side by side
 
 WHEN a bug has a step due while a bug slot of its repository is free, THE SYSTEM
-SHALL start that step by the daemon's next pass, without waiting for the bug
-steps in flight to end. (StR-151. `ASSUMPTION`: "by the next pass".)
+SHALL start that step by the daemon's next pass in which SYS-38, a deploy's hold
+(SYS-64), a pause (SYS-171), a bug put first (SYS-112) and any other hold allow,
+without waiting for the bug steps in flight to end. (StR-151. `ASSUMPTION`: "by
+the next pass".)
 
 ### SYS-221 The bug cap
 

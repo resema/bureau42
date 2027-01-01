@@ -4,6 +4,9 @@
 
 - Written: `docs/features/441/feature.md`, StR-151 and SYS-220 to SYS-225.
   No code, test, ADR or arc42 change.
+- Rerun after the Check step: SYS-220 now excepts the holds (pause, deploy and
+  the others), and the demo of a bug put first pauses bureau42, so that the free
+  slot is still empty when the owner chooses.
 - Today `lane_locked` in `crates/b42-wire/src/daemon.rs` runs the agent steps in
   one sweep, one at a time. The polls beside it stop before an agent step.
 - `Claims` in the same file already lets only one task tick a bug.
