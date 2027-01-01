@@ -12,33 +12,30 @@ checks the rows (`rows_hold` in `crates/b42-feature/src/sched.rs`):
 If either fails, the feature keeps its state, nothing of it starts, and one
 Inbox item asks the owner. Its options are `accept` and `reset` (unrun
 stories go back to `waiting`), or `accept` and `check again` when only the
-spec is missing. Migration `0062` keeps the item and what was accepted.
+spec is missing. The migration `rows_no_step_wrote` keeps the item and what
+was accepted.
 
 How F367's rows were written: no lane writes them this way (see
 `reproduce.md`). I did not see the live database.
 
-The merge queue ended `Failed` on `ci / rust`, in `b42-acceptance::f234`.
-**CI stays red until the fixture of `f234.rs` has a spec.** This retry changed
-only this handoff.
-
-- I reproduced it: `a_deploy_keeps_the_pause` and `resume` fail at
-  `f234.rs:379`, the other two `f234` tests pass.
-- The daemon does start. `started` in that assertion is the story's
-  `started_at`: the story did not start.
-- The cause is the spec check, not the migration. The test's feature is
-  `planned` and its fake main is empty, so the fix holds it. With the check
-  switched off for one run, all 4 `f234` tests passed; the check is back.
-- I found no product change that fits both: `bug387.rs` requires such a
-  feature to be held. I did not weaken or edit `f234`.
+**CI stays red until the fake `gh` of `f190.rs` serves a spec.** This retry
+changed only this handoff.
 
 Run on this tree:
 
-- `b42-feature` and `b42-store`: 567 passed, 1 skipped, both bug tests among
-  them.
-- `bug386` and `bug259` of `b42`: 4 passed.
-- `f234`: 2 passed, 2 failed, as above.
+- `cargo nextest run --workspace --profile ci`: 2213 run, 2212 passed, 1
+  failed, 4 skipped. Both bug tests and `f234` passed.
+- The failure is `f190_waiting_stories_do_not_block_codex`. Its feature 20 is
+  `building`, and its fake `gh` answers 404 for
+  `docs/features/20/feature.md`, so the fix holds the feature and no Test run
+  starts.
+- With the spec check switched off for one run, all 9 `f190` tests passed; the
+  check is back.
+- `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` and
+  `cargo test --workspace --doc` passed.
 
-I did not run the whole workspace or clippy in this retry.
+I found no product change that fits both: `bug387.rs` requires such a feature
+to be held. I did not edit `f190.rs`.
 
 ## Assumptions
 
@@ -57,8 +54,6 @@ I did not run the whole workspace or clippy in this retry.
 
 All were given by Claude on the owner's behalf.
 
-- Note on this retry: `ci / rust` fails only in `f234`; look at what this
-  branch changes at daemon start, first the migration; do not weaken `f234`.
 - Item 610: an Inbox item is required; keep both tests in `bug387.rs`; the
   feature stays in its state until the owner answers; fixtures in `sched.rs`
   may get a spec and a Test run, with no weaker assertions.
@@ -70,22 +65,21 @@ All were given by Claude on the owner's behalf.
 - Item 658: yes to the spec fixture in `bug386.rs`, no assertion changes. The
   merge queue moves the migration to the next free number. The migration is a
   protected path, so the merge goes to the owner.
-
-Inbox item 689:
-
-```text
-Question:
-TEST CHANGE: crates/b42-acceptance/tests/f234.rs:237: put `docs/features/1/feature.md` on the fake main
-
-Answer:
-yes. Claude on the owner's behalf: a fixture change only. The fake main gets the spec that a planned feature needs now; every assertion of f234 stays.
-```
+- Item 689: yes to the spec fixture in `f234.rs`; every assertion stays.
 
 ## Next
 
-`f234.rs` came to need the same fixture change as the others. The earlier
-approvals name other files. The change gives the fake of `World::new` the spec
-of its ready story's feature (issue 1); no assertion changes.
+`f190.rs` needs the same kind of fixture change as the others. The earlier
+approvals name other files. In the `GH` script, before the line
+`*) missing ;;`, this case would serve the spec (the content is `# Feature` in
+base64), with no assertion changed:
 
-- QUESTION: TEST CHANGE: crates/b42-acceptance/tests/f234.rs:237: put
-  `docs/features/1/feature.md` on the fake main
+```sh
+*/contents/docs/features/20/feature.md*)
+    echo '{"content":"IyBGZWF0dXJlCg==","sha":"spec"}' ;;
+```
+
+I have not run `f190` with this case in place.
+
+- QUESTION: TEST CHANGE: crates/b42-acceptance/tests/f190.rs:38: serve
+  `docs/features/20/feature.md` from the fake `gh`
