@@ -62,8 +62,8 @@ enum Outcome {
     Failed(String),
     /// The entry stays `queued` until the owner answers its Inbox item.
     Asked,
-    /// CI did not start: the entry stays `queued` for the next run.
-    NoCi,
+    /// Skip this entry for the rest of this run (undo or missing CI).
+    Deferred,
 }
 
 struct Repo {
@@ -124,8 +124,7 @@ async fn run_locked<F: QueueForge>(
 ) -> Result<RunReport> {
     recover(pool, forge, repo).await?;
     let mut report = RunReport::default();
-    // Entries whose CI did not start: not again in this run.
-    let mut without_ci: Vec<i64> = Vec::new();
+    let mut deferred: Vec<i64> = Vec::new();
     loop {
         let next: Option<(i64, i32)> = sqlx::query_as(
             "select e.id, e.pr_number from queue_entries e
@@ -136,12 +135,16 @@ async fn run_locked<F: QueueForge>(
              order by e.id limit 1",
         )
         .bind(repo.id)
-        .bind(&without_ci)
+        .bind(&deferred)
         .fetch_optional(pool)
         .await?;
         let Some((id, pr)) = next else {
             return Ok(report);
         };
+        if blocked(pool, id).await? {
+            deferred.push(id);
+            continue;
+        }
         if !claim(pool, id).await? {
             return Ok(report);
         }
@@ -162,14 +165,36 @@ async fn run_locked<F: QueueForge>(
                 report.failed += 1;
             }
             Outcome::Asked => report.asked += 1,
-            Outcome::NoCi => without_ci.push(id),
+            Outcome::Deferred => deferred.push(id),
         }
     }
 }
 
+/// Match the records that own this entry, including a question on its PR.
+/// A revert has its own entry and can therefore proceed during the undo.
+async fn blocked(pool: &PgPool, id: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select e.state = 'cancelled' or exists (
+           select 1 from auto_undos u join auto_decisions d on d.number = u.decision
+           where u.state in ('requested','reverting') and d.thing in (
+             select 'bug ' || id from bugs where queue_entry_id = e.id
+             union all select 'feature ' || id from features where queue_entry_id = e.id
+             union all select 'story ' || feature_id || '/' || story_id
+                       from stories where queue_entry_id = e.id
+             union all select 'acceptance ' || feature_id from accepts where queue_entry_id = e.id
+             union all select 'question ' || repo_id || '#' || pr_number || ' ' || path || ' ' || q_id
+                       from decision_items where repo_id = e.repo_id and pr_number = e.pr_number
+           )
+         ) from queue_entries e where e.id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?)
+}
+
 async fn set_state(pool: &PgPool, id: i64, state: &str, detail: &str) -> Result<()> {
     sqlx::query(
-        "update queue_entries set state = $2, detail = $3, updated_at = now() where id = $1",
+        "update queue_entries set state = $2, detail = $3, updated_at = now() where id = $1 and state <> 'cancelled'",
     )
     .bind(id)
     .bind(state)
@@ -189,7 +214,7 @@ async fn claim(pool: &PgPool, id: i64) -> Result<bool> {
     {
         return Ok(false);
     }
-    sqlx::query("update queue_entries set state = 'updating', updated_at = now() where id = $1")
+    sqlx::query("update queue_entries set state = 'updating', updated_at = now() where id = $1 and state = 'queued'")
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -535,7 +560,7 @@ async fn process<F: QueueForge>(
         }
         // Required checks hold for the branches the lanes push: only those run CI whatever
         // they change (SYS-63).
-        let lane = ["bug/", "story/", "accept/"]
+        let lane = ["bug/", "story/", "accept/", "undo/", "keep/"]
             .iter()
             .any(|p| info.head_ref.starts_with(p));
         let required: &[String] = if lane { &policy.checks } else { &[] };
@@ -549,6 +574,10 @@ async fn process<F: QueueForge>(
         .await?;
         let deadline = Instant::now() + opts.timeout;
         loop {
+            if blocked(pool, id).await? {
+                set_state(pool, id, "queued", "waiting for undo").await?;
+                return Ok(Outcome::Deferred);
+            }
             match forge.checks(github, &head, required).await? {
                 CheckStatus::Success => {
                     ci_outage::ran(pool, repo.id, &head).await?;
@@ -566,7 +595,7 @@ async fn process<F: QueueForge>(
                         no_ci(pool, forge, repo, &head, &n).await?;
                         let detail = format!("CI does not run: {}", n.reason);
                         set_state(pool, id, "queued", &detail).await?;
-                        return Ok(Outcome::NoCi);
+                        return Ok(Outcome::Deferred);
                     }
                     ci_outage::ran(pool, repo.id, &head).await?;
                     return Ok(Outcome::Failed(format!(
@@ -586,8 +615,11 @@ async fn process<F: QueueForge>(
         if let Some(p) = protected
             && !protect::approved(pool, repo.id, pr, &p).await?
         {
-            let (subject, title) =
-                protect::ask(pool, repo.id, &repo.name, github, id, pr, &info, &p).await?;
+            let Some((subject, title)) =
+                protect::ask(pool, repo.id, &repo.name, github, id, pr, &info, &p).await?
+            else {
+                return Ok(Outcome::Deferred);
+            };
             forge.asked(&subject, &title);
             return Ok(Outcome::Asked);
         }
@@ -606,6 +638,10 @@ async fn process<F: QueueForge>(
             }
         }
 
+        if blocked(pool, id).await? {
+            set_state(pool, id, "queued", "waiting for undo").await?;
+            return Ok(Outcome::Deferred);
+        }
         match forge.merge(github, pr, &head).await? {
             MergeResult::Merged(sha) => return Ok(Outcome::Merged(sha)),
             MergeResult::HeadChanged if head_changes == 0 => head_changes += 1,
