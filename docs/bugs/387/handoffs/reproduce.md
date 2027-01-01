@@ -2,20 +2,21 @@
 
 ## State
 
-I made the approved fixture change from Inbox item 689:
-`World::new` in `crates/b42-acceptance/tests/f234.rs` now puts
-`docs/features/1/feature.md` (a title line) in the fake's `files`. I changed
-no assertion and no product code.
+I made the approved fixture change from Inbox item 718: the `GH` script of
+`crates/b42-acceptance/tests/f190.rs` now serves
+`docs/features/20/feature.md` (`# Feature`, base64), before `*) missing ;;`.
+I changed no assertion and no product code.
 
+- `cargo nextest run -p b42-acceptance --test f190 --profile ci`: 9 run,
+  9 passed, 0 skipped, after `cargo build -p b42 -p b42d`.
+- `f190_waiting_stories_do_not_block_codex`, which failed in CI, passes.
 - `cargo fmt --all --check` is clean.
-- `cargo nextest run -p b42-acceptance --test f234 --profile ci`: 4 run,
-  4 passed, after `cargo build -p b42`.
 - The default cargo cache is read-only here, so I set
   `CARGO_HOME=/tmp/cargo-home`.
 - I did not run the whole workspace or clippy in this run.
 
-Earlier Reproduce runs made the fixture changes of Inbox items 616 to 622 and
-658; earlier versions of this file in git list them.
+Earlier Reproduce runs made the fixture changes of Inbox items 616 to 622, 658
+and 689; earlier versions of this file in git list them.
 
 Which path set F367's stories `satisfied`, from reading the code (an earlier
 Reproduce run, not checked again):
@@ -35,13 +36,13 @@ Reproduce run, not checked again):
 
 ## Owner answers
 
-- Inbox item 689 (Claude on the owner's behalf): "yes", a fixture change only.
-  The fake main gets the spec that a planned feature needs now; every assertion
-  of `f234` stays.
+- Inbox item 718 (Claude on the owner's behalf): "yes", a fixture change only.
+  Serve the spec of feature 20 from the fake `gh`, change no assertion, run all
+  9 `f190` tests and report the result here.
 
 ## Next
 
-The approved test change is in, and the `f234` failures named in `fix.md` no
-longer occur on this tree. See `fix.md` for what the fix does and what it
-assumes; its QUESTION is answered by item 689. Item 658 still applies: the
+The approved test change is in, and the one failure named in `fix.md` no longer
+occurs in the `f190` run above. See `fix.md` for what the fix does and what it
+assumes; its QUESTION is answered by item 718. Item 658 still applies: the
 merge queue renumbers the migration, and the merge goes to the owner.
