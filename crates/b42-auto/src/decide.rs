@@ -98,8 +98,22 @@ pub async fn pass<A: Decider, G: GitHub, B: RunningBuild>(
     open.retain(|item| !left.contains(&item.id));
     open.sort_by_key(|item| item.id);
 
-    let mut open = open.into_iter();
-    let take = |item: Option<Item>| async move {
+    // An undo must not consume one of the three slots on every pass.
+    let mut ready = Vec::new();
+    for item in open {
+        let class = classify(db, item.id).await;
+        if let Ok(Class::Case(c)) = &class
+            && crate::undo::open(db, &c.thing).await?.is_some()
+        {
+            continue;
+        }
+        ready.push((item, class));
+        if ready.len() == 3 {
+            break;
+        }
+    }
+    let mut open = ready.into_iter();
+    let take = |item: Option<(Item, Result<Class>)>| async move {
         match item {
             Some(item) => take_item(db, agent, github, build, period, item).await,
             None => Ok(()),
@@ -141,10 +155,10 @@ async fn take_item<A: Decider, G: GitHub, B: RunningBuild>(
     github: &G,
     build: &B,
     period: i64,
-    item: Item,
+    (item, class): (Item, Result<Class>),
 ) -> Result<()> {
     let id = item.id;
-    let verdict = judge(db, agent, github, build, period, item)
+    let verdict = judge(db, agent, github, build, period, item, class)
         .await
         .unwrap_or_else(|e| Verdict::Left(format!("{e:#}")));
     match verdict {
@@ -165,8 +179,9 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     build: &B,
     period: i64,
     item: Item,
+    class: Result<Class>,
 ) -> Result<Verdict> {
-    let classified = match classify(db, item.id).await? {
+    let classified = match class? {
         Class::Case(classified) => classified,
         Class::Waits(why) => return Ok(Verdict::Left(why)),
     };
@@ -366,7 +381,7 @@ fn case_text(case: Case) -> &'static str {
 }
 
 /// `thing` of a record.
-fn thing_text(thing: &Thing) -> String {
+pub(crate) fn thing_text(thing: &Thing) -> String {
     match thing {
         Thing::Bug(id) => format!("bug {id}"),
         Thing::Feature(id) => format!("feature {id}"),
@@ -465,6 +480,12 @@ async fn write(db: &PgPool, item: i64, period: i64, decision: &Decision) -> Resu
     let Some(mut tx) = writable(db, item, period).await? else {
         return Ok(());
     };
+    if crate::undo::open_for(&mut *tx, &decision.thing)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
     // Again: a run beside this one may have used the limit up.
     if let Some(why) = used_up(&mut *tx, period, decision.case, &decision.thing).await? {
         insert_left(&mut tx, item, period, why).await?;

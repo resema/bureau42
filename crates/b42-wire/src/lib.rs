@@ -16,6 +16,7 @@ pub mod github;
 pub mod inbox;
 pub mod question;
 pub mod queue;
+pub mod revert;
 pub mod routing;
 
 use b42_agents::Registry;

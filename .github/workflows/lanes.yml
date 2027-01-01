@@ -5,7 +5,7 @@ name: ci
 
 on:
   push:
-    branches: ["bug/**", "story/**", "accept/**"]
+    branches: ["bug/**", "story/**", "accept/**", "undo/**", "keep/**"]
 
 permissions:
   contents: read
