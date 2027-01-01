@@ -506,6 +506,31 @@ impl b42_board::model::Writer for BoardWriter {
     }
 }
 
+/// The auto mode keys of the board: the same functions as `b42 auto`.
+struct BoardAutoWriter(sqlx::PgPool);
+
+impl b42_board::auto::AutoWriter for BoardAutoWriter {
+    fn on(&mut self, lasting: std::time::Duration) -> anyhow::Result<()> {
+        block(b42_auto::switch::on(&self.0, Some(lasting)))
+    }
+
+    fn off(&mut self) -> anyhow::Result<()> {
+        block(async {
+            b42_auto::switch::off(&self.0).await?;
+            // The board shows the list now, as `b42 auto off` prints it.
+            b42_auto::review::list_opened(&self.0).await
+        })
+    }
+
+    fn keep(&mut self, number: i64) -> anyhow::Result<()> {
+        block(b42_auto::review::keep(&self.0, number))
+    }
+
+    fn undo(&mut self, number: i64) -> anyhow::Result<()> {
+        block(b42_auto::review::undo(&self.0, number))
+    }
+}
+
 /// The planning keys of the Plan tab: the same functions the commands call.
 struct PlanWriter(sqlx::PgPool);
 
@@ -665,7 +690,8 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
                 let pool = b42_store::connect_pane_from_env().await?;
                 // A first read that fails is an error; later ones show in the pane.
                 let mut app = b42_board::model::App::new(b42_board::db::load_board(&pool).await?)
-                    .with_writer(Box::new(BoardWriter(pool.clone())));
+                    .with_writer(Box::new(BoardWriter(pool.clone())))
+                    .with_auto_writer(Box::new(BoardAutoWriter(pool.clone())));
                 if let Some(link) = HerdrLink::from_env(Role::Panel) {
                     app = app.with_link(Rc::new(RefCell::new(link)));
                 }

@@ -3,13 +3,146 @@
 //! queue loop nor another repository. While a step runs, each further pass
 //! wakes the runner to record new issues and move its other bugs on.
 
+use crate::github::GitHub;
+use crate::revert::LiveReverter;
 use anyhow::Result;
+use async_trait::async_trait;
+use b42_auto::undo::{MergedPull, Revert, Reverter};
+use b42_bug::ports::{CodeHost, RepoRef, Undo};
 use b42_bug::{Lane, Outcome};
+use b42_runner::DockerCli;
+use b42_runner::runtime::{ContainerRuntime, container_name};
+use b42_runner::workspace::{self, git};
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+
+/// What `bugs` row `b` matches while it has an undo to carry out or to finish (F179).
+const UNDOING: &str = "(coalesce(b.input, '') like 'undo of decision %' or exists (
+    select 1 from auto_undos u join auto_decisions d on d.number = u.decision
+    where u.state in ('requested', 'reverting') and d.thing = 'bug ' || b.id))";
+
+/// The undo port of the daemon: git through the lane's code host, GitHub and Docker.
+struct LiveUndo {
+    pool: PgPool,
+    code: Arc<dyn CodeHost>,
+    /// The same host and git base as the daemon's code port.
+    github: GitHub,
+}
+
+impl LiveUndo {
+    fn url(&self, repo: &RepoRef) -> String {
+        format!("{}/{}.git", self.github.git_base, repo.github)
+    }
+}
+
+/// A clone of `base` with its history and the head of `branch`.
+fn full_clone(url: &str, base: &str, branch: &str) -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    workspace::prepare(url, base, dir.path())?;
+    workspace::fetch_merge_head(url, dir.path(), branch)?;
+    Ok(dir)
+}
+
+/// Commit, on top of the checked-out default branch, what `head` changed before it was
+/// merged as `merge_sha`.
+fn apply_again(dir: &Path, head: &str, merge_sha: &str) -> Result<Result<(), String>> {
+    const ME: [&str; 4] = [
+        "-c",
+        "user.name=bureau42",
+        "-c",
+        "user.email=bureau42@localhost",
+    ];
+    let before = format!("{merge_sha}^1");
+    let fork = git(dir, &["merge-base", &before, head])?;
+    let tree = format!("{head}^{{tree}}");
+    let title = "Apply the undone change again";
+    let mut args = ME.to_vec();
+    args.extend(["commit-tree", &tree, "-p", &fork, "-m", title]);
+    let change = git(dir, &args)?;
+    let mut args = ME.to_vec();
+    args.extend(["cherry-pick", &change]);
+    if let Err(e) = git(dir, &args) {
+        let paths = git(dir, &["diff", "--name-only", "--diff-filter=U"])?;
+        if paths.is_empty() {
+            return Err(e);
+        }
+        return Ok(Err(format!("Conflict in: {paths}")));
+    }
+    Ok(Ok(()))
+}
+
+#[async_trait]
+impl Undo for LiveUndo {
+    async fn revert(&self, repo: &RepoRef, decision: i64, merged: &[MergedPull]) -> Result<Revert> {
+        LiveReverter::from_host(&*self.code, repo, &self.pool, &self.github.git_base)
+            .revert(decision, merged)
+            .await
+    }
+
+    async fn put_back(&self, repo: &RepoRef, branch: &str, head: &str) -> Result<()> {
+        let url = self.url(repo);
+        let (base, name, head) = (
+            repo.default_branch.clone(),
+            branch.to_owned(),
+            head.to_owned(),
+        );
+        let dir = tokio::task::spawn_blocking(move || {
+            let dir = full_clone(&url, &base, &name)?;
+            git(dir.path(), &["checkout", "--detach", &head])?;
+            anyhow::Ok(dir)
+        })
+        .await??;
+        self.code
+            .push_branch(repo, dir.path(), branch, true)
+            .await?;
+        Ok(())
+    }
+
+    async fn reapply(
+        &self,
+        repo: &RepoRef,
+        head: &str,
+        merge_sha: &str,
+        branch: &str,
+    ) -> Result<std::result::Result<String, String>> {
+        let url = self.url(repo);
+        let base = repo.default_branch.clone();
+        let (head, merge_sha) = (head.to_owned(), merge_sha.to_owned());
+        let (dir, applied) = tokio::task::spawn_blocking(move || {
+            let dir = full_clone(&url, &base, &base)?;
+            let applied = apply_again(dir.path(), &head, &merge_sha)?;
+            anyhow::Ok((dir, applied))
+        })
+        .await??;
+        if let Err(why) = applied {
+            return Ok(Err(why));
+        }
+        // The branch is this undo's own: a try that was cut off is replaced.
+        Ok(Ok(self
+            .code
+            .push_branch(repo, dir.path(), branch, true)
+            .await?))
+    }
+
+    async fn reopen_issue(&self, repo: &RepoRef, issue: i32) -> Result<()> {
+        let path = format!("repos/{}/issues/{issue}", repo.github);
+        self.github
+            .gh
+            .api("PATCH", &path, &[("state", "open")])
+            .await?;
+        Ok(())
+    }
+
+    async fn remove_container(&self, run: &str) -> Result<()> {
+        DockerCli
+            .remove_container(&container_name(run.parse()?))
+            .await
+    }
+}
 
 /// Advisory lock of a repository's lane. The namespaces (`:bug`, `:feature`)
 /// differ from each other and from the merge queue's (`:queue`).
@@ -67,6 +200,17 @@ impl Drop for Claim<'_> {
 
 impl BugLoop {
     pub fn new(pool: PgPool, lane: Lane) -> BugLoop {
+        // F179: a lane that was given no undo port gets the live one.
+        let lane = if lane.has_undo() {
+            lane
+        } else {
+            let undo = LiveUndo {
+                pool: pool.clone(),
+                code: lane.code(),
+                github: GitHub::default(),
+            };
+            lane.with_undo(Arc::new(undo))
+        };
         BugLoop {
             pool,
             lane: Arc::new(lane),
@@ -278,12 +422,13 @@ async fn drop_choice(pool: &PgPool, id: i64, why: &str) -> Result<()> {
 
 /// Whether the bug's next tick runs an agent step.
 async fn step_next(pool: &PgPool, id: i64) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar("select state in ('recorded', 'red') from bugs where id = $1")
-            .bind(id)
-            .fetch_one(pool)
-            .await?,
-    )
+    // A tick that carries out an undo runs no step.
+    Ok(sqlx::query_scalar(&format!(
+        "select b.state in ('recorded', 'red') and not {UNDOING} from bugs b where b.id = $1"
+    ))
+    .bind(id)
+    .fetch_one(pool)
+    .await?)
 }
 
 /// Intake, then tick the unclaimed bugs up to where an agent step comes next.
@@ -306,11 +451,12 @@ async fn poll(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> Result<
 }
 
 async fn open_bugs(pool: &PgPool, repo: i64) -> Result<Vec<i64>> {
-    Ok(sqlx::query_scalar(
-        "select id from bugs where repo_id = $1 and state <> 'done'
-         and not (state = 'exception' and (detail = 'dropped'
-             or (resume_state is null and detail like 'dropped: %'))) order by id",
-    )
+    Ok(sqlx::query_scalar(&format!(
+        "select b.id from bugs b where b.repo_id = $1 and ((b.state <> 'done'
+         and not (b.state = 'exception' and (b.detail = 'dropped'
+             or (b.resume_state is null and b.detail like 'dropped: %')))) or {UNDOING})
+         order by b.id"
+    ))
     .bind(repo)
     .fetch_all(pool)
     .await?)

@@ -191,11 +191,14 @@ pub async fn run_lane(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()
 async fn lane_locked(pool: &PgPool, lane: &FeatureLane, repo: i64) -> Result<()> {
     // Every state that has work or waits for an answer; `planned` and `building` belong to
     // the scheduler, `built` and `dropped` are final. An `idea` that has not started waits
-    // for its claim.
+    // for its claim. An open undo (ADR-0034) is the lane's in every state.
     let ids: Vec<i64> = sqlx::query_scalar(
-        "select id from features where repo_id = $1 \
-         and state in ('idea', 'shaped', 'intent-ok', 'designed', 'cut', 'cut-ok', 'exception') \
-         and (state <> 'idea' or started_at is not null) order by id",
+        "select id from features f where repo_id = $1 \
+         and ((state in ('idea', 'shaped', 'intent-ok', 'designed', 'cut', 'cut-ok', 'exception') \
+         and (state <> 'idea' or started_at is not null)) \
+         or exists (select 1 from auto_undos u join auto_decisions d on d.number = u.decision \
+         where u.state in ('requested', 'reverting') and d.thing = 'feature ' || f.id)) \
+         order by id",
     )
     .bind(repo)
     .fetch_all(pool)
