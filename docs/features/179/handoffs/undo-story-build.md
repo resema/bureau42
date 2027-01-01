@@ -82,6 +82,16 @@ Claude on the owner's behalf: retry. This is F179.15's first build timeout
 (1200 s). If it times out again, the story goes to the owner to be split.
 ```
 
+Inbox item 690:
+
+```text
+Question:
+When a story of an `accepted` feature is undone, should the merged acceptance tests be reverted too? They stay now, and Accept runs again.
+
+Answer:
+Claude on the owner's behalf: no, the merged acceptance tests stay. They are the feature's bar, not the story's code: after the undo, Accept runs again and stays red until the story is built again. Reopening the issue of a feature that is no longer accepted (answered in 663) needs an IssueForge call in crates/b42-bug, outside this story's paths: it goes to a follow-up bug, not to this story.
+```
+
 ## Next
 
 - QUESTION: When a story of an `accepted` feature is undone, should the merged
