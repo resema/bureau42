@@ -19,6 +19,8 @@ itself hands it only accepted text.
 
 ## What a step container can reach
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 ```text
             step container
                  | HTTPS only, through the run's proxy
