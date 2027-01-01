@@ -239,6 +239,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         milestones: nodes,
         requirements,
         bugs: open_bugs(pool).await?,
+        agents: b42_store::agent_choice::all(pool).await?,
     })
 }
 
@@ -451,7 +452,8 @@ pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> a
 pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView> {
     let f = sqlx::query(
         "select r.name || ' F' || f.issue_number as reference, f.issue_number, f.title, f.state, \
-         f.resume_state from features f join repos r on r.id = f.repo_id where f.id = $1",
+         f.resume_state, f.agent from features f join repos r on r.id = f.repo_id \
+         where f.id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -470,7 +472,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     });
     let rows = sqlx::query(
         "select story_id, coalesce(n, position + 1) as n, title, after, paths, spec, state, \
-         pr_number, detail \
+         pr_number, detail, agent \
          from stories where feature_id = $1 order by position",
     )
     .bind(id)
@@ -512,6 +514,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
                 detail: s.try_get("detail")?,
                 never: vec![],
                 handoffs,
+                agent: s.try_get("agent")?,
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -521,6 +524,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         title: f.try_get("title")?,
         state,
         step: step.map(str::to_owned),
+        agent: f.try_get("agent")?,
         stories,
     })
 }

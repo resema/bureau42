@@ -215,6 +215,7 @@ dependencies = [
  "anyhow",
  "b42-agent",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

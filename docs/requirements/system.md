@@ -314,8 +314,8 @@ with no owner approval on the demo project. (Owner, 2026-12-24, ADR-0013.)
 WHEN every story in a story's `after` list is `shipped` (ASSUMPTION: or
 `satisfied`, see SYS-35), THE SYSTEM SHALL
 start it, with at most 3 stories building at once per repository
-(`ASSUMPTION`: cap 3, set in `bureau42.toml`). THE SYSTEM SHALL schedule
-without an agent. (Owner, 2026-12-24, ADR-0013.)
+(`ASSUMPTION`: default 3, `story_cap` in `bureau42.toml`). THE SYSTEM SHALL
+schedule without an agent. (Owner, 2026-12-24, ADR-0013.)
 
 WHILE a run of a story goes on, THE SYSTEM SHALL handle other work of the
 repository on its next scheduler pass, drive no story twice at once, and hold
@@ -417,8 +417,7 @@ THE SYSTEM SHALL show, on a `data` tab of herdr, a cost pane (what the step
 runs cost in pu and in dollars: today, this month, per step kind and per
 container, with the plan window and the mark where new runs wait) and a
 read-only database pane (migration, size, daemon heartbeat, what to watch, row
-counts per table), and SHALL show a one-line cost overview on the `runs` tab
-that points to it. A pu SHALL cost $4 and the monthly budget SHALL be $200.
+counts per table). A pu SHALL cost $4 and the monthly budget SHALL be $200.
 
 ### SYS-46 Runs tab strip
 
@@ -552,6 +551,8 @@ not green. A bug with a pushed fix goes on. (G4 Q8 A; owner decisions
 2026-12-25; ADR-0019.)
 
 ### SYS-55 Milestones in the Plan tab
+
+Deprecated by SYS-80, SYS-81 and, for its last sentence, SYS-85.
 
 THE SYSTEM SHALL show the milestones in the Plan tab, each with its features and
 their stories, and the features without a milestone in a last group `no
@@ -726,9 +727,8 @@ prompt of every agent step of that repository with them. THE SYSTEM SHALL refuse
 
 ## Feature 141: show when the factory is stuck
 
-From [the feature](../features/141/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. The limits are first guesses and
-may be constants.
+From [the feature](../features/141/feature.md). Approved with design PR #142.
+The limits are first guesses and may be constants.
 
 ### SYS-70 The stuck command
 
@@ -811,15 +811,14 @@ entry that waits for an item gets none.)
 
 ## Feature 149: a roadmap in the Plan tab, and planning in it
 
-From [the feature](../features/149/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. Once it does, SYS-80 and SYS-81
-replace the tree and the marking of SYS-55, SYS-85 replaces its "no way to take
-a feature out of its milestone", and SYS-82 and SYS-83 replace the start of
-Shape on recording in SYS-17. SYS-80 and SYS-81 also replace SYS-60's sentence
-that the Plan tab prints each story's level in the build order (`ASSUMPTION`:
-the drawing has no levels); the rest of SYS-60 holds. SYS-85 narrows SYS-51: a
-feature in `done` can no longer be put into or moved to a milestone
-(`ASSUMPTION`).
+From [the feature](../features/149/feature.md). Approved with design PR #150.
+SYS-80 and SYS-81 replace the tree and the marking of SYS-55, SYS-85 replaces
+its "no way to take a feature out of its milestone", and SYS-82 and SYS-83
+replace the start of Shape on recording in SYS-17. SYS-80 and SYS-81 also
+replace SYS-60's sentence that the Plan tab prints each story's level in the
+build order (`ASSUMPTION`: the drawing has no levels); the rest of SYS-60
+holds. SYS-85 narrows SYS-51: a feature in `done` can no longer be put into or
+moved to a milestone (`ASSUMPTION`).
 
 ### SYS-80 The roadmap
 
@@ -895,11 +894,10 @@ drawing. (StR-11, StR-12.)
 
 ## Feature 179: auto mode while the owner is away
 
-From [the feature](../features/179/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges, except where an entry names the
-owner's answer. Once it does, SYS-94 narrows SYS-62 and SYS-92 narrows SYS-66:
-in auto mode the approval of some protected paths and deploys may be
-bureau42's. SYS-92 also widens SYS-9 (`ASSUMPTION`).
+From [the feature](../features/179/feature.md). Approved with design PR #180.
+SYS-94 narrows SYS-62 and SYS-92 narrows SYS-66: in auto mode the approval of
+some protected paths and deploys may be bureau42's. SYS-92 also widens SYS-9
+(`ASSUMPTION`).
 
 ### SYS-90 Switching auto mode
 
@@ -1011,13 +1009,16 @@ or safer. The items are read from Postgres when the command runs; no item text
 is written into git. (Owner, 2026-12-31: auto mode shall replace the delegation
 of a Claude session, and is tested on its real decisions first. Bar: at least
 90 % same or safer, and none of the critical items decided differently.)
+(StR-22, StR-23.)
 
 ## Feature 184: limit what a step reaches and pushes
 
-From [the feature](../features/184/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges.
+From [the feature](../features/184/feature.md). Deprecated: F184 dropped by
+the owner, 2026-12-30; never approved.
 
 ### SYS-100 A step container reaches only listed places
+
+Deprecated: F184 dropped by the owner, 2026-12-30.
 
 WHILE a step container runs, THE SYSTEM SHALL let it connect outside itself
 only over HTTPS to a host on the allowed list, and SHALL refuse every other
@@ -1025,6 +1026,8 @@ connection, those to the host machine and the live database included. (StR-31.
 `ASSUMPTION`: a Docker network with no route out and a proxy.)
 
 ### SYS-101 The allowed list is the owner's
+
+Deprecated: F184 dropped by the owner, 2026-12-30.
 
 THE SYSTEM SHALL take the allowed list of a step from its built-in entries
 (Anthropic's API, GitHub and the package registries of the build; for a step
@@ -1037,10 +1040,14 @@ repositories.)
 
 ### SYS-102 No limit, no step
 
+Deprecated: F184 dropped by the owner, 2026-12-30.
+
 IF the limit of SYS-100 cannot be set up for a step container, THEN THE SYSTEM
 SHALL NOT start the step and SHALL say why. (StR-31. `ASSUMPTION`.)
 
 ### SYS-103 Every push of a step is scanned
+
+Deprecated: F184 dropped by the owner, 2026-12-30.
 
 WHEN THE SYSTEM is about to push the commits of a step, THE SYSTEM SHALL first
 scan all that the remote does not have yet (each commit's changes, file names,
@@ -1050,12 +1057,16 @@ and URL encoding.)
 
 ### SYS-104 A push with a secret is stopped
 
+Deprecated: F184 dropped by the owner, 2026-12-30.
+
 IF the scan of SYS-103 finds a token or key, or cannot be completed, THEN THE
 SYSTEM SHALL push nothing of that step and SHALL put the value in no log, Inbox
 item, pull request or command line. (StR-32. `ASSUMPTION`: there is no
 override.)
 
 ### SYS-105 A refused connection is reported
+
+Deprecated: F184 dropped by the owner, 2026-12-30.
 
 WHEN the proxy refuses a connection of a step container, THE SYSTEM SHALL raise
 an Inbox item that names the host and port, the repository, the step and run,
@@ -1065,6 +1076,8 @@ refused without an item, and the run is not stopped.)
 
 ### SYS-106 A stopped push is reported
 
+Deprecated: F184 dropped by the owner, 2026-12-30.
+
 WHEN THE SYSTEM stops a push, THE SYSTEM SHALL raise an Inbox exception that
 says what was found (its kind, commit, file and line, or why the scan did not
 complete) and offers to run the step again or to drop the work. (StR-32,
@@ -1072,8 +1085,7 @@ StR-33. `ASSUMPTION`: the two options.)
 
 ## Feature 201: a step's question reaches the owner
 
-From [the feature](../features/201/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges.
+From [the feature](../features/201/feature.md). Approved with design PR #212.
 
 ### SYS-140 How a step asks the owner
 
@@ -1125,9 +1137,8 @@ SHALL leave every question item open for the owner. (StR-72. `ASSUMPTION`.)
 
 ## Feature 188: start a chosen bug first
 
-From [the feature](../features/188/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. SYS-116 adds a list of bugs to the
-drawing that SYS-89 names (`ASSUMPTION`).
+From [the feature](../features/188/feature.md). Approved with design PR #200.
+SYS-116 adds a list of bugs to the drawing that SYS-89 names (`ASSUMPTION`).
 
 ### SYS-110 Put a bug first
 
@@ -1181,14 +1192,14 @@ do what `b42 bug start` does for it, with the same refusals shown in the pane.
 
 ## Feature 190: Claude and Codex runs in parallel
 
-From [the feature](../features/190/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. Once it does, SYS-120 and SYS-121
-narrow to the runs of Claude only these rules of SYS-38: the plan window, usage
-that cannot be read and a hit usage limit. Its rule on a settings file that is
-not valid stays for every run: while it is not valid, no Claude run and no Codex
-run starts. SYS-122 narrows the story cap of SYS-37 and leaves the feature cap
-of SYS-83 as it is (`ASSUMPTION`). SYS-122 also says when the hold of a bug put
-first (F188, ADR-0043, neither in this branch) counts (`ASSUMPTION`).
+From [the feature](../features/190/feature.md). Approved with design PR #192.
+SYS-120 and SYS-121 narrow to the runs of Claude only these rules of SYS-38:
+the plan window, usage that cannot be read and a hit usage limit. Its rule on a
+settings file that is not valid stays for every run: while it is not valid, no
+Claude run and no Codex run starts. SYS-122 narrows the story cap of SYS-37 and
+leaves the feature cap of SYS-83 as it is (`ASSUMPTION`). SYS-122 also says
+when the hold of a bug put first (F188, ADR-0043, neither in this branch)
+counts (`ASSUMPTION`).
 
 ### SYS-120 A Codex run passes Claude's limits
 
@@ -1246,7 +1257,7 @@ THE SYSTEM SHALL show on the board, in the cost pane and in the cost line that
 `b42 cost --line` prints both Claude's plan window and the Codex spend of this
 month and of today, each against its budget where it has one, and which limit
 makes work wait. (StR-53. The `runs` tab has no cost line, removed on
-2026-12-24; SYS-45 still places one there.)
+2026-12-24.)
 
 ### SYS-128 The run mode per CLI
 
@@ -1257,9 +1268,8 @@ then acts on Claude runs only.)
 
 ## Feature 199: rehearse each deploy
 
-From [the feature](../features/199/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. It adds a step to the deploy of
-SYS-64, which otherwise holds.
+From [the feature](../features/199/feature.md). Approved with design PR #203.
+It adds a step to the deploy of SYS-64, which otherwise holds.
 
 ### SYS-130 Rehearse before anything stops
 
@@ -1325,8 +1335,7 @@ way back and the ending of an unfinished deploy.)
 
 ## Feature 209: the owner adopts an issue someone else wrote
 
-From [the feature](../features/209/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges.
+From [the feature](../features/209/feature.md). Approved with design PR #215.
 
 ### SYS-150 Adopt an issue
 
@@ -1380,8 +1389,7 @@ as a bug or a feature. This is an exception to SYS-1 and SYS-16. (StR-82.
 
 ## Feature 234: pause and resume
 
-From [the feature](../features/234/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges.
+From [the feature](../features/234/feature.md). Approved with design PR #237.
 
 ### SYS-170 A pause is its own record
 
@@ -1431,10 +1439,9 @@ whole entry.)
 
 ## Feature 230: add an agent CLI in one place
 
-From [the feature](../features/230/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. Once it does, SYS-166 narrows
-SYS-15, SYS-38 and SYS-45 for a CLI without usage readings, SYS-165 narrows
-SYS-44, SYS-169 replaces the named vendor APIs of SYS-101, and SYS-164 amends
+From [the feature](../features/230/feature.md). Approved with design PR #231.
+SYS-166 narrows SYS-15, SYS-38 and SYS-45 for a CLI without usage readings,
+SYS-165 narrows SYS-44, and SYS-164 amends
 [ADR-0009](../arc42/09-decisions/ADR-0009-run-panes-are-interactive.md) for a
 CLI without interactive mode (`ASSUMPTION`).
 
@@ -1501,16 +1508,17 @@ a recorded stream and the fallback of each capability it lacks included.
 
 ### SYS-169 A new CLI stays inside the step's limits
 
-THE SYSTEM SHALL take from a step's adapter the hosts its CLI needs and the
-forms of its login, and SHALL apply them to the allowed list of that step's
-container and to the scan of its pushes, as SYS-101 and SYS-103 require.
-(StR-31, StR-32, StR-91. `ASSUMPTION`: the whole entry.)
+Narrowed: F184 dropped by the owner, 2026-12-30. The allowed list and the push
+scan are gone; the redaction of the login stays.
+
+THE SYSTEM SHALL take from a step's adapter the forms of its login and SHALL
+redact them, with the login itself, from the run's transcript and errors.
+(StR-91. `ASSUMPTION`: the whole entry.)
 
 ## Feature 367: Kimi 3 as a third agent CLI
 
-From [the feature](../features/367/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges. SYS-193 to SYS-195 assume that Kimi
-3 is billed per token.
+From [the feature](../features/367/feature.md). Approved with design PR #388.
+SYS-193 to SYS-195 assume that Kimi 3 is billed per token.
 
 ### SYS-190 A step runs on Kimi 3
 
@@ -1523,8 +1531,8 @@ table names or else the adapter's defaults. (StR-121. `ASSUMPTION`: the id
 
 WHEN a Kimi run starts, THE SYSTEM SHALL read the API key from the Keychain item
 `bureau42-kimi-api-key`, pass it to the step container in its environment only,
-and write it into no file, database, log, handoff or command line. (StR-121,
-StR-32. Owner, 2026-12-31. `ASSUMPTION`: the environment and the command line.)
+and write it into no file, database, log, handoff or command line. (StR-121.
+Owner, 2026-12-31. `ASSUMPTION`: the environment and the command line.)
 
 ### SYS-192 No key, no Kimi run
 
@@ -1572,10 +1580,9 @@ mode, THE SYSTEM SHALL run each Kimi run as a live chat in its run pane.
 (StR-121, StR-92. `ASSUMPTION`: the whole entry; without that mode SYS-164
 holds.)
 
-## Feature 404. Plan login for agent CLIs
+## Feature 404: Plan login for agent CLIs
 
-From [the feature](../features/404/feature.md). ASSUMPTION. The detailed
-rules below await owner review.
+From [the feature](../features/404/feature.md).
 
 ### SYS-200 Select the login per CLI
 
@@ -1589,7 +1596,7 @@ WHEN a Codex plan step starts, THE SYSTEM SHALL read the host ChatGPT
 login, omit the refresh token and API key, and give the run its own
 sign-in file outside the persistent run directory. THE SYSTEM SHALL
 redact the access and identity tokens from its transcript and errors.
-(StR-132, StR-32.)
+(StR-132.)
 
 ### SYS-202 Reserve plan starts
 
@@ -1609,3 +1616,42 @@ configured window after the run ends. (StR-133, StR-51.)
 THE SYSTEM SHALL show the count, cap, window and wait on the board, cost
 pane and cost line. A counted run SHALL consume no API budget and SHALL
 retain its plan attribution across login changes. (StR-131, StR-133.)
+
+## Feature 407. An agent CLI per piece of work
+
+See
+[ADR-0078](../arc42/09-decisions/ADR-0078-the-agent-cli-chosen-per-feature-story-and-bug.md).
+
+### SYS-210 Keep the chosen CLI and its precedence
+
+THE SYSTEM SHALL store the chosen agent CLI on a feature, a story or a bug.
+WHEN a run of a story starts, THE SYSTEM SHALL use the story's choice, else
+its feature's, else the CLI the settings give the step. (StR-141.)
+
+### SYS-211 Choose from the command line
+
+WHEN the owner gives a CLI with `b42 feature "<text>" --agent`,
+`b42 feature release --agent`, `b42 feature agent` or `b42 bug agent`, THE
+SYSTEM SHALL store it, and `none` SHALL clear it. `b42 feature <n>` and
+`b42 feature list` SHALL show a stored choice. (StR-141.)
+
+### SYS-212 Choose from the Plan tab
+
+WHEN the owner presses `a` on a selected feature or bug of the Plan tab, THE
+SYSTEM SHALL store the next of none, claude, codex, kimi and none, and show
+the choice with it. The key SHALL change nothing else. (StR-141.)
+
+### SYS-213 Wait on the chosen CLI
+
+WHILE the chosen CLI is at its own limit, THE SYSTEM SHALL let the run wait
+for it and SHALL NOT start it on another CLI. (StR-141, StR-133.)
+
+### SYS-214 Decide stays on Claude
+
+THE SYSTEM SHALL run the `decide` step on Claude whatever CLI is chosen.
+(StR-141, ADR-0035.)
+
+### SYS-215 Choose for a bug
+
+WHEN a step of a bug starts, THE SYSTEM SHALL use the bug's chosen CLI, else
+the CLI the settings give the step. (StR-141.)

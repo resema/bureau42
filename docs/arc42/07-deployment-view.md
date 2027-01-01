@@ -8,6 +8,10 @@ supervisor are described in ADR-0022.
 
 ## One run on the host
 
+(F184 dropped by the owner, 2026-12-30; not built. This holds for this section,
+"Image" and "Settings". `b42-store` reads `allowed_hosts`, but nothing applies
+it.)
+
 ```text
 host (macOS)
   b42d  --docker CLI-->  Docker

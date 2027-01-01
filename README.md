@@ -143,6 +143,19 @@ runs on Claude. The daemon reads it when it starts, so restart it after a change
 agent = "codex"
 ```
 
+You can also choose the CLI for one piece of work. It wins over this table, and
+a story takes its own choice, else its feature's (ADR-0078):
+
+```sh
+b42 feature "Export as CSV" --agent codex
+b42 feature release 54 --agent kimi
+b42 feature agent 54.2 claude   # story 2 of feature 54; `none` clears
+b42 bug agent 7 codex
+```
+
+In the Plan tab, `a` cycles the agent of the selected feature or bug. A run
+whose agent is at its limit waits for it. `decide` always runs on Claude.
+
 Codex uses its API key by default. To use your ChatGPT plan for all Codex
 steps, sign in on the host with `codex login` and add this table to the same
 file. Restart the daemon after changing the login or limits.

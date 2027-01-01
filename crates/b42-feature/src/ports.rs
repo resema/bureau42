@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use b42_bug::ports::Step;
 use b42_bug::ports::{Issue, RepoRef};
 use b42_inbox::{Answered, Author, author_words, store};
+use b42_store::agent_choice::Target;
 use sqlx::PgPool;
 use std::pin::Pin;
 
@@ -21,6 +22,20 @@ pub trait StepGate: Send + Sync {
     where
         'life0: 'async_trait,
         Self: 'async_trait;
+
+    /// [`StepGate::waits`] for the run of one feature, story or bug: the gate judges the limit
+    /// of the agent chosen for it (F407). Default: the step alone.
+    fn waits_of<'life0, 'async_trait>(
+        &'life0 self,
+        step: Step,
+        _of: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.waits(step)
+    }
 }
 
 /// What the feature lane needs to carry out an undo (ADR-0034).
