@@ -28,6 +28,9 @@ The plan window and the other lanes:
 - ASSUMPTION: the hold applies only while the step can start. While the bug
   waits for CI (`reproducing`), others start as usual; the bug stays first and
   holds again once its fix step is ready.
+- ASSUMPTION (owner, 2027-01-01, #442): while the bug waits only for another
+  bug's running step of its repository, the runs of features (stories, checks
+  and Accept included) start. The runs of other bugs stay held.
 
 Which bug can be started:
 
@@ -93,6 +96,14 @@ Scenario: a key in the Plan tab
 - Given the Plan tab and recorded bugs #1 and #2
 - When the owner selects #2 in the list `bugs` and presses `s`
 - Then #2 is first, as after `b42 bug start 2`
+
+Scenario: another bug's step runs
+
+- Given a step of bug #1 is running, bug #2 of the same repository and a story
+  ready to build
+- When the owner runs `b42 bug start 2` and the daemon makes its passes
+- Then the story's run starts, and #2 stays first
+- And once the step of #1 has ended, no run starts before the step of #2
 
 Scenario: a finished bug is refused
 

@@ -411,7 +411,9 @@ owner      b42            Postgres            feature lanes     bug lane
 4. Recording its run deletes the choice. The others start as before.
 
 A lane run of that repository that is in another bug's step finishes it first.
-The chosen bug is taken on the next lane run at the latest.
+The chosen bug is taken on the next lane run at the latest. Until that step
+ends, the choice holds no feature's run, only those of other bugs
+(`ASSUMPTION`, owner 2027-01-01, #442).
 
 ## The chosen bug waits for CI
 
