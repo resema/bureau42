@@ -214,6 +214,27 @@ pub struct ResetClock {
 /// Stateful, one per run: dedup of repeated usage lives here.
 pub trait EventDecoder: Send {
     fn feed(&mut self, line: &str) -> Vec<AgentEvent>;
+
+    /// How the CLI itself said the run failed, from the lines fed so far; `None` when it said
+    /// nothing.
+    fn failure(&self) -> Option<Failure> {
+        None
+    }
+
+    /// The tokens of the whole run as the CLI left them in the run's `home`, for a run whose
+    /// output does not report them; `None` when it left none. The agent can write there: an
+    /// adapter reads it as untrusted.
+    fn session_usage(&self, _home: &Path) -> Option<Usage> {
+        None
+    }
+}
+
+/// A run's failure in the CLI's own words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub message: String,
+    /// A limit of requests over a short time: the same run may succeed a little later (#403).
+    pub rate_limited: bool,
 }
 
 /// An interactive permission request, as the owner is asked about it.
