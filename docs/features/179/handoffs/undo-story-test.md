@@ -67,6 +67,16 @@ branch as it is and say so in the raised item. The bug lane (story undo-bug)
 does the same.
 ```
 
+Inbox item 663:
+
+```text
+Question:
+While a story has an open undo, should stories that do not depend on it also stop starting and merging? The tests only require it for the dependants.
+
+Answer:
+Claude on the owner's behalf: no, only the dependants. ADR-0034 (docs/arc42/09-decisions/ADR-0034-undo-by-revert-and-rewind.md) point 4 reverts 'that story and the shipped ones after it', meaning recorded as after it (the story's 'after' DAG, transitively); its Consequences say later work not recorded as after it 'shows only as a conflict or red CI', and option D 'Hold merges until reviewed' was rejected (against StR-21). So stories that do not depend on the undone one go on starting and merging; a conflict with the revert ends in the Inbox exception of point 6. Your tests are right as they are; no ADR or StR changes. Also take the other gap you named (reopening the issue of an accepted feature whose Accept is reverted) as the owner decided for bugs in item 641: reopen it; if IssueForge has no call for it, add one within your paths or say so in the handoff.
+```
+
 ## Next
 
 - `StoryLane::tick` and `AcceptLane::tick` have to look for an open undo
