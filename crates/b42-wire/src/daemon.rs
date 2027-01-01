@@ -394,7 +394,8 @@ async fn tick_first(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> R
 async fn stopped(pool: &PgPool, id: i64) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "select case when state = 'done' then 'done'
-                     when state = 'exception' and detail = 'dropped' then 'dropped'
+                     when state = 'exception' and (detail = 'dropped'
+                         or (resume_state is null and detail like 'dropped: %')) then 'dropped'
                      when state = 'exception' then 'exception' end
          from bugs where id = $1",
     )
