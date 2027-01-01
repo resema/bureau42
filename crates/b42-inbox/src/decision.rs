@@ -181,9 +181,91 @@ impl std::fmt::Display for RewriteError {
 impl std::error::Error for RewriteError {}
 
 /// Open the decided question `q_id` again (F179 undo), so that the document reads as before
-/// the answer; `recommended` is the letter of the row that was bold then.
+/// the answer; `recommended` is the letter of the row that was bold then. An open question
+/// stays as it is.
 pub fn reopen(doc: &str, q_id: &str, recommended: Option<&str>) -> Result<String, RewriteError> {
-    todo!()
+    let mut lines: Vec<String> = doc.split('\n').map(str::to_owned).collect();
+    let (start, end) = section(&lines, q_id)?;
+    let Some(decided) = lines[start].rfind(DECIDED) else {
+        return Ok(doc.to_owned());
+    };
+    lines[start].truncate(decided);
+    if let Some(i) = line_under_table(&lines, start, end)
+        && (unconfirmed_line(&lines[i]).is_some() || lines[i].starts_with("Owner's note ("))
+    {
+        remove_added(&mut lines, i);
+    }
+    // `take`, not a slice: the section may have lost lines just now.
+    for line in lines.iter_mut().take(end).skip(start + 1) {
+        let Some(cs) = cells(line) else {
+            continue;
+        };
+        let (inner, bold) = unbold(cs[0]);
+        let Some(plain) = inner.strip_suffix(" (decided)").filter(|_| bold) else {
+            continue;
+        };
+        let was_bold = split_letter(plain).is_some_and(|(l, _)| recommended == Some(l));
+        let first = if was_bold {
+            format!("**{plain}**")
+        } else {
+            plain.to_owned()
+        };
+        let mut new_cells = vec![first];
+        new_cells.extend(cs[1..].iter().map(|c| (*c).to_owned()));
+        *line = format!("| {} |", new_cells.join(" | "));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Remove the unconfirmed mark of `q_id` (F179 keep), so that the document reads as if the
+/// owner had given the answer. A document without the mark stays as it is.
+pub fn confirm(doc: &str, q_id: &str) -> Result<String, RewriteError> {
+    let mut lines: Vec<String> = doc.split('\n').map(str::to_owned).collect();
+    let (start, end) = section(&lines, q_id)?;
+    let Some(i) = line_under_table(&lines, start, end) else {
+        return Ok(doc.to_owned());
+    };
+    let Some((date, by)) = unconfirmed_line(&lines[i]) else {
+        return Ok(doc.to_owned());
+    };
+    // bureau42's words hold no `: `, so what follows one is the note.
+    match by.split_once(": ") {
+        Some((_, note)) => lines[i] = format!("Owner's note ({date}): {note}"),
+        None => remove_added(&mut lines, i),
+    }
+    Ok(lines.join("\n"))
+}
+
+/// The heading line of `q_id` and the end of its section.
+fn section(lines: &[String], q_id: &str) -> Result<(usize, usize), RewriteError> {
+    let start = lines
+        .iter()
+        .position(|l| heading(l).is_some_and(|(id, _)| id == q_id))
+        .ok_or(RewriteError::NoSuchQuestion)?;
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| is_heading(l))
+        .map_or(lines.len(), |i| start + 1 + i);
+    Ok((start, end))
+}
+
+/// The first line with text after the section's table: where [`decide_as`] writes.
+fn line_under_table(lines: &[String], start: usize, end: usize) -> Option<usize> {
+    let table = (start + 1..end).find(|&i| cells(&lines[i]).is_some())?;
+    let after = (table..end).find(|&i| cells(&lines[i]).is_none())?;
+    (after..end).find(|&i| !lines[i].trim().is_empty())
+}
+
+/// `ASSUMPTION (<date>): decided by <rest>` -> (`<date>`, `<rest>`).
+fn unconfirmed_line(line: &str) -> Option<(&str, &str)> {
+    line.strip_prefix("ASSUMPTION (")?
+        .split_once("): decided by ")
+}
+
+/// Remove the added line `i` with the blank line added before it.
+fn remove_added(lines: &mut Vec<String>, i: usize) {
+    let blank_before = i > 0 && lines[i - 1].trim().is_empty();
+    lines.drain(i - usize::from(blank_before)..=i);
 }
 
 /// Record `letter` as the decision of `q_id`: the heading gets ` Decided: X`,

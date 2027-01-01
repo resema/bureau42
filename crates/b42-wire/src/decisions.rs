@@ -5,16 +5,26 @@
 //! `docs/` and raises one inbox item (kind `decision`) per open question.
 //! When the owner answers an item, the answer is committed to the PR branch's
 //! document through the contents API; the PR is never merged here.
+//!
+//! F179: the owner keeps or undoes an answer bureau42 gave. On the PR branch
+//! that is one more commit; once the PR is merged it is a new pull request
+//! (`keep/<n>`, or the revert `undo/<n>` and then the question asked again).
 
 use crate::gh::{Gh, GhError, enc};
-use anyhow::{Context, Result, anyhow};
+use crate::github::GitHub;
+use crate::revert::LiveReverter;
+use anyhow::{Context, Result, anyhow, ensure};
+use b42_auto::undo::{Containers, MergedPull, Work, carry};
+use b42_bug::ports::{CodeHost, RepoRef};
 use b42_inbox::decision::{self, Question, RewriteError};
 use b42_inbox::{Answered, Notifier};
 use b42_queue::gh::from_fork;
+use b42_runner::workspace::{self, git};
 use base64::Engine;
 use serde_json::Value;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row, postgres::PgRow};
 use std::sync::Arc;
+use tempfile::TempDir;
 
 /// ASSUMPTION: the label that marks a decision PR is `decision`.
 pub const LABEL: &str = "decision";
@@ -60,6 +70,16 @@ pub struct DecisionSync {
     pool: PgPool,
     gh: Gh,
     notifier: Arc<dyn Notifier>,
+    git_base: String,
+}
+
+/// An undo starts no container of its own, so there is none to remove.
+struct NoContainers;
+
+impl Containers for NoContainers {
+    async fn remove(&self, _container: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct Pr {
@@ -78,12 +98,18 @@ fn api_err(e: GhError) -> anyhow::Error {
 
 impl DecisionSync {
     /// Where git pushes the branches of keep and undo: `<git_base>/<owner/name>.git`.
-    pub fn with_git_base(self, git_base: &str) -> DecisionSync {
-        todo!()
+    pub fn with_git_base(mut self, git_base: &str) -> DecisionSync {
+        self.git_base = git_base.trim_end_matches('/').to_owned();
+        self
     }
 
     pub fn new(pool: PgPool, gh: Gh, notifier: Arc<dyn Notifier>) -> DecisionSync {
-        DecisionSync { pool, gh, notifier }
+        DecisionSync {
+            pool,
+            gh,
+            notifier,
+            git_base: "https://github.com".into(),
+        }
     }
 
     /// One pass over every registered repository. A failing repository does
@@ -103,6 +129,8 @@ impl DecisionSync {
                 errors.push(format!("{github}: {e:#}"));
             }
             errors.extend(self.commit_answers(id, &github).await);
+            errors.extend(self.keeps(id, &github).await);
+            errors.extend(self.undos(id, &github).await);
         }
         errors
     }
@@ -327,6 +355,22 @@ impl DecisionSync {
         if won == 0 {
             return Ok(tx.rollback().await?);
         }
+        // A question the owner opened again is theirs: auto mode leaves it. After a merge
+        // the `undo/` branch of its pull request says the same.
+        sqlx::query(
+            "insert into auto_left (item_id, period, why) \
+             select $1, m.period, 'the owner undid a decision on it' from auto_mode m \
+             where exists (select 1 from auto_decisions d join auto_undos u \
+                 on u.decision = d.number where d.thing = $2) \
+             on conflict do nothing",
+        )
+        .bind(item)
+        .bind(format!(
+            "question {repo}#{} {} {}",
+            pr.number, doc.path, q.id
+        ))
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         let (n, head) = (self.notifier.clone(), format!("{subject} needs you"));
         let _ = tokio::task::spawn_blocking(move || n.notify(&head, &title)).await;
@@ -364,6 +408,8 @@ impl DecisionSync {
                     to_char(i.answered_at at time zone 'UTC', 'YYYY-MM-DD') as day \
              from decision_items d join inbox_items i on i.id = d.inbox_item_id \
              where d.repo_id = $1 and d.committed_at is null and i.answer is not null \
+             and not exists (select 1 from auto_decisions a join auto_undos u \
+                 on u.decision = a.number where a.item_id = i.id) \
              order by d.inbox_item_id",
         )
         .bind(repo)
@@ -449,21 +495,335 @@ impl DecisionSync {
             Err(RewriteError::AlreadyDecided(_)) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
-        let content = base64::engine::general_purpose::STANDARD.encode(new);
-        let message = commit_message(q_id, answer, by);
+        self.put(
+            github,
+            path,
+            branch,
+            &sha,
+            &new,
+            &commit_message(q_id, answer, by),
+        )
+        .await
+    }
+
+    /// One commit of `text` over the blob `sha` of `path` on `branch`.
+    async fn put(
+        &self,
+        github: &str,
+        path: &str,
+        branch: &str,
+        sha: &str,
+        text: &str,
+        message: &str,
+    ) -> Result<()> {
+        let content = base64::engine::general_purpose::STANDARD.encode(text);
         self.gh
             .api(
                 "PUT",
                 &format!("repos/{github}/contents/{}", enc(path)),
                 &[
-                    ("message", &message),
+                    ("message", message),
                     ("content", &content),
-                    ("sha", &sha),
+                    ("sha", sha),
                     ("branch", branch),
                 ],
             )
             .await
             .map_err(api_err)?;
+        Ok(())
+    }
+
+    async fn pull(&self, github: &str, pr: i32) -> Result<Value> {
+        self.gh
+            .api("GET", &format!("repos/{github}/pulls/{pr}"), &[])
+            .await
+            .map_err(api_err)
+    }
+
+    /// Rewrite a document on the branch of the unmerged `pull`. A closed or forked pull
+    /// request is left as it is.
+    async fn rewrite_on_branch(
+        &self,
+        github: &str,
+        pull: &Value,
+        path: &str,
+        message: &str,
+        rewrite: impl FnOnce(&str) -> Result<String, RewriteError>,
+    ) -> Result<()> {
+        if pull["state"] != "open" || from_fork(pull, github) {
+            return Ok(());
+        }
+        let branch = pull["head"]["ref"]
+            .as_str()
+            .context("PR without head ref")?;
+        let (text, sha) = self
+            .read(github, path, branch)
+            .await?
+            .with_context(|| format!("{path} is not on {branch}"))?;
+        let new = rewrite(&text)?;
+        if new != text {
+            self.put(github, path, branch, &sha, &new, message).await?;
+        }
+        Ok(())
+    }
+
+    async fn repo_ref(&self, repo: i64) -> Result<RepoRef> {
+        let (name, github, default_branch) =
+            sqlx::query_as("select name, github, default_branch from repos where id = $1")
+                .bind(repo)
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(RepoRef {
+            id: repo,
+            name,
+            github,
+            default_branch,
+        })
+    }
+
+    /// A clone of the default branch with one commit that rewrites `path`; `apply` is a
+    /// merge to bring in again first. `None` when there is nothing to commit.
+    async fn prepare_change(
+        &self,
+        repo: &RepoRef,
+        apply: Option<String>,
+        path: &str,
+        message: &str,
+        rewrite: impl FnOnce(&str) -> Result<String, RewriteError> + Send + 'static,
+    ) -> Result<Option<TempDir>> {
+        let url = format!("{}/{}.git", self.git_base, repo.github);
+        let base = repo.default_branch.clone();
+        let (path, message) = (path.to_owned(), message.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let tmp = tempfile::tempdir()?;
+            let dir = tmp.path();
+            workspace::prepare(&url, &base, dir)?;
+            workspace::fetch_merge_head(&url, dir, &base)?;
+            if let Some(sha) = &apply {
+                ensure!(
+                    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid merge SHA"
+                );
+                git(dir, &["cherry-pick", "--no-commit", "-m", "1", sha])?;
+            }
+            let file = dir.join(&path);
+            if apply.is_none() && !file.exists() {
+                return Ok(None);
+            }
+            // A link in the repository must not lead the write out of the clone.
+            ensure!(
+                file.canonicalize()?.starts_with(dir.canonicalize()?),
+                "{path} leads out of the repository"
+            );
+            let text = std::fs::read_to_string(&file)?;
+            let new = rewrite(&text)?;
+            if apply.is_none() && new == text {
+                return Ok(None);
+            }
+            std::fs::write(&file, new)?;
+            git(dir, &["add", "--", &path])?;
+            git(
+                dir,
+                &[
+                    "-c",
+                    "user.name=bureau42",
+                    "-c",
+                    "user.email=bureau42@localhost",
+                    "commit",
+                    "-m",
+                    &message,
+                ],
+            )?;
+            anyhow::Ok(Some(tmp))
+        })
+        .await?
+    }
+
+    /// Push the clone `dir` to bureau42's own `branch` and open its pull request. Forced, so
+    /// that a pass after a half-done one gets through.
+    async fn publish(
+        &self,
+        repo: &RepoRef,
+        dir: &TempDir,
+        branch: &str,
+        title: &str,
+    ) -> Result<i32> {
+        ensure!(
+            branch != repo.default_branch,
+            "cannot push to the default branch"
+        );
+        let host = GitHub::new(self.gh.clone(), &self.git_base);
+        host.push_branch(repo, dir.path(), branch, true).await?;
+        host.open_pr(repo, branch, title, title).await
+    }
+
+    /// Remove the unconfirmed mark of the questions the owner kept.
+    async fn keeps(&self, repo: i64, github: &str) -> Vec<String> {
+        let rows = match sqlx::query(
+            "select a.number, d.pr_number, d.path, d.q_id from auto_decisions a \
+             join decision_items d on d.inbox_item_id = a.item_id \
+             where d.repo_id = $1 and a.item_case = 'question' and a.unmark_asked \
+             order by a.number",
+        )
+        .bind(repo)
+        .fetch_all(&self.pool)
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => return vec![format!("{github}: {e}")],
+        };
+        let mut errors = Vec::new();
+        for r in rows {
+            if let Err(e) = self.keep_one(repo, github, &r).await {
+                errors.push(format!("{github}: keep: {e:#}"));
+            }
+        }
+        errors
+    }
+
+    async fn keep_one(&self, repo: i64, github: &str, r: &PgRow) -> Result<()> {
+        let decision: i64 = r.try_get("number")?;
+        let pr: i32 = r.try_get("pr_number")?;
+        let path: String = r.try_get("path")?;
+        let q_id: String = r.try_get("q_id")?;
+        let message = format!("{q_id}: decision {decision} kept by the owner");
+        let pull = self.pull(github, pr).await?;
+        if pull["merged"] == true {
+            let target = self.repo_ref(repo).await?;
+            let q = q_id.clone();
+            let change = self
+                .prepare_change(&target, None, &path, &message, move |t| {
+                    decision::confirm(t, &q)
+                })
+                .await?;
+            if let Some(dir) = change {
+                let branch = format!("keep/{decision}");
+                let keep = self.publish(&target, &dir, &branch, &message).await?;
+                sqlx::query(
+                    "insert into queue_entries (repo_id, pr_number, branch, state) \
+                     values ($1, $2, $3, 'queued') on conflict do nothing",
+                )
+                .bind(repo)
+                .bind(keep)
+                .bind(&branch)
+                .execute(&self.pool)
+                .await?;
+            }
+        } else {
+            self.rewrite_on_branch(github, &pull, &path, &message, |t| {
+                decision::confirm(t, &q_id)
+            })
+            .await?;
+        }
+        sqlx::query("update auto_decisions set unmark_asked = false where number = $1")
+            .bind(decision)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Open again the questions whose answer the owner undid. The row of the answered item
+    /// in `decision_items` stays until that is done.
+    async fn undos(&self, repo: i64, github: &str) -> Vec<String> {
+        let rows = match sqlx::query(
+            "select u.decision, u.state, a.answer, d.inbox_item_id, d.pr_number, d.path, \
+                    d.q_id, i.body \
+             from auto_undos u join auto_decisions a on a.number = u.decision \
+             join decision_items d on d.inbox_item_id = a.item_id \
+             join inbox_items i on i.id = d.inbox_item_id \
+             where d.repo_id = $1 and a.item_case = 'question' \
+             and u.state in ('requested', 'reverting', 'done') order by u.decision",
+        )
+        .bind(repo)
+        .fetch_all(&self.pool)
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => return vec![format!("{github}: {e}")],
+        };
+        let mut errors = Vec::new();
+        for r in rows {
+            if let Err(e) = self.undo_one(repo, github, &r).await {
+                errors.push(format!("{github}: undo: {e:#}"));
+            }
+        }
+        errors
+    }
+
+    async fn undo_one(&self, repo: i64, github: &str, r: &PgRow) -> Result<()> {
+        let decision: i64 = r.try_get("decision")?;
+        let state: String = r.try_get("state")?;
+        let answer: String = r.try_get("answer")?;
+        let item: i64 = r.try_get("inbox_item_id")?;
+        let pr: i32 = r.try_get("pr_number")?;
+        let path: String = r.try_get("path")?;
+        let q_id: String = r.try_get("q_id")?;
+        let body: String = r.try_get("body")?;
+        // The item's body says which rows were recommended before the answer.
+        let recommended = body
+            .lines()
+            .any(|l| l.starts_with(&format!("{answer}  ")) && l.ends_with(" (recommended)"))
+            .then_some(answer);
+        let message = format!("{q_id}: opened again, the owner undid decision {decision}");
+        let q = q_id.clone();
+        let reopen = move |t: &str| decision::reopen(t, &q, recommended.as_deref());
+
+        let pull = self.pull(github, pr).await?;
+        if pull["merged"] != true {
+            self.rewrite_on_branch(github, &pull, &path, &message, reopen)
+                .await?;
+            sqlx::query("update auto_undos set state = 'done' where decision = $1")
+                .bind(decision)
+                .execute(&self.pool)
+                .await?;
+        } else {
+            let sha = pull["merge_commit_sha"]
+                .as_str()
+                .context("merged pull request without its merge commit")?;
+            let target = self.repo_ref(repo).await?;
+            if state != "done" {
+                let work = Work {
+                    merged: vec![MergedPull {
+                        number: pr,
+                        sha: sha.to_owned(),
+                    }],
+                    ..Work::default()
+                };
+                let host = GitHub::new(self.gh.clone(), &self.git_base);
+                let reverter = LiveReverter::from_host(&host, &target, &self.pool, &self.git_base);
+                carry(&self.pool, repo, decision, &work, &NoContainers, &reverter).await?;
+                let now: String =
+                    sqlx::query_scalar("select state from auto_undos where decision = $1")
+                        .bind(decision)
+                        .fetch_one(&self.pool)
+                        .await?;
+                // The revert waits for the queue, or it is the owner's to complete.
+                if now != "done" {
+                    return Ok(());
+                }
+            }
+            // The change once more, with the question open, on a pull request of its own.
+            // Its `undo/` name keeps bureau42 from answering it.
+            let dir = self
+                .prepare_change(&target, Some(sha.to_owned()), &path, &message, reopen)
+                .await?
+                .context("nothing to ask again")?;
+            let branch = format!("undo/{decision}-question");
+            let fresh = self.publish(&target, &dir, &branch, &message).await?;
+            self.gh
+                .api(
+                    "POST",
+                    &format!("repos/{github}/issues/{fresh}/labels"),
+                    &[("labels[]", LABEL)],
+                )
+                .await
+                .map_err(api_err)?;
+        }
+        // Without its row the next pass raises the open question as a new item.
+        sqlx::query("delete from decision_items where inbox_item_id = $1")
+            .bind(item)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 }
