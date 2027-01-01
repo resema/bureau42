@@ -27,7 +27,7 @@ Headless only, like Codex; the adapter refuses `RunMode::Interactive`.
 One prompt, non-interactive:
 
 ```text
-kimi -p --file /home/claude/.kimi-code/prompt.md --output-format stream-json [-m <alias>]
+kimi -p --file /home/agent/.kimi-code/prompt.md --output-format stream-json [-m <alias>]
 ```
 
 - `kimi -p [prompt]` runs one prompt non-interactively; `-p` uses auto

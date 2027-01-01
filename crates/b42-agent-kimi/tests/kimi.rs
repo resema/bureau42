@@ -22,7 +22,7 @@ fn argv_golden() {
         "kimi",
         "-p",
         "--file",
-        "/home/claude/.kimi-code/prompt.md",
+        "/home/agent/.kimi-code/prompt.md",
         "--output-format",
         "stream-json",
         "-m",
