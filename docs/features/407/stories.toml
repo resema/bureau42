@@ -1,0 +1,23 @@
+# Plan of feature #407.
+
+[[story]]
+id = "agent-per-run"
+n = 1
+builds = ["SYS-210", "SYS-211", "SYS-212", "SYS-213", "SYS-214", "SYS-215"]
+title = "Choose the agent CLI of a feature, a story or a bug"
+after = []
+paths = [
+    "crates/b42/**",
+    "crates/b42-agents/**",
+    "crates/b42-board/**",
+    "crates/b42-feature/**",
+    "crates/b42-runner/**",
+    "crates/b42-store/**",
+    "crates/b42-wire/**",
+    "README.md",
+]
+spec = """
+Store the choice on features, stories and bugs. Let every run and the
+scheduler's gate use it over the step's settings. Set it from the command
+line and the Plan tab, and show it where set.
+"""

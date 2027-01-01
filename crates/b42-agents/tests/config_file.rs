@@ -65,3 +65,29 @@ fn login_is_per_agent_and_invalid_settings_fail_closed() {
         assert!(registry(invalid).is_err());
     }
 }
+
+#[test]
+fn kimi_plan_login_selects_the_plan_adapter() {
+    use b42_agents::{AgentTable, Registry};
+    let r = Registry::from_table(
+        AgentTable::parse(
+            "[agent.steps.test]\nagent='kimi'\n[agent.login.kimi]\nauth='plan'\nruns=2\nhours=5",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let a = r.route("test").agent;
+    assert_eq!(a.id().0, "kimi");
+    assert_eq!(a.run_window(), Some((2, 5)));
+    assert!(!a.capabilities().billed_per_token);
+    assert_eq!(a.credential().label, "Kimi membership login");
+    // The API-key route stays billed per token.
+    let r = Registry::from_table(
+        AgentTable::parse("[agent.steps.test]\nagent='kimi'\n[agent.login.kimi]\nauth='api_key'")
+            .unwrap(),
+    )
+    .unwrap();
+    let a = r.route("test").agent;
+    assert!(a.capabilities().billed_per_token);
+    assert_eq!(a.run_window(), None);
+}
