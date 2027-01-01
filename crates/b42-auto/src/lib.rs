@@ -2,6 +2,7 @@
 
 pub mod classify;
 pub mod decide;
+pub mod replay;
 pub mod review;
 pub mod rules;
 pub mod switch;

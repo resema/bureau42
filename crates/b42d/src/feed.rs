@@ -120,8 +120,8 @@ impl Feed {
                     say(at, format!("run {} done: {what} ok", r.id));
                 } else {
                     let reason = r.exit_reason.as_deref().unwrap_or("no reason recorded");
-                    // #159: a usage limit is no failure; the step waits.
-                    let how = if reason == "usage-limit" {
+                    // #159, #403: a usage or rate limit is no failure; the step waits.
+                    let how = if matches!(reason, "usage-limit" | "rate-limit") {
                         "waits"
                     } else {
                         "failed"

@@ -562,6 +562,92 @@ async fn sys141_a_resolve_handoff_raises_its_question_and_holds_queueing() {
 }
 
 #[tokio::test]
+async fn bug393_a_resolve_answer_sends_the_story_back_to_test_on_its_branch() {
+    assert_resolve_send_back(
+        Step::Test,
+        "TEST CHANGE: tests/test_writer.py:2: may this go back to Test, then Build?",
+        "Yes, go back to Test. Change line 2 to assert x == 3, then update Build to set x = 3.",
+        StepScript::ok(vec![commit(
+            "Adjust writer test",
+            &[("tests/test_writer.py", &["    assert x == 3"])],
+        )]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn bug393_a_resolve_answer_sends_the_story_back_to_build() {
+    assert_resolve_send_back(
+        Step::Build,
+        "May this go back to Build to correct the writer?",
+        "Yes, go back to Build and set x = 3.",
+        StepScript::ok(vec![commit(
+            "Adjust writer",
+            &[("src/writer/code.py", &["x = 3"])],
+        )]),
+    )
+    .await;
+}
+
+async fn assert_resolve_send_back(step: Step, question: &str, answer: &str, script: StepScript) {
+    let w = lane_world().await;
+    w.fake.with(|f| {
+        f.test.push_back(test_commit("writer"));
+        f.build.push_back(build_commit("writer"));
+        f.ci_for_pushes.extend([red("writer"), ci_green()]);
+        f.queue_outcomes.push_back(QueueEntryState {
+            state: QueueState::Failed,
+            detail: "conflict".into(),
+        });
+        f.resolve.push_back(
+            StepScript::ok(vec![merge_commit(
+                "Merge main into story/3/writer",
+                &[("src/writer/code.py", &["x = 2"])],
+                "main0",
+            )])
+            .with_handoff(&asking(&[question])),
+        );
+    });
+    w.hold_queue();
+
+    assert_eq!(w.drive().await, Outcome::Waiting);
+    let q = w.only_question().await;
+    w.assert_asked(&q, "writer", "resolve", question);
+    let before = w.runs().len();
+    assert_eq!(w.enqueued(), 1);
+    let pushes_before = w.fake.with(|f| f.pushes.len());
+
+    w.script(step, "writer", script);
+    b42_inbox::store::answer(&w.db.pool, q.item, "answer", Some(answer))
+        .await
+        .unwrap();
+    for _ in 0..20 {
+        let outcome = w.tick().await;
+        if w.runs().len() > before || w.enqueued() > 1 || outcome != Outcome::Advanced {
+            break;
+        }
+    }
+
+    let runs = w.runs();
+    let enqueued = w.enqueued();
+    let force_pushed = w
+        .fake
+        .with(|f| f.pushes[pushes_before..].iter().any(|(_, _, force)| *force));
+    w.db.drop().await;
+
+    assert_eq!(
+        runs.get(before).map(|run| run.step),
+        Some(step),
+        "expected a run after the Resolve answer; queue submissions: {enqueued}"
+    );
+    assert_eq!(enqueued, 1, "run the approved step before requeueing");
+    let run = &runs[before];
+    assert_eq!(run.base_branch, "story/3/writer");
+    assert!(!force_pushed, "the story branch must keep its history");
+    assert!(packs(run, answer) || run.prompt.contains(answer));
+}
+
+#[tokio::test]
 async fn sys142_resolve_waits_for_an_open_question_and_gets_the_answer() {
     let w = lane_world().await;
     w.fake.with(|f| {

@@ -40,6 +40,18 @@ pub async fn open(db: &PgPool, thing: &Thing) -> Result<Option<i64>> {
     open_for(db, &crate::decide::thing_text(thing)).await
 }
 
+/// Did the owner ever undo a decision about `thing`? Every period and every state of the undo
+/// counts: what bureau42 answered about it once and was undone is the owner's (SYS-98).
+pub(crate) async fn undone<'e>(db: impl sqlx::PgExecutor<'e>, thing: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from auto_undos u
+         join auto_decisions d on d.number = u.decision where d.thing = $1)",
+    )
+    .bind(thing)
+    .fetch_one(db)
+    .await?)
+}
+
 pub(crate) async fn open_for<'e>(
     db: impl sqlx::PgExecutor<'e>,
     thing: &str,
