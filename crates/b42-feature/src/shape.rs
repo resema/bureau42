@@ -72,6 +72,13 @@ impl Ports {
 }
 
 impl FeatureLane {
+    /// The lane with what it needs to carry out an undo (ADR-0034).
+    pub fn with_undo(self, undo: Arc<dyn crate::ports::UndoHost>) -> FeatureLane {
+        todo!()
+    }
+}
+
+impl FeatureLane {
     pub fn ports(&self) -> &Ports {
         &self.ports
     }
