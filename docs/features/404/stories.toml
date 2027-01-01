@@ -1,0 +1,24 @@
+# Plan of feature #404. ASSUMPTION. Kimi membership needs a separate cut.
+
+[[story]]
+id = "codex-plan"
+n = 1
+builds = ["SYS-200", "SYS-201", "SYS-202", "SYS-203", "SYS-204"]
+title = "Codex runs on ChatGPT with an independent limit"
+after = []
+paths = [
+    "crates/b42-agent/**",
+    "crates/b42-agent-codex/**",
+    "crates/b42-agents/**",
+    "crates/b42-board/**",
+    "crates/b42-runner/**",
+    "crates/b42-store/**",
+    "crates/b42-wire/**",
+    "Cargo.lock",
+    "README.md",
+]
+spec = """
+Choose the login per CLI. Use a fresh ChatGPT snapshot for each Codex
+plan run. Check and reserve starts together, report plan waits separately
+from API spend, and test parallel runs and redaction.
+"""

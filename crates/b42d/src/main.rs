@@ -231,15 +231,17 @@ async fn offer_loop(pool: sqlx::PgPool) {
 /// daemon does not start with one.
 fn check_prices(agents: &b42_agents::Registry) -> anyhow::Result<()> {
     let mut unpriced = Vec::new();
-    for (step, model) in agents.billed_steps() {
-        if let Err(why) = b42_store::budget::price(model.as_deref())? {
-            unpriced.push(format!("[agent.steps.{}]: {why}", step.as_str()));
+    for (step, agent, model) in agents.billed_steps() {
+        if let Err(why) = b42_store::budget::price(agent, model.as_deref())? {
+            unpriced.push(format!(
+                "[agent.steps.{}]: {why}. Set model and [{agent}_price.\"<model>\"]",
+                step.as_str()
+            ));
         }
     }
     anyhow::ensure!(
         unpriced.is_empty(),
-        "the config file routes steps to Codex without a price; set `model` for each step and a \
-         [codex_price.\"<model>\"] table for that model:\n{}",
+        "the config file routes steps without a price:\n{}",
         unpriced.join("\n")
     );
     Ok(())
@@ -420,5 +422,29 @@ async fn main() {
     if let Err(e) = run().await {
         eprintln!("b42d: {e:#}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use b42_agents::{AgentTable, Registry};
+
+    #[test]
+    fn prices_follow_the_billed_agent_and_skip_subscription_steps() {
+        let config =
+            "[agent.steps.test]\nagent='codex'\n[agent.login.codex]\nauth='plan'\nruns=3\nhours=5";
+        let registry = |s: &str| Registry::from_table(AgentTable::parse(s).unwrap()).unwrap();
+        check_prices(&registry(config)).unwrap();
+        let with_kimi = format!("{config}\n[agent.steps.build]\nagent='kimi'\nmodel='kimi-k3'");
+        let reason = check_prices(&registry(&with_kimi)).unwrap_err().to_string();
+        assert!(
+            reason.contains("kimi_price") && reason.contains("agent.steps.build"),
+            "{reason}"
+        );
+        assert!(
+            !reason.contains("codex_price") && !reason.contains("agent.steps.test"),
+            "{reason}"
+        );
     }
 }

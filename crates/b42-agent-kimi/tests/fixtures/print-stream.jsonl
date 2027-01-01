@@ -1,0 +1,5 @@
+{"role":"meta","type":"system.version","version":"2.11.1"}
+{"role":"assistant","tool_calls":[{"type":"function","id":"Write_0_e3e0285c","function":{"name":"Write","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello\"}"}}]}
+{"role":"tool","tool_call_id":"Write_0_e3e0285c","content":"Wrote 5 bytes to hello.txt"}
+{"role":"assistant","content":"done"}
+{"role":"meta","type":"session.resume_hint","session_id":"session_441e75e6-0c3f-46c4-a74d-c63d7f0f63b1","command":"kimi -r session_441e75e6-0c3f-46c4-a74d-c63d7f0f63b1","content":"To resume this session: kimi -r session_441e75e6-0c3f-46c4-a74d-c63d7f0f63b1"}

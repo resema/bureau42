@@ -336,9 +336,13 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         // #159: the run that hit the usage limit is no failure either. The work item stays as
         // it is and nothing of the run is taken over.
         if o.exit_reason.as_deref() == Some("usage-limit") {
-            let why = match b42_store::usage::limit_hold(&self.pool).await? {
-                Some(hold) => RunnerError::UsageLimit(hold).to_string(),
-                None => "waiting: Claude's usage limit was hit".to_owned(),
+            let why = if self.agent.run_window().is_some() {
+                format!("waiting: {} plan usage limit was hit", self.agent.id().0)
+            } else {
+                match b42_store::usage::limit_hold(&self.pool).await? {
+                    Some(hold) => RunnerError::UsageLimit(hold).to_string(),
+                    None => "waiting: Claude's usage limit was hit".to_owned(),
+                }
             };
             return Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(format!(
                 "{why} (run {})",

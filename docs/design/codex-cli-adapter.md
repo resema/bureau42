@@ -350,7 +350,8 @@ conflicts; S1 goes first, before G3 B3 and B4 change the runner (Q5 B).
 
 - Choosing the CLI or model automatically (the seam allows it; S5 only
   records).
-- OpenRouter or any other proxy; any third CLI.
+- OpenRouter or any other proxy; any third CLI. (F367, 2026-12-31: Kimi Code
+  CLI is the third CLI, `docs/design/kimi-cli-adapter.md`.)
 - An interactive Codex run, its permission hook and plan readings (until
   verified, Q6).
 - Changing the playbooks, the step set or the rail.

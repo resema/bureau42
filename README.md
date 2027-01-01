@@ -143,6 +143,31 @@ runs on Claude. The daemon reads it when it starts, so restart it after a change
 agent = "codex"
 ```
 
+Codex uses its API key by default. To use your ChatGPT plan for all Codex
+steps, sign in on the host with `codex login` and add this table to the same
+file. Restart the daemon after changing the login or limits.
+
+```toml
+[agent.login.codex]
+auth = "plan"
+runs = 10
+hours = 5
+```
+
+The numbers are examples. Choose positive integers for both. The board and
+cost pane show starts in this rolling window, including runs in progress.
+This is a local cap. It cannot measure usage outside bureau42. A reported
+usage limit pauses that plan for one window from the end of the run.
+Claude's plan and API spending have separate limits. To return to API
+billing, replace the table contents with `auth = "api_key"`.
+
+Plan mode requires a file login in `$CODEX_HOME/auth.json` (default
+`~/.codex/auth.json`). Each run reads a fresh snapshot. The refresh token
+stays on the host. If the login expires, refresh it on the host. Plan mode
+never falls back to the API key. Only run trusted work with this login.
+Docker administrators and code in the container can read the access token.
+The container stores its sign-in file in private shared memory.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `B42_DATABASE_URL` | none | Postgres of the daemon, the CLI and the panes |

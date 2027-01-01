@@ -692,6 +692,69 @@ pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Resul
     Ok(Guard { window, reserved })
 }
 
+/// Local fallback for CLIs whose step output has no plan percentage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunWindow {
+    pub used: i64,
+    pub runs: u32,
+    pub hours: u32,
+    pub hit: bool,
+}
+
+impl RunWindow {
+    pub fn held(self) -> bool {
+        self.hit || self.used >= i64::from(self.runs)
+    }
+    pub fn text(self, agent: &str) -> String {
+        let hit = if self.hit { " · usage limit hit" } else { "" };
+        format!(
+            "{agent} plan · {} of {} runs in {} h{hit}",
+            self.used, self.runs, self.hours
+        )
+    }
+}
+
+pub async fn run_window(
+    conn: &mut PgConnection,
+    agent: &str,
+    (runs, hours): (u32, u32),
+) -> Result<RunWindow> {
+    let (used, hit): (i64, bool) = sqlx::query_as(
+        "with cutoff as (select clock_timestamp() - $2::float8 * interval '1 hour' as t)
+         select count(*) filter (where started_at > t),
+                coalesce(bool_or(exit_reason='usage-limit' and ended_at > t),false)
+         from step_runs cross join cutoff where counted_plan and agent=$1
+         and (started_at > t or ended_at > t)",
+    )
+    .bind(agent)
+    .bind(f64::from(hours))
+    .fetch_one(conn)
+    .await?;
+    Ok(RunWindow {
+        used,
+        runs,
+        hours,
+        hit,
+    })
+}
+
+/// Hold the same admission lock through insertion as the percentage and money guards.
+pub async fn judge_runs(
+    conn: &mut PgConnection,
+    agent: &str,
+    limit: (u32, u32),
+) -> Result<Option<String>> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended(current_schema() || ':plan-window', 0))",
+    )
+    .execute(&mut *conn)
+    .await?;
+    let window = run_window(conn, agent, limit).await?;
+    Ok(window
+        .held()
+        .then(|| format!("waiting: {}", window.text(agent))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

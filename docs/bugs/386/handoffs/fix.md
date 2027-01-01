@@ -8,7 +8,7 @@ All three expected behaviours are fixed. No test file changed.
   with a model that has no `[codex_price]` entry. The error names each such
   step and the missing key. The check is `check_prices` in
   `crates/b42d/src/main.rs`; it uses the same rule as `budget::judge`.
-- A refused story keeps its reason in `stories.refusal` (migration 0059). The
+- A refused story keeps its reason in `stories.refusal` (migration 0060). The
   scheduler asks it again only after every other story of the repository had
   its turn at a slot, the longest not asked first.
 - `b42 stuck` shows that reason instead of "story waiting for a slot".
