@@ -15,6 +15,7 @@
 use crate::check::{Gate, Note, Stage};
 use crate::ids;
 use crate::names;
+use crate::ports::read_answer;
 use crate::rebase::QUEUE_CONFLICT;
 use crate::shape::{APPROVE, DROP, FeatureLane, Outcome, SEND_BACK, branch, feature_md};
 use crate::state::State;
@@ -693,11 +694,10 @@ impl FeatureLane {
         let adr_dir = Layout::default().adr_dir;
         // The pull request's files against the default branch: an ADR file in
         // it is one the feature adds (Design adds new ADRs only).
-        let adrs: Vec<String> = self
-            .ports
-            .code
-            .pr_files(repo, pr)
-            .await?
+        let files = self.ports.code.pr_files(repo, pr).await?;
+        let str_file = Layout::default().str_file;
+        let changes_str = files.contains(&str_file);
+        let adrs: Vec<String> = files
             .into_iter()
             .filter(|p| {
                 p.strip_prefix(&format!("{adr_dir}/"))
@@ -726,6 +726,12 @@ impl FeatureLane {
         if !adrs.is_empty() {
             why.push(format!("the pull request adds ADRs: {}", adrs.join(", ")));
         }
+        // ADR-0035 point 8: no owner saw this StR change.
+        if changes_str && self.bureau42_approved_t1(f).await? {
+            why.push(format!(
+                "the pull request changes {str_file} and bureau42 approved T1, unconfirmed"
+            ));
+        }
         for (id, glob, never) in never_overlaps(&stories, &policy.never) {
             why.push(format!(
                 "story {id} may touch {glob}, which overlaps the never path {never}"
@@ -749,6 +755,29 @@ impl FeatureLane {
             adrs: adr_texts,
             check,
         })
+    }
+
+    /// Did bureau42 approve a T1 of this feature that the owner has not kept?
+    /// ASSUMPTION: any such approval counts, also one before a later T1. The subject of an item
+    /// names no repository, so this errs towards asking.
+    async fn bureau42_approved_t1(&self, f: &Feature) -> Result<bool> {
+        let items: Vec<i64> = sqlx::query_scalar(
+            "select id from inbox_items \
+             where kind = 'intent' and subject = $1 and answer = $2",
+        )
+        .bind(Self::subject(f))
+        .bind(APPROVE)
+        .fetch_all(&self.pool)
+        .await?;
+        for item in items {
+            if b42_inbox::store::answered_by(&self.pool, item)
+                .await?
+                .unconfirmed
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     // cut: auto-pass, or raise T2 once and wait for the answer (SYS-23).
@@ -798,7 +827,7 @@ impl FeatureLane {
             store::save(&self.pool, f).await?;
             return Ok(Outcome::Waiting);
         };
-        let Some(a) = self.ports.inbox.answer(item).await? else {
+        let Some(a) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match a.option.as_str() {
@@ -810,12 +839,9 @@ impl FeatureLane {
                 Ok(Outcome::Advanced)
             }
             SEND_BACK => {
-                let note = a
-                    .note
-                    .filter(|t| !t.trim().is_empty())
-                    .context("`send back` answered without a note")?;
+                let note = a.note().context("`send back` answered without a note")?;
                 // The note is the next run's new input (SYS-9, SYS-20).
-                f.input = Some(note);
+                f.input = Some(a.passed_on(note));
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(State::Designed)?;
