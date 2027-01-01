@@ -38,6 +38,16 @@ Answer:
 Owner (relayed by Claude): ask again. When a merge of main changes a protected file of the PR, the owner is asked again, even if the PR's own diff of it is unchanged: the same lines can act differently next to new code. The approval holds only while no protected file of the PR changes its content (what protect::judge does today with the blob fingerprint). So no change to protect::judge. Turn the new test around to pin this rule: a merge of main that changes the same protected file asks again (1 ask, 0 merges), and add the case where the merge of main changes no protected file of the PR, which keeps the approval and merges. Reword the item text in protect::ask to say so: 'a later change to these files, on the branch or from main, asks again'. Bug #443 then ends with these tests and that wording.
 ```
 
+Inbox item 711:
+
+```text
+Question:
+TEST CHANGE: crates/b42-queue/tests/protected.rs:176: turn the test around so that a merge of main that changes the same protected file asks again (1 ask, 0 merges), rename it and its doc comment to match, and add the case where the merge of main changes no protected file of the PR, which keeps the approval and merges.
+
+Answer:
+yes. Owner's rule (Inbox 706, relayed by Claude): turn the test at crates/b42-queue/tests/protected.rs:176 around (a merge of main that changes the same protected file: 1 ask, 0 merges), rename it and its doc comment, and add the case where the merge of main changes no protected file of the PR (approval kept, merged). This pins the owner's stricter rule; nothing is checked less.
+```
+
 ## Next
 
 - The test change below is the one inbox item 706 asks for. It is left to the
