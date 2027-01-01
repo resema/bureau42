@@ -1616,3 +1616,42 @@ configured window after the run ends. (StR-133, StR-51.)
 THE SYSTEM SHALL show the count, cap, window and wait on the board, cost
 pane and cost line. A counted run SHALL consume no API budget and SHALL
 retain its plan attribution across login changes. (StR-131, StR-133.)
+
+## Feature 407. An agent CLI per piece of work
+
+See
+[ADR-0078](../arc42/09-decisions/ADR-0078-the-agent-cli-chosen-per-feature-story-and-bug.md).
+
+### SYS-210 Keep the chosen CLI and its precedence
+
+THE SYSTEM SHALL store the chosen agent CLI on a feature, a story or a bug.
+WHEN a run of a story starts, THE SYSTEM SHALL use the story's choice, else
+its feature's, else the CLI the settings give the step. (StR-141.)
+
+### SYS-211 Choose from the command line
+
+WHEN the owner gives a CLI with `b42 feature "<text>" --agent`,
+`b42 feature release --agent`, `b42 feature agent` or `b42 bug agent`, THE
+SYSTEM SHALL store it, and `none` SHALL clear it. `b42 feature <n>` and
+`b42 feature list` SHALL show a stored choice. (StR-141.)
+
+### SYS-212 Choose from the Plan tab
+
+WHEN the owner presses `a` on a selected feature or bug of the Plan tab, THE
+SYSTEM SHALL store the next of none, claude, codex, kimi and none, and show
+the choice with it. The key SHALL change nothing else. (StR-141.)
+
+### SYS-213 Wait on the chosen CLI
+
+WHILE the chosen CLI is at its own limit, THE SYSTEM SHALL let the run wait
+for it and SHALL NOT start it on another CLI. (StR-141, StR-133.)
+
+### SYS-214 Decide stays on Claude
+
+THE SYSTEM SHALL run the `decide` step on Claude whatever CLI is chosen.
+(StR-141, ADR-0035.)
+
+### SYS-215 Choose for a bug
+
+WHEN a step of a bug starts, THE SYSTEM SHALL use the bug's chosen CLI, else
+the CLI the settings give the step. (StR-141.)

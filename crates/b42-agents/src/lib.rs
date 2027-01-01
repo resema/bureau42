@@ -32,6 +32,8 @@ use std::sync::Arc;
 
 pub const CONFIG_ENV: &str = "B42_CONFIG";
 pub const DEFAULT_AGENT: &str = "claude";
+/// The CLIs there is an adapter for, the ones a feature, story or bug can choose (F407).
+pub use b42_store::agent_choice::AGENTS;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 struct File {
@@ -101,31 +103,14 @@ fn config_file() -> Option<PathBuf> {
     })
 }
 
-/// An adapter and the model and effort a step gets from it when the config names none (`None`:
-/// keep the runner's own, Claude's).
-type Adapter = (Arc<dyn AgentCli>, Option<(&'static str, &'static str)>);
-
-/// The adapter of a name. This is the one place that names the adapters; a new CLI is one more
-/// arm.
-fn adapter(name: &str) -> Option<Adapter> {
-    match name {
-        "claude" => Some((Arc::new(b42_agent_claude::ClaudeAgent), None)),
-        "codex" => Some((
-            Arc::new(b42_agent_codex::CodexAgent),
-            Some((
-                b42_agent_codex::DEFAULT_MODEL,
-                b42_agent_codex::DEFAULT_EFFORT,
-            )),
-        )),
-        "kimi" => Some((
-            Arc::new(b42_agent_kimi::KimiAgent),
-            Some((
-                b42_agent_kimi::DEFAULT_MODEL,
-                b42_agent_kimi::DEFAULT_EFFORT,
-            )),
-        )),
-        _ => None,
-    }
+/// Every adapter. This is the one list of them; a new CLI is one more line, and its name is its
+/// [`AgentCli::id`].
+fn adapters() -> Vec<Arc<dyn AgentCli>> {
+    vec![
+        Arc::new(b42_agent_claude::ClaudeAgent),
+        Arc::new(b42_agent_codex::CodexAgent),
+        Arc::new(b42_agent_kimi::KimiAgent),
+    ]
 }
 
 /// The adapter of the agent a run recorded (`step_runs.agent`), whatever the table names now.
@@ -133,9 +118,7 @@ fn adapter(name: &str) -> Option<Adapter> {
 /// (migration 0051), which labels the rows from before it as Claude's.
 pub fn recorded_agent(recorded: Option<&str>) -> Result<Arc<dyn AgentCli>> {
     let name = recorded.unwrap_or(DEFAULT_AGENT);
-    let (agent, _) =
-        adapter(name).with_context(|| format!("no adapter for the run's agent {name:?}"))?;
-    Ok(agent)
+    Registry::adapter(name).with_context(|| format!("no adapter for the run's agent {name:?}"))
 }
 
 /// The adapter that reads the plan usage for the daemon: the plan window is the Claude
@@ -148,7 +131,7 @@ pub fn plan_agent() -> Arc<dyn AgentCli> {
 #[derive(Clone)]
 pub struct Route {
     pub agent: Arc<dyn AgentCli>,
-    /// `None`: leave the runner's default model / effort.
+    /// `None`: none chosen; the runner takes the adapter's default.
     pub model: Option<String>,
     pub effort: Option<String>,
 }
@@ -156,27 +139,29 @@ pub struct Route {
 #[derive(Clone)]
 pub struct Registry {
     table: AgentTable,
-    /// Only the adapters the table names: a Claude-only setup never builds Codex.
+    /// Every known adapter: any of them may be chosen at run time (F407).
     agents: BTreeMap<String, Arc<dyn AgentCli>>,
 }
 
 impl Registry {
     /// An unknown agent or step name is an error here, at start, not at run.
     pub fn from_table(table: AgentTable) -> Result<Registry> {
-        let mut agents = BTreeMap::new();
-        // Claude is always built: `decide` runs on it whatever the table says.
-        let claude = DEFAULT_AGENT.to_owned();
-        let names = [&claude, &table.default]
-            .into_iter()
+        let named = std::iter::once(&table.default)
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
-        for name in names {
-            let Some((a, _)) = adapter(name) else {
-                bail!("unknown agent {name:?} in the config file (known: claude, codex, kimi)");
-            };
-            agents.insert(name.clone(), a);
+        for name in named {
+            if Registry::adapter(name).is_none() {
+                bail!(
+                    "unknown agent {name:?} in the config file (known: {})",
+                    Registry::names().join(", ")
+                );
+            }
         }
+        let mut agents: BTreeMap<String, Arc<dyn AgentCli>> = adapters()
+            .into_iter()
+            .map(|a| (a.id().0.to_owned(), a))
+            .collect();
         for (name, login) in &table.login {
-            let (default, _) = adapter(name)
+            let default = Registry::adapter(name)
                 .with_context(|| format!("unknown agent {name:?} in [agent.login]"))?;
             let selected = match login {
                 Login::Plan { runs, hours } => default.with_plan(runs.get(), hours.get()),
@@ -199,7 +184,7 @@ impl Registry {
         Registry::from_table(AgentTable::load()?)
     }
 
-    /// Every adapter the table uses, by name.
+    /// Every adapter, by name, with the login the table gives it.
     pub fn agents(&self) -> impl Iterator<Item = (&str, &Arc<dyn AgentCli>)> {
         self.agents.iter().map(|(n, a)| (n.as_str(), a))
     }
@@ -222,23 +207,48 @@ impl Registry {
         })
     }
 
-    /// The agent, model and effort for a step (`Step::as_str`). `decide` is always Claude's
-    /// (ADR-0035 point 6): a model or effort meant for another agent is dropped with it.
+    /// The agent, model and effort the config gives a step (`Step::as_str`).
     pub fn route(&self, step: &str) -> Route {
+        self.route_for(step, None)
+    }
+
+    /// [`Registry::route`], with the agent chosen for the run's feature, story or bug over the
+    /// step's (F407, ADR-0078; `chosen` is one of [`AGENTS`], as the store keeps it). `decide`
+    /// is always Claude's (ADR-0035 point 6). A model or effort meant for another agent than
+    /// the one that runs is dropped.
+    pub fn route_for(&self, step: &str, chosen: Option<&str>) -> Route {
         let mut choice = self.table.steps.get(step).cloned().unwrap_or_default();
-        let mut name = choice.agent.as_deref().unwrap_or(&self.table.default);
-        if step == Step::Decide.as_str() {
-            if name != DEFAULT_AGENT {
-                choice = StepChoice::default();
-            }
-            name = DEFAULT_AGENT;
+        let configured = choice.agent.as_deref().unwrap_or(&self.table.default);
+        let name = if step == Step::Decide.as_str() {
+            DEFAULT_AGENT
+        } else {
+            chosen.unwrap_or(configured)
         }
-        let defaults = adapter(name).and_then(|(_, d)| d);
+        .to_owned();
+        if name != configured {
+            choice = StepChoice::default();
+        }
+        let name = name.as_str();
+        let agent = self.agents[name].clone();
+        // The default agent's stay `None` here; the runner fills them from the same `defaults`.
+        let defaults = (name != DEFAULT_AGENT).then(|| agent.defaults());
         Route {
-            agent: self.agents[name].clone(),
+            agent,
             model: choice.model.or(defaults.map(|d| d.0.to_owned())),
             effort: choice.effort.or(defaults.map(|d| d.1.to_owned())),
         }
+    }
+}
+
+impl Registry {
+    /// The adapter of a name, whether or not a step is routed to it.
+    pub fn adapter(name: &str) -> Option<Arc<dyn AgentCli>> {
+        adapters().into_iter().find(|a| a.id().0 == name)
+    }
+
+    /// The name of every adapter of the list.
+    pub fn names() -> Vec<&'static str> {
+        adapters().iter().map(|a| a.id().0).collect()
     }
 }
 
@@ -326,9 +336,49 @@ mod tests {
     }
 
     #[test]
-    fn only_named_adapters_are_built() {
-        let names: Vec<_> = reg("").agents().map(|(n, _)| n.to_owned()).collect();
-        assert_eq!(names, ["claude"]);
+    fn every_known_adapter_is_built_with_its_login() {
+        let r = reg("[agent.login.codex]\nauth = \"plan\"\nruns = 1\nhours = 5\n");
+        let names: Vec<_> = r.agents().map(|(n, _)| n.to_owned()).collect();
+        assert_eq!(names, AGENTS);
+        let codex = r.route_for("fix", Some("codex")).agent;
+        assert_eq!(codex.run_window(), Some((1, 5)));
+    }
+
+    #[test]
+    fn the_chosen_agent_overrides_the_config_and_drops_the_other_agents_model() {
+        let r = reg("[agent]\ndefault = \"codex\"\n\
+                     [agent.steps.test]\nagent = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\
+                     [agent.steps.fix]\nmodel = \"gpt-x\"\n");
+        let test = r.route_for("test", Some("kimi"));
+        assert_eq!(test.agent.id().0, "kimi");
+        assert_eq!(
+            (test.model.as_deref(), test.effort.as_deref()),
+            (Some(""), Some(""))
+        );
+        let build = r.route_for("build", Some("claude"));
+        assert_eq!(build.agent.id().0, "claude");
+        assert_eq!((build.model, build.effort), (None, None));
+        // The same agent keeps what the step names, also when it is the default's.
+        let fix = r.route_for("fix", Some("codex"));
+        assert_eq!(fix.model.as_deref(), Some("gpt-x"));
+        let test = r.route_for("test", Some("claude"));
+        assert_eq!(test.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(test.effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn decide_stays_claude_whatever_is_chosen() {
+        let r = reg("[agent.steps.decide]\nmodel = \"claude-opus-5-5\"\n");
+        let route = r.route_for("decide", Some("codex"));
+        assert_eq!(route.agent.id().0, "claude");
+        assert_eq!(route.model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn nothing_chosen_is_the_config() {
+        let r = reg("[agent.steps.test]\nagent = \"codex\"\n");
+        assert_eq!(r.route_for("test", None).agent.id().0, "codex");
+        assert_eq!(r.route_for("build", None).agent.id().0, "claude");
     }
 
     #[test]

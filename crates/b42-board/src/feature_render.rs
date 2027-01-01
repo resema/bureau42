@@ -107,7 +107,16 @@ fn stories(v: &FeatureView, width: usize) -> Vec<Row> {
                     format!("{:<10}", s.state),
                     Style::default().fg(state_color(s)),
                 ),
-                Span::styled(clip(&tail, width.saturating_sub(col + 16)), dim()),
+                Span::styled(
+                    clip(
+                        &match &s.agent {
+                            Some(agent) => format!("{tail} · {agent}"),
+                            None => tail,
+                        },
+                        width.saturating_sub(col + 16),
+                    ),
+                    dim(),
+                ),
             ])));
         }
     }
@@ -122,7 +131,7 @@ fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
         ])),
         plain(Line::styled(
             format!(
-                "{} · {} of {} shipped{} · {} running",
+                "{} · {} of {} shipped{} · {} running{}",
                 v.state,
                 v.shipped(),
                 v.stories.len(),
@@ -130,7 +139,10 @@ fn rail_rows(v: &FeatureView, width: usize) -> Vec<Row> {
                     0 => String::new(),
                     n => format!(" · {n} satisfied"),
                 },
-                v.active()
+                v.active(),
+                v.agent
+                    .as_ref()
+                    .map_or_else(String::new, |a| format!(" · agent {a}"))
             ),
             Style::default().fg(BLUE),
         )),

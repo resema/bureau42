@@ -3,6 +3,7 @@
 //! [`save_window`]) and the board's pause and resume ([`pause_from_board`],
 //! [`resume_from_board`]). The state-to-step mapping lives in [`crate::steps`].
 
+use crate::auto::AutoMode;
 use crate::cost::{self, AgentLimit, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
@@ -12,6 +13,7 @@ use crate::plan::{self, Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 
+use b42_auto::review;
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
@@ -34,6 +36,28 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
             window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
             agents: agent_limits(pool).await?,
         }),
+        auto: auto_mode(pool).await?,
+        critical: review::critical_list(pool).await?,
+    })
+}
+
+/// What the banner says of auto mode, by the database's clock: `None` when it was never on,
+/// was switched off, or ran out and the list was opened since.
+async fn auto_mode(pool: &PgPool) -> anyhow::Result<Option<AutoMode>> {
+    let row: Option<(bool, bool, String, String)> = sqlx::query_as(&format!(
+        "select statement_timestamp() < ends_at, \
+                coalesce(list_opened_at >= ends_at, false), \
+                to_char(on_since at time zone {ZONE}, 'YYYY-MM-DD HH24:MI'), \
+                to_char(ends_at at time zone {ZONE}, 'YYYY-MM-DD HH24:MI') \
+         from auto_mode where switched_off_at is null"
+    ))
+    .bind(b42_store::heartbeat::local_zone())
+    .fetch_optional(pool)
+    .await?;
+    Ok(match row {
+        Some((true, _, since, until)) => Some(AutoMode::On { since, until }),
+        Some((false, false, _, at)) => Some(AutoMode::Ended { at }),
+        _ => None,
     })
 }
 
@@ -239,6 +263,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         milestones: nodes,
         requirements,
         bugs: open_bugs(pool).await?,
+        agents: b42_store::agent_choice::all(pool).await?,
     })
 }
 
@@ -451,7 +476,8 @@ pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> a
 pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView> {
     let f = sqlx::query(
         "select r.name || ' F' || f.issue_number as reference, f.issue_number, f.title, f.state, \
-         f.resume_state from features f join repos r on r.id = f.repo_id where f.id = $1",
+         f.resume_state, f.agent from features f join repos r on r.id = f.repo_id \
+         where f.id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -470,7 +496,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     });
     let rows = sqlx::query(
         "select story_id, coalesce(n, position + 1) as n, title, after, paths, spec, state, \
-         pr_number, detail \
+         pr_number, detail, agent \
          from stories where feature_id = $1 order by position",
     )
     .bind(id)
@@ -513,6 +539,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
                 detail: s.try_get("detail")?,
                 never: vec![],
                 handoffs,
+                agent: s.try_get("agent")?,
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -522,6 +549,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         title: f.try_get("title")?,
         state,
         step: step.map(str::to_owned),
+        agent: f.try_get("agent")?,
         stories,
     })
 }
