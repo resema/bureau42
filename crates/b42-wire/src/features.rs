@@ -164,9 +164,20 @@ impl FeatureLoop {
 
 impl FeatureLoop {
     /// Give the story and Accept lanes what they need to carry out an undo (ADR-0034). Call
-    /// before the loop is cloned or used.
+    /// before the loop is cloned or used. It replaces the story stepper with the story lane.
     pub fn with_undo(self, undo: Arc<dyn b42_feature::ports::UndoHost>) -> FeatureLoop {
-        todo!()
+        let ports = self.lane.ports();
+        let stepper = StoryLane::new(self.pool.clone(), ports.story_ports());
+        let acceptor = AcceptLane::new(self.pool.clone(), ports.story_ports(), ports.forge.clone());
+        let sched = Arc::into_inner(self.sched).expect("the loop is not shared yet");
+        // The scheduler is kept, so a gate set by `with_gate` stays.
+        let sched = sched
+            .with_stepper(Arc::new(stepper.with_undo(undo.clone())))
+            .with_acceptor(Arc::new(acceptor.with_undo(undo)));
+        FeatureLoop {
+            sched: Arc::new(sched),
+            ..self
+        }
     }
 }
 

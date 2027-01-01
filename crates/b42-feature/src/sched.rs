@@ -64,6 +64,7 @@ use crate::ports::StepGate;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
 use crate::store::{self, Feature};
+use crate::story::{stories_after, undone_stories};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_bug::policy::Policy;
@@ -256,6 +257,12 @@ impl Scheduler {
         }
     }
 
+    /// Drive the stories with `stepper` instead. Call before the first pass.
+    pub fn with_stepper(mut self, stepper: Arc<dyn StoryStepper>) -> Scheduler {
+        self.stepper = stepper;
+        self
+    }
+
     /// Also drive the Accept step of `built` features (G4 B2).
     pub fn with_acceptor(mut self, acceptor: Arc<dyn AcceptStepper>) -> Scheduler {
         self.acceptor = Some(acceptor);
@@ -316,10 +323,14 @@ impl Scheduler {
         let Some(acceptor) = &self.acceptor else {
             return Ok(());
         };
+        // Also every feature whose Accept step has an open undo (ADR-0034).
         let ids: Vec<i64> = sqlx::query_scalar(
             "select f.id from features f left join accepts a on a.feature_id = f.id \
              where f.repo_id = $1 and (f.state = 'built' or (f.state = 'accepted' \
-             and a.pr_number is not null and not a.issue_closed)) order by f.id",
+             and a.pr_number is not null and not a.issue_closed) or exists \
+             (select 1 from auto_undos u join auto_decisions d on d.number = u.decision \
+             where u.state in ('requested', 'reverting') \
+             and d.thing = 'acceptance ' || f.id)) order by f.id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
@@ -352,9 +363,13 @@ impl Scheduler {
         .bind(repo_id)
         .execute(&self.pool)
         .await?;
+        // Also every feature with an open undo of a story (ADR-0034), in any state.
         let ids: Vec<i64> = sqlx::query_scalar(
-            "select id from features where repo_id = $1 and state in ('planned', 'building') \
-             order by id",
+            "select id from features f where repo_id = $1 and (state in ('planned', 'building') \
+             or exists (select 1 from stories s join auto_decisions d \
+             on d.thing = 'story ' || s.feature_id || '/' || s.story_id \
+             join auto_undos u on u.decision = d.number \
+             where s.feature_id = f.id and u.state in ('requested', 'reverting'))) order by id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
@@ -477,6 +492,31 @@ impl Scheduler {
                 .await;
         }
 
+        // An open undo is the story lane's in place of its next tick, and takes no slot. The
+        // stories after it start nothing and merge nothing (ADR-0034).
+        let undone = undone_stories(&self.pool, id).await?;
+        let held_back: HashSet<String> = stories_after(&self.pool, id, &undone)
+            .await?
+            .into_iter()
+            .collect();
+        for story in &undone {
+            if let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(story.clone()))) {
+                tokio::spawn(drive_undo(self.stepper.clone(), claim));
+            }
+        }
+        if !matches!(f.state()?, State::Planned | State::Building) {
+            return Ok(());
+        }
+        // A queued one is ticked, which takes it out of the queue.
+        for s in stories
+            .iter()
+            .filter(|s| s.state == "queued" && held_back.contains(&s.id))
+        {
+            if let Some(_claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
+                tick(self.stepper.as_ref(), id, &s.id).await;
+            }
+        }
+
         // No lane ticks a `satisfied` story: settle its questions here.
         for s in stories.iter_mut().filter(|s| s.state == SATISFIED) {
             s.unsettled = match Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
@@ -493,7 +533,7 @@ impl Scheduler {
             .map(|s| s.id.clone())
             .collect();
         for s in stories.iter_mut().filter(|s| s.state == WAITING) {
-            if s.after.iter().all(|a| shipped.contains(a)) {
+            if !held_back.contains(&s.id) && s.after.iter().all(|a| shipped.contains(a)) {
                 sqlx::query(
                     "update stories set state = $3 where feature_id = $1 and story_id = $2",
                 )
@@ -506,13 +546,14 @@ impl Scheduler {
             }
         }
 
-        if stories.iter().all(StoryRow::done) {
+        if undone.is_empty() && stories.iter().all(StoryRow::done) {
             return self.built(&mut f, repo).await;
         }
 
         // A story is dropped and no other can move on: every unfinished one waits for it.
         // A story may also wait for an answer: then nothing is stuck yet.
-        let stuck = stories.iter().any(|s| s.state == DROPPED)
+        let stuck = undone.is_empty()
+            && stories.iter().any(|s| s.state == DROPPED)
             && !stories.iter().any(|s| s.unsettled)
             && stories
                 .iter()
@@ -524,7 +565,10 @@ impl Scheduler {
         // Exceptions first: this tick runs no agent, it takes the owner's answer. A retry puts
         // the story back into a state that is driven (or started, under the cap) below.
         let mut answered = false;
-        for s in stories.iter().filter(|s| s.state == "exception") {
+        for s in stories
+            .iter()
+            .filter(|s| s.state == "exception" && !undone.contains(&s.id))
+        {
             let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                 continue;
             };
@@ -552,7 +596,8 @@ impl Scheduler {
             matches!(
                 s.state.as_str(),
                 "testing" | "building" | "green" | "queued"
-            )
+            ) && !undone.contains(&s.id)
+                && !held_back.contains(&s.id)
         }) {
             if let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
                 match s.refused_at {
@@ -572,7 +617,9 @@ impl Scheduler {
         if self.stepper.enabled() {
             // Once the cap is reached, the younger stories wait too: none overtakes.
             let mut full = false;
-            for s in stories.iter().filter(|s| s.state == READY) {
+            for s in stories.iter().filter(|s| {
+                s.state == READY && !undone.contains(&s.id) && !held_back.contains(&s.id)
+            }) {
                 let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                     continue;
                 };
@@ -857,6 +904,18 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
                 eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
                 break;
             }
+        }
+    }
+}
+
+/// Tick a story with an open undo until it stops advancing. An undo runs no step.
+async fn drive_undo(stepper: Arc<dyn StoryStepper>, claim: Claim) {
+    let (feature_id, Some(story_id)) = &claim.job else {
+        return;
+    };
+    for _ in 0..MAX_TICKS_PER_STORY {
+        if tick(stepper.as_ref(), *feature_id, story_id).await != Some(Outcome::Advanced) {
+            break;
         }
     }
 }
