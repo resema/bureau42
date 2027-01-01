@@ -141,6 +141,10 @@ struct World {
 async fn world(stories: &[(&str, &[&str])], refuse: bool) -> World {
     let db = TestDb::migrated().await;
     let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        s.files
+            .insert("docs/features/3/feature.md".into(), "# Export\n".into());
+    });
     let design = Arc::new(FakeDesign::default());
     let (repo,): (i64,) = sqlx::query_as(
         "insert into repos (name, github) values ('demo', 'resema/bureau42-demo') returning id",
@@ -255,6 +259,10 @@ impl World {
 
     /// A second `planned` feature of the repository with these stories.
     async fn add_feature(&self, stories: &[&str]) {
+        self.fake.with(|s| {
+            s.files
+                .insert("docs/features/4/feature.md".into(), "# Import\n".into());
+        });
         store::insert_new(&self.db.pool, self.repo, 4, "Import", "body")
             .await
             .unwrap();
@@ -563,6 +571,14 @@ async fn satisfied_a_story_after_a_satisfied_story_starts_and_shipped_plus_satis
         .execute(&w.db.pool)
         .await
         .unwrap();
+    sqlx::query(
+        "insert into step_runs (feature_id, story_id, step, input_hash, status) \
+         select feature_id, story_id, 'test', story_id, 'succeeded' from stories \
+         where story_id = 'a'",
+    )
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
     w.pass().await;
     assert_eq!(
         st(&w.states().await, "b"),
@@ -585,6 +601,13 @@ async fn satisfied_all_stories_satisfied_is_built_when_main_head_is_green() {
         .execute(&w.db.pool)
         .await
         .unwrap();
+    sqlx::query(
+        "insert into step_runs (feature_id, story_id, step, input_hash, status) \
+         select feature_id, story_id, 'test', story_id, 'succeeded' from stories",
+    )
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
     w.fake.with(|s| s.main_ci = CiStatus::Pending);
     w.pass().await;
     assert_eq!(w.feature_state().await, "building", "main CI pending");

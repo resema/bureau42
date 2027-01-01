@@ -100,6 +100,10 @@ fn asking(questions: &[&str]) -> String {
 async fn world(stories: &[(&str, &[&str])]) -> World {
     let db = TestDb::migrated().await;
     let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        s.files
+            .insert("docs/features/3/feature.md".into(), "# Export\n".into());
+    });
     let design = Arc::new(FakeDesign::default());
     let inbox = Arc::new(Toasts {
         inner: design.clone(),
