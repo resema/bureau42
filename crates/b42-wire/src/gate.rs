@@ -49,7 +49,7 @@ impl StepGate for RegistryGate {
             usage::judge_runs(&mut tx, route.agent.id().0, limit).await?
         } else if route.agent.capabilities().billed_per_token {
             let model = route.model.as_deref().filter(|m| !m.is_empty());
-            match budget::judge(&mut tx, step, model).await? {
+            match budget::judge_billed(&mut tx, route.agent.id().0, step, model).await? {
                 budget::Judgment::Start { .. } => None,
                 budget::Judgment::Wait(why) => Some(RunnerError::Budget(why).to_string()),
             }

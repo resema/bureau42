@@ -215,12 +215,16 @@ async fn judge_first(
     Ok(false)
 }
 
-/// The budget's judgment of a run billed per token. It takes the plan window's lock, which
-/// `conn`'s transaction keeps.
-async fn judge_budget(conn: &mut PgConnection, spec: &StepSpec) -> Result<budget::Judgment> {
+/// The budget's judgment of a run billed per token, under the run's agent's budget keys. It
+/// takes the plan window's lock, which `conn`'s transaction keeps.
+async fn judge_budget(
+    conn: &mut PgConnection,
+    agent: &dyn AgentCli,
+    spec: &StepSpec,
+) -> Result<budget::Judgment> {
     // An empty model is the CLI's own default: it has no price.
     let model = Some(spec.model.as_str()).filter(|m| !m.is_empty());
-    budget::judge(conn, spec.step.as_str(), model).await
+    budget::judge_billed(conn, agent.id().0, spec.step.as_str(), model).await
 }
 
 /// Whether the step has a run for this owner: only then can the same input already be there.
@@ -317,7 +321,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let billed = window.is_none() && agent.capabilities().billed_per_token;
     if billed {
         let mut tx = pool.begin().await?;
-        let early = judge_budget(&mut tx, &req.spec).await?;
+        let early = judge_budget(&mut tx, agent, &req.spec).await?;
         tx.rollback().await?;
         // A step that ran before may have this very input: the clone tells, and that refusal
         // comes before the budget's.
@@ -428,7 +432,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     // The budget or the guard, for a billed or another CLI. A billed run gets its price and
     // the spend expected of it.
     let room: Result<Option<(Price, f64)>> = if billed {
-        match judge_budget(&mut tx, spec).await {
+        match judge_budget(&mut tx, agent, spec).await {
             Ok(budget::Judgment::Start {
                 price,
                 expected_usd,

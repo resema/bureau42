@@ -1,0 +1,50 @@
+# Plan of feature #367.
+
+[[story]]
+id = "design"
+n = 1
+builds = ["SYS-190", "SYS-198"]
+title = "Kimi 3's CLI facts under the one adapter contract"
+after = []
+paths = ["docs/design/kimi-cli-adapter.md"]
+spec = """
+Describe how Kimi accepts a prompt, runs headless and reports its work.
+Record which cost figures its stream lacks.
+"""
+
+[[story]]
+id = "adapter"
+n = 2
+builds = ["SYS-190", "SYS-191", "SYS-192", "SYS-198"]
+title = "The kimi adapter, registry entry and container image"
+after = ["design"]
+paths = [
+    "crates/b42-agent-kimi/**",
+    "crates/b42-agents/**",
+    "images/agent/Dockerfile",
+    "images/agent-rust/Dockerfile",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+spec = """
+Route steps to the pinned Kimi CLI. Use its own Keychain credential
+through the environment. Check command arguments and the agent contract.
+"""
+
+[[story]]
+id = "budget"
+n = 3
+builds = ["SYS-193", "SYS-194", "SYS-195", "SYS-196", "SYS-197"]
+title = "A money budget and prices of its own, as F190 gives Codex"
+after = ["adapter"]
+paths = [
+    "crates/b42-store/**",
+    "crates/b42-runner/**",
+    "crates/b42-wire/**",
+    "crates/b42-board/**",
+]
+spec = """
+Use per-agent prices and budgets for the scheduler, runner and displays.
+Keep estimated cost when no usage arrives. Check the independence of
+Claude, Codex and Kimi limits.
+"""

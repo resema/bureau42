@@ -209,6 +209,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "b42-agent-kimi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "b42-agent",
+ "serde_json",
+]
+
+[[package]]
 name = "b42-agents"
 version = "0.1.0"
 dependencies = [
@@ -216,6 +225,7 @@ dependencies = [
  "b42-agent",
  "b42-agent-claude",
  "b42-agent-codex",
+ "b42-agent-kimi",
  "b42-runner",
  "b42-store",
  "serde",
