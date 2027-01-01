@@ -22,6 +22,7 @@ What the clone does not show:
   interactively after this feature is not promised here.
 - ASSUMPTION: the step containers' proxy and allowed list (feature 184) are
   not yet in the code. If they are, the hosts of a CLI come from its adapter.
+  (F184 dropped by the owner, 2026-12-30; not built.)
 
 What "adding a CLI" touches:
 

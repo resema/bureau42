@@ -219,10 +219,14 @@ network tool, and may write only its proposal (ADR-0035 point 6).
 
 ## Fail closed (#184)
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 No proxy, no step. No completed scan, no push. A proxy that dies during a run
 leaves the container without a network; it does not open one.
 
 ## Secrets and untrusted text (#184)
+
+(F184 dropped by the owner, 2026-12-30; not built)
 
 - A finding names a kind, a commit, a path and a line, never the value. A path
   or branch name that holds the value is shown with it replaced.
@@ -232,6 +236,9 @@ leaves the container without a network; it does not open one.
   last one says that more hosts were refused (`ASSUMPTION`).
 
 ## Items of the limit (#184)
+
+(F184 dropped by the owner, 2026-12-30; not built. Only the Inbox kind
+`refused` and the `allowed_hosts` setting exist.)
 
 - A refused connection is an item of the new kind `refused` with the one
   answer `ok`, which changes nothing. Its subject names the repository, not a
@@ -245,12 +252,16 @@ leaves the container without a network; it does not open one.
 
 ## What the limit and the scan do not do (#184)
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 An allowed place can receive data, for example with a token an injected prompt
 brings. The login stays in the step container. Text bureau42 sends to GitHub
 without a push is not scanned. The owner is asked to accept this
 (`ASSUMPTION`).
 
 ## Tests of the limit and the scan (#184)
+
+(F184 dropped by the owner, 2026-12-30; not built)
 
 - A step container has no Docker. The proxy's rules are therefore tested in
   process, with the name lookup and the dialling replaced by fakes; refusals

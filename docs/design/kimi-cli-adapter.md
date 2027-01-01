@@ -178,7 +178,8 @@ step on Kimi.
 - Session resume (`kimi -r <id>`): the runner starts a fresh run per
   step, as for Codex.
 - Sub-agents, skills and web tools of the CLI: the container and its
-  egress list are the boundary, as for the other CLIs.
+  egress list are the boundary, as for the other CLIs. (F184 dropped by the
+  owner, 2026-12-30; the egress list is not built.)
 - Metering cost from Kimi's internal session wire log instead of the
   stream.
 

@@ -226,6 +226,11 @@ Switching on while on keeps the period and moves its end.
 
 ## Limit and scan (#184)
 
+(F184 dropped by the owner, 2026-12-30; the proxy and the push scan are not
+built. Of it exist `allowed_hosts` in the settings of `b42-store`, the Inbox
+kind `refused` and the adapters' `api_hosts`; SYS-169 keeps the redaction of
+the login.)
+
 ```text
 b42-egress (new)    the proxy: library and binary, no database
 b42-scan (new)      what is new in a commit range, and what is secret in it

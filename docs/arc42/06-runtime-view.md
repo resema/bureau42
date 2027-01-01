@@ -302,6 +302,8 @@ runner                 Docker                proxy              Inbox
 
 ## A push of a step
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 1. A lane has a successful run and calls `push_branch` with its logins.
 2. The daemon makes its repository, fetches all branches of the remote, then
    the clone's `HEAD` (SYS-61).
@@ -630,7 +632,8 @@ All of this is `ASSUMPTION`.
    readings, else by neither (ADR-0070). Deploy hold, a bug put first and this
    agent's usage limit hold apply to all.
 4. It records the run with agent, mode and, if the adapter takes one, a chosen
-   session id. It builds `Launch`; allowed hosts come from the adapter.
+   session id. It builds `Launch`; allowed hosts come from the adapter
+   (F184 dropped by the owner, 2026-12-30; not built).
 5. Headless: it reads standard output through the decoder. A `Session` event
    fills the row's session id if it has none.
 6. Interactive: it reads the file `transcript` names. Without a chosen id the
