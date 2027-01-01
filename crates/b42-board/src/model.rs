@@ -1,9 +1,11 @@
 //! The data of the bureau42 panel and the pure functions that turn it into
 //! rows. No database types: [`crate::db`] or [`crate::demo`] fills it.
 
+use crate::auto::{AutoMode, List, SharedAutoWriter};
 use crate::cost::AgentLimit;
 use crate::link::{Link, Shared};
 use crate::render::clip;
+use b42_auto::review::Decision;
 use b42_store::pause::Pause;
 use b42_store::usage::PlanWindow;
 use std::cell::RefCell;
@@ -26,6 +28,10 @@ pub struct BoardView {
     /// Claude's plan window and agent limits (#190); `None` in the `--demo` data, and nothing
     /// of them is drawn then.
     pub limits: Option<Limits>,
+    /// What the banner says of auto mode (F179); `None` when it says nothing.
+    pub auto: Option<AutoMode>,
+    /// The critical decisions neither kept nor undone, oldest first.
+    pub critical: Vec<Decision>,
 }
 
 /// Since when and why bureau42 is paused, as both panes show it (SYS-175).
@@ -399,9 +405,13 @@ pub struct App {
     /// What `p` writes through; `None` stores nothing.
     writer: Option<SharedWriter>,
     /// The open prompt line of `p`.
-    prompt: Option<Prompt>,
-    /// A write of `p` went through: reload at the next [`App::sync`].
-    wrote: bool,
+    pub(crate) prompt: Option<Prompt>,
+    /// A write of `p` or of auto mode went through: reload at the next [`App::sync`].
+    pub(crate) wrote: bool,
+    /// What the auto mode keys write through; `None` stores nothing.
+    pub(crate) auto_writer: Option<SharedAutoWriter>,
+    /// The critical list, while it is shown.
+    pub(crate) list: Option<List>,
 }
 
 /// The prompt line that `p` opens.
@@ -411,6 +421,8 @@ pub enum Prompt {
     Pause(String),
     /// The confirmation to resume.
     Resume,
+    /// The time typed to switch auto mode on for.
+    Auto(String),
 }
 
 #[derive(Clone)]
@@ -446,12 +458,16 @@ impl App {
     /// New data from a refresh; the selection stays on its item, else inside
     /// the list.
     pub fn set_data(&mut self, data: BoardView) {
+        // A good refresh ends a failed one; other messages wait for a key.
+        self.message
+            .take_if(|m| m.starts_with(crate::tui::REFRESH_FAILED));
         self.data = data;
         if let Some(s) = self.shared.as_mut() {
             s.pull();
         }
         self.place();
         self.clamp();
+        self.place_list();
     }
 
     /// Take the inbox pane's pick; `true` to reload the data now.
@@ -471,8 +487,8 @@ impl App {
     /// A key while the prompt line is open: `enter` does it, `esc` drops it.
     fn prompt_key(&mut self, key: Key) {
         match (key, &mut self.prompt) {
-            (Key::Char(c), Some(Prompt::Pause(note))) => note.push(c),
-            (Key::Backspace, Some(Prompt::Pause(note))) => {
+            (Key::Char(c), Some(Prompt::Pause(note) | Prompt::Auto(note))) => note.push(c),
+            (Key::Backspace, Some(Prompt::Pause(note) | Prompt::Auto(note))) => {
                 note.pop();
             }
             (Key::Enter, _) => self.write(),
@@ -483,7 +499,12 @@ impl App {
 
     /// Close the prompt line and do what it asked.
     fn write(&mut self) {
-        let (Some(prompt), Some(writer)) = (self.prompt.take(), &self.writer) else {
+        let prompt = self.prompt.take();
+        if let Some(Prompt::Auto(typed)) = &prompt {
+            self.switch_on(typed);
+            return;
+        }
+        let (Some(prompt), Some(writer)) = (prompt, &self.writer) else {
             return;
         };
         let mut writer = writer.0.borrow_mut();
@@ -493,6 +514,7 @@ impl App {
                 ("pause", writer.pause(note))
             }
             Prompt::Resume => ("resume", writer.resume()),
+            Prompt::Auto(_) => return,
         };
         match done {
             Ok(()) => self.wrote = true,
@@ -575,6 +597,9 @@ impl App {
             self.prompt_key(key);
             return false;
         }
+        if self.list.is_some() {
+            return self.list_key(key);
+        }
         match key {
             Key::Quit => return true,
             Key::Tab => self.switch(self.view.next()),
@@ -599,6 +624,7 @@ impl App {
                     None => Prompt::Pause(String::new()),
                 });
             }
+            Key::Char('a') => self.auto_key(),
             Key::Char(_) | Key::Backspace | Key::PageUp | Key::PageDown => {}
             Key::Enter => {
                 if self.view == View::Needs

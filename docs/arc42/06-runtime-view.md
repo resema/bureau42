@@ -259,6 +259,9 @@ fire. `off`, and the board after switching off, show the critical list.
 `keep` marks the record. For an open question it also asks the decision lane to
 remove the unconfirmed mark, on the branch or by a `keep/<n>` pull request.
 
+Once the owner has undone a decision about a thing, auto mode leaves every later
+item about it to the owner, in every period and however the undo ends.
+
 `undo` of a merged protected path of a bug:
 
 ```text

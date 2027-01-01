@@ -826,40 +826,58 @@ impl<'a> Deploy<'a> {
 
     /// Wait until no step runs, no lane still has to save a step's result, and no queue entry is
     /// in flight. A daemon that has not been seen for two minutes runs nothing (ASSUMPTION):
-    /// what its rows say is stale.
+    /// what its rows say is stale. A look that gets no connection in time is taken again, until
+    /// the wait limit (#423).
     async fn wait_idle(&self) -> Result<()> {
         let pool = self.pool().await?;
         let start = Instant::now();
         loop {
-            let (running, merging): (i64, i64) = sqlx::query_as(
-                "select (select count(*) from step_runs where status = 'running'), \
-                 (select count(*) from queue_entries where state in ('updating', 'checking'))",
-            )
-            .fetch_one(&pool)
-            .await?;
-            // A run that ended is not done with until its lane has saved the result. A lane
-            // marks itself before its run, and so before the hold refuses new ones.
-            let unsaved = b42_store::unsaved::any(&pool).await?;
-            if running == 0 && merging == 0 && !unsaved {
-                return Ok(());
+            match self.busy(&pool).await {
+                Ok(None) => return Ok(()),
+                Ok(Some(busy)) => anyhow::ensure!(
+                    start.elapsed() < self.s.wait_limit,
+                    "still {busy} after {} min",
+                    self.s.wait_limit.as_secs() / 60
+                ),
+                Err(e)
+                    if matches!(e.downcast_ref(), Some(sqlx::Error::PoolTimedOut))
+                        && start.elapsed() < self.s.wait_limit =>
+                {
+                    self.log(&format!("still waiting: {e:#}"));
+                }
+                Err(e) => return Err(e),
             }
-            let beat = b42_store::heartbeat::read(&pool).await?;
-            if beat.is_none_or(|b| b.age_secs > 120.0) {
-                self.log("the daemon does not run: not waiting for its steps");
-                return Ok(());
-            }
-            anyhow::ensure!(
-                start.elapsed() < self.s.wait_limit,
-                "still {running} steps running, {merging} queue entries in flight{} after {} min",
-                if unsaved {
-                    " and a step's result not saved"
-                } else {
-                    ""
-                },
-                self.s.wait_limit.as_secs() / 60
-            );
             tokio::time::sleep(self.s.poll).await;
         }
+    }
+
+    /// What [`Self::wait_idle`] still waits for, if anything.
+    async fn busy(&self, pool: &PgPool) -> Result<Option<String>> {
+        let (running, merging): (i64, i64) = sqlx::query_as(
+            "select (select count(*) from step_runs where status = 'running'), \
+             (select count(*) from queue_entries where state in ('updating', 'checking'))",
+        )
+        .fetch_one(pool)
+        .await?;
+        // A run that ended is not done with until its lane has saved the result. A lane
+        // marks itself before its run, and so before the hold refuses new ones.
+        let unsaved = b42_store::unsaved::any(pool).await?;
+        if running == 0 && merging == 0 && !unsaved {
+            return Ok(None);
+        }
+        let beat = b42_store::heartbeat::read(pool).await?;
+        if beat.is_none_or(|b| b.age_secs > 120.0) {
+            self.log("the daemon does not run: not waiting for its steps");
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "{running} steps running, {merging} queue entries in flight{}",
+            if unsaved {
+                " and a step's result not saved"
+            } else {
+                ""
+            }
+        )))
     }
 
     pub(crate) async fn dump(&mut self, db: &str) -> Result<()> {

@@ -10,6 +10,7 @@
 //! [`DbView`] (SYS-45: the database, what to watch, the tables). `b42 cost --line` prints the
 //! one line for the runs tab.
 
+pub mod auto;
 pub mod cost;
 pub mod cost_render;
 pub mod db;

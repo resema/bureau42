@@ -5,9 +5,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// An exact model id, not an alias: a run must be reproducible (measured cost and the input hash depend on it).
-pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
-pub const DEFAULT_EFFORT: &str = "medium";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 pub const DEFAULT_BUDGET_TOKENS: u64 = 5_000_000;
 /// The Check step reads and reports, it writes no code: a smaller budget than the other steps
@@ -154,6 +151,7 @@ pub struct StepSpec {
     /// Set for a story's step (Test, Build, Resolve): the story within `feature_id`. Runs of
     /// different stories of one feature do not share typed text.
     pub story_id: Option<String>,
+    /// Empty: `run_step` takes the adapter's default. The same for `effort`.
     pub model: String,
     pub effort: String,
     /// Stop the container when input + output + cache read + cache write exceed this.
@@ -177,8 +175,8 @@ impl StepSpec {
             bug_id,
             feature_id: None,
             story_id: None,
-            model: DEFAULT_MODEL.into(),
-            effort: DEFAULT_EFFORT.into(),
+            model: String::new(),
+            effort: String::new(),
             budget_tokens: DEFAULT_BUDGET_TOKENS,
             wall_timeout: DEFAULT_TIMEOUT,
             prompt: prompt.into(),

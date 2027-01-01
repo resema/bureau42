@@ -7,11 +7,29 @@
 # moved main. After a merge it removes the PR's worktree, local and remote
 # branch and its build dir target-<worktree name>.
 # Merging still needs the owner's word: run this only for PRs the owner said to merge.
+# It refuses, before touching the branch, a PR that bureau42's own merge queue holds
+# (it would race the queue: a rebase here cancels the queue's CI run) and a PR that
+# adds a migration whose number main already has (only the queue renumbers).
 # Usage: scripts/mergechain.sh <pr-number>...   (run inside the repo; needs gh and zsh)
+# B42 names the b42 binary (default: the live build); B42_REPO its name of this repository.
 root=$(git rev-parse --show-toplevel) || exit 1
 cd $root
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mergechain.XXXXXX") || exit 1
+b42=${B42:-$HOME/.local/share/bureau42/current/b42}
+b42repo=${B42_REPO:-$(gh repo view --json name -q .name 2>/dev/null)}
 for n in "$@"; do
+  # An entry that is not merged, failed or cancelled is the queue's to merge.
+  if [ -x "$b42" ] && [ -n "$b42repo" ]; then
+    held=$("$b42" queue status "$b42repo" 2>/dev/null | grep -E "^#[0-9]+ pr $n " | grep -vE "^#[0-9]+ pr $n (merged|failed|cancelled)")
+    if [ -n "$held" ]; then echo "#$n IN BUREAU42'S QUEUE (${held%%$'\n'*}): let the queue merge it, or cancel that entry first"; exit 1; fi
+  fi
+  # Migrations are crates/<crate>/migrations/NNNN_<name>.sql; two with one number break sqlx.
+  git fetch -q origin
+  for m in $(gh pr view $n --json files -q '.files[].path' 2>/dev/null | grep -E '^crates/[^/]+/migrations/[0-9]+_[^/]+\.sql$'); do
+    dir=${m:h}; num=${${m:t}%%_*}
+    clash=$(git ls-tree --name-only origin/main "$dir/" 2>/dev/null | grep -E "/${num}_" | grep -vxF "$m")
+    if [ -n "$clash" ]; then echo "#$n MIGRATION NUMBER TAKEN: $m, main has ${clash//$'\n'/ }: let bureau42's queue renumber and merge it"; exit 1; fi
+  done
   br=$(gh pr view $n --json headRefName -q .headRefName 2>/dev/null)
   wt=$(git worktree list | awk -v b="[$br]" '$3==b{print $1}')
   git fetch -q origin

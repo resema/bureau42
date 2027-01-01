@@ -3,6 +3,7 @@
 //! [`save_window`]) and the board's pause and resume ([`pause_from_board`],
 //! [`resume_from_board`]). The state-to-step mapping lives in [`crate::steps`].
 
+use crate::auto::AutoMode;
 use crate::cost::{self, AgentLimit, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
@@ -12,6 +13,7 @@ use crate::plan::{self, Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
 
+use b42_auto::review;
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
@@ -34,6 +36,28 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
             window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
             agents: agent_limits(pool).await?,
         }),
+        auto: auto_mode(pool).await?,
+        critical: review::critical_list(pool).await?,
+    })
+}
+
+/// What the banner says of auto mode, by the database's clock: `None` when it was never on,
+/// was switched off, or ran out and the list was opened since.
+async fn auto_mode(pool: &PgPool) -> anyhow::Result<Option<AutoMode>> {
+    let row: Option<(bool, bool, String, String)> = sqlx::query_as(&format!(
+        "select statement_timestamp() < ends_at, \
+                coalesce(list_opened_at >= ends_at, false), \
+                to_char(on_since at time zone {ZONE}, 'YYYY-MM-DD HH24:MI'), \
+                to_char(ends_at at time zone {ZONE}, 'YYYY-MM-DD HH24:MI') \
+         from auto_mode where switched_off_at is null"
+    ))
+    .bind(b42_store::heartbeat::local_zone())
+    .fetch_optional(pool)
+    .await?;
+    Ok(match row {
+        Some((true, _, since, until)) => Some(AutoMode::On { since, until }),
+        Some((false, false, _, at)) => Some(AutoMode::Ended { at }),
+        _ => None,
     })
 }
 
@@ -480,7 +504,8 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     .await?;
     let runs = sqlx::query(
         "select story_id, step, id, \
-                case when exit_reason = 'usage-limit' then exit_reason else status end as status \
+                case when exit_reason in ('usage-limit', 'rate-limit') then exit_reason \
+                     else status end as status \
          from step_runs \
          where feature_id = $1 and story_id is not null order by id",
     )

@@ -14,8 +14,12 @@
 //! Anything else is ignored (design §8: unknown events are `Other`, and there is no such
 //! variant until a consumer needs one).
 
-use b42_agent::{AgentEvent, EventDecoder, Usage};
+use b42_agent::{AgentEvent, EventDecoder, Failure, Usage};
 use serde_json::Value;
+use std::path::Path;
+
+/// The most characters of a `turn.failed` message that are kept.
+const MAX_MESSAGE: usize = 2000;
 
 /// `turn.completed` has no id, so a usage counts when a turn is open: `turn.started` opens it,
 /// the first `turn.completed` after it counts and closes it. A repeated line adds nothing.
@@ -24,15 +28,25 @@ use serde_json::Value;
 pub struct CodexDecoder {
     turn_open: bool,
     plan: bool,
+    thread_id: Option<String>,
+    failure: Option<Failure>,
 }
 
 impl CodexDecoder {
     pub fn new(plan: bool) -> Self {
         Self {
             plan,
-            turn_open: false,
+            ..Self::default()
         }
     }
+}
+
+/// The TPM limit of the API, which frees within a minute (#403). A request that is too large
+/// for the limit by itself names it too, but says no `Rate limit reached`: waiting would not
+/// help it.
+fn tokens_per_minute(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("rate limit reached") && message.contains("tokens per min")
 }
 
 fn num(v: &Value, key: &str) -> u64 {
@@ -44,12 +58,26 @@ impl EventDecoder for CodexDecoder {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
-        match v.get("type").and_then(Value::as_str) {
+        let kind = v.get("type").and_then(Value::as_str);
+        // Only `turn.failed` ends the run: an `error` line may be one Codex retries after.
+        if kind == Some("turn.failed")
+            && let Some(message) = v["error"]["message"].as_str()
+        {
+            self.failure = Some(Failure {
+                message: message.chars().take(MAX_MESSAGE).collect(),
+                rate_limited: tokens_per_minute(message),
+            });
+        }
+        match kind {
             Some("thread.started") => {
-                return v
+                self.thread_id = v
                     .get("thread_id")
                     .and_then(Value::as_str)
-                    .map(|id| AgentEvent::Session(id.to_owned()))
+                    .map(str::to_owned);
+                return self
+                    .thread_id
+                    .clone()
+                    .map(AgentEvent::Session)
                     .into_iter()
                     .collect();
             }
@@ -84,5 +112,13 @@ impl EventDecoder for CodexDecoder {
             cache_write_1h: 0,
             plan_usage: 0.0,
         })]
+    }
+
+    fn failure(&self) -> Option<Failure> {
+        self.failure.clone()
+    }
+
+    fn session_usage(&self, home: &Path) -> Option<Usage> {
+        crate::session::usage(home, self.thread_id.as_deref()?)
     }
 }

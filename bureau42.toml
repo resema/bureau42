@@ -15,6 +15,9 @@ allow = [
     "Bash(env * cargo test *)",
 ]
 story_cap = 4
+# Features in `now` (ADR-0028 point 4; default 2). 3 until F435 is in: it claims from
+# `next` while every feature in `now` waits (owner, 2027-01-01). Back to 2 then.
+feature_cap = 3
 # A story's Test step may add empty stubs, so that a test of new code compiles (SYS-68).
 stubs = "todo!()"
 # Put into the prompt of every step (SYS-69).

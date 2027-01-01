@@ -80,8 +80,8 @@ host's time zone.
 
 ## When a requirement is fulfilled
 
-One function, from the copy and the stories of the same repository
-(`ASSUMPTION` throughout):
+One function, from the copy, the stories and the features' links of the same
+repository (`ASSUMPTION` throughout):
 
 - Its stories are those whose `builds` names it. For a StR, those that build a
   SYS that serves it, or name it.
@@ -93,6 +93,9 @@ One function, from the copy and the stories of the same repository
   before `cut-ok` (`idea`, `shaped`, `intent-ok`, `designed`, `cut`), also
   after a send-back, or `exception` raised in one of these states
   (`resume_state`). An entry that names no feature reads `no story yet`.
+- One exception: with no story, a requirement that an `accepted` feature reuses
+  (`Reuses:` or `Serves:`, outside its own reserved block) is `fulfilled`. One
+  of the feature's own block stays `no story yet`: it shows a gap.
 - It is from the feature in whose reserved block its number lies; an older
   entry names no feature.
 

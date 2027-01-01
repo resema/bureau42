@@ -221,7 +221,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         self.execute_with(req, None, None).await
     }
 
-    /// `execute` with the model and effort the config chose for the step (`None`: the runner's defaults).
+    /// `execute` with the model and effort the config chose for the step (`None`: the adapter's defaults).
     pub async fn execute_with(
         &self,
         req: &p::StepRequest,
@@ -349,6 +349,14 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                 o.run_id
             ))));
         }
+        // #403: nor is one that broke off on a tokens-per-minute limit: the next pass runs it.
+        if o.exit_reason.as_deref() == Some("rate-limit") {
+            return Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(format!(
+                "waiting: {} hit its tokens-per-minute limit (run {})",
+                self.agent.id().0,
+                o.run_id
+            ))));
+        }
         let status = if o.status == "succeeded" {
             p::StepStatus::Succeeded
         } else {
@@ -368,10 +376,10 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                 ),
                 _ => (
                     p::FailReason::AgentError,
-                    if stderr.is_empty() {
-                        "the agent exited with an error".to_owned()
-                    } else {
-                        stderr.to_owned()
+                    match &o.agent_error {
+                        Some(message) => message.clone(),
+                        None if stderr.is_empty() => "the agent exited with an error".to_owned(),
+                        None => stderr.to_owned(),
                     },
                 ),
             };

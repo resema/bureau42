@@ -44,8 +44,10 @@ pub struct StepOutcome {
     pub run_id: i64,
     /// `succeeded` or `failed`.
     pub status: String,
-    /// `budget`, `timeout`, `usage-limit`, `agent-error` or None.
+    /// `budget`, `timeout`, `usage-limit`, `rate-limit`, `agent-error` or None.
     pub exit_reason: Option<String>,
+    /// The CLI's own message of its failure (token redacted).
+    pub agent_error: Option<String>,
     pub base_sha: String,
     /// Along the first parent, newest first.
     pub commits: Vec<Commit>,
@@ -129,7 +131,8 @@ async fn typed_text_of_last_run(pool: &PgPool, spec: &StepSpec) -> Result<Option
     };
     let row: Option<(i64, Option<String>)> = sqlx::query_as(&format!(
         "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 and story_id is not distinct from $3 \
-         and (exit_reason is distinct from 'usage-limit' or trim(coalesce(typed_text, '')) <> '') \
+         and (coalesce(exit_reason, '') not in ('usage-limit', 'rate-limit') \
+              or trim(coalesce(typed_text, '')) <> '') \
          order by id desc limit 1"
     ))
     .bind(owner_id)
@@ -253,7 +256,7 @@ async fn same_input(
 ) -> Result<Option<i64>> {
     sqlx::query_scalar(&format!(
         "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3 \
-         and exit_reason is distinct from 'usage-limit'"
+         and coalesce(exit_reason, '') not in ('usage-limit', 'rate-limit')"
     ))
     .bind(owner_id)
     .bind(step.as_str())
@@ -314,6 +317,22 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     window_pu: f64,
     waiting_first: Option<i64>,
 ) -> Result<StepOutcome> {
+    // Before anything reads them: the budget's judgment, the input hash and the run's row.
+    let mut req = RunRequest {
+        spec: req.spec.clone(),
+        repo_url: req.repo_url.clone(),
+        base_branch: req.base_branch.clone(),
+        merge_branch: req.merge_branch.clone(),
+        image: req.image.clone(),
+        runs_dir: req.runs_dir.clone(),
+    };
+    let (model, effort) = agent.defaults();
+    if req.spec.model.is_empty() {
+        req.spec.model = model.into();
+    }
+    if req.spec.effort.is_empty() {
+        req.spec.effort = effort.into();
+    }
     let step = req.spec.step.as_str();
     refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
@@ -344,7 +363,6 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     }
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
     // input. It goes into the prompt, so the input hash differs from the earlier run's.
-    let amended;
     // The deciding run takes no typed input (ADR-0036).
     let decide = req.spec.step == Step::Decide;
     let typed = if decide {
@@ -352,26 +370,13 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     } else {
         typed_text_of_last_run(pool, &req.spec).await?
     };
-    let req = match typed {
-        Some((id, text)) => {
-            amended = RunRequest {
-                spec: StepSpec {
-                    prompt: format!(
-                        "{}\n\nWhat the owner typed into run {id}:\n{text}",
-                        req.spec.prompt
-                    ),
-                    ..req.spec.clone()
-                },
-                repo_url: req.repo_url.clone(),
-                base_branch: req.base_branch.clone(),
-                merge_branch: req.merge_branch.clone(),
-                image: req.image.clone(),
-                runs_dir: req.runs_dir.clone(),
-            };
-            &amended
-        }
-        None => req,
-    };
+    if let Some((id, text)) = typed {
+        req.spec.prompt = format!(
+            "{}\n\nWhat the owner typed into run {id}:\n{text}",
+            req.spec.prompt
+        );
+    }
+    let req = &req;
     let spec = &req.spec;
     std::fs::create_dir_all(&req.runs_dir).context("cannot create the runs dir")?;
     let staging = req.runs_dir.join(format!(
@@ -847,6 +852,19 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     if reason.is_none() && exit.code != 0 && !stopped_idle {
         reason = Some("agent-error");
     }
+    let failure = decoder.failure();
+    // #403: such a limit frees in seconds, so the run is no failure: the step waits.
+    if reason == Some("agent-error") && failure.as_ref().is_some_and(|f| f.rate_limited) {
+        reason = Some("rate-limit");
+    }
+    let agent_error = failure.map(|f| token.redact(&f.message));
+    // #403: a run that broke off has not reported its tokens; the CLI may have kept them.
+    if reason.is_some()
+        && let Some(kept) = decoder.session_usage(&home_dir)
+        && kept.total_tokens() > usage.total_tokens()
+    {
+        *usage = kept;
+    }
     let agent_stderr = token.redact(&exit.stderr_tail);
     let status = if reason.is_some() {
         "failed"
@@ -909,6 +927,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         run_id,
         status: status.to_owned(),
         exit_reason: reason.map(str::to_owned),
+        agent_error,
         base_sha: base_sha.to_owned(),
         commits,
         merge_head,

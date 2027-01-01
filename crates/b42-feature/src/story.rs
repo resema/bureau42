@@ -1993,9 +1993,10 @@ impl StoryLane {
                 s.test_files.push(f);
             }
         }
-        s.green_sha = Some(sha);
+        // Bug #393: sent back from Resolve, Build runs next; else CI judges this commit.
+        s.green_sha = change.then_build.is_none().then_some(sha);
         s.green_ci_url = None;
-        s.input = None;
+        s.input = change.then_build;
         s.retries = 0;
         s.state = state::BUILDING.into();
         self.accept(s, Step::Test, Some(&br), &hpath, &brief)
@@ -2408,6 +2409,18 @@ impl StoryLane {
         feature_title: &str,
     ) -> Result<Outcome> {
         let Some(id) = s.queue_entry_id else {
+            // Bug #393: the owner's yes to a Resolve question sends the story back to Building,
+            // where an approved test change runs first, then Build, both on the story branch.
+            if let Some(back) = question::resolve_send_back(&self.pool, &work(s)).await? {
+                s.green_sha = None;
+                s.green_ci_url = None;
+                s.input = Some(back.text);
+                s.retries = 0;
+                s.state = state::BUILDING.into();
+                save(&self.pool, s).await?;
+                question::test_change_applied(&self.pool, &back.items).await?;
+                return Ok(Outcome::Advanced);
+            }
             // No entry: Resolve has input to act on (the queue's failure, or the owner's retry),
             // else the pull request is queued again.
             return if s.input.is_some() {
