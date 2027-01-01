@@ -178,12 +178,13 @@ async fn kimi_budget_an_invalid_kimi_figure_is_an_error_and_no_run_starts() {
         };
         assert!(e.contains("config.toml"), "{text:?}: {e}");
     }
-    // Codex's judge reads the same file: an invalid Kimi figure stops it too.
+    // Codex's judge reads the same file under its own keys: an invalid Kimi figure
+    // does not stop it (each agent's settings are its own, F367).
     let mut tx = db.pool.begin().await.unwrap();
     assert!(
         budget::judge(&mut tx, "fix", Some("gpt-test.1"))
             .await
-            .is_err()
+            .is_ok()
     );
     tx.rollback().await.unwrap();
     // 0 is valid for every figure, and an unknown agent is an error of its own.
@@ -196,14 +197,16 @@ async fn kimi_budget_an_invalid_kimi_figure_is_an_error_and_no_run_starts() {
 }
 
 #[tokio::test]
-async fn kimi_budget_an_unknown_agent_has_no_settings() {
+async fn kimi_budget_an_agent_without_keys_is_judged_under_them() {
+    // Every billed agent judges under its own keys of the file (F230: no store
+    // special-casing): one with none set has no price for its model, so the run waits.
     let _config = Config::take().await;
     let db = db().await;
     let mut tx = db.pool.begin().await.unwrap();
-    let e = budget::judge_billed(&mut tx, "gemini", "fix", Some(MODEL))
+    let j = budget::judge_billed(&mut tx, "gemini", "fix", Some(MODEL))
         .await
-        .expect_err("gemini is judged");
+        .expect("gemini is judged under its own keys");
     tx.rollback().await.unwrap();
-    assert!(format!("{e:#}").contains("gemini"), "{e:#}");
+    assert!(matches!(j, Judgment::Wait(_)), "{j:?}");
     db.drop().await;
 }

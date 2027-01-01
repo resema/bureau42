@@ -125,7 +125,7 @@ pub fn deploy() -> Result<DeploySettings> {
 }
 
 /// What `parse` finds in the file; without a file, the default.
-fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
+fn read<T: Default>(parse: impl FnOnce(&str) -> Result<T>) -> Result<T> {
     let Some(file) = FILE.get() else {
         return Ok(T::default());
     };
@@ -137,13 +137,74 @@ fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
     parse(&text).with_context(|| format!("invalid settings in {}", file.display()))
 }
 
-/// The billed budgets and prices of the agent `agent` ("codex", "kimi").
+/// The billed budgets and prices of the agent `agent`, from its keys of the file
+/// (`{agent}_monthly_budget_usd` and so on, #190, F367); a budget `None`: not set. Any billed
+/// agent reads its own keys here: adding a CLI names no store code (F230).
 pub(crate) fn billed(agent: &str) -> Result<BilledSettings> {
-    match agent {
-        "codex" => read(codex_in),
-        "kimi" => read(kimi_in),
-        _ => anyhow::bail!("no billed settings for the agent {agent:?}"),
+    read(|text| billed_in(text, agent))
+}
+
+/// [`billed`] of a parsed file; the figures validate as the typed readers validate theirs.
+fn billed_in(text: &str, agent: &str) -> Result<BilledSettings> {
+    let file = toml::from_str::<toml::Table>(text)?;
+    let valid = |key: &str, v: f64| {
+        anyhow::ensure!(
+            v.is_finite() && v >= 0.0,
+            "{key} must be 0 or more, got {v}"
+        );
+        Ok(())
+    };
+    let figure = |part: &str| -> Result<Option<f64>> {
+        let name = format!("{agent}_{part}");
+        let Some(v) = file.get(&name) else {
+            return Ok(None);
+        };
+        let v = match v {
+            toml::Value::Float(f) => *f,
+            toml::Value::Integer(i) => *i as f64,
+            _ => anyhow::bail!("{name} must be a number, got {v}"),
+        };
+        valid(&name, v)?;
+        Ok(Some(v))
+    };
+    let name = format!("{agent}_price");
+    let mut prices = BTreeMap::new();
+    if let Some(v) = file.get(&name) {
+        let toml::Value::Table(models) = v else {
+            anyhow::bail!("{name} must be a table, got {v}");
+        };
+        for (model, v) in models {
+            let price: Price = v
+                .clone()
+                .try_into()
+                .with_context(|| format!("{name}.{model:?} is not a price"))?;
+            for (field, x) in [
+                ("input", price.input),
+                ("cached_input", price.cached_input),
+                ("output", price.output),
+            ] {
+                valid(&format!("{name}.{model:?}.{field}"), x)?;
+            }
+            prices.insert(model.clone(), price);
+        }
     }
+    // A key of this agent that no reader takes (a `{agent}_weekly_budget_usd`, a typo) is
+    // an error, not a setting that silently does nothing (#190's strictness, per agent).
+    let known = [
+        format!("{agent}_monthly_budget_usd"),
+        format!("{agent}_daily_budget_usd"),
+        name.clone(),
+    ];
+    for key in file.keys() {
+        if key.starts_with(&format!("{agent}_")) && !known.contains(key) {
+            anyhow::bail!("{key} is not a key bureau42 reads");
+        }
+    }
+    Ok(BilledSettings {
+        monthly_budget_usd: figure("monthly_budget_usd")?,
+        daily_budget_usd: figure("daily_budget_usd")?,
+        prices,
+    })
 }
 
 /// The Codex budgets and prices.
@@ -192,24 +253,6 @@ fn settings_in(text: &str) -> Result<Settings> {
         }
     }
     Ok(settings)
-}
-
-fn codex_in(text: &str) -> Result<BilledSettings> {
-    let settings = settings_in(text)?;
-    Ok(BilledSettings {
-        monthly_budget_usd: settings.codex_monthly_budget_usd,
-        daily_budget_usd: settings.codex_daily_budget_usd,
-        prices: settings.codex_price,
-    })
-}
-
-fn kimi_in(text: &str) -> Result<BilledSettings> {
-    let settings = settings_in(text)?;
-    Ok(BilledSettings {
-        monthly_budget_usd: settings.kimi_monthly_budget_usd,
-        daily_budget_usd: settings.kimi_daily_budget_usd,
-        prices: settings.kimi_price,
-    })
 }
 
 fn step_budget_tokens_in(text: &str) -> Result<Option<u64>> {
