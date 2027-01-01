@@ -8,7 +8,7 @@
 - A `turn.failed` that names the tokens-per-minute limit ends the run as
   `rate-limit`. The lanes get a wait, and the deciding run is refused, not
   failed. The same input may run again.
-- Migration `0061_rate_limit.sql` leaves `rate-limit` runs out of the unique
+- Migration `0062_rate_limit.sql` leaves `rate-limit` runs out of the unique
   input indexes.
 - The run list, the feed and the feature report treat `rate-limit` like
   `usage-limit`, as a wait. No hold on other runs, Claude's or Codex's,
