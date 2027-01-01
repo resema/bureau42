@@ -2,56 +2,39 @@
 
 ## State
 
-- New file `crates/b42-runner/tests/fallbacks.rs`: 9 tests with a fake
-  adapter of its own. They cover the headless fallback, the stored mode, a
-  reported session id, an interactive run without a chosen id (stored, read,
-  typed text), a chosen id, no permission item without prompts, the
-  `run_args` limits and the migration of old rows.
-- `crates/b42-herdr/tests/feature_ws.rs`: 2 new tests (story run and bug run:
-  the pane attaches or follows by the stored mode). The listed test
-  `sys42_the_store_decides_...` now reads `step_runs.interactive`.
-- Stub: `crates/b42-runner/src/runtime.rs` has the new trait method
-  `ContainerRuntime::start_in(&self, spec, mode: RunMode)`, body `todo!()`.
-  Nothing calls it yet.
-- Ran `b42-runner`, `b42-herdr` and every crate that depends on one: 1899
-  tests, 1887 passed, 12 failed, 3 skipped. The 12 are the new and changed
-  tests, each on the missing column `step_runs.interactive`.
-- With a temporary migration (removed again), 9 of these 12 still failed, on
-  assertions: the mode and the panes follow the session id, and a reported id
-  is not recorded. The other 3 need only the column.
-- `cargo clippy -p b42-runner -p b42-herdr --all-targets -- -D warnings`
-  passed.
+- Second Test run: one approved test change, no other code or test change.
+- `crates/b42-wire/tests/agent.rs`, test
+  `runner_limit::a_run_is_interactive_only_if_its_spec_asks_and_the_cli_can`:
+  the stored session id of the headless Codex run is now expected to be
+  `Some("0199a213-81c0-7800-8aa1-bbab2a035a53")`, not `None`. The id in the
+  spec is still expected to be `None`. The one assertion spans four lines
+  after formatting, from line 1065.
+- The comment above that case still says "headless, with no session id". It is
+  true of the spec, not of the stored row. It is unchanged, as only the
+  approved line was to change.
+- `cargo nextest run -p b42-wire --test agent --profile ci`: 28 run, 28 passed.
+- `cargo fmt --check -p b42-wire` passed.
+- The workspace tests and clippy were not run in this step.
+- The tests of the first Test run are on the branch, with the Build step's
+  code and docs (see `run-mode-build.md`).
 
 ## Assumptions
 
-- ASSUMPTION: the new runtime method is named `start_in`. The spec asks for a
-  method and names none.
-- ASSUMPTION: the runner tells an interactive run's runtime the mode through
-  `start_in`. A headless run may use `start` or `start_in(Headless)`.
-- ASSUMPTION: the new migration has a number above 0061. The test of old rows
-  applies 1 to 61, inserts rows and then applies the rest.
-- ASSUMPTION: the feature's demo scenarios are acceptance tests in
-  `crates/b42-acceptance`, outside this story's paths, so none is written
-  there. Of "a CLI with fewer capabilities still runs", the headless run and
-  the following pane are tested here; "no plan window holds it" is not.
 - ASSUMPTION: `CARGO_HOME=/tmp/cargo-home` is a fair way to run the tests
-  here, as the set cargo home is not writable.
+  here, as in the earlier steps.
 
 ## Owner answers
 
-none
+- Inbox item 679: "Claude on the owner's behalf: yes. The spec of F230
+  run-mode says a reported session id is recorded ('else the reported id fills
+  the row, or it stays null'), in both modes. Expecting Codex's reported id on
+  agent.rs:1065 checks more than None did, and line 1064 stays None. No
+  assertion is weakened."
+- Inbox item 701: "yes. Claude on the owner's behalf, as in Inbox 679 [...]
+  Make the change in this step."
 
 ## Next
 
-- `step_runs.agent` exists (migration 0051). Do not add it again.
-- `start_in` needs a real default body, `self.start(spec).await`: other test
-  runtimes do not implement it. `DockerCli` has to override it.
-- `ContainerSpec::interactive()` reads the session id, and `run_args` and
-  `DockerCli::start` use it. An interactive run without an id needs the mode
-  instead. `run_args(spec)` keeps its signature, and the tests in
-  `interactive.rs` still expect TTY arguments for a spec with an id.
-- Places that read the presence of a session id: `runner.rs` (launch mode and
-  the session tail), `panes::interactive_runs`, `feature_ws::load_wanted`.
-- `SessionTail::new` takes a `SessionRef`; a run without an id needs `None`.
-- The docs of the spec (new ADR, arc42 6, system.md, feature.md) come first
-  and have no tests.
+- The failing CI test named in `run-mode-build.md` now passes. Its QUESTION
+  about this test change is answered and done.
+- No new work for Build follows from this change.
