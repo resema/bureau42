@@ -1295,12 +1295,15 @@ async fn sys170_a_deploy_and_a_rollback_with_a_restore_keep_the_pause() {
     let silent = w.commit(
         "silent",
         &w.migration(9002),
-        "#!/bin/sh\ndb=@DB@\n@MIGRATE@\n\
+        &SILENT_ON_LIVE.replace(
+            "exec sleep 600",
+            "\
          psql -qc \"update pauses set resumed_at = now(), resumed_by = 'bob', \
          resumed_via = 'board' where resumed_at is null; \
          insert into pauses (paused_at, paused_by, paused_via, note) \
          values (now(), 'carol', 'board', 'after the backup')\"\n\
          exec sleep 600\n",
+        ),
     );
     w.install_and_start(&old);
     b42_store::pause::pause(&w.pool, "alice", "cli", Some("weekly window at 98 %"))
@@ -1360,30 +1363,52 @@ async fn sys170_a_deploy_and_a_rollback_with_a_restore_keep_the_pause() {
     w.done().await;
 }
 
-/// Story 234/deploy (SYS-170): a failed copy of the pause fails the rollback and keeps the hold.
 #[tokio::test]
-async fn sys170_a_failed_copy_of_the_pause_fails_the_rollback_and_keeps_the_hold() {
+async fn sys170_a_failed_copy_leaves_the_restored_database_paused() {
     let Some(container) = container() else { return };
-    let w = World::new("copyfail", container).await;
+    check_failed_copy(World::new("copyfail", container).await, false).await;
+}
+
+#[tokio::test]
+async fn sys170_a_failed_copy_and_failed_pause_write_keep_the_hold() {
+    let Some(container) = container() else { return };
+    check_failed_copy(World::new("bothfail", container).await, true).await;
+}
+
+async fn check_failed_copy(w: World, refuse_replacement: bool) {
     let old = w.commit("old", "true", HEALTHY);
     // After the backup, the new build makes a pause that the backup's table refuses.
     let new = w.commit(
         "new",
         &w.migration(9001),
-        "#!/bin/sh\ndb=@DB@\n@MIGRATE@\n\
+        &SILENT_ON_LIVE.replace(
+            "exec sleep 600",
+            "\
          psql -qc \"alter table pauses drop constraint refuses; \
          insert into pauses (paused_at, paused_by, paused_via, note) \
          values (now(), 'alice', 'cli', 'refused')\"\n\
          exec sleep 600\n",
+        ),
     );
     w.install_and_start(&old);
-    sqlx::query(
-        "alter table pauses add constraint refuses check (note is distinct from 'refused')",
-    )
+    sqlx::query(if refuse_replacement {
+        "alter table pauses add constraint refuses check (false)"
+    } else {
+        "alter table pauses add constraint refuses check (note is distinct from 'refused')"
+    })
     .execute(&w.pool)
     .await
     .unwrap();
 
+    if !refuse_replacement {
+        assert_eq!(w.deploy(&new).await, State::RolledBack);
+        w.runs(&old).await;
+        let note = "the pause could not be carried over by the rollback; check and resume";
+        assert_eq!(open_pause(&w.pool).await.unwrap().2.as_deref(), Some(note));
+        assert!(w.exception().await.contains(note));
+        w.done().await;
+        return;
+    }
     let e = deploy(&w.settings, Some(&new), &Quiet).await.unwrap_err();
     assert!(e.to_string().contains("the rollback failed too"), "{e}");
     let journal: Journal =

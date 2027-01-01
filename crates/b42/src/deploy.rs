@@ -989,8 +989,7 @@ impl<'a> Deploy<'a> {
     /// Put the dump back if the live database's migrations changed. The dump is restored next
     /// to it and the two are renamed, so that nothing is lost: the broken one stays as
     /// `<db>_failed` until the next rollback. The pause goes from that one into the restored one
-    /// before it takes the live name; when that fails again in a later run, the restored one
-    /// takes the name without it.
+    /// before it takes the live name; a failed copy requires a replacement pause before the rename.
     async fn restore_live(&mut self) -> Result<()> {
         let db = self.database();
         let (restore, failed) = (format!("{db}_restore"), format!("{db}_failed"));
@@ -1033,13 +1032,17 @@ impl<'a> Deploy<'a> {
                 .fetch_one(&mut admin)
                 .await?;
         if kept && let Err(e) = self.carry_pause(&failed, &restore).await {
-            let e = e.context("the pause was not copied into the restored database");
-            // The run that renamed the live database fails here. A later one finds no live
-            // database and goes on, so that a copy that keeps failing does not leave it so.
-            if exists {
-                return Err(e);
-            }
-            let why = format!("{e:#}; check the pause, the last one is in {failed}");
+            let note = "the pause could not be carried over by the rollback; check and resume";
+            let mut conn = PgConnection::connect_with(&self.options().database(&restore)).await?;
+            let mut tx = conn.begin().await?;
+            sqlx::query("update pauses set resumed_at = now(), resumed_by = 'b42 deploy', resumed_via = 'cli' where resumed_at is null")
+                .execute(&mut *tx).await?;
+            sqlx::query("insert into pauses (paused_at, paused_by, paused_via, note) values (now(), 'b42 deploy', 'cli', $1)")
+                .bind(note).execute(&mut *tx).await
+                .with_context(|| format!("could not write a replacement pause after copy failed: {e:#}"))?;
+            tx.commit().await?;
+            conn.close().await?;
+            let why = format!("{note}. A replacement pause is active. Original in {failed}: {e:#}");
             self.log(&why);
             // Into the Inbox item of the rollback.
             self.j.reason = format!("{}; {why}", self.j.reason);

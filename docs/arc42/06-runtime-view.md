@@ -599,8 +599,9 @@ A rollback that restores the backup (all `ASSUMPTION`):
 
 A run that died between 2 and 4 finds no live database: it does 3 again, which
 replaces the rows, and then 4. A table missing on either side is skipped (the
-rollback of the first deploy of this feature). A failed copy fails the
-rollback, which keeps the hold and says so, as other rollback errors do.
+rollback of the first deploy of this feature). If copying fails, the rollback
+writes a replacement pause before step 4 and reports it in the Inbox. If that
+write also fails, the rollback stops before step 4 and keeps the hold.
 Without a restore the live database, and the pause in it, stay.
 
 ## `b42 stuck` during a pause (#234)
