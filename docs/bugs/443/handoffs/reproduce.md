@@ -31,7 +31,15 @@
 
 ## Owner answers
 
-none
+Inbox item 706:
+
+```text
+Question:
+Should your approval of a protected path stay valid when a merge of main changes the same file but leaves the pull request's own diff of it unchanged (the test expects yes), or should you be asked again?
+
+Answer:
+Owner (relayed by Claude): ask again. When a merge of main changes a protected file of the PR, the owner is asked again, even if the PR's own diff of it is unchanged: the same lines can act differently next to new code. The approval holds only while no protected file of the PR changes its content (what protect::judge does today with the blob fingerprint). So no change to protect::judge. Turn the new test around to pin this rule: a merge of main that changes the same protected file asks again (1 ask, 0 merges), and add the case where the merge of main changes no protected file of the PR, which keeps the approval and merges. Reword the item text in protect::ask to say so: 'a later change to these files, on the branch or from main, asks again'. Bug #443 then ends with these tests and that wording.
+```
 
 ## Next
 
