@@ -180,6 +180,12 @@ impl std::fmt::Display for RewriteError {
 
 impl std::error::Error for RewriteError {}
 
+/// Open the decided question `q_id` again (F179 undo), so that the document reads as before
+/// the answer; `recommended` is the letter of the row that was bold then.
+pub fn reopen(doc: &str, q_id: &str, recommended: Option<&str>) -> Result<String, RewriteError> {
+    todo!()
+}
+
 /// Record `letter` as the decision of `q_id`: the heading gets ` Decided: X`,
 /// the chosen row gets ` (decided)` inside its bold, and a note goes in a line
 /// under the table, `Owner's note (<date>): ...`. Everything else stays byte

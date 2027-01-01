@@ -77,6 +77,11 @@ fn api_err(e: GhError) -> anyhow::Error {
 }
 
 impl DecisionSync {
+    /// Where git pushes the branches of keep and undo: `<git_base>/<owner/name>.git`.
+    pub fn with_git_base(self, git_base: &str) -> DecisionSync {
+        todo!()
+    }
+
     pub fn new(pool: PgPool, gh: Gh, notifier: Arc<dyn Notifier>) -> DecisionSync {
         DecisionSync { pool, gh, notifier }
     }
