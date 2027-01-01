@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
+use b42_auto::undo::{MergedPull, Revert};
 use b42_inbox::Answered;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -363,7 +364,26 @@ pub trait Queue: Send + Sync {
 }
 
 /// What the bug lane needs beyond its five ports to carry out an undo (ADR-0034).
-pub trait Undo: Send + Sync {}
+#[async_trait]
+pub trait Undo: Send + Sync {
+    /// Open one pull request from `undo/<decision>` that reverts `merged`.
+    async fn revert(&self, repo: &RepoRef, decision: i64, merged: &[MergedPull]) -> Result<Revert>;
+    /// Force `branch` back to the commit `head`.
+    async fn put_back(&self, repo: &RepoRef, branch: &str, head: &str) -> Result<()>;
+    /// Apply the change of `head`, which was merged as `merge_sha`, on the fresh branch
+    /// `branch` from the default branch, and push it. Returns the new head; the inner `Err`
+    /// says why the change does not apply.
+    async fn reapply(
+        &self,
+        repo: &RepoRef,
+        head: &str,
+        merge_sha: &str,
+        branch: &str,
+    ) -> Result<std::result::Result<String, String>>;
+    async fn reopen_issue(&self, repo: &RepoRef, issue: i32) -> Result<()>;
+    /// Remove the container of the step run with the id `run`.
+    async fn remove_container(&self, run: &str) -> Result<()>;
+}
 
 /// An answer to an Inbox item: one of its options, the note that went with it and who gave
 /// it (F179).

@@ -11,6 +11,8 @@ use crate::question;
 use crate::store::{self, Bug, State};
 use crate::testid;
 use anyhow::{Context, Result};
+use b42_auto::classify::{Case, Thing};
+use b42_auto::undo::{Containers, MergedPull, Revert, Reverter, Work as UndoWork};
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -55,11 +57,42 @@ pub struct Lane {
     /// When each (bug, commit) was first seen waiting for CI. Lost on a
     /// restart, which only restarts the wait.
     ci_waits: Mutex<HashMap<(i64, String), Instant>>,
+    /// Without it the lane carries out no undo.
+    undo: Option<Arc<dyn Undo>>,
+}
+
+/// What `bugs.input` holds from before an undo stops anything until the bug is rewound, so
+/// that a rewind that failed or was cut off is done by a later tick.
+const UNDOING: &str = "undo of decision ";
+
+/// The undo port as the shared `carry` takes it.
+struct UndoOf<'a> {
+    port: &'a dyn Undo,
+    repo: &'a RepoRef,
+}
+
+impl Reverter for UndoOf<'_> {
+    async fn revert(&self, decision: i64, merged: &[MergedPull]) -> Result<Revert> {
+        self.port.revert(self.repo, decision, merged).await
+    }
+}
+
+impl Containers for UndoOf<'_> {
+    async fn remove(&self, container: &str) -> Result<()> {
+        self.port.remove_container(container).await
+    }
+}
+
+/// The part of `text` between `before` and `after`.
+fn between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str> {
+    let rest = text.split_once(before)?.1;
+    Some(rest.split_once(after)?.0)
 }
 
 const RETRY: &str = "retry";
 const DROP: &str = "drop";
 const DROPPED: &str = "dropped";
+const SEND_BACK: &str = "send back";
 
 /// What a fix changed: the commit subjects and the files, for the note that closes the issue.
 fn fix_summary(commits: &[CommitInfo]) -> String {
@@ -119,6 +152,7 @@ impl Lane {
             ports,
             now: Arc::new(Instant::now),
             ci_waits: Mutex::new(HashMap::new()),
+            undo: None,
         }
     }
 
@@ -129,8 +163,200 @@ impl Lane {
     }
 
     /// The port an open undo is carried out with (F179).
-    pub fn with_undo(self, undo: Arc<dyn Undo>) -> Lane {
-        todo!()
+    pub fn with_undo(mut self, undo: Arc<dyn Undo>) -> Lane {
+        self.undo = Some(undo);
+        self
+    }
+
+    pub fn has_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    /// The lane's code host, for a port built beside it.
+    pub fn code(&self) -> Arc<dyn CodeHost> {
+        self.ports.code.clone()
+    }
+
+    /// Carry out the bug's open undo in place of its tick (ADR-0034); `None` when there is
+    /// none.
+    async fn undo_tick(
+        &self,
+        undo: &dyn Undo,
+        bug: &mut Bug,
+        repo: &RepoRef,
+    ) -> Result<Option<Outcome>> {
+        let marked = bug
+            .input
+            .as_deref()
+            .and_then(|i| i.strip_prefix(UNDOING))
+            .and_then(|n| n.parse::<i64>().ok());
+        let decision = match marked {
+            Some(decision) => decision,
+            None => match b42_auto::undo::open(&self.pool, &Thing::Bug(bug.id)).await? {
+                Some(decision) => decision,
+                None => return Ok(None),
+            },
+        };
+        let mut state = self.undo_state(decision).await?;
+        if matches!(state.as_str(), "requested" | "reverting") {
+            // The queue may have merged with the merge commit not yet recorded.
+            if bug.merge_sha.is_none()
+                && let (Some(id), Some(pr)) = (bug.queue_entry_id, bug.pr_number)
+                && self.ports.queue.entry(id).await?.state == QueueState::Merged
+            {
+                match self.ports.code.pr_merge_sha(repo, pr).await? {
+                    Some(sha) => bug.merge_sha = Some(sha),
+                    None => return Ok(Some(Outcome::Waiting)),
+                }
+            }
+            bug.input = Some(format!("{UNDOING}{decision}"));
+            store::save(&self.pool, bug).await?;
+            let running: Option<i64> = sqlx::query_scalar(
+                "select id from step_runs where bug_id = $1 and status = 'running'
+                 order by id desc limit 1",
+            )
+            .bind(bug.id)
+            .fetch_optional(&self.pool)
+            .await?;
+            let work = UndoWork {
+                queue_entry: bug.queue_entry_id,
+                items: bug.inbox_item_id.into_iter().collect(),
+                container: running.map(|id| id.to_string()),
+                merged: match (bug.pr_number, &bug.merge_sha) {
+                    (Some(number), Some(sha)) => vec![MergedPull {
+                        number,
+                        sha: sha.clone(),
+                    }],
+                    _ => Vec::new(),
+                },
+            };
+            let port = UndoOf { port: undo, repo };
+            b42_auto::undo::carry(&self.pool, repo.id, decision, &work, &port, &port).await?;
+            state = self.undo_state(decision).await?;
+        }
+        match state.as_str() {
+            "done" => self.rewind(undo, bug, repo, decision).await?,
+            // The owner finishes by hand; the Inbox says so.
+            "failed" => bug.input = None,
+            _ => return Ok(Some(Outcome::Waiting)),
+        }
+        store::save(&self.pool, bug).await?;
+        Ok(Some(Outcome::Advanced))
+    }
+
+    async fn undo_state(&self, decision: i64) -> Result<String> {
+        sqlx::query_scalar("select state from auto_undos where decision = $1")
+            .bind(decision)
+            .fetch_one(&self.pool)
+            .await
+            .context("cannot read the undo request")
+    }
+
+    /// Take the bug back to where the undone decision's question is asked.
+    async fn rewind(
+        &self,
+        undo: &dyn Undo,
+        bug: &mut Bug,
+        repo: &RepoRef,
+        decision: i64,
+    ) -> Result<()> {
+        let (case, answer, head, asked): (String, String, Option<String>, String) = sqlx::query_as(
+            "select item_case, answer, head, asked from auto_decisions where number = $1",
+        )
+        .bind(decision)
+        .fetch_one(&self.pool)
+        .await
+        .context("cannot read the undone decision")?;
+        let retry = case == b42_auto::review::case_name(Case::Retry);
+        // The exception as it was raised: its title, then its body.
+        let (title, body) = asked.split_once("\n\n").unwrap_or((&asked, ""));
+        let resume = between(body, "the work of the `", "` state ran").unwrap_or("red");
+        let judged = if !retry {
+            Some(head.context("the undone decision names no judged head")?)
+        } else if resume == State::Recorded.as_str() {
+            None
+        } else {
+            head.or_else(|| bug.red_sha.clone())
+        };
+        let merged = bug.merge_sha.clone();
+        if merged.is_some() {
+            undo.reopen_issue(repo, bug.issue_number).await?;
+        }
+        let mut new_head = None;
+        let mut conflict = None;
+        if let Some(judged) = &judged {
+            if let Some(merge) = &merged {
+                let fresh = format!("bug/{}-undo-{decision}", bug.issue_number);
+                match undo.reapply(repo, judged, merge, &fresh).await? {
+                    Ok(sha) => {
+                        bug.branch = Some(fresh);
+                        new_head = Some(sha);
+                    }
+                    Err(why) => conflict = Some(why),
+                }
+            } else if let Some(branch) = &bug.branch {
+                undo.put_back(repo, branch, judged).await?;
+                new_head = Some(judged.clone());
+            }
+        }
+        if merged.is_some() {
+            bug.pr_number = None;
+        }
+        bug.merge_sha = None;
+        bug.queue_entry_id = None;
+        bug.inbox_item_id = None;
+        bug.resume_state = None;
+        bug.retries = 0;
+        bug.queue_retries = 0;
+        bug.input = None;
+        bug.green_ci_url = None;
+        if answer == SEND_BACK {
+            bug.owner_note = None;
+            bug.owner_new_tests = Vec::new();
+            bug.owner_test_added = false;
+        }
+        if let Some(why) = conflict {
+            let text =
+                format!("Undo of decision {decision}: the change does not apply again.\n\n{why}");
+            self.raise_with(bug, State::Red, "undo needs manual completion", text, false)
+                .await?;
+            return Ok(());
+        }
+        // Whether the judged head is the reproduce commit alone, with no fix on it.
+        let only_red = judged == bug.red_sha;
+        if judged.is_none() {
+            bug.red_sha = None;
+        } else if only_red {
+            bug.red_sha = new_head.clone();
+        }
+        if retry {
+            bug.green_sha = if only_red { None } else { new_head };
+            let id = self
+                .ports
+                .inbox
+                .raise_exception(
+                    &format!("bug #{}", bug.issue_number),
+                    title,
+                    body,
+                    &[RETRY, DROP],
+                )
+                .await?;
+            bug.inbox_item_id = Some(id);
+            bug.resume_state = Some(resume.into());
+            bug.detail = between(body, "The error text:\n\n", "\n\nWhat each option does:")
+                .unwrap_or_default()
+                .into();
+            bug.set_state(State::Exception);
+        } else {
+            bug.green_sha = new_head;
+            // A fresh branch has to be proven green; the judged head was already.
+            bug.set_state(if merged.is_some() {
+                State::Fixing
+            } else {
+                State::Green
+            });
+        }
+        Ok(())
     }
 
     async fn repo(&self, id: i64) -> Result<RepoRef> {
@@ -180,6 +406,11 @@ impl Lane {
             .await?
             .with_context(|| format!("no bug {bug_id}"))?;
         let repo = self.repo(bug.repo_id).await?;
+        if let Some(undo) = &self.undo
+            && let Some(out) = self.undo_tick(&**undo, &mut bug, &repo).await?
+        {
+            return Ok(out);
+        }
         if bug.state()? != State::Done
             && !bug.dropped()
             && self.close_if_issue_closed(&mut bug, &repo).await?
@@ -1425,6 +1656,18 @@ impl Lane {
         };
         match answer.option.as_str() {
             RETRY => {
+                // bureau42's retry can be undone: record the head it was judged on, before
+                // the rerun moves the branch.
+                if answer.author.unconfirmed {
+                    sqlx::query(
+                        "update auto_decisions set head = $2
+                         where item_id = $1 and item_case = 'retry' and head is null",
+                    )
+                    .bind(item)
+                    .bind(bug.green_sha.as_ref().or(bug.red_sha.as_ref()))
+                    .execute(&self.pool)
+                    .await?;
+                }
                 let resume = bug.resume_state.take().unwrap_or_else(|| "red".into());
                 bug.input = Some(retry_input(std::mem::take(&mut bug.detail), &answer));
                 bug.retries = 0;
