@@ -38,6 +38,63 @@ pub trait StepGate: Send + Sync {
     }
 }
 
+/// What the feature lane needs to carry out an undo (ADR-0034).
+///
+/// The methods have the form `#[async_trait]` expands to, as [`StepGate`]'s.
+pub trait UndoHost: Send + Sync {
+    /// One pull request that reverts `merged` (oldest first), from `undo/<decision>`.
+    fn revert<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        repo: &'life1 RepoRef,
+        decision: i64,
+        merged: &'life2 [b42_auto::undo::MergedPull],
+    ) -> Pin<Box<dyn Future<Output = Result<b42_auto::undo::Revert>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait;
+
+    /// Remove a running container.
+    fn remove_container<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        container: &'life1 str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Nothing was merged: the remote `branch` goes back to the judged commit `head`.
+    fn restore_branch<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        repo: &'life1 RepoRef,
+        branch: &'life2 str,
+        head: &'life3 str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait;
+
+    /// After a revert: `branch` starts afresh from the default branch, with the change of the
+    /// judged commit `head` applied again.
+    fn reapply_branch<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        repo: &'life1 RepoRef,
+        branch: &'life2 str,
+        head: &'life3 str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait;
+}
+
 #[async_trait]
 pub trait FeatureForge: Send + Sync {
     /// Open issues (not pull requests) labelled `feature`.
