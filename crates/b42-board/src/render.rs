@@ -191,24 +191,31 @@ fn limit_lines(limits: &Limits, width: usize) -> Vec<Line<'static>> {
             budget.is_some_and(|b| spent >= b),
         )
     };
-    [
-        (claude, claude_waits),
-        spend("month", codex.month_usd, Some(codex.month_budget_usd)),
-        spend("today", codex.day_usd, codex.day_budget_usd),
-    ]
-    .into_iter()
-    .flat_map(|(mut text, waits)| {
-        let style = if waits {
-            text.push_str(" (runs wait)");
-            fg(RED).add_modifier(Modifier::BOLD)
-        } else {
-            fg(TEXT)
-        };
-        wrap(&text, width)
-            .into_iter()
-            .map(move |l| Line::styled(l, style))
-    })
-    .collect()
+    let mut lines = vec![(claude, claude_waits)];
+    if let Some(plan) = codex.plan {
+        lines.push((plan.text("codex"), plan.held()));
+    } else {
+        lines.push(spend(
+            "month",
+            codex.month_usd,
+            Some(codex.month_budget_usd),
+        ));
+        lines.push(spend("today", codex.day_usd, codex.day_budget_usd));
+    }
+    lines
+        .into_iter()
+        .flat_map(|(mut text, waits)| {
+            let style = if waits {
+                text.push_str(" (runs wait)");
+                fg(RED).add_modifier(Modifier::BOLD)
+            } else {
+                fg(TEXT)
+            };
+            wrap(&text, width)
+                .into_iter()
+                .map(move |l| Line::styled(l, style))
+        })
+        .collect()
 }
 
 pub struct Screen<'a>(pub &'a App);

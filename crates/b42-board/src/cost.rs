@@ -125,6 +125,7 @@ impl Outcome {
 /// The Codex spend of this month and of today against the budgets (#190), in dollars.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Codex {
+    pub plan: Option<b42_store::usage::RunWindow>,
     pub month_usd: f64,
     pub day_usd: f64,
     pub month_budget_usd: f64,
@@ -135,12 +136,22 @@ pub struct Codex {
 impl Codex {
     /// Whether the spend used up a budget, so that new Codex runs wait.
     pub fn full(&self) -> bool {
+        if let Some(plan) = self.plan {
+            return plan.held();
+        }
         self.month_usd >= self.month_budget_usd
             || self.day_budget_usd.is_some_and(|b| self.day_usd >= b)
     }
 
     /// `codex month $1.25 of $10.00 · today $1.25 of $1.00 (runs wait)`.
     pub fn text(&self) -> String {
+        if let Some(plan) = self.plan {
+            let mut text = plan.text("codex");
+            if plan.held() {
+                text.push_str(" (runs wait)");
+            }
+            return text;
+        }
         let part = |spend: f64, budget: Option<f64>| match budget {
             Some(b) if spend >= b => format!("${spend:.2} of ${b:.2} (runs wait)"),
             Some(b) => format!("${spend:.2} of ${b:.2}"),

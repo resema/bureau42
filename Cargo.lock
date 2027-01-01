@@ -217,6 +217,7 @@ dependencies = [
  "b42-agent-claude",
  "b42-agent-codex",
  "b42-runner",
+ "b42-store",
  "serde",
  "toml",
 ]

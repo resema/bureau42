@@ -94,7 +94,7 @@ pub async fn judge(conn: &mut PgConnection, step: &str, model: Option<&str>) -> 
              select coalesce((select name from pg_timezone_names where name = $1), 'UTC') as zone), \
          runs as ( \
              select cost_usd, started_at, \
-                    status = 'running' \
+                    status = 'running' and not counted_plan \
                     and started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes' as in_flight \
              from step_runs where agent = 'codex') \
          select coalesce(sum(cost_usd) filter (where not in_flight and started_at >= \

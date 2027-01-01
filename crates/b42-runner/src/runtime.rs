@@ -9,11 +9,15 @@ use tokio::process::{Child, ChildStdout, Command};
 
 /// A value that never shows in `Debug` or `Display`.
 #[derive(Clone)]
-pub struct Secret(String);
+pub struct Secret(String, Vec<String>);
 
 impl Secret {
     pub fn new(s: impl Into<String>) -> Self {
-        Secret(s.into())
+        Secret(s.into(), vec![])
+    }
+    pub fn with_forms(mut self, forms: Vec<String>) -> Self {
+        self.1 = forms;
+        self
     }
     pub fn expose(&self) -> &str {
         &self.0
@@ -23,7 +27,12 @@ impl Secret {
         if self.0.is_empty() {
             text.to_owned()
         } else {
-            text.replace(&self.0, "<redacted>")
+            self.1
+                .iter()
+                .filter(|s| !s.is_empty())
+                .fold(text.replace(&self.0, "<redacted>"), |t, s| {
+                    t.replace(s, "<redacted>")
+                })
         }
     }
 }

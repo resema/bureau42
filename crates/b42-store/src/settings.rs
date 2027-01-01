@@ -226,6 +226,31 @@ fn is_host_name(host: &str) -> bool {
     host.len() <= 253 && host.split('.').all(label) && !host.rsplit('.').next().is_some_and(number)
 }
 
+/// Host-selected credential and fallback guard for one CLI.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "auth", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Login {
+    ApiKey {},
+    Plan {
+        runs: std::num::NonZeroU32,
+        hours: std::num::NonZeroU32,
+    },
+}
+
+pub fn logins() -> Result<BTreeMap<String, Login>> {
+    read(|text| {
+        let Some(agent) = settings_in(text)?._agent else {
+            return Ok(BTreeMap::new());
+        };
+        Ok(agent
+            .get("login")
+            .cloned()
+            .map(toml::Value::try_into)
+            .transpose()?
+            .unwrap_or_default())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

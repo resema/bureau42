@@ -314,7 +314,13 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
     let billed = agent.capabilities().billed_per_token;
-    if billed {
+    let window = agent.run_window();
+    if let Some(limit) = window {
+        if let Some(why) = usage::judge_runs(&mut *pool.begin().await?, agent.id().0, limit).await?
+        {
+            return Err(RunnerError::Budget(why).into());
+        }
+    } else if billed {
         let mut tx = pool.begin().await?;
         let early = judge_budget(&mut tx, &req.spec).await?;
         tx.rollback().await?;
@@ -421,7 +427,13 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let mut tx = pool.begin().await?;
     // The budget or the guard, for a billed or another CLI. A billed run gets its price and
     // the spend expected of it.
-    let room: Result<Option<(Price, f64)>> = if billed {
+    let room: Result<Option<(Price, f64)>> = if let Some(limit) = window {
+        match usage::judge_runs(&mut tx, agent.id().0, limit).await {
+            Ok(None) => Ok(None),
+            Ok(Some(why)) => Err(RunnerError::Budget(why).into()),
+            Err(e) => Err(e),
+        }
+    } else if billed {
         match judge_budget(&mut tx, spec).await {
             Ok(budget::Judgment::Start {
                 price,
@@ -470,8 +482,8 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
         "insert into step_runs \
              ({owner_col}, step, input_hash, status, model, session_id, story_id, agent, \
-              cost_usd, cost_estimated) \
-         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9) returning id"
+              cost_usd, cost_estimated, counted_plan) \
+         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9, $10) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -482,6 +494,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     .bind(agent.id().0)
     .bind(room.map(|(_, expected)| expected))
     .bind(price.is_some())
+    .bind(window.is_some())
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {
@@ -643,7 +656,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     };
     launch.install(&home_dir)?;
 
-    let token = tokens.token()?;
+    let token = match agent.run_login()? {
+        Some(login) => Secret::new(login),
+        None => tokens.token()?,
+    };
+    let forms = agent.login_forms(token.expose());
+    let token = token.with_forms(forms);
     *token_out = Some(token.clone());
     let container = ContainerSpec {
         name: container_name(run_id),
@@ -880,7 +898,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let proposal = (restriction_kept && reason.is_none())
         .then(|| read_proposal(&work_dir))
         .flatten()
-        .filter(|p| !p.contains(token.expose()));
+        .filter(|p| token.redact(p) == **p);
 
     Ok(StepOutcome {
         proposal,
