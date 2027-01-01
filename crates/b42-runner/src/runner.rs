@@ -44,8 +44,10 @@ pub struct StepOutcome {
     pub run_id: i64,
     /// `succeeded` or `failed`.
     pub status: String,
-    /// `budget`, `timeout`, `usage-limit`, `agent-error` or None.
+    /// `budget`, `timeout`, `usage-limit`, `rate-limit`, `agent-error` or None.
     pub exit_reason: Option<String>,
+    /// The CLI's own message of its failure (token redacted).
+    pub agent_error: Option<String>,
     pub base_sha: String,
     /// Along the first parent, newest first.
     pub commits: Vec<Commit>,
@@ -129,7 +131,8 @@ async fn typed_text_of_last_run(pool: &PgPool, spec: &StepSpec) -> Result<Option
     };
     let row: Option<(i64, Option<String>)> = sqlx::query_as(&format!(
         "select id, typed_text from step_runs where {owner_col} = $1 and step = $2 and story_id is not distinct from $3 \
-         and (exit_reason is distinct from 'usage-limit' or trim(coalesce(typed_text, '')) <> '') \
+         and (coalesce(exit_reason, '') not in ('usage-limit', 'rate-limit') \
+              or trim(coalesce(typed_text, '')) <> '') \
          order by id desc limit 1"
     ))
     .bind(owner_id)
@@ -253,7 +256,7 @@ async fn same_input(
 ) -> Result<Option<i64>> {
     sqlx::query_scalar(&format!(
         "select id from step_runs where {owner_col} = $1 and step = $2 and input_hash = $3 \
-         and exit_reason is distinct from 'usage-limit'"
+         and coalesce(exit_reason, '') not in ('usage-limit', 'rate-limit')"
     ))
     .bind(owner_id)
     .bind(step.as_str())
@@ -868,6 +871,19 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     if reason.is_none() && exit.code != 0 && !stopped_idle {
         reason = Some("agent-error");
     }
+    let failure = decoder.failure();
+    // #403: such a limit frees in seconds, so the run is no failure: the step waits.
+    if reason == Some("agent-error") && failure.as_ref().is_some_and(|f| f.rate_limited) {
+        reason = Some("rate-limit");
+    }
+    let agent_error = failure.map(|f| token.redact(&f.message));
+    // #403: a run that broke off has not reported its tokens; the CLI may have kept them.
+    if reason.is_some()
+        && let Some(kept) = decoder.session_usage(&home_dir)
+        && kept.total_tokens() > usage.total_tokens()
+    {
+        *usage = kept;
+    }
     let agent_stderr = token.redact(&exit.stderr_tail);
     let status = if reason.is_some() {
         "failed"
@@ -930,6 +946,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         run_id,
         status: status.to_owned(),
         exit_reason: reason.map(str::to_owned),
+        agent_error,
         base_sha: base_sha.to_owned(),
         commits,
         merge_head,

@@ -41,17 +41,88 @@ pub struct TestChange {
     pub questions: Vec<String>,
     /// The files they name: all a run may change.
     pub files: Vec<String>,
+    /// Bug #393: the questions and answers of those Resolve asked; when there are any, Build
+    /// runs after the change, with this as its input.
+    pub then_build: Option<String>,
 }
 
-/// The test change questions of `work` that no run has made yet, asked by Build or Fix, each
-/// with whether the owner answered it and said yes. A yes of bureau42 counts only once the
-/// owner kept its decision (bug #384).
+/// Bug #393: what the owner's yes to a Resolve question sends the story back for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendBack {
+    /// The questions to record as acted on now; a test change is recorded when it is made.
+    pub items: Vec<i64>,
+    /// The approved questions with their answers: the next step's input.
+    pub text: String,
+}
+
+/// Whether a question asks to send the story back: `back to Test` or `back to Build`, with or
+/// without an article.
+fn asks_back(question: &str) -> bool {
+    let lower = question.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !matches!(*w, "a" | "an" | "the"))
+        .collect();
+    words
+        .windows(3)
+        .any(|w| w[0] == "back" && w[1] == "to" && matches!(w[2], "test" | "build"))
+}
+
+/// The Resolve questions of `work` that the owner approved with a yes, that send the story back
+/// and that no step has acted on yet.
+pub async fn resolve_send_back(pool: &sqlx::PgPool, work: &Work) -> Result<Option<SendBack>> {
+    let (bug, feature, story, _) = key(work);
+    let rows: Vec<Row> = sqlx::query_as(
+        "select q.inbox_item_id as item, q.step, q.question, q.branch, q.path, i.answer, i.note \
+         from questions q join inbox_items i on i.id = q.inbox_item_id \
+         where q.applied_at is null and q.step = 'resolve' \
+         and q.bug_id is not distinct from $1 and q.feature_id is not distinct from $2 \
+         and q.story_id is not distinct from $3 order by q.inbox_item_id",
+    )
+    .bind(bug)
+    .bind(feature)
+    .bind(story)
+    .fetch_all(pool)
+    .await
+    .context("cannot read the Resolve questions")?;
+    let mut back = Vec::new();
+    for r in rows {
+        if (test_change_path(&r.question).is_some() || asks_back(&r.question))
+            && r.approved(pool).await?
+        {
+            back.push(r);
+        }
+    }
+    if back.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(SendBack {
+        items: back
+            .iter()
+            .filter(|r| test_change_path(&r.question).is_none())
+            .map(|r| r.item)
+            .collect(),
+        text: sent_back_text(back.iter()),
+    }))
+}
+
+fn sent_back_text<'a>(rows: impl Iterator<Item = &'a Row>) -> String {
+    let blocks: Vec<String> = rows.map(block).collect();
+    format!(
+        "The owner sent the story back from Resolve.\n\n{}",
+        blocks.join("\n\n")
+    )
+}
+
+/// The test change questions of `work` that no run has made yet, asked by Build, Fix or
+/// Resolve, each with whether the owner answered it and said yes. A yes of bureau42 counts only
+/// once the owner kept its decision (bug #384).
 async fn test_change_rows(pool: &sqlx::PgPool, work: &Work) -> Result<Vec<(Row, bool)>> {
     let (bug, feature, story, _) = key(work);
     let rows: Vec<Row> = sqlx::query_as(
         "select q.inbox_item_id as item, q.step, q.question, q.branch, q.path, i.answer, i.note \
          from questions q join inbox_items i on i.id = q.inbox_item_id \
-         where q.applied_at is null and q.step in ('build', 'fix') \
+         where q.applied_at is null and q.step in ('build', 'fix', 'resolve') \
          and q.bug_id is not distinct from $1 and q.feature_id is not distinct from $2 \
          and q.story_id is not distinct from $3 order by q.inbox_item_id",
     )
@@ -66,12 +137,7 @@ async fn test_change_rows(pool: &sqlx::PgPool, work: &Work) -> Result<Vec<(Row, 
         if test_change_path(&r.question).is_none() {
             continue;
         }
-        let yes = r.answer.as_deref() == Some(ANSWER)
-            && r.note.as_deref().is_some_and(says_yes)
-            && !answered_by(pool, r.item)
-                .await
-                .context("cannot read who answered a test change question")?
-                .unconfirmed;
+        let yes = r.approved(pool).await?;
         changes.push((r, yes));
     }
     Ok(changes)
@@ -94,7 +160,10 @@ pub async fn approved_test_change(pool: &sqlx::PgPool, work: &Work) -> Result<Op
         .collect();
     files.sort();
     files.dedup();
+    let resolve: Vec<&Row> = rows.iter().filter(|r| r.step == "resolve").collect();
+    let then_build = (!resolve.is_empty()).then(|| sent_back_text(resolve.into_iter()));
     Ok(Some(TestChange {
+        then_build,
         items: rows.iter().map(|r| r.item).collect(),
         questions: rows.into_iter().map(|r| r.question).collect(),
         files,
@@ -439,6 +508,17 @@ struct Row {
 }
 
 impl Row {
+    /// Whether the owner answered and said yes; a yes of bureau42 that the owner has not kept
+    /// is not the owner's (bug #384).
+    async fn approved(&self, pool: &sqlx::PgPool) -> Result<bool> {
+        Ok(self.answer.as_deref() == Some(ANSWER)
+            && self.note.as_deref().is_some_and(says_yes)
+            && !answered_by(pool, self.item)
+                .await
+                .context("cannot read who answered a question")?
+                .unconfirmed)
+    }
+
     fn same_handoff(&self, other: &Row) -> bool {
         (&self.step, &self.branch, &self.path) == (&other.step, &other.branch, &other.path)
     }
@@ -672,6 +752,24 @@ mod tests {
             "TEST CHANGE: the test of a:2 is wrong",
         ] {
             assert_eq!(test_change_path(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn bug393_a_question_that_asks_back_to_test_or_build_is_a_send_back() {
+        for q in [
+            "May this go back to Build to correct the writer?",
+            "May the story go back to a Test step, then Build?",
+            "Send it back to the `Test` step?",
+        ] {
+            assert!(asks_back(q), "{q}");
+        }
+        for q in [
+            "Which side wins?",
+            "Go back to testing the old way?",
+            "Build it?",
+        ] {
+            assert!(!asks_back(q), "{q}");
         }
     }
 

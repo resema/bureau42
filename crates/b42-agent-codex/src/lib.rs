@@ -6,6 +6,7 @@
 pub mod decode;
 pub mod launch;
 pub mod render;
+mod session;
 
 use anyhow::{Result, bail};
 use b42_agent::{
