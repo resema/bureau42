@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use b42_bug::ports::Step;
 use b42_bug::ports::{Issue, RepoRef};
 use b42_inbox::{Answered, Author, author_words, store};
+use b42_store::agent_choice::Target;
 use sqlx::PgPool;
 use std::pin::Pin;
 
@@ -20,6 +21,77 @@ pub trait StepGate: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'async_trait>>
     where
         'life0: 'async_trait,
+        Self: 'async_trait;
+
+    /// [`StepGate::waits`] for the run of one feature, story or bug: the gate judges the limit
+    /// of the agent chosen for it (F407). Default: the step alone.
+    fn waits_of<'life0, 'async_trait>(
+        &'life0 self,
+        step: Step,
+        _of: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        self.waits(step)
+    }
+}
+
+/// What the feature lane needs to carry out an undo (ADR-0034).
+///
+/// The methods have the form `#[async_trait]` expands to, as [`StepGate`]'s.
+pub trait UndoHost: Send + Sync {
+    /// One pull request that reverts `merged` (oldest first), from `undo/<decision>`.
+    fn revert<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        repo: &'life1 RepoRef,
+        decision: i64,
+        merged: &'life2 [b42_auto::undo::MergedPull],
+    ) -> Pin<Box<dyn Future<Output = Result<b42_auto::undo::Revert>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait;
+
+    /// Remove a running container.
+    fn remove_container<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        container: &'life1 str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Nothing was merged: the remote `branch` goes back to the judged commit `head`.
+    fn restore_branch<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        repo: &'life1 RepoRef,
+        branch: &'life2 str,
+        head: &'life3 str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait;
+
+    /// After a revert: `branch` starts afresh from the default branch, with the change of the
+    /// judged commit `head` applied again.
+    fn reapply_branch<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        repo: &'life1 RepoRef,
+        branch: &'life2 str,
+        head: &'life3 str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
         Self: 'async_trait;
 }
 

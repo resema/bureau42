@@ -688,7 +688,12 @@ impl FeatureLane {
 
     /// Why T2 cannot auto-pass (SYS-23); empty when it can. The daemon
     /// checks it on the pull request's files and `stories.toml`, not an agent.
-    async fn t2_reasons(&self, f: &Feature, repo: &RepoRef, check: Note) -> Result<T2Facts> {
+    pub(crate) async fn t2_reasons(
+        &self,
+        f: &Feature,
+        repo: &RepoRef,
+        check: Note,
+    ) -> Result<T2Facts> {
         let n = f.issue_number;
         let pr = f.pr_number.context("cut without a pull request")?;
         let adr_dir = Layout::default().adr_dir;

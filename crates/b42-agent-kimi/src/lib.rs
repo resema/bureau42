@@ -3,6 +3,8 @@
 //! container being the sandbox. Facts about Kimi come from `kimi --help` (2.11.1) on this
 //! machine, one real recorded run (see `tests/fixtures/`) and the public docs cited in
 //! `launch` and `decode`. Anything not seen on a real run is marked `ASSUMPTION`.
+//! The plan route (F404, the membership login) passes the host login's access token per run,
+//! through the child's environment only; the refresh token stays on the host.
 
 pub mod decode;
 pub mod launch;
@@ -30,9 +32,39 @@ pub const DEFAULT_MODEL: &str = "";
 /// Kimi has no effort flag (`kimi --help` 2.11.1 shows none); empty leaves nothing to pass.
 pub const DEFAULT_EFFORT: &str = "";
 
-pub struct KimiAgent;
+pub struct KimiAgent {
+    window: Option<(u32, u32)>,
+}
+
+// Preserve the unit adapter spelling for existing API-key callers.
+#[allow(non_upper_case_globals)]
+pub const KimiAgent: KimiAgent = KimiAgent { window: None };
+
+impl KimiAgent {
+    /// The plan route: the Kimi membership login, with a local rolling limit of `runs` starts
+    /// over `hours` (F404; the stream reports no plan share, so a local limit counts starts).
+    pub fn plan(runs: u32, hours: u32) -> Self {
+        Self {
+            window: Some((runs, hours)),
+        }
+    }
+}
+
+mod login;
 
 impl AgentCli for KimiAgent {
+    fn with_plan(&self, runs: u32, hours: u32) -> Option<std::sync::Arc<dyn AgentCli>> {
+        Some(std::sync::Arc::new(Self::plan(runs, hours)))
+    }
+
+    fn run_window(&self) -> Option<(u32, u32)> {
+        self.window
+    }
+
+    fn run_login(&self) -> Result<Option<String>> {
+        self.window.map(|_| login::snapshot()).transpose()
+    }
+
     fn id(&self) -> AgentId {
         AgentId("kimi")
     }
@@ -43,7 +75,7 @@ impl AgentCli for KimiAgent {
             permission_prompts: false,
             usage_readings: false,
             chooses_session_id: false,
-            billed_per_token: true,
+            billed_per_token: self.window.is_none(),
         }
     }
 
@@ -52,10 +84,15 @@ impl AgentCli for KimiAgent {
     }
 
     fn api_hosts(&self) -> &'static [&'static str] {
-        &["api.moonshot.ai"]
+        if self.window.is_some() {
+            &["api.kimi.ai", "auth.kimi.ai"]
+        } else {
+            &["api.moonshot.ai"]
+        }
     }
 
-    /// The API key is one plain string: no further form.
+    /// The API key is one plain string, and so is the plan login's access token: the value the
+    /// runner passes is all a push scan needs, so there are no further forms either way.
     fn login_forms(&self, _login: &str) -> Vec<String> {
         Vec::new()
     }
@@ -64,14 +101,26 @@ impl AgentCli for KimiAgent {
         if mode == RunMode::Interactive {
             bail!("the kimi adapter runs headless only; set B42_RUN_MODE=headless");
         }
-        Ok(Launch {
+        let launch = Launch {
             command: launch::print_command(&req.model),
             dirs: vec![],
-            files: vec![launch::config_file(), launch::prompt_file(&req.prompt)],
-        })
+            files: if self.window.is_some() {
+                vec![launch::plan_config_file(), launch::prompt_file(&req.prompt)]
+            } else {
+                vec![launch::config_file(), launch::prompt_file(&req.prompt)]
+            },
+        };
+        Ok(launch)
     }
 
     fn credential(&self) -> CredentialSpec {
+        if self.window.is_some() {
+            return CredentialSpec {
+                env: login::ENV,
+                keychain_item: "unused-host-login",
+                label: "Kimi membership login",
+            };
+        }
         CredentialSpec {
             env: KEY_ENV,
             keychain_item: KEYCHAIN_ITEM,

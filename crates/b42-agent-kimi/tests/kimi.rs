@@ -191,3 +191,109 @@ fn the_home_config_reads_the_key_from_the_env_and_names_the_default_model() {
     // The key itself is never in a file.
     assert!(!config_setting("providers.moonshot.api_key").is_some());
 }
+
+fn plan_launch(model: &str) -> b42_agent::Launch {
+    KimiAgent::plan(2, 5)
+        .launch(&req(model), RunMode::Headless)
+        .unwrap()
+}
+
+fn plan_config(launch: &b42_agent::Launch) -> &str {
+    &launch
+        .files
+        .iter()
+        .find(|f| f.rel.as_os_str() == ".kimi-code/config.toml")
+        .expect("the plan run gets a Kimi config (.kimi-code/config.toml)")
+        .content
+}
+
+#[test]
+fn plan_runs_the_membership_config_with_the_plain_argv() {
+    let l = plan_launch("");
+    // The plan route differs from the API route only in the home config; the argv is the same
+    // verified `kimi -p` command (no wrapper: the credential is the environment only).
+    assert_eq!(
+        l.command,
+        [
+            "kimi",
+            "-p",
+            "--file",
+            "/home/agent/.kimi-code/prompt.md",
+            "--output-format",
+            "stream-json",
+        ]
+        .map(String::from)
+        .to_vec(),
+        "{:?}",
+        l.command
+    );
+    // No secret and no credential variable's name on the argv.
+    let argv = l.command.join(" ");
+    assert!(!argv.contains("B42_KIMI_LOGIN"), "{argv}");
+    let files: Vec<_> = l.files.iter().map(|f| f.rel.as_os_str()).collect();
+    assert_eq!(
+        files,
+        [".kimi-code/config.toml", ".kimi-code/prompt.md"]
+            .map(std::ffi::OsStr::new)
+            .to_vec()
+    );
+}
+
+#[test]
+fn the_plan_config_declares_the_managed_provider_without_a_key() {
+    let launch = plan_launch("");
+    let config = plan_config(&launch);
+    assert!(
+        config.contains("base_url = \"https://api.kimi.ai/coding/v1\""),
+        "{config}"
+    );
+    assert!(
+        config.contains("api_key_env = \"B42_KIMI_LOGIN\""),
+        "{config}"
+    );
+    assert!(
+        config.contains("default_model = \"kimi-code/kimi-for-coding\""),
+        "{config}"
+    );
+    // The credential is the run's environment only: no key in the config, and no OAuth file
+    // storage (the CLI derives the credential file's name from the machine and would not find
+    // a copied one in a container — verified on a real run, 2027-01-01).
+    assert!(!config.contains("api_key ="), "{config}");
+    assert!(!config.contains("oauth"), "{config}");
+}
+
+#[test]
+fn plan_capabilities_credential_and_hosts_describe_the_membership() {
+    let p = KimiAgent::plan(2, 5);
+    let c = p.capabilities();
+    assert!(!c.billed_per_token, "{c:?}"); // a run asks the plan window, not the money budget
+    assert!(!c.interactive && !c.permission_prompts);
+    assert_eq!(p.run_window(), Some((2, 5)));
+    assert!(KimiAgent.run_window().is_none());
+    assert!(KimiAgent.capabilities().billed_per_token);
+
+    let cred = p.credential();
+    assert_eq!(cred.env, "B42_KIMI_LOGIN");
+    assert_eq!(cred.label, "Kimi membership login");
+    // The API key's env and Keychain item stay the API route's.
+    assert_eq!(KimiAgent.credential().env, KEY_ENV);
+
+    let hosts = p.api_hosts();
+    assert!(hosts.contains(&"api.kimi.ai"), "{hosts:?}");
+    assert!(hosts.contains(&"auth.kimi.ai"), "{hosts:?}");
+    assert!(!hosts.contains(&"api.moonshot.ai"), "{hosts:?}");
+
+    // The login is the bare access token: no further form, on the plan route or the API one.
+    let forms = p.login_forms("dummy-login-value");
+    assert!(forms.is_empty(), "{forms:?}");
+    assert!(KimiAgent.login_forms("dummy-login-value").is_empty());
+}
+
+#[test]
+fn plan_refuses_interactive_runs() {
+    assert!(
+        KimiAgent::plan(2, 5)
+            .launch(&req(""), RunMode::Interactive)
+            .is_err()
+    );
+}

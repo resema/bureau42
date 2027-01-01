@@ -26,6 +26,9 @@ pub struct StepRunArgs {
     pub pack_dir: PathBuf,
     #[arg(long, default_value_t = DEFAULT_BUDGET_TOKENS)]
     pub budget_tokens: u64,
+    /// Agent CLI to run the step with; default: the `[agent]` config of $B42_CONFIG
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(b42_store::agent_choice::AGENTS))]
+    pub agent: Option<String>,
     /// Default: the `[agent]` config of $B42_CONFIG, else claude-sonnet-5-6
     #[arg(long)]
     pub model: Option<String>,

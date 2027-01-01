@@ -220,6 +220,7 @@ async fn sys171_the_step_run_command_is_refused_with_exit_code_3() {
     if let Ok(dir) = std::env::var(CHILD) {
         let dir = Path::new(&dir);
         let args = StepRunArgs {
+            agent: None,
             bug: std::fs::read_to_string(dir.join("bug"))
                 .unwrap()
                 .parse()

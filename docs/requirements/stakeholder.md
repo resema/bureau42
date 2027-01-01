@@ -184,3 +184,12 @@ the sign-in of another or of the host. (Issue #404.)
 The owner can see when a plan holds work and can limit starts when the
 CLI gives no usage reading. Other agents can still run. (Issue #404,
 StR-51, StR-52.)
+
+## Feature 407. An agent CLI per piece of work
+
+### StR-141 Choose the CLI for each run
+
+"add the possibility that every story/feature/idea can be run in one of the
+cli's. I should be configurable per run. Such that this agent can trigger
+claude all the time, while another agent can use codex or kimi". (Owner,
+2027-01-01, issue #407.)

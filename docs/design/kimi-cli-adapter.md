@@ -1,6 +1,7 @@
 # Design: Kimi Code CLI as a third agent CLI
 
-Status: built with the adapter, 2026-12-31 (F367). A step routes to it
+Status: built with the adapter, 2026-12-31 (F367); plan login
+(membership) added 2027-01-01 (F404, §4). A step routes to it
 with `agent = "kimi"` in the `[agent]` table, like Codex. This design
 mirrors `docs/design/codex-cli-adapter.md`; the seam (`b42-agent`,
 ADR-0016) is unchanged — a third CLI is one adapter crate, one registry
@@ -89,7 +90,55 @@ max_context_size = 1048576
   config-file equivalent is documented, so a run cannot disable them.
   ASSUMPTION: none exists.
 
-## 4. The event stream
+## 4. Plan login: the membership (F404)
+
+F404's plan route: the Kimi Code managed service the membership pays for
+is a `type = "kimi"` provider on `https://api.kimi.ai/coding/v1` with an
+OAuth file storage; `/login` writes it into the host's `config.toml` and
+the tokens into `~/.kimi-code/credentials/<name>.json` (dir 0700, files
+0600) [d] [v on this machine, 2027-01-01]. Unlike Codex's ChatGPT login,
+Kimi's provider reads its credential from a variable (`api_key_env`), so
+no credential file is copied into the container at all — the run differs
+from the API route only in the home config.
+
+`[agent.login.kimi] auth = "plan", runs, hours` selects
+`KimiAgent::plan(runs, hours)`:
+
+- `billed_per_token` is false: a run asks the plan window, not the money
+  budget (ADR-0070). The stream reports no plan share (§"Token usage"),
+  so the local rolling limit counts starts, as for Codex (feature 404's
+  assumption).
+- `snapshot()` reads `$KIMI_CODE_HOME` (default `~/.kimi-code`): exactly
+  one `[providers.*.oauth]` table with `storage = "file"` and
+  `key = "oauth/<name>"` names the credential file; none (an API-key-only
+  login) or more than one fail before a container starts. The snapshot is
+  the file's `access_token` — the refresh token stays on the host, so a
+  run cannot rotate the host's tokens, and the access token dies with the
+  container.
+- The run's plan config declares the managed provider with
+  `api_key_env = "B42_KIMI_LOGIN"` and the model every tier serves,
+  `kimi-for-coding` [d]; no `api_key` and no `oauth` block. This exact
+  shape ran a real `kimi -p` prompt against the membership on this
+  machine (2027-01-01) [v] and in the agent image (`b42-agent:kimi-plan`,
+  kimi 2.11.1, the home mounted at `/home/agent` as the runner mounts it)
+  [v].
+- The hosts are `api.kimi.ai` and `auth.kimi.ai` (the API route keeps
+  `api.moonshot.ai`).
+
+Why not copy the credential file like Codex's `auth.json`: the CLI
+derives the credential file's name from the machine
+(`kimi-code-env-<hash>`) and does not follow the config's oauth key — a
+copy under the host's name was read here, a copy under any other name
+was refused ("provider has no credential configured"), so a copy would
+not be found in a container [v]. The env route is also the better
+Codex-parity: the credential travels in the child's environment, never
+in a file.
+
+ASSUMPTION: the access token lives as long as a run — nothing refreshes
+it inside the container, so a mid-run expiry fails the run, as for
+Codex's unrefreshed tokens.
+
+## 5. The event stream
 
 Recorded from a real run on this machine (fixture
 `crates/b42-agent-kimi/tests/fixtures/print-stream.jsonl`, prompt "create
@@ -126,7 +175,7 @@ the Kimi budget. Without history, the estimate is $1 per run. The actual
 charge can differ. Token-based step limits cannot stop this CLI while it
 reports no token counts. The wall timeout still applies.
 
-## 5. Budget: F190 generalized (F367)
+## 6. Budget: F190 generalized (F367)
 
 The store's billed settings and the budget judge were Codex-specific;
 they now take the agent:
@@ -147,7 +196,7 @@ is empty (the adapter's default) waits with "no price", as for Codex;
 prices are per model alias as configured, so `kimi_price."kimi-k3"`
 funds the default model.
 
-## 6. Image
+## 7. Image
 
 `images/agent/Dockerfile` and `images/agent-rust/Dockerfile` install
 `@moonshot-ai/kimi-code` (bin `kimi`), pinned as `ARG KIMI_VERSION` with
@@ -157,7 +206,7 @@ was recorded with (npm latest is 2.12.0). Verified: the image builds on
 the Alpine base (arm64) and `kimi --version` runs in it; not tried on
 x86-64.
 
-## 7. Tests
+## 8. Tests
 
 - The contract suite (`b42_agent::contract::assert_adapter`) runs
   against the recorded fixture; usage totals are zero (§4).
@@ -166,15 +215,21 @@ x86-64.
   config's `api_key_env` and `telemetry = false`.
 - `crates/b42-store/tests/budget_kimi.rs` covers the kimi budget keys;
   all existing Codex budget tests pass unchanged.
+- The plan route: `tests/kimi.rs` covers the plan argv, config and
+  capabilities; the contract suite runs against `KimiAgent::plan`; the
+  wire test `plan_login_kimi.rs` mirrors `plan_login.rs` (two of three
+  parallel starts, the wait, the host login file unchanged, no copy in
+  the run's home).
 
 No live CLI in CI, as for Codex: a manual `b42 step run` on a step with
 `agent = "kimi"` is the acceptance, once the owner has put a trivial
 step on Kimi.
 
-## 8. Out of scope
+## 9. Out of scope
 
-- Interactive Kimi runs, permission prompts and plan readings (the CLI
-  offers approval modes, but nothing was verified for a hook protocol).
+- Interactive Kimi runs and permission prompts (the CLI offers approval
+  modes, but nothing was verified for a hook protocol) and plan usage
+  readings (§"Token usage": the CLI reports none).
 - Session resume (`kimi -r <id>`): the runner starts a fresh run per
   step, as for Codex.
 - Sub-agents, skills and web tools of the CLI: the container and its
@@ -200,4 +255,13 @@ step on Kimi.
 - Configuration files (config.toml location and fields, `telemetry =
   false`, `default_model`, the `providers` and `models` tables):
   <https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/config-files.html>
+- Data locations (`credentials/<name>.json`, dir 0700 files 0600, the
+  OAuth credential files; `KIMI_CODE_HOME` moves everything):
+  <https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/data-locations.html>
+- Membership and quota (the Kimi Code managed service is membership
+  billing; the 5-hour rate window):
+  <https://www.kimi.com/code/docs/en/kimi-code/membership.html>
+- Third-party coding agents (the managed service's base URL
+  `https://api.kimi.ai/coding/`, the `kimi-for-coding` model):
+  <https://www.kimi.com/code/docs/en/third-party-tools/other-coding-agents.html>
 - `npm view @moonshot-ai/kimi-code` (package, bin, versions), 2026-12-31.
