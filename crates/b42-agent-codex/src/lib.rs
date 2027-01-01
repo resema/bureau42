@@ -27,9 +27,37 @@ pub const DEFAULT_MODEL: &str = "";
 /// as an example).
 pub const DEFAULT_EFFORT: &str = "medium";
 
-pub struct CodexAgent;
+pub struct CodexAgent {
+    window: Option<(u32, u32)>,
+}
+
+// Preserve the unit adapter spelling for existing API-key callers.
+#[allow(non_upper_case_globals)]
+pub const CodexAgent: CodexAgent = CodexAgent { window: None };
+
+impl CodexAgent {
+    pub fn plan(runs: u32, hours: u32) -> Self {
+        Self {
+            window: Some((runs, hours)),
+        }
+    }
+}
+
+mod login;
 
 impl AgentCli for CodexAgent {
+    fn with_plan(&self, runs: u32, hours: u32) -> Option<std::sync::Arc<dyn AgentCli>> {
+        Some(std::sync::Arc::new(Self::plan(runs, hours)))
+    }
+
+    fn run_window(&self) -> Option<(u32, u32)> {
+        self.window
+    }
+
+    fn run_login(&self) -> Result<Option<String>> {
+        self.window.map(|_| login::snapshot()).transpose()
+    }
+
     fn id(&self) -> AgentId {
         AgentId("codex")
     }
@@ -40,7 +68,7 @@ impl AgentCli for CodexAgent {
             permission_prompts: false,
             usage_readings: false,
             chooses_session_id: false,
-            billed_per_token: true,
+            billed_per_token: self.window.is_none(),
         }
     }
 
@@ -49,26 +77,44 @@ impl AgentCli for CodexAgent {
     }
 
     fn api_hosts(&self) -> &'static [&'static str] {
-        &["api.openai.com"]
+        if self.window.is_some() {
+            &["chatgpt.com"]
+        } else {
+            &["api.openai.com"]
+        }
     }
 
-    /// The API key is one plain string: no further form.
-    fn login_forms(&self, _login: &str) -> Vec<String> {
-        Vec::new()
+    fn login_forms(&self, login: &str) -> Vec<String> {
+        if self.window.is_some() {
+            login::forms(login)
+        } else {
+            vec![]
+        }
     }
 
     fn launch(&self, req: &StepRequest, mode: RunMode) -> Result<Launch> {
         if mode == RunMode::Interactive {
             bail!("the codex adapter runs headless only (Q6 A); set B42_RUN_MODE=headless");
         }
-        Ok(Launch {
+        let mut launch = Launch {
             command: launch::exec_command(&req.prompt, &req.model, &req.effort),
             dirs: vec![],
             files: vec![launch::config_file()],
-        })
+        };
+        if self.window.is_some() {
+            login::prepare(&mut launch);
+        }
+        Ok(launch)
     }
 
     fn credential(&self) -> CredentialSpec {
+        if self.window.is_some() {
+            return CredentialSpec {
+                env: login::ENV,
+                keychain_item: "unused-host-login",
+                label: "ChatGPT login",
+            };
+        }
         CredentialSpec {
             env: KEY_ENV,
             keychain_item: KEYCHAIN_ITEM,
@@ -77,7 +123,7 @@ impl AgentCli for CodexAgent {
     }
 
     fn decoder(&self) -> Box<dyn EventDecoder> {
-        Box::new(decode::CodexDecoder::default())
+        Box::new(decode::CodexDecoder::new(self.window.is_some()))
     }
 
     fn transcript(&self, _home: &Path, _session: SessionArg<'_>) -> Option<PathBuf> {

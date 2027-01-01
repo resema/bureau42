@@ -1505,3 +1505,107 @@ THE SYSTEM SHALL take from a step's adapter the hosts its CLI needs and the
 forms of its login, and SHALL apply them to the allowed list of that step's
 container and to the scan of its pushes, as SYS-101 and SYS-103 require.
 (StR-31, StR-32, StR-91. `ASSUMPTION`: the whole entry.)
+
+## Feature 367: Kimi 3 as a third agent CLI
+
+From [the feature](../features/367/feature.md). ASSUMPTION: not approved by the
+owner until its design pull request merges. SYS-193 to SYS-195 assume that Kimi
+3 is billed per token.
+
+### SYS-190 A step runs on Kimi 3
+
+WHEN a step that the `[agent]` table routes to `kimi` is due, THE SYSTEM SHALL
+run it with Kimi's CLI in the step container, with the model and effort that the
+table names or else the adapter's defaults. (StR-121. `ASSUMPTION`: the id
+`kimi`.)
+
+### SYS-191 Where the Kimi key goes
+
+WHEN a Kimi run starts, THE SYSTEM SHALL read the API key from the Keychain item
+`bureau42-kimi-api-key`, pass it to the step container in its environment only,
+and write it into no file, database, log, handoff or command line. (StR-121,
+StR-32. Owner, 2026-12-31. `ASSUMPTION`: the environment and the command line.)
+
+### SYS-192 No key, no Kimi run
+
+IF the Keychain item of SYS-191 is missing, empty or cannot be read, THEN THE
+SYSTEM SHALL NOT start the run and SHALL say which item is missing. (StR-121.
+`ASSUMPTION`.)
+
+### SYS-193 The Kimi budget
+
+WHILE the Kimi spend of this month or of today reaches its budget in the host's
+settings file, counting, with a Kimi run in flight, also the spend expected of
+the runs in flight and of the new run, THE SYSTEM SHALL start no Kimi run, let
+the runs in flight finish and hold no run of another CLI for it. (StR-122,
+StR-51. `ASSUMPTION`: the whole entry.)
+
+### SYS-194 What a Kimi run costs
+
+WHEN a Kimi run ends, THE SYSTEM SHALL record its cost in dollars from its
+tokens and the owner's prices for its model, or the spend expected of its step
+when it reported no tokens. (StR-122. `ASSUMPTION`.)
+
+### SYS-195 No price, no Kimi run
+
+IF the model of a Kimi step has no price in the settings file, THEN THE SYSTEM
+SHALL NOT start the run and SHALL say which price is missing. (StR-122.
+`ASSUMPTION`.)
+
+### SYS-196 Kimi's spend on screen
+
+THE SYSTEM SHALL show on the board, in the cost pane and in the line of `b42
+cost --line` the Kimi spend of this month and of today against its budgets,
+beside Claude's window and the Codex spend, and which limit makes work wait.
+(StR-123. `ASSUMPTION`.)
+
+### SYS-197 A third limit holds only its own work
+
+WHILE work waits for the limit of one CLI, THE SYSTEM SHALL go on starting work
+routed to each of the other CLIs, within the caps of SYS-122. (StR-51, StR-122.
+`ASSUMPTION`: SYS-120 and SYS-122 hold for Kimi as they do for Codex.)
+
+### SYS-198 Kimi's run mode
+
+WHILE `B42_RUN_MODE` is `interactive`, WHERE the Kimi adapter has an interactive
+mode, THE SYSTEM SHALL run each Kimi run as a live chat in its run pane.
+(StR-121, StR-92. `ASSUMPTION`: the whole entry; without that mode SYS-164
+holds.)
+
+## Feature 404. Plan login for agent CLIs
+
+From [the feature](../features/404/feature.md). ASSUMPTION. The detailed
+rules below await owner review.
+
+### SYS-200 Select the login per CLI
+
+WHERE the owner selects plan login for a CLI, THE SYSTEM SHALL use that
+plan for all steps routed to it and SHALL refuse an unsupported selection
+or an invalid login without falling back to an API key. (StR-131.)
+
+### SYS-201 Isolate each Codex login
+
+WHEN a Codex plan step starts, THE SYSTEM SHALL read the host ChatGPT
+login, omit the refresh token and API key, and give the run its own
+sign-in file outside the persistent run directory. THE SYSTEM SHALL
+redact the access and identity tokens from its transcript and errors.
+(StR-132, StR-32.)
+
+### SYS-202 Reserve plan starts
+
+WHERE the plan has no usage reading in the step stream, THE SYSTEM SHALL
+count starts of that CLI on the plan in the configured rolling window.
+The scheduler and runner SHALL hold new starts at the cap. The runner
+SHALL reserve a start under the same lock as its check. (StR-133.)
+
+### SYS-203 Hold only the exhausted plan
+
+WHEN the CLI reports a plan usage limit without a usable reset time, THE
+SYSTEM SHALL let the work wait and hold starts on that plan for one
+configured window after the run ends. (StR-133, StR-51.)
+
+### SYS-204 Show counted plans separately
+
+THE SYSTEM SHALL show the count, cap, window and wait on the board, cost
+pane and cost line. A counted run SHALL consume no API budget and SHALL
+retain its plan attribution across login changes. (StR-131, StR-133.)

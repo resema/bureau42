@@ -1,6 +1,7 @@
 //! Which agent CLI runs which step: the `[agent]` table of the host's settings file (Q4 A of the
 //! design, `docs/design/codex-cli-adapter.md` §4) and the one place that maps a name to an
-//! adapter.
+//! adapter. The known names: `claude`, `codex` (design `docs/design/codex-cli-adapter.md`) and
+//! `kimi` (F367, design `docs/design/kimi-cli-adapter.md`).
 //!
 //! ```toml
 //! [agent]
@@ -23,6 +24,7 @@
 use anyhow::{Context, Result, bail};
 use b42_agent::AgentCli;
 use b42_runner::Step;
+use b42_store::settings::Login;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -42,6 +44,7 @@ struct File {
 pub struct AgentTable {
     pub default: String,
     pub steps: BTreeMap<String, StepChoice>,
+    pub login: BTreeMap<String, Login>,
 }
 
 impl Default for AgentTable {
@@ -49,6 +52,7 @@ impl Default for AgentTable {
         AgentTable {
             default: DEFAULT_AGENT.into(),
             steps: BTreeMap::new(),
+            login: BTreeMap::new(),
         }
     }
 }
@@ -113,6 +117,13 @@ fn adapter(name: &str) -> Option<Adapter> {
                 b42_agent_codex::DEFAULT_EFFORT,
             )),
         )),
+        "kimi" => Some((
+            Arc::new(b42_agent_kimi::KimiAgent),
+            Some((
+                b42_agent_kimi::DEFAULT_MODEL,
+                b42_agent_kimi::DEFAULT_EFFORT,
+            )),
+        )),
         _ => None,
     }
 }
@@ -160,9 +171,21 @@ impl Registry {
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
         for name in names {
             let Some((a, _)) = adapter(name) else {
-                bail!("unknown agent {name:?} in the config file (known: claude, codex)");
+                bail!("unknown agent {name:?} in the config file (known: claude, codex, kimi)");
             };
             agents.insert(name.clone(), a);
+        }
+        for (name, login) in &table.login {
+            let (default, _) = adapter(name)
+                .with_context(|| format!("unknown agent {name:?} in [agent.login]"))?;
+            let selected = match login {
+                Login::Plan { runs, hours } => default.with_plan(runs.get(), hours.get()),
+                Login::ApiKey {} => default.capabilities().billed_per_token.then_some(default),
+            }
+            .with_context(|| format!("unsupported login for agent {name:?}"))?;
+            if let Some(agent) = agents.get_mut(name) {
+                *agent = selected;
+            }
         }
         for step in table.steps.keys() {
             step.parse::<Step>()
@@ -183,6 +206,20 @@ impl Registry {
 
     pub fn default_agent(&self) -> Arc<dyn AgentCli> {
         self.agents[&self.table.default].clone()
+    }
+
+    /// Every step routed to a CLI billed per token, with the model it names (`None`: none).
+    pub fn billed_steps(&self) -> impl Iterator<Item = (Step, &'static str, Option<String>)> {
+        Step::ALL.into_iter().filter_map(|step| {
+            let route = self.route(step.as_str());
+            route.agent.capabilities().billed_per_token.then(|| {
+                (
+                    step,
+                    route.agent.id().0,
+                    route.model.filter(|m| !m.is_empty()),
+                )
+            })
+        })
     }
 
     /// The agent, model and effort for a step (`Step::as_str`). `decide` is always Claude's
@@ -244,6 +281,17 @@ mod tests {
         let route = r.route("fix");
         assert_eq!(route.agent.id().0, "codex");
         assert_eq!(route.model.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_step_runs_on_kimi_with_its_own_defaults() {
+        let r = reg("[agent.steps.test]\nagent = \"kimi\"\n");
+        let route = r.route("test");
+        assert_eq!(route.agent.id().0, "kimi");
+        // Empty defaults: the home config's default_model decides, and Kimi has no effort flag.
+        assert_eq!(route.model.as_deref(), Some(""));
+        assert_eq!(route.effort.as_deref(), Some(""));
+        assert_eq!(r.route("build").agent.id().0, "claude");
     }
 
     #[test]

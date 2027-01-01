@@ -2,7 +2,7 @@
 
 use crate::ports::Step;
 use anyhow::{Context, Result};
-use b42_inbox::store::{ANSWER, QUESTION, cut_body};
+use b42_inbox::store::{ANSWER, QUESTION, answered_by, cut_body};
 use sqlx::{Postgres, Transaction};
 
 /// What a list item of `## Next` starts with to be a question, in capitals.
@@ -44,7 +44,8 @@ pub struct TestChange {
 }
 
 /// The test change questions of `work` that no run has made yet, asked by Build or Fix, each
-/// with whether the owner answered it and said yes.
+/// with whether the owner answered it and said yes. A yes of bureau42 counts only once the
+/// owner kept its decision (bug #384).
 async fn test_change_rows(pool: &sqlx::PgPool, work: &Work) -> Result<Vec<(Row, bool)>> {
     let (bug, feature, story, _) = key(work);
     let rows: Vec<Row> = sqlx::query_as(
@@ -60,15 +61,20 @@ async fn test_change_rows(pool: &sqlx::PgPool, work: &Work) -> Result<Vec<(Row, 
     .fetch_all(pool)
     .await
     .context("cannot read the test change questions")?;
-    Ok(rows
-        .into_iter()
-        .filter(|r| test_change_path(&r.question).is_some())
-        .map(|r| {
-            let yes =
-                r.answer.as_deref() == Some(ANSWER) && r.note.as_deref().is_some_and(says_yes);
-            (r, yes)
-        })
-        .collect())
+    let mut changes = Vec::new();
+    for r in rows {
+        if test_change_path(&r.question).is_none() {
+            continue;
+        }
+        let yes = r.answer.as_deref() == Some(ANSWER)
+            && r.note.as_deref().is_some_and(says_yes)
+            && !answered_by(pool, r.item)
+                .await
+                .context("cannot read who answered a test change question")?
+                .unconfirmed;
+        changes.push((r, yes));
+    }
+    Ok(changes)
 }
 
 /// The approved test changes of `work` that are still to be made.

@@ -9,7 +9,7 @@
 
 use crate::check::{Gate, Stage};
 use crate::ids::{self, Block};
-use crate::ports::{DesignHost, FeatureInbox};
+use crate::ports::{DesignHost, FeatureInbox, read_answer};
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::{Context, Result, bail};
@@ -652,26 +652,23 @@ impl FeatureLane {
             store::save(&self.pool, f).await?;
             return Ok(Outcome::Waiting);
         };
-        let Some(a) = self.ports.inbox.answer(item).await? else {
+        let Some(a) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match a.option.as_str() {
             APPROVE => {
-                // ASSUMPTION: a note on `approve` goes to Design as the owner's
+                // ASSUMPTION: a note on `approve` goes to Design as the
                 // T1 note (SYS-25); the docs do not say what an approve note is for.
-                f.input = a.note.filter(|t| !t.trim().is_empty());
+                f.input = a.note().map(|n| a.passed_on(n));
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(State::IntentOk)?;
                 Ok(Outcome::Advanced)
             }
             SEND_BACK => {
-                let note = a
-                    .note
-                    .filter(|t| !t.trim().is_empty())
-                    .context("`send back` answered without a note")?;
+                let note = a.note().context("`send back` answered without a note")?;
                 // The note is the next run's new input (SYS-9, SYS-20).
-                f.input = Some(note);
+                f.input = Some(a.passed_on(note));
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(State::Idea)?;
@@ -704,7 +701,7 @@ impl FeatureLane {
     // exception: wait for the owner's answer.
     async fn exception(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let item = f.inbox_item_id.context("exception without inbox item")?;
-        let Some(a) = self.ports.inbox.answer(item).await? else {
+        let Some(a) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match a.option.as_str() {
@@ -716,10 +713,7 @@ impl FeatureLane {
                     .transpose()?
                     .unwrap_or(State::Idea);
                 let detail = std::mem::take(&mut f.detail);
-                f.input = Some(match a.note.filter(|t| !t.trim().is_empty()) {
-                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
-                    None => detail,
-                });
+                f.input = Some(a.retry_input(detail));
                 f.queue_entry_id = None;
                 // A retried feature may be rebased again on its next conflict.
                 f.rebased = false;
