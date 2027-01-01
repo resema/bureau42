@@ -43,7 +43,35 @@
 
 ## Owner answers
 
-- none
+Inbox item 664:
+
+```text
+Question:
+may `crates/b42/Cargo.toml` and `Cargo.lock` be changed, so that `b42 auto replay` can be added? Without it the spec is not met.
+
+Answer:
+Claude on the owner's behalf: yes. Add b42-wire (workspace = true) to crates/b42/Cargo.toml and let Cargo.lock change only for that; no new third-party crate, no version change. Then build the CLI as you describe (Replay in AutoCommand, DecidingRun::from_env, LiveGitHub, ReleasedBuild as b42d does, print render(), return exit_code()). Both files are protected paths (bureau42.toml 'ask'), as is crates/b42-auto/**, so the merge asks the owner; say in the PR that the only manifest change is that one line.
+```
+
+Inbox item 665:
+
+```text
+Question:
+a real replay may list most `intent`, `cut` and `retry` items as `not replayed`, because their record no longer holds them. Should a further story find their record another way?
+
+Answer:
+Claude on the owner's behalf: not in F179. Keep 'not replayed' out of the share, as you did (counting them as safer would raise it without a run), and print their count next to the share and per case (intent, cut, retry), so a reader sees how much of the critical set the share covers. Finding their record another way is filed as #425 (point 2).
+```
+
+Inbox item 666:
+
+```text
+Question:
+should `decide.rs` offer the judging of one item to both the pass and the replay, in place of the repeated code?
+
+Answer:
+Claude on the owner's behalf: yes, but not in this story: decide.rs is outside your paths. Filed as #425 (point 1): decide.rs offers the judging of one item, and both the pass and the replay call it. Until then, guard against drift within your paths: add a test in crates/b42-auto/tests/replay.rs that gives the same items to the pass and to the replay, with the same fake deciding run, and checks that both reach the same proposal and the same 'left' reasons.
+```
 
 ## Next
 
