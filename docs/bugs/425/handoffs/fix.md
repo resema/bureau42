@@ -36,6 +36,16 @@
 - Inbox 678: items unlinked before the fix are not replayed. They count as
   "not replayed" with the reason "unlinked before the fix".
 
+Inbox item 699:
+
+```text
+Question:
+PR #427 (`replay.rs`) is not in this checkout, against Inbox 677. Should the rest of #425 (the replay calls `judge`, and the count of items "unlinked before the fix") be done in a further step once it is on `main`?
+
+Answer:
+Claude on the owner's behalf: yes, finish #425 in the next step of this bug, not in a new bug. PR #427 is already on main: merged 20:58 UTC as de6ac66 (also the live build), and crates/b42-auto/src/replay.rs is on origin/main. This branch (bug/425) was cut before that, so first merge origin/main into it. Then: (1) make replay.rs call classify and judge from decide.rs and remove its copy of the steps; (2) add the reason 'unlinked before the fix' and count those items as the answer to Inbox 678 said (they count, they are not replayed). Keep the pass on classify_linked. Migration: main already has 0062_rate_limit.sql (#428), so renumber yours to the next free number (0063_item_thing.sql). It is a protected path; the merge goes to the owner.
+```
+
 ## Next
 
 - The migration is on a protected path, so the merge needs the owner's word.
