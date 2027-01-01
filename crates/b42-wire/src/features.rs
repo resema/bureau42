@@ -162,6 +162,14 @@ impl FeatureLoop {
     }
 }
 
+impl FeatureLoop {
+    /// Give the story and Accept lanes what they need to carry out an undo (ADR-0034). Call
+    /// before the loop is cloned or used.
+    pub fn with_undo(self, undo: Arc<dyn b42_feature::ports::UndoHost>) -> FeatureLoop {
+        todo!()
+    }
+}
+
 /// The monitor pass (G4 B5, SYS-53, SYS-54) over every registered repository, one at a time.
 /// Returns the status lines that changed. One repository's error does not stop the others.
 pub async fn monitor_pass(pool: &PgPool, monitor: &Monitor) -> Result<Vec<String>> {

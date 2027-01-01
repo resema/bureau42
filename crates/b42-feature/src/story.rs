@@ -870,6 +870,13 @@ pub fn check_resolve(
     check_story_paths(policy, paths, commits)
 }
 
+impl StoryLane {
+    /// The lane with what it needs to carry out an undo (ADR-0034).
+    pub fn with_undo(self, undo: Arc<dyn crate::ports::UndoHost>) -> StoryLane {
+        todo!()
+    }
+}
+
 /// B1's scheduler drives the lane through this: a thin adapter over [`StoryLane::tick`].
 #[async_trait::async_trait]
 impl crate::sched::StoryStepper for StoryLane {
