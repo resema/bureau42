@@ -6,8 +6,8 @@ owner to one vendor. A CLI that can do less than Claude Code still runs. A fake
 third CLI, added by the guide alone, proves it. The owner's two chat panes stay
 on Claude Code (see the assumptions).
 
-Serves: StR-31, StR-32, StR-91, StR-92
-Reuses: StR-31, StR-32, SYS-15, SYS-29, SYS-38, SYS-44, SYS-45, SYS-101, SYS-103
+Serves: StR-91, StR-92
+Reuses: SYS-15, SYS-29, SYS-38, SYS-44, SYS-45
 
 ## Assumptions
 
@@ -92,7 +92,8 @@ What it changes in earlier decisions, approved with this design:
   cost pane says so (SYS-166).
 - ASSUMPTION: SYS-38 is narrowed (no plan window for such a CLI, SYS-166),
   SYS-44 too (no prompts to avoid, SYS-165), and SYS-169 replaces the named
-  vendor APIs of SYS-101.
+  vendor APIs of SYS-101
+  (F184 dropped by the owner, 2026-12-30).
 
 ## Acceptance demo
 

@@ -274,6 +274,8 @@ owner       auto_undos     bug lane          queue             owner
 
 ## A step run behind its proxy
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 ```text
 runner                 Docker                proxy              Inbox
  | list: built-in + adapter + owner            |                  |

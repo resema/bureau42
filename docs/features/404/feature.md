@@ -5,7 +5,7 @@ Codex uses the ChatGPT login on the host. Kimi membership requires a
 separate login implementation and a verified billing route.
 
 Serves: StR-131, StR-132, StR-133
-Reuses: StR-32, StR-51, StR-52, StR-92, SYS-122, SYS-168
+Reuses: StR-51, StR-52, StR-92, SYS-122, SYS-168
 
 ## Assumptions
 

@@ -552,7 +552,7 @@ not green. A bug with a pushed fix goes on. (G4 Q8 A; owner decisions
 
 ### SYS-55 Milestones in the Plan tab
 
-Deprecated by SYS-80, SYS-81.
+Deprecated by SYS-80, SYS-81 and, for its last sentence, SYS-85.
 
 THE SYSTEM SHALL show the milestones in the Plan tab, each with its features and
 their stories, and the features without a milestone in a last group `no
@@ -1013,8 +1013,8 @@ of a Claude session, and is tested on its real decisions first. Bar: at least
 
 ## Feature 184: limit what a step reaches and pushes
 
-From [the feature](../features/184/feature.md). ASSUMPTION: not approved by the
-owner until its design pull request merges.
+From [the feature](../features/184/feature.md). Deprecated: F184 dropped by
+the owner, 2026-12-30; never approved.
 
 ### SYS-100 A step container reaches only listed places
 

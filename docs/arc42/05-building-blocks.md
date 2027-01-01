@@ -717,7 +717,7 @@ docs/how-to/add-an-agent-cli.md   (new)
 | `launch`, `credential` | argv, home files, variable, Keychain item | none |
 | `decoder`, `render_line` | events and readable lines | none |
 | `defaults` | model and effort when the settings name none | none |
-| `api_hosts` | hosts for the run's allowed list (SYS-101) | none |
+| `api_hosts` | hosts for the run's allowed list (F184 dropped by the owner, 2026-12-30; no proxy built) | none |
 | `login_forms` | further forms of the login for the scan | none |
 | `transcript` | the session file, with or without a known id | no file |
 | `usage_query`, `plan_reading_file` | plan usage | nothing |
@@ -726,9 +726,10 @@ docs/how-to/add-an-agent-cli.md   (new)
 "None" means the adapter must write the method, so that a copy of the template
 cannot forget it. `api_hosts` may return no host. The scan of a push already
 looks for the raw value and its usual encodings; `login_forms` adds what only
-the CLI knows, such as a part of a structured login (SYS-169). `api_hosts` is
-the method of #184; if #184 is not built yet, this feature declares both
-methods and #184 reads them.
+the CLI knows, such as a part of a structured login (SYS-169). (F184 dropped by the owner, 2026-12-30;
+the push scan is not built.) `api_hosts` is the method of #184; if #184 is not
+built yet, this feature declares both methods and #184 reads them.
+(F184 dropped by the owner, 2026-12-30; not built.)
 
 `AgentEvent` gains `Session(id)`, for a CLI that reports its own session id.
 `Capabilities::plan_readings` becomes `usage_readings`. Billed per token is the
