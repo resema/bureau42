@@ -5,6 +5,7 @@
 use crate::ports::*;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use b42_auto::undo::{MergedPull, Revert};
 use b42_inbox::{Answered, answered};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -177,6 +178,9 @@ pub struct FakeState {
     /// The head of each work dir and of each pushed branch of `story_scripts`.
     heads: HashMap<PathBuf, String>,
     branch_heads: HashMap<String, String>,
+    /// What [`Fake::reverts`] and [`Fake::reapplied`] answer.
+    reverted: Vec<(i64, Vec<(i32, String)>)>,
+    reapplied: Vec<(String, String)>,
     /// Scripts of a story's Test and Build steps.
     pub test: VecDeque<StepScript>,
     pub build: VecDeque<StepScript>,
@@ -275,6 +279,8 @@ impl Default for Fake {
                 max_running: 0,
                 heads: HashMap::new(),
                 branch_heads: HashMap::new(),
+                reverted: vec![],
+                reapplied: vec![],
                 main_files: HashMap::new(),
                 main_head: "main0".into(),
                 pr_head: "base0".into(),
@@ -333,6 +339,83 @@ impl Fake {
             s.answers.insert(item, option.into());
             s.notes.insert(item, (note.map(str::to_owned), author));
         });
+    }
+}
+
+#[async_trait]
+impl Undo for Fake {
+    /// The revert takes the next pull request number; the caller queues it.
+    async fn revert(
+        &self,
+        _repo: &RepoRef,
+        decision: i64,
+        merged: &[MergedPull],
+    ) -> Result<Revert> {
+        Ok(self.with(|s| {
+            let pulls = merged.iter().map(|p| (p.number, p.sha.clone())).collect();
+            s.reverted.push((decision, pulls));
+            s.prs
+                .push((format!("Undo decision {decision}"), String::new()));
+            Revert::Opened(100 + s.prs.len() as i32)
+        }))
+    }
+
+    async fn put_back(&self, _repo: &RepoRef, branch: &str, head: &str) -> Result<()> {
+        self.with(|s| {
+            s.branch_heads.insert(branch.into(), head.into());
+            s.last_head = head.into();
+        });
+        Ok(())
+    }
+
+    /// A new head, which takes the next CI result as a push does.
+    async fn reapply(
+        &self,
+        _repo: &RepoRef,
+        head: &str,
+        _merge_sha: &str,
+        branch: &str,
+    ) -> Result<std::result::Result<String, String>> {
+        Ok(Ok(self.with(|s| {
+            s.counter += 1;
+            let sha = format!("sha{}", s.counter);
+            s.reapplied.push((branch.into(), head.into()));
+            s.branch_heads.insert(branch.into(), sha.clone());
+            s.last_head = sha.clone();
+            s.pr_head = sha.clone();
+            if let Some(ci) = s.ci_for_pushes.pop_front() {
+                s.ci.insert(sha.clone(), ci);
+            }
+            sha
+        })))
+    }
+
+    async fn reopen_issue(&self, _repo: &RepoRef, issue: i32) -> Result<()> {
+        self.with(|s| s.closed.retain(|c| c.0 != issue));
+        Ok(())
+    }
+
+    async fn remove_container(&self, _run: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl Fake {
+    /// Every revert an undo asked for: the decision, and the merged pull requests with their
+    /// merge commits.
+    pub fn reverts(&self) -> Vec<(i64, Vec<(i32, String)>)> {
+        self.with(|s| s.reverted.clone())
+    }
+
+    /// Every change applied again on a fresh branch after a revert: the branch, and the judged
+    /// head whose change it holds.
+    pub fn reapplied(&self) -> Vec<(String, String)> {
+        self.with(|s| s.reapplied.clone())
+    }
+
+    /// The head of `branch` as last pushed or put back.
+    pub fn branch_head(&self, branch: &str) -> Option<String> {
+        self.with(|s| s.branch_heads.get(branch).cloned())
     }
 }
 
