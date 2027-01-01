@@ -97,24 +97,13 @@ fn config_file() -> Option<PathBuf> {
     })
 }
 
-/// An adapter and the model and effort a step gets from it when the config names none (`None`:
-/// keep the runner's own, Claude's).
-type Adapter = (Arc<dyn AgentCli>, Option<(&'static str, &'static str)>);
-
-/// The adapter of a name. This is the one place that names the adapters; a new CLI is one more
-/// arm.
-fn adapter(name: &str) -> Option<Adapter> {
-    match name {
-        "claude" => Some((Arc::new(b42_agent_claude::ClaudeAgent), None)),
-        "codex" => Some((
-            Arc::new(b42_agent_codex::CodexAgent),
-            Some((
-                b42_agent_codex::DEFAULT_MODEL,
-                b42_agent_codex::DEFAULT_EFFORT,
-            )),
-        )),
-        _ => None,
-    }
+/// Every adapter. This is the one list of them; a new CLI is one more line, and its name is its
+/// [`AgentCli::id`].
+fn adapters() -> Vec<Arc<dyn AgentCli>> {
+    vec![
+        Arc::new(b42_agent_claude::ClaudeAgent),
+        Arc::new(b42_agent_codex::CodexAgent),
+    ]
 }
 
 /// The adapter of the agent a run recorded (`step_runs.agent`), whatever the table names now.
@@ -122,9 +111,7 @@ fn adapter(name: &str) -> Option<Adapter> {
 /// (migration 0051), which labels the rows from before it as Claude's.
 pub fn recorded_agent(recorded: Option<&str>) -> Result<Arc<dyn AgentCli>> {
     let name = recorded.unwrap_or(DEFAULT_AGENT);
-    let (agent, _) =
-        adapter(name).with_context(|| format!("no adapter for the run's agent {name:?}"))?;
-    Ok(agent)
+    Registry::adapter(name).with_context(|| format!("no adapter for the run's agent {name:?}"))
 }
 
 /// The adapter that reads the plan usage for the daemon: the plan window is the Claude
@@ -137,7 +124,7 @@ pub fn plan_agent() -> Arc<dyn AgentCli> {
 #[derive(Clone)]
 pub struct Route {
     pub agent: Arc<dyn AgentCli>,
-    /// `None`: leave the runner's default model / effort.
+    /// `None`: none chosen; the runner takes the adapter's default.
     pub model: Option<String>,
     pub effort: Option<String>,
 }
@@ -159,8 +146,11 @@ impl Registry {
             .into_iter()
             .chain(table.steps.values().filter_map(|s| s.agent.as_ref()));
         for name in names {
-            let Some((a, _)) = adapter(name) else {
-                bail!("unknown agent {name:?} in the config file (known: claude, codex)");
+            let Some(a) = Registry::adapter(name) else {
+                bail!(
+                    "unknown agent {name:?} in the config file (known: {})",
+                    Registry::names().join(", ")
+                );
             };
             agents.insert(name.clone(), a);
         }
@@ -196,9 +186,11 @@ impl Registry {
             }
             name = DEFAULT_AGENT;
         }
-        let defaults = adapter(name).and_then(|(_, d)| d);
+        let agent = self.agents[name].clone();
+        // The default agent's stay `None` here; the runner fills them from the same `defaults`.
+        let defaults = (name != DEFAULT_AGENT).then(|| agent.defaults());
         Route {
-            agent: self.agents[name].clone(),
+            agent,
             model: choice.model.or(defaults.map(|d| d.0.to_owned())),
             effort: choice.effort.or(defaults.map(|d| d.1.to_owned())),
         }
@@ -208,12 +200,12 @@ impl Registry {
 impl Registry {
     /// The adapter of a name, whether or not a step is routed to it.
     pub fn adapter(name: &str) -> Option<Arc<dyn AgentCli>> {
-        todo!()
+        adapters().into_iter().find(|a| a.id().0 == name)
     }
 
     /// The name of every adapter of the list.
     pub fn names() -> Vec<&'static str> {
-        todo!()
+        adapters().iter().map(|a| a.id().0).collect()
     }
 }
 

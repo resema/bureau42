@@ -221,7 +221,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         self.execute_with(req, None, None).await
     }
 
-    /// `execute` with the model and effort the config chose for the step (`None`: the runner's defaults).
+    /// `execute` with the model and effort the config chose for the step (`None`: the adapter's defaults).
     pub async fn execute_with(
         &self,
         req: &p::StepRequest,

@@ -2,7 +2,7 @@
 
 use crate::runner::{RunRequest, default_runs_dir, run_step};
 use crate::runtime::{DockerCli, Keychain};
-use crate::spec::{DEFAULT_BUDGET_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, Step, StepSpec};
+use crate::spec::{DEFAULT_BUDGET_TOKENS, Step, StepSpec};
 use anyhow::{Context, Result};
 use b42_agent::AgentCli;
 use std::path::PathBuf;
@@ -26,10 +26,10 @@ pub struct StepRunArgs {
     pub pack_dir: PathBuf,
     #[arg(long, default_value_t = DEFAULT_BUDGET_TOKENS)]
     pub budget_tokens: u64,
-    /// Default: the `[agent]` config of $B42_CONFIG, else claude-sonnet-5-6
+    /// Default: the `[agent]` config of $B42_CONFIG, else the agent's own
     #[arg(long)]
     pub model: Option<String>,
-    /// Default: the `[agent]` config of $B42_CONFIG, else medium
+    /// Default: the `[agent]` config of $B42_CONFIG, else the agent's own
     #[arg(long)]
     pub effort: Option<String>,
     #[arg(long, default_value = "b42-agent:dev")]
@@ -59,8 +59,8 @@ pub async fn run(args: StepRunArgs, agent: &dyn AgentCli) -> Result<i32> {
         std::fs::read_to_string(&args.prompt_file)
             .with_context(|| format!("cannot read {}", args.prompt_file.display()))?,
     );
-    spec.model = args.model.unwrap_or_else(|| DEFAULT_MODEL.into());
-    spec.effort = args.effort.unwrap_or_else(|| DEFAULT_EFFORT.into());
+    spec.model = args.model.unwrap_or_default();
+    spec.effort = args.effort.unwrap_or_default();
     spec.budget_tokens = args.budget_tokens;
     spec.wall_timeout = Duration::from_secs(args.timeout_s);
     spec.pack = read_pack(&args.pack_dir)?;

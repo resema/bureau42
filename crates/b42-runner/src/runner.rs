@@ -310,6 +310,22 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     window_pu: f64,
     waiting_first: Option<i64>,
 ) -> Result<StepOutcome> {
+    // Before anything reads them: the budget's judgment, the input hash and the run's row.
+    let mut req = RunRequest {
+        spec: req.spec.clone(),
+        repo_url: req.repo_url.clone(),
+        base_branch: req.base_branch.clone(),
+        merge_branch: req.merge_branch.clone(),
+        image: req.image.clone(),
+        runs_dir: req.runs_dir.clone(),
+    };
+    let (model, effort) = agent.defaults();
+    if req.spec.model.is_empty() {
+        req.spec.model = model.into();
+    }
+    if req.spec.effort.is_empty() {
+        req.spec.effort = effort.into();
+    }
     let step = req.spec.step.as_str();
     refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
@@ -334,7 +350,6 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     }
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
     // input. It goes into the prompt, so the input hash differs from the earlier run's.
-    let amended;
     // The deciding run takes no typed input (ADR-0036).
     let decide = req.spec.step == Step::Decide;
     let typed = if decide {
@@ -342,26 +357,13 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     } else {
         typed_text_of_last_run(pool, &req.spec).await?
     };
-    let req = match typed {
-        Some((id, text)) => {
-            amended = RunRequest {
-                spec: StepSpec {
-                    prompt: format!(
-                        "{}\n\nWhat the owner typed into run {id}:\n{text}",
-                        req.spec.prompt
-                    ),
-                    ..req.spec.clone()
-                },
-                repo_url: req.repo_url.clone(),
-                base_branch: req.base_branch.clone(),
-                merge_branch: req.merge_branch.clone(),
-                image: req.image.clone(),
-                runs_dir: req.runs_dir.clone(),
-            };
-            &amended
-        }
-        None => req,
-    };
+    if let Some((id, text)) = typed {
+        req.spec.prompt = format!(
+            "{}\n\nWhat the owner typed into run {id}:\n{text}",
+            req.spec.prompt
+        );
+    }
+    let req = &req;
     let spec = &req.spec;
     std::fs::create_dir_all(&req.runs_dir).context("cannot create the runs dir")?;
     let staging = req.runs_dir.join(format!(
