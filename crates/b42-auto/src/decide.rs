@@ -61,6 +61,15 @@ pub trait GitHub: Send + Sync {
     fn pull(&self, item: i64, thing: &Thing) -> impl Future<Output = Result<Pull>> + Send;
     /// The head of that pull request now.
     fn head(&self, item: i64, thing: &Thing) -> impl Future<Output = Result<String>> + Send;
+    /// The head of the thing's own branch now, with or without a pull request; `None` when it
+    /// has no branch. By default the head of its pull request.
+    fn branch_head(
+        &self,
+        item: i64,
+        thing: &Thing,
+    ) -> impl Future<Output = Result<Option<String>>> + Send {
+        async move { self.head(item, thing).await.map(Some) }
+    }
     /// What `head` changes since `base` in bureau42's own repository.
     fn compare(&self, base: &str, head: &str) -> impl Future<Output = Result<Diff>> + Send;
 }
@@ -144,6 +153,8 @@ struct Decision {
     why: String,
     undo: String,
     critical: bool,
+    /// The judged head. For a `retry` no diff is judged: it is the head of the branch before
+    /// the rerun, where an undo puts the branch back to (SYS-98).
     head: Option<String>,
     fingerprint: Option<String>,
     run: Option<i64>,
@@ -187,6 +198,9 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     };
     let case = classified.case;
     let thing = thing_text(&classified.thing);
+    if crate::undo::undone(db, &thing).await? {
+        return Ok(Verdict::Left(UNDONE.to_owned()));
+    }
     if let Some(why) = used_up(db, period, case, &thing).await? {
         return Ok(Verdict::Left(why.to_owned()));
     }
@@ -266,6 +280,13 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
             != *judged
     {
         return Ok(Verdict::Later);
+    }
+    // Undo of a retry (SYS-98): the rerun moves the branch, so its head is read before the
+    // answer is written.
+    if case == Case::Retry {
+        head = github
+            .branch_head(request.item.id, &request.classified.thing)
+            .await?;
     }
 
     let added = added_to_undo(case, &proposal.answer, before.as_deref());
@@ -398,6 +419,9 @@ pub(crate) fn thing_text(thing: &Thing) -> String {
     }
 }
 
+/// Why an item about a thing with an undone decision is left.
+const UNDONE: &str = "the owner undid a decision on it";
+
 /// Why the once-only limits of this period leave the item: one retry of a thing, one send back
 /// of a step (the case of a thing).
 async fn used_up<'e>(
@@ -484,6 +508,12 @@ async fn write(db: &PgPool, item: i64, period: i64, decision: &Decision) -> Resu
         .await?
         .is_some()
     {
+        return Ok(());
+    }
+    // Again: an undo may have been requested and carried out during the run.
+    if crate::undo::undone(&mut *tx, &decision.thing).await? {
+        insert_left(&mut tx, item, period, UNDONE).await?;
+        tx.commit().await?;
         return Ok(());
     }
     // Again: a run beside this one may have used the limit up.

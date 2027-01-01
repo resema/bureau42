@@ -505,3 +505,244 @@ async fn the_pass_writes_no_answer_when_an_undo_is_requested_during_the_deciding
     assert_eq!(*agent.seen.lock().unwrap(), [item]);
     assert_no_answer(&db, item).await;
 }
+
+// ---- an item raised again after a carried-out undo (#419, SYS-98) ----
+
+const GATE: &[&str] = &["approve", "send back", "drop"];
+const RETRY: &[&str] = &["retry", "drop"];
+const LETTERS: &[&str] = &["B", "A"];
+
+/// Would give the undone answer a second time.
+struct Again(&'static str);
+
+impl Decider for Again {
+    async fn decide(&self, _: &Request) -> Result<Outcome> {
+        Ok(Outcome::Proposal {
+            text: serde_json::json!({
+                "answer": self.0,
+                "why": "The tests cover it",
+                "undo": "Revert the merge",
+                "unsure": "no",
+                "not_undoable": "no",
+                "changes_adr_or_str": "no"
+            })
+            .to_string(),
+            run: None,
+        })
+    }
+}
+
+impl Db {
+    async fn open_item(&self, kind: &str, options: &[&str]) -> i64 {
+        sqlx::query_scalar(
+            "insert into inbox_items (kind, subject, title, options, repo_id)
+             values ($1, 'subject', 'title', $2, $3) returning id",
+        )
+        .bind(kind)
+        .bind(options)
+        .bind(self.repo)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Make `item` the one that the record in `table` with `key` = `id` holds.
+    async fn hold(&self, table: &str, key: &str, id: i64, item: i64) {
+        sqlx::query(&format!(
+            "update {table} set inbox_item_id = $1 where {key} = $2"
+        ))
+        .bind(item)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    /// bureau42 answers `item`, the owner undoes that and the undo is carried out.
+    async fn answered_and_undone(&self, item: i64, case: &str, thing: &str, answer: &str) {
+        let mut conn = self.pool.acquire().await.unwrap();
+        b42_inbox::store::answer_as_bureau42(&mut conn, item, answer, None)
+            .await
+            .unwrap();
+        drop(conn);
+        let decision: i64 = sqlx::query_scalar(
+            "insert into auto_decisions (period, item_id, item_case, thing, asked, answer,
+                why, undo, critical)
+             values (1, $1, $2, $3, 'asked', $4, 'why', 'undo', true) returning number",
+        )
+        .bind(item)
+        .bind(case)
+        .bind(thing)
+        .bind(answer)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        review::undo(&self.pool, decision).await.unwrap();
+        self.carry(decision, &Work::default(), &Ports::new(None))
+            .await;
+        let state: String = sqlx::query_scalar("select state from auto_undos where decision = $1")
+            .bind(decision)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        assert_eq!(state, "done", "the undo is carried out");
+    }
+
+    /// The pass leaves the item raised again, says why, and the owner's answer is taken.
+    async fn assert_left_to_the_owner(&self, item: i64, answer: &'static str) {
+        pass(&self.pool, &Again(answer), &GitHubAndBuild, &GitHubAndBuild)
+            .await
+            .unwrap();
+
+        assert_no_answer(self, item).await;
+        let why: Option<String> =
+            sqlx::query_scalar("select why from auto_left where item_id = $1")
+                .bind(item)
+                .fetch_optional(&self.pool)
+                .await
+                .unwrap();
+        let why = why.expect("the item is left to the owner (auto_left)");
+        assert!(
+            why.contains("undo") || why.contains("undid"),
+            "the reason names the undo: {why}"
+        );
+
+        b42_inbox::store::answer(&self.pool, item, answer, None)
+            .await
+            .unwrap();
+        assert_eq!(self.answer(item).await.as_deref(), Some(answer));
+    }
+
+    /// A later period, in which the once-only retry limit of the first is not in the way.
+    async fn switch_off_and_on(&self) {
+        switch::off(&self.pool).await.unwrap();
+        switch::on(&self.pool, Some(Duration::from_secs(3600)))
+            .await
+            .unwrap();
+    }
+
+    async fn auto_on() -> Self {
+        let db = Self::new().await;
+        switch::on(&db.pool, Some(Duration::from_secs(3600)))
+            .await
+            .unwrap();
+        db
+    }
+}
+
+#[tokio::test]
+async fn the_pass_leaves_a_bug_item_raised_again_after_an_undo_to_the_owner() {
+    let db = Db::auto_on().await;
+    let bug: i64 = sqlx::query_scalar(
+        "insert into bugs (repo_id, issue_number, title, state)
+         values ($1, 7, 'a bug', 'exception') returning id",
+    )
+    .bind(db.repo)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let first = db.open_item("exception", RETRY).await;
+    db.hold("bugs", "id", bug, first).await;
+    db.answered_and_undone(first, "retry", &format!("bug {bug}"), "retry")
+        .await;
+
+    let again = db.open_item("exception", RETRY).await;
+    db.hold("bugs", "id", bug, again).await;
+    db.switch_off_and_on().await;
+
+    db.assert_left_to_the_owner(again, "retry").await;
+}
+
+#[tokio::test]
+async fn the_pass_leaves_a_feature_item_raised_again_after_an_undo_to_the_owner() {
+    let db = Db::auto_on().await;
+    let feature = db.feature(219).await;
+    let first = db.open_item("intent", GATE).await;
+    db.hold("features", "id", feature, first).await;
+    db.answered_and_undone(first, "intent", &format!("feature {feature}"), "approve")
+        .await;
+
+    let again = db.open_item("intent", GATE).await;
+    db.hold("features", "id", feature, again).await;
+
+    db.assert_left_to_the_owner(again, "approve").await;
+}
+
+#[tokio::test]
+async fn the_pass_leaves_a_story_item_raised_again_after_an_undo_to_the_owner() {
+    let db = Db::auto_on().await;
+    let feature = db.feature(219).await;
+    sqlx::query(
+        "insert into stories (feature_id, story_id, n, position, title, paths, spec)
+         values ($1, 'a-story', 1, 0, 'a story', array['src/**'], 'spec')",
+    )
+    .bind(feature)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let first = db.open_item("exception", RETRY).await;
+    db.hold("stories", "feature_id", feature, first).await;
+    let thing = format!("story {feature}/a-story");
+    db.answered_and_undone(first, "retry", &thing, "retry")
+        .await;
+
+    let again = db.open_item("exception", RETRY).await;
+    db.hold("stories", "feature_id", feature, again).await;
+    db.switch_off_and_on().await;
+
+    db.assert_left_to_the_owner(again, "retry").await;
+}
+
+#[tokio::test]
+async fn the_pass_leaves_an_accept_item_raised_again_after_an_undo_to_the_owner() {
+    let db = Db::auto_on().await;
+    let feature = db.feature(219).await;
+    sqlx::query("insert into accepts (feature_id, state) values ($1, 'exception')")
+        .bind(feature)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let first = db.open_item("exception", RETRY).await;
+    db.hold("accepts", "feature_id", feature, first).await;
+    let thing = format!("acceptance {feature}");
+    db.answered_and_undone(first, "retry", &thing, "retry")
+        .await;
+
+    let again = db.open_item("exception", RETRY).await;
+    db.hold("accepts", "feature_id", feature, again).await;
+    db.switch_off_and_on().await;
+
+    db.assert_left_to_the_owner(again, "retry").await;
+}
+
+#[tokio::test]
+async fn the_pass_leaves_a_decision_item_raised_again_after_an_undo_to_the_owner() {
+    let db = Db::auto_on().await;
+    let ask = async |item: i64| {
+        sqlx::query(
+            "insert into decision_items
+             (inbox_item_id, repo_id, pr_number, path, q_id, open_count, total_count)
+             values ($1, $2, 12, 'docs/proposals/p.md', 'G4.Q6', 1, 1)",
+        )
+        .bind(item)
+        .bind(db.repo)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    };
+    let first = db.open_item("decision", LETTERS).await;
+    ask(first).await;
+    let thing = format!("question {}#12 docs/proposals/p.md G4.Q6", db.repo);
+    db.answered_and_undone(first, "question", &thing, "A").await;
+
+    // As after an undo: the old row goes, and the open question is a new item.
+    sqlx::query("delete from decision_items where inbox_item_id = $1")
+        .bind(first)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let again = db.open_item("decision", LETTERS).await;
+    ask(again).await;
+
+    db.assert_left_to_the_owner(again, "A").await;
+}

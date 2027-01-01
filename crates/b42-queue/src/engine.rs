@@ -8,7 +8,7 @@ use anyhow::Result;
 use b42_bug::ci_outage;
 use b42_bug::policy::Policy;
 use b42_inbox::store::{self, NewItem};
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
@@ -98,6 +98,8 @@ pub async fn run_repo<F: QueueForge>(
     if !got {
         return Err(ExitError::new(5, format!("a run is already running for {name}")).into());
     }
+    // Out of the pool: a run waits for CI, and the pool is small (#423).
+    let mut lock = lock.detach();
     let repo = Repo {
         id: repo_id,
         name: name.to_owned(),
@@ -105,14 +107,13 @@ pub async fn run_repo<F: QueueForge>(
         default_branch,
     };
     let result = run_locked(pool, forge, &repo, opts).await;
-    let unlocked = sqlx::query_scalar::<_, bool>(&format!("select pg_advisory_unlock({LOCK_KEY})"))
+    // Unlock first, so that the lock is free when this returns. A connection that fails here
+    // is closed or dropped, which releases the lock too.
+    let _ = sqlx::query(&format!("select pg_advisory_unlock({LOCK_KEY})"))
         .bind(repo_id as i32)
-        .fetch_one(&mut *lock)
+        .execute(&mut lock)
         .await;
-    if !matches!(unlocked, Ok(true)) {
-        // Do not hand a connection that may still hold the lock back to the pool.
-        drop(lock.detach());
-    }
+    let _ = lock.close().await;
     result
 }
 
