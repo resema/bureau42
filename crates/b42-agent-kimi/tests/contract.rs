@@ -85,3 +85,14 @@ fn a_billed_adapter_with_an_undeclared_usage_query_is_reported() {
     .join("\n");
     assert!(v.contains("usage_query"), "{v}");
 }
+
+#[test]
+fn plan_meets_the_same_contract() {
+    assert_adapter(
+        &KimiAgent::plan(2, 5),
+        &Fixtures {
+            stream: "",
+            usage: Usage::default(),
+        },
+    );
+}

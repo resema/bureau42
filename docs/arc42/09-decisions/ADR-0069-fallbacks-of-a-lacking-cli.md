@@ -48,5 +48,6 @@ chooses its own id.
   it reports a limit itself. Only the step budget and the timeout bound a run.
 - A CLI without permission prompts never asks the owner. Its container and
   the limits on it (ADR-0038, ADR-0039) are the boundary.
+  (F184 dropped by the owner, 2026-12-30; not built.)
 - pu, dollar and budget figures are incomplete once such a CLI runs; the cost
   pane says so.

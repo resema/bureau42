@@ -37,6 +37,34 @@ pub fn config_file() -> HomeFile {
     }
 }
 
+/// The run's plan-mode `.kimi-code/config.toml`: the Kimi Code managed service the membership
+/// pays for, reading the snapshot from `B42_KIMI_LOGIN` per request — `api_key_env` is the
+/// documented credential source for a provider, and this exact shape ran a real `kimi -p`
+/// prompt against the membership on this machine (2027-01-01). The provider is the one
+/// `/login` writes (`type = "kimi"` on `https://api.kimi.ai/coding/v1`) and the model the
+/// membership serves on every tier, `kimi-for-coding`
+/// (<https://www.kimi.com/code/docs/en/third-party-tools/other-coding-agents.html>, checked
+/// 2027-01-01). No `api_key` and no `oauth` block: the credential is the environment only.
+pub fn plan_config_file() -> HomeFile {
+    HomeFile {
+        rel: ".kimi-code/config.toml".into(),
+        content: "telemetry = false\n\
+             default_model = \"kimi-code/kimi-for-coding\"\n\
+             \n\
+             [providers.\"managed:kimi-code\"]\n\
+             type = \"kimi\"\n\
+             base_url = \"https://api.kimi.ai/coding/v1\"\n\
+             api_key_env = \"B42_KIMI_LOGIN\"\n\
+             \n\
+             [models.\"kimi-code/kimi-for-coding\"]\n\
+             provider = \"managed:kimi-code\"\n\
+             model = \"kimi-for-coding\"\n\
+             max_context_size = 1048576\n"
+            .into(),
+        executable: false,
+    }
+}
+
 /// The prompt as a home file, read with `-p --file`: on 2.11.1 a prompt argument starting with
 /// `-` is read as an option (verified: `kimi -p -- ...` fails with "unknown command"), and the
 /// runner starts the container with stdin closed, so `--stdin` reads nothing. A file is the one
