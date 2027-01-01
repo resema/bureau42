@@ -42,7 +42,15 @@
 
 ## Owner answers
 
-none
+Inbox item 638:
+
+```text
+Question:
+A `retry` has no judged head. Where nothing was merged, should the branch stay as it is, or go back to the head from before the rerun (which would have to be recorded)?
+
+Answer:
+Owner (relayed by Claude): go back. When bureau42 decides `retry`, record the branch head at decision time in auto_decisions.head (fingerprint stays null; no migration; add a code-doc note that for a retry `head` is the head before the rerun, since migration 0045's comment says 'null where no diff was judged'). On undo with nothing merged, reset the branch to that head (story undo-feature spec: 'Where nothing was merged the branch goes back to the judged head'; SYS-98 'stop the work it let through that is not merged'). Where a decision has no recorded head (decided before this change), keep the branch as it is and say so in the raised item. The bug lane (story undo-bug) does the same.
+```
 
 ## Next
 
