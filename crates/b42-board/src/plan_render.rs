@@ -10,6 +10,7 @@ use crate::render::{
 };
 use b42_feature::requirements::{Requirement, Status};
 use b42_feature::roadmap::Column;
+use b42_store::agent_choice::Target;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -124,9 +125,19 @@ fn card(view: &PlanView, f: &Feature) -> Vec<(String, Color)> {
     let place = f.place.map(|p| format!("{p} · ")).unwrap_or_default();
     let mut lines = vec![(format!("{place}{} {}", view.short(f), f.title), TEXT)];
     lines.extend(state_lines(f));
+    if let Some(agent) = view.agents.get(&Target::Feature(f.id)) {
+        lines.push((format!("agent {agent}"), DIM));
+    }
     lines.extend(f.stories.iter().map(|s| {
         let (mark, color) = story_mark(&s.state);
-        (format!("{mark} F{}.{} {}", f.issue, s.n, s.title), color)
+        let own = view
+            .agents
+            .get(&Target::Story(f.id, s.id.clone()))
+            .map_or_else(String::new, |a| format!("[{a}] "));
+        (
+            format!("{mark} F{}.{} {own}{}", f.issue, s.n, s.title),
+            color,
+        )
     }));
     lines
 }
@@ -303,7 +314,10 @@ fn bug_list(
         };
         let mark = if bug.chosen { "▶" } else { " " };
         let number = view.short_bug(bug);
-        let state = format!(" · {}", clean(&bug.state));
+        let mut state = format!(" · {}", clean(&bug.state));
+        if let Some(agent) = view.agents.get(&Target::Bug(bug.id)) {
+            state.push_str(&format!(" · {agent}"));
+        }
         // The mark, the number and the state stay; the title is cut.
         let before = number.chars().count() + 3;
         let room = inner.saturating_sub(before + state.chars().count());

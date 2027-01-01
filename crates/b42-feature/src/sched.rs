@@ -72,6 +72,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_bug::policy::Policy;
 use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef, Step};
+use b42_store::agent_choice::Target;
 use b42_store::usage;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::hash_map::Entry;
@@ -1066,7 +1067,10 @@ pub async fn waiting_bug_first(pool: &PgPool, gate: &dyn StepGate) -> Result<Opt
     } else {
         Step::Fix
     };
-    Ok(gate.waits(step).await?.map(|_| bug_id))
+    Ok(gate
+        .waits_of(step, Target::Bug(bug_id))
+        .await?
+        .map(|_| bug_id))
 }
 
 /// The cap and the plan window, asked before each step that starts a run. One per pass; the
@@ -1255,7 +1259,8 @@ impl Slots {
             "building" => Step::Build,
             _ => Step::Resolve,
         };
-        let Some(why) = gate.waits(step).await? else {
+        let of = Target::Story(*feature_id, story_id.clone());
+        let Some(why) = gate.waits_of(step, of).await? else {
             return Ok(false);
         };
         self.record_refusal(*feature_id, story_id, &why).await?;

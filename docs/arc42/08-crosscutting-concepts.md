@@ -80,8 +80,8 @@ host's time zone.
 
 ## When a requirement is fulfilled
 
-One function, from the copy and the stories of the same repository
-(`ASSUMPTION` throughout):
+One function, from the copy, the stories and the features' links of the same
+repository (`ASSUMPTION` throughout):
 
 - Its stories are those whose `builds` names it. For a StR, those that build a
   SYS that serves it, or name it.
@@ -93,6 +93,9 @@ One function, from the copy and the stories of the same repository
   before `cut-ok` (`idea`, `shaped`, `intent-ok`, `designed`, `cut`), also
   after a send-back, or `exception` raised in one of these states
   (`resume_state`). An entry that names no feature reads `no story yet`.
+- One exception: with no story, a requirement that an `accepted` feature reuses
+  (`Reuses:` or `Serves:`, outside its own reserved block) is `fulfilled`. One
+  of the feature's own block stays `no story yet`: it shows a gap.
 - It is from the feature in whose reserved block its number lies; an older
   entry names no feature.
 
@@ -219,10 +222,14 @@ network tool, and may write only its proposal (ADR-0035 point 6).
 
 ## Fail closed (#184)
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 No proxy, no step. No completed scan, no push. A proxy that dies during a run
 leaves the container without a network; it does not open one.
 
 ## Secrets and untrusted text (#184)
+
+(F184 dropped by the owner, 2026-12-30; not built)
 
 - A finding names a kind, a commit, a path and a line, never the value. A path
   or branch name that holds the value is shown with it replaced.
@@ -232,6 +239,9 @@ leaves the container without a network; it does not open one.
   last one says that more hosts were refused (`ASSUMPTION`).
 
 ## Items of the limit (#184)
+
+(F184 dropped by the owner, 2026-12-30; not built. Only the Inbox kind
+`refused` and the `allowed_hosts` setting exist.)
 
 - A refused connection is an item of the new kind `refused` with the one
   answer `ok`, which changes nothing. Its subject names the repository, not a
@@ -245,12 +255,16 @@ leaves the container without a network; it does not open one.
 
 ## What the limit and the scan do not do (#184)
 
+(F184 dropped by the owner, 2026-12-30; not built)
+
 An allowed place can receive data, for example with a token an injected prompt
 brings. The login stays in the step container. Text bureau42 sends to GitHub
 without a push is not scanned. The owner is asked to accept this
 (`ASSUMPTION`).
 
 ## Tests of the limit and the scan (#184)
+
+(F184 dropped by the owner, 2026-12-30; not built)
 
 - A step container has no Docker. The proxy's rules are therefore tested in
   process, with the name lookup and the dialling replaced by fakes; refusals
@@ -506,9 +520,10 @@ All of this is `ASSUMPTION`.
 The pause changes only through `b42 pause`, `b42 resume` and the board's key.
 No step, lane or pass of the daemon calls these functions. A step container can
 reach the live database's port but gets no password for it (SYS-67). The network
-limit of SYS-100 (ADR-0038) is not built yet, so against a step "only the owner"
-rests on that password. Nothing stops a process on the host that runs as the
-owner, the plan chat included; it is not told these commands. A pause and a
+limit of ADR-0038 is not built (F184 dropped by the owner, 2026-12-30), so
+against a step "only the owner" rests on that password. Nothing stops a process
+on the host that runs as the owner, the plan chat included; it is not told these
+commands. A pause and a
 resume are no touch in the reports.
 
 ### How it is shown
