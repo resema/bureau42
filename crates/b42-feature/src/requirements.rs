@@ -460,7 +460,23 @@ pub async fn read(pool: &PgPool, repo_id: i64, id: &str) -> Result<Option<Requir
     .fetch_optional(pool)
     .await?;
 
-    let status = status(&stories, source.as_ref())?;
+    // Whether an accepted feature reuses it: a link from outside its own block.
+    let reused: bool = sqlx::query_scalar(
+        "select exists (select 1 from feature_requirements l \
+         join features f on f.id = l.feature_id \
+         where f.repo_id = $1 and f.state = $2 and l.requirement_id = $3 \
+             and not exists (select 1 from feature_ids i where i.feature_id = f.id \
+                 and i.kind = $4 and $5 between i.first and i.first + i.count - 1))",
+    )
+    .bind(repo_id)
+    .bind(State::Accepted.as_str())
+    .bind(id)
+    .bind(crate::ids::kind_label(parsed.kind))
+    .bind(i64::from(parsed.n))
+    .fetch_one(pool)
+    .await?;
+
+    let status = status(&stories, source.as_ref(), reused)?;
     Ok(Some(Requirement {
         id: row.id.clone(),
         title: row.title.clone(),
@@ -474,10 +490,12 @@ pub async fn read(pool: &PgPool, repo_id: i64, id: &str) -> Result<Option<Requir
 }
 
 /// arc42 08 "When a requirement is fulfilled". `source` is the issue, state and
-/// resume state of the feature it is from.
+/// resume state of the feature it is from; `reused` says that an accepted
+/// feature reuses it.
 fn status(
     stories: &[RequirementStory],
     source: Option<&(i32, String, Option<String>)>,
+    reused: bool,
 ) -> Result<Status> {
     if !stories.is_empty() {
         let shipped = stories
@@ -492,6 +510,9 @@ fn status(
                 stories: stories.len(),
             }
         });
+    }
+    if reused {
+        return Ok(Status::Fulfilled);
     }
     let Some((_, state, resume)) = source else {
         return Ok(Status::NoStoryYet);
