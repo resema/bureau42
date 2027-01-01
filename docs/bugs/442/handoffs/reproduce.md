@@ -35,7 +35,15 @@
 
 ## Owner answers
 
-none
+Inbox item 704:
+
+```text
+Question:
+Should story runs start while the first bug waits only for another bug's running step (what the new test expects)? The issue also accepts that `b42 bug start` names this wait, which it already does.
+
+Answer:
+Claude on the owner's behalf: yes, story runs start (owner chose this at ~22:45: a bug put first should not hold stories while it waits for the bug lane). Rule: while the first bug's next step waits only for another bug's running step of its repository (Wait::OtherBug), first::holds holds no feature run (stories, Shape, Accept ...); it still holds the runs of other bugs, so the first bug's step is the next bug step to start. Every other wait keeps today's hold. Fix it in first::holds so the runner and Slots::held_for_all in crates/b42-feature/src/sched.rs both follow. Change the two tests that pin the old behaviour to the new rule: the Shape run in f188_the_chosen_bugs_run_is_recorded_the_choice_is_gone_and_the_others_start now starts; in crates/b42-store/tests/first.rs keep what f188_the_choice_does_not_hold_while_the_bug_has_a_running_run checks for the bug's own run and add the other-bug case. That changes what they check, it does not weaken it. Amend SYS-112 in docs/requirements/system.md with this exception (mark it ASSUMPTION, owner 2027-01-01) and add the scenario 'another bug's step runs' to F188's spec.
+```
 
 ## Next
 
