@@ -29,6 +29,10 @@
 //!   does ([`StoryStepper::gate`]);
 //! - a story the cap leaves without a slot is logged once per wait, and since when it has
 //!   waited is kept in `stories.slot_wait_since` for the stuck-check (#259);
+//! - a story whose run was refused for a reason of its own (the budget, not a hold on every run)
+//!   keeps the reason in `stories.refusal` for the stuck-check, and is asked again only after
+//!   every other story of the repository had its turn at a slot, the longest not asked first
+//!   (#386);
 //! - when every story is `shipped` or `satisfied` and CI on the default branch is green, the
 //!   feature is `built` (SYS-41);
 //! - when a story is `dropped` and no other story can move on, one Inbox item asks the owner
@@ -63,7 +67,7 @@ use crate::store::{self, Feature};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_bug::policy::Policy;
-use b42_bug::ports::{CiStatus, CodeHost, RepoRef, Step};
+use b42_bug::ports::{CiStatus, CodeHost, PlanWindowHeld, RepoRef, Step};
 use b42_store::usage;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::collections::hash_map::Entry;
@@ -212,6 +216,15 @@ struct StoryRow {
     left_out: bool,
     /// `satisfied`, with a question that is not settled.
     unsettled: bool,
+    /// When its run was refused last (seconds since the epoch), while it is refused.
+    refused_at: Option<f64>,
+}
+
+/// A refused story, claimed by the pass and driven after all the others.
+struct Refused {
+    at: f64,
+    ready: bool,
+    claim: Claim,
 }
 
 impl StoryRow {
@@ -328,6 +341,16 @@ impl Scheduler {
         .bind(repo_id)
         .execute(&self.pool)
         .await?;
+        // So does a refusal.
+        sqlx::query(&format!(
+            "update stories s set refusal = null, refused_since = null, refused_at = null \
+             from features f \
+             where f.id = s.feature_id and f.repo_id = $1 and s.refused_at is not null \
+             and not (f.state in ('planned', 'building') and {NEEDS_RUN})"
+        ))
+        .bind(repo_id)
+        .execute(&self.pool)
+        .await?;
         let ids: Vec<i64> = sqlx::query_scalar(
             "select id from features where repo_id = $1 and state in ('planned', 'building') \
              order by id",
@@ -366,17 +389,48 @@ impl Scheduler {
             logged: AtomicBool::default(),
             reasons: Mutex::default(),
         });
+        let mut refused = Vec::new();
         for id in ids {
-            if let Err(e) = self.feature(id, &repo, &slots).await {
+            if let Err(e) = self.feature(id, &repo, &slots, &mut refused).await {
                 eprintln!("b42d: scheduler, feature {id}: {e:#}");
             }
+        }
+        self.drive_refused(&slots, refused).await
+    }
+
+    /// Ask the refused stories again, now that every other story had its turn at a slot.
+    async fn drive_refused(&self, slots: &Arc<Slots>, mut refused: Vec<Refused>) -> Result<()> {
+        refused.sort_by(|a, b| a.at.total_cmp(&b.at));
+        let mut full = false;
+        for Refused { ready, claim, .. } in refused {
+            // In flight: its task asks for a slot itself, before the run.
+            if ready {
+                let (feature_id, Some(story_id)) = &claim.job else {
+                    continue;
+                };
+                if held(self.stepper.as_ref(), *feature_id, story_id).await {
+                    slots.forget_refusal(*feature_id, story_id).await?;
+                    continue;
+                }
+                match self.start(slots, &claim, full).await? {
+                    Slot::Taken => {}
+                    Slot::Full => {
+                        full = true;
+                        continue;
+                    }
+                    Slot::Held | Slot::Gated => continue,
+                }
+            }
+            tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
         }
         Ok(())
     }
 
     async fn stories(&self, feature_id: i64) -> Result<Vec<StoryRow>> {
-        let rows: Vec<(String, Vec<String>, String, bool)> = sqlx::query_as(
-            "select story_id, after, state, left_out from stories where feature_id = $1 \
+        type Row = (String, Vec<String>, String, bool, Option<f64>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "select story_id, after, state, left_out, \
+             extract(epoch from refused_at)::float8 from stories where feature_id = $1 \
              order by position",
         )
         .bind(feature_id)
@@ -384,17 +438,24 @@ impl Scheduler {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, after, state, left_out)| StoryRow {
+            .map(|(id, after, state, left_out, refused_at)| StoryRow {
                 id,
                 after,
                 state,
                 left_out,
                 unsettled: false,
+                refused_at,
             })
             .collect())
     }
 
-    async fn feature(&self, id: i64, repo: &RepoRef, slots: &Arc<Slots>) -> Result<()> {
+    async fn feature(
+        &self,
+        id: i64,
+        repo: &RepoRef,
+        slots: &Arc<Slots>,
+        refused: &mut Vec<Refused>,
+    ) -> Result<()> {
         let mut f = store::get(&self.pool, id).await?.context("no feature")?;
         let mut stories = self.stories(id).await?;
         if stories.is_empty() {
@@ -493,7 +554,16 @@ impl Scheduler {
             )
         }) {
             if let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
-                tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
+                match s.refused_at {
+                    Some(at) => refused.push(Refused {
+                        at,
+                        ready: false,
+                        claim,
+                    }),
+                    None => {
+                        tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
+                    }
+                }
             }
         }
 
@@ -505,15 +575,19 @@ impl Scheduler {
                 let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                     continue;
                 };
+                if let Some(at) = s.refused_at {
+                    refused.push(Refused {
+                        at,
+                        ready: true,
+                        claim,
+                    });
+                    continue;
+                }
                 // A held story takes no slot, and the next one is looked at.
                 if held(self.stepper.as_ref(), id, &s.id).await {
                     continue;
                 }
-                if full {
-                    slots.waits(&claim).await?;
-                    continue;
-                }
-                match self.start(slots, &claim).await? {
+                match self.start(slots, &claim, full).await? {
                     Slot::Taken => {
                         tokio::spawn(drive(self.stepper.clone(), slots.clone(), claim));
                     }
@@ -527,8 +601,8 @@ impl Scheduler {
     }
 
     /// Take a slot for a `ready` story and stamp its start (SYS-37).
-    async fn start(&self, slots: &Slots, claim: &Claim) -> Result<Slot> {
-        let slot = slots.take(claim).await?;
+    async fn start(&self, slots: &Slots, claim: &Claim, full: bool) -> Result<Slot> {
+        let slot = slots.take(claim, full).await?;
         if slot != Slot::Taken {
             return Ok(slot);
         }
@@ -756,7 +830,7 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
         let go = match slots.runs_next(*feature_id, story_id).await {
             // Only this task adds questions to the story, so none appears after the gate.
             Ok(true) if held(stepper.as_ref(), *feature_id, story_id).await => break,
-            Ok(true) => slots.take(&claim).await.map(|s| s == Slot::Taken),
+            Ok(true) => slots.take(&claim, false).await.map(|s| s == Slot::Taken),
             Ok(false) => Ok(true),
             Err(e) => Err(e),
         };
@@ -768,8 +842,20 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
                 break;
             }
         }
-        if tick(stepper.as_ref(), *feature_id, story_id).await != Some(Outcome::Advanced) {
-            break;
+        let ticked = stepper.tick(*feature_id, story_id).await;
+        if let Err(e) = slots
+            .note_refusal(*feature_id, story_id, ticked.as_ref().err())
+            .await
+        {
+            eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
+        }
+        match ticked {
+            Ok(Outcome::Advanced) => {}
+            Ok(_) => break,
+            Err(e) => {
+                eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
+                break;
+            }
         }
     }
 }
@@ -837,31 +923,78 @@ impl Slots {
         .await?)
     }
 
+    /// Keep why the story's run was refused, or forget it when the tick was not refused. A
+    /// refusal while every run is held is not the story's own: nothing changes.
+    async fn note_refusal(
+        &self,
+        feature_id: i64,
+        story_id: &str,
+        error: Option<&anyhow::Error>,
+    ) -> Result<()> {
+        let Some(why) = error.and_then(|e| e.downcast_ref::<PlanWindowHeld>()) else {
+            return self.forget_refusal(feature_id, story_id).await;
+        };
+        if self.held_for_all().await?
+            || (self.gate.is_none() && usage::plan_window(&self.pool, self.window_pu).await?.held())
+        {
+            return Ok(());
+        }
+        self.record_refusal(feature_id, story_id, &why.0).await
+    }
+
+    async fn record_refusal(&self, feature_id: i64, story_id: &str, why: &str) -> Result<()> {
+        sqlx::query(
+            "update stories set refusal = $3, refused_since = coalesce(refused_since, now()), \
+             refused_at = now(), slot_wait_since = null where feature_id = $1 and story_id = $2",
+        )
+        .bind(feature_id)
+        .bind(story_id)
+        .bind(why)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn forget_refusal(&self, feature_id: i64, story_id: &str) -> Result<()> {
+        sqlx::query(
+            "update stories set refusal = null, refused_since = null, refused_at = null \
+             where feature_id = $1 and story_id = $2 and refused_at is not null",
+        )
+        .bind(feature_id)
+        .bind(story_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn held_for_all(&self) -> Result<bool> {
+        // SYS-64: no story starts while a deploy holds new steps.
+        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
+        if b42_store::hold::held(&self.pool).await?.is_some()
+            || b42_store::pause::current(&self.pool).await?.is_some()
+        {
+            return Ok(true);
+        }
+        // F188: nor while a bug put first holds other runs.
+        if !b42_store::first::holds(&self.pool).await? {
+            return Ok(false);
+        }
+        // With a gate, only while the bug's own step could start.
+        match &self.gate {
+            Some(gate) => Ok(waiting_bug_first(&self.pool, gate.as_ref())
+                .await?
+                .is_none()),
+            None => Ok(true),
+        }
+    }
+
     /// Whether a run of the claimed story may start now (SYS-37, SYS-38); takes its slot if so.
     /// The slot is free again when the claim drops. Notes when the story's wait for a slot
     /// begins and ends.
-    async fn take(&self, claim: &Claim) -> Result<Slot> {
+    async fn take(&self, claim: &Claim, full: bool) -> Result<Slot> {
         let _taking = self.live.taking.lock().await;
-        // SYS-64: no story starts while a deploy holds new steps.
-        if b42_store::hold::held(&self.pool).await?.is_some() {
+        if self.held_for_all().await? {
             return Ok(Slot::Held);
-        }
-        // SYS-171: nor while bureau42 is paused, also not the next run of a story with a slot.
-        if b42_store::pause::current(&self.pool).await?.is_some() {
-            return Ok(Slot::Held);
-        }
-        // F188: nor while a bug put first holds other runs.
-        if b42_store::first::holds(&self.pool).await? {
-            // With a gate, only while the bug's own step could start.
-            let waits = match &self.gate {
-                Some(gate) => waiting_bug_first(&self.pool, gate.as_ref())
-                    .await?
-                    .is_some(),
-                None => false,
-            };
-            if !waits {
-                return Ok(Slot::Held);
-            }
         }
         if let Some(gate) = &self.gate {
             if self.gated(gate.as_ref(), claim).await? {
@@ -882,6 +1015,11 @@ impl Slots {
                 );
             }
             return Ok(Slot::Held);
+        }
+        // An older story in this pass already reached the cap (SYS-37).
+        if full {
+            self.waits(claim).await?;
+            return Ok(Slot::Full);
         }
         let (features, stories): (Vec<i64>, Vec<String>) = {
             let jobs = self.live.jobs();
@@ -928,10 +1066,13 @@ impl Slots {
 
     /// Whether `gate` holds the claimed story's next run; logs each reason once per pass.
     async fn gated(&self, gate: &dyn StepGate, claim: &Claim) -> Result<bool> {
+        let (feature_id, Some(story_id)) = &claim.job else {
+            return Ok(false);
+        };
         let state: String =
             sqlx::query_scalar("select state from stories where feature_id = $1 and story_id = $2")
-                .bind(claim.job.0)
-                .bind(&claim.job.1)
+                .bind(feature_id)
+                .bind(story_id)
                 .fetch_one(&self.pool)
                 .await?;
         // The states of `NEEDS_RUN`.
@@ -943,6 +1084,7 @@ impl Slots {
         let Some(why) = gate.waits(step).await? else {
             return Ok(false);
         };
+        self.record_refusal(*feature_id, story_id, &why).await?;
         let new = self
             .reasons
             .lock()

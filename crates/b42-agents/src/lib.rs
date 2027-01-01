@@ -208,6 +208,20 @@ impl Registry {
         self.agents[&self.table.default].clone()
     }
 
+    /// Every step routed to a CLI billed per token, with the model it names (`None`: none).
+    pub fn billed_steps(&self) -> impl Iterator<Item = (Step, &'static str, Option<String>)> {
+        Step::ALL.into_iter().filter_map(|step| {
+            let route = self.route(step.as_str());
+            route.agent.capabilities().billed_per_token.then(|| {
+                (
+                    step,
+                    route.agent.id().0,
+                    route.model.filter(|m| !m.is_empty()),
+                )
+            })
+        })
+    }
+
     /// The agent, model and effort for a step (`Step::as_str`). `decide` is always Claude's
     /// (ADR-0035 point 6): a model or effort meant for another agent is dropped with it.
     pub fn route(&self, step: &str) -> Route {

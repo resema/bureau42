@@ -10,6 +10,7 @@ use crate::usage::IN_FLIGHT_MINUTES;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use sqlx::PgConnection;
+use std::collections::BTreeMap;
 
 /// `ASSUMPTION`: the monthly budget without `{agent}_monthly_budget_usd` is the account's
 /// limit (owner, 2026-12-27, for Codex; kept for every billed agent, F367).
@@ -50,6 +51,29 @@ pub enum Judgment {
     Start { price: Price, expected_usd: f64 },
     /// It waits, for this reason.
     Wait(String),
+}
+
+/// The price of `model`, or why a billed run with it has none. No such run ever has room: the
+/// daemon asks this at its start, so that the error shows before any work waits for it (#386).
+pub fn price(agent: &str, model: Option<&str>) -> Result<std::result::Result<Price, String>> {
+    let settings = crate::settings::billed(agent)?;
+    Ok(price_in(&settings.prices, model, &named(agent)))
+}
+
+fn price_in(
+    prices: &BTreeMap<String, Price>,
+    model: Option<&str>,
+    name: &str,
+) -> std::result::Result<Price, String> {
+    let Some(model) = model else {
+        return Err(format!(
+            "the step names no model, so a {name} run of it has no price"
+        ));
+    };
+    prices
+        .get(model)
+        .copied()
+        .ok_or_else(|| format!("the settings file has no price for the {name} model {model:?}"))
 }
 
 /// `agent` with a capital first letter, for messages ("codex" -> "Codex").
@@ -97,15 +121,9 @@ async fn judge_with(
     .execute(&mut *conn)
     .await
     .with_context(|| format!("cannot lock the {name} budget"))?;
-    let Some(model) = model else {
-        return Ok(Judgment::Wait(format!(
-            "the step names no model, so a {name} run of it has no price"
-        )));
-    };
-    let Some(&price) = settings.prices.get(model) else {
-        return Ok(Judgment::Wait(format!(
-            "the settings file has no price for the {name} model {model:?}"
-        )));
+    let price = match price_in(&settings.prices, model, &name) {
+        Ok(price) => price,
+        Err(why) => return Ok(Judgment::Wait(why)),
     };
     // `ASSUMPTION`, against the spec's "last 20 runs": a run started in the last
     // [`IN_FLIGHT_MINUTES`] is not history yet. The tests `with_none_in_flight` and
