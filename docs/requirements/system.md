@@ -1571,3 +1571,41 @@ WHILE `B42_RUN_MODE` is `interactive`, WHERE the Kimi adapter has an interactive
 mode, THE SYSTEM SHALL run each Kimi run as a live chat in its run pane.
 (StR-121, StR-92. `ASSUMPTION`: the whole entry; without that mode SYS-164
 holds.)
+
+## Feature 404. Plan login for agent CLIs
+
+From [the feature](../features/404/feature.md). ASSUMPTION. The detailed
+rules below await owner review.
+
+### SYS-200 Select the login per CLI
+
+WHERE the owner selects plan login for a CLI, THE SYSTEM SHALL use that
+plan for all steps routed to it and SHALL refuse an unsupported selection
+or an invalid login without falling back to an API key. (StR-131.)
+
+### SYS-201 Isolate each Codex login
+
+WHEN a Codex plan step starts, THE SYSTEM SHALL read the host ChatGPT
+login, omit the refresh token and API key, and give the run its own
+sign-in file outside the persistent run directory. THE SYSTEM SHALL
+redact the access and identity tokens from its transcript and errors.
+(StR-132, StR-32.)
+
+### SYS-202 Reserve plan starts
+
+WHERE the plan has no usage reading in the step stream, THE SYSTEM SHALL
+count starts of that CLI on the plan in the configured rolling window.
+The scheduler and runner SHALL hold new starts at the cap. The runner
+SHALL reserve a start under the same lock as its check. (StR-133.)
+
+### SYS-203 Hold only the exhausted plan
+
+WHEN the CLI reports a plan usage limit without a usable reset time, THE
+SYSTEM SHALL let the work wait and hold starts on that plan for one
+configured window after the run ends. (StR-133, StR-51.)
+
+### SYS-204 Show counted plans separately
+
+THE SYSTEM SHALL show the count, cap, window and wait on the board, cost
+pane and cost line. A counted run SHALL consume no API budget and SHALL
+retain its plan attribution across login changes. (StR-131, StR-133.)

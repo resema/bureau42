@@ -181,3 +181,14 @@ async fn judge_with(
         expected_usd,
     })
 }
+
+/// Display the same budget caps the admission check applies.
+pub fn limits(agent: &str) -> Result<(f64, Option<f64>)> {
+    let settings = crate::settings::billed(agent)?;
+    Ok((
+        settings
+            .monthly_budget_usd
+            .unwrap_or(DEFAULT_MONTHLY_BUDGET_USD),
+        settings.daily_budget_usd,
+    ))
+}

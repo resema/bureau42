@@ -166,7 +166,7 @@ fn row_lines(r: &Row, width: usize) -> [Line<'static>; 2] {
     [first, Line::from(sub)]
 }
 
-/// Claude's plan window, then the Codex spend of this month and of today (#190). A limit that
+/// Claude's plan window, then each CLI’s spend of this month and of today (#190). A limit that
 /// makes new runs wait says so after its figure, in red; a narrow pane wraps, never cuts.
 fn limit_lines(limits: &Limits, width: usize) -> Vec<Line<'static>> {
     let w = &limits.window;
@@ -183,24 +183,22 @@ fn limit_lines(limits: &Limits, width: usize) -> Vec<Line<'static>> {
     // As in the cost pane: a reading that failed makes runs wait too.
     let claude_waits = w.held() || (w.claude_pct.is_none() && w.unread.is_some());
 
-    let codex = &limits.codex;
-    let spend = |name: &str, spent: f64, budget: Option<f64>| {
-        let of = budget.map_or(String::new(), |b| format!(" of ${b:.2}"));
-        (
-            format!("codex {name} ${spent:.2}{of}"),
-            budget.is_some_and(|b| spent >= b),
-        )
-    };
     let mut lines = vec![(claude, claude_waits)];
-    if let Some(plan) = codex.plan {
-        lines.push((plan.text("codex"), plan.held()));
-    } else {
-        lines.push(spend(
-            "month",
-            codex.month_usd,
-            Some(codex.month_budget_usd),
-        ));
-        lines.push(spend("today", codex.day_usd, codex.day_budget_usd));
+    for agent in &limits.agents {
+        if let Some(plan) = agent.plan {
+            lines.push((plan.text(&agent.agent), plan.held()));
+            continue;
+        }
+        for (name, spent, budget) in [
+            ("month", agent.month_usd, Some(agent.month_budget_usd)),
+            ("today", agent.day_usd, agent.day_budget_usd),
+        ] {
+            let of = budget.map_or(String::new(), |b| format!(" of ${b:.2}"));
+            lines.push((
+                format!("{} {name} ${spent:.2}{of}", agent.agent),
+                budget.is_some_and(|b| spent >= b),
+            ));
+        }
     }
     lines
         .into_iter()

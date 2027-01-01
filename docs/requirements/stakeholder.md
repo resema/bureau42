@@ -162,3 +162,23 @@ the Codex budget. (Issue #367. `ASSUMPTION`: in money per month and per day.)
 
 The owner sees what Kimi 3 runs have used against their limit, beside Claude's
 and Codex's. (Issue #367. `ASSUMPTION`: the whole entry.)
+
+## Feature 404. Plan login for agent CLIs
+
+From [the feature](../features/404/feature.md) and issue #404.
+
+### StR-131 Use a subscription for coding steps
+
+The owner chooses plan or API billing for each supported CLI. The owner
+can run Codex on a ChatGPT plan without an API key. (Issue #404.)
+
+### StR-132 Keep parallel logins independent
+
+The owner can run Codex steps at the same time without one run changing
+the sign-in of another or of the host. (Issue #404.)
+
+### StR-133 See and bound plan use
+
+The owner can see when a plan holds work and can limit starts when the
+CLI gives no usage reading. Other agents can still run. (Issue #404,
+StR-51, StR-52. ASSUMPTION. The wording.)

@@ -346,3 +346,31 @@ async fn a_hit_claude_usage_limit_is_marked_as_claudes_limit() {
     }
     db.drop().await;
 }
+
+#[tokio::test]
+async fn three_agent_limits_on_the_board_and_cost_line() {
+    let _config =
+        Config::with("kimi_daily_budget_usd=1\n[agent.login.codex]\nauth='plan'\nruns=3\nhours=5");
+    let db = seeded().await;
+    b42_testdb::seed_usage_reading(&db.pool, 23.0).await;
+    codex_run(&db, "succeeded", 1.25, &today()).await;
+    db.exec("update step_runs set agent='kimi' where agent='codex'")
+        .await
+        .unwrap();
+    for screen in [
+        board(&db, WIDE).await,
+        board(&db, NARROW).await,
+        b42_board::db::load_cost_line(&db.pool).await.unwrap(),
+    ] {
+        assert!(
+            screen.contains("codex plan") && screen.contains("0 of 3 runs"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("kimi month $1.25")
+                && screen.contains("today $1.25 of $1.00 (runs wait)"),
+            "{screen}"
+        );
+    }
+    db.drop().await;
+}

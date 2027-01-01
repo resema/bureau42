@@ -119,14 +119,12 @@ resume hint.
 No line of a real 2.11.1 run carries token usage, in stream-json or in
 text mode: the CLI keeps usage (`inputOther`, `output`,
 `inputCacheRead`, `inputCacheCreation`) in its internal session wire log
-only [v]. So the decoder emits no `AgentEvent::Usage` and a run's
-`cost_usd` is metered as 0 until the CLI reports usage on the stream.
-ASSUMPTION: a future CLI version adds usage fields to the stream; the
-decoder then maps them here per message, with the same count-once
-discipline as the Codex decoder. Consequence for today: the kimi budgets
-(`kimi_monthly_budget_usd` and so on) hold spend that is 0, and the
-expected spend of a new run is the $1 fallback, as #190 has it for a
-step with no history.
+only [v]. So the decoder emits no `AgentEvent::Usage` and the
+runner retains the reserved dollar estimate and marks it as estimated.
+The cost pane prefixes estimates with `~`. Those estimates count toward
+the Kimi budget. Without history, the estimate is $1 per run. The actual
+charge can differ. Token-based step limits cannot stop this CLI while it
+reports no token counts. The wall timeout still applies.
 
 ## 5. Budget: F190 generalized (F367)
 

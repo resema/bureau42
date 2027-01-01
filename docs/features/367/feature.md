@@ -83,7 +83,7 @@ Scenario: Kimi runs a step
 - Given the settings above and room in the Kimi budget
 - When a bug is filed on the demo repository
 - Then its reproduce run goes on Kimi and pushes `bug/<issue>` with a red test
-- And the run's record names `kimi`, its tokens and its cost in dollars
+- And the run names `kimi` and marks its dollar estimate when tokens are absent
 
 Scenario: the Kimi budget is used up
 

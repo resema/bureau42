@@ -335,6 +335,22 @@ pub fn logins() -> Result<BTreeMap<String, Login>> {
     })
 }
 
+/// Agents with explicit price or budget settings, even before their first run.
+pub fn budget_agents() -> Result<std::collections::BTreeSet<String>> {
+    read(|text| {
+        settings_in(text)?;
+        let table = toml::from_str::<toml::Table>(text)?;
+        Ok(table
+            .keys()
+            .filter_map(|key| {
+                ["_daily_budget_usd", "_monthly_budget_usd", "_price"]
+                    .iter()
+                    .find_map(|suffix| key.strip_suffix(suffix).map(str::to_owned))
+            })
+            .collect())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
