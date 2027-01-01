@@ -148,6 +148,11 @@ pub trait RunningContainer: Send {
 pub trait ContainerRuntime {
     type Running: RunningContainer;
     async fn start(&self, spec: &ContainerSpec) -> Result<Self::Running>;
+    /// [`ContainerRuntime::start`] told the run's mode, which the spec does not say: an
+    /// interactive run may have no session id (ADR-0069).
+    async fn start_in(&self, _spec: &ContainerSpec, _mode: RunMode) -> Result<Self::Running> {
+        todo!()
+    }
     /// Remove a container by name, running or not; absent is not an error. Used for the
     /// containers of runs a restarted daemon lost.
     async fn remove_container(&self, _name: &str) -> Result<()> {
