@@ -5,8 +5,8 @@ The owner routes any step they choose to Kimi 3, in the `[agent]` table of
 under the contract of F230. It has a limit and a cost of its own, so its
 spending stops only Kimi runs, and the owner sees it beside the other two.
 
-Serves: StR-31, StR-32, StR-51, StR-91, StR-92, StR-121, StR-122, StR-123
-Reuses: StR-31, StR-32, StR-51, StR-91, StR-92, SYS-101, SYS-103, SYS-104,
+Serves: StR-51, StR-91, StR-92, StR-121, StR-122, StR-123
+Reuses: StR-51, StR-91, StR-92,
 SYS-121, SYS-123, SYS-160, SYS-161, SYS-164, SYS-165, SYS-166, SYS-167,
 SYS-168, SYS-169
 
@@ -56,9 +56,10 @@ What it builds on:
   `match` with one arm per CLI, and the budget, its settings keys and its spend
   query name Codex only. F230's story `limits` keys the budget by agent id.
   This feature needs that story first, or else builds that part itself, once.
-- ASSUMPTION: the step containers' proxy (SYS-100 to SYS-102) is not built: no
-  code outside the adapters reads `api_hosts`. The adapter declares Kimi's
-  hosts and login forms all the same, and this feature builds no proxy.
+- ASSUMPTION: the step containers' proxy (F184 dropped by the owner,
+  2026-12-30) is not built: no code outside the adapters reads `api_hosts`. The
+  adapter declares Kimi's hosts and login forms all the same, and this feature
+  builds no proxy.
 
 Scope:
 

@@ -46,6 +46,8 @@ pub struct FeatureView {
     pub state: String,
     /// The step of the feature lane it sits at (`building`), see `steps::feature_step`.
     pub step: Option<String>,
+    /// The agent chosen for the feature (F407).
+    pub agent: Option<String>,
     pub stories: Vec<StoryLine>,
 }
 
@@ -67,6 +69,8 @@ pub struct StoryLine {
     pub never: Vec<String>,
     /// The story's step runs, oldest first.
     pub handoffs: Vec<Handoff>,
+    /// The agent chosen for the story itself (F407).
+    pub agent: Option<String>,
 }
 
 /// One step run of a story, as a line of the spec pane: `build running · run 51`.
@@ -247,6 +251,7 @@ pub fn demo() -> FeatureView {
             detail: String::new(),
             never: vec![],
             handoffs: vec![],
+            agent: None,
         };
     let mut fee_type = s(
         1,
@@ -280,6 +285,7 @@ pub fn demo() -> FeatureView {
         title: "gift wrapping fee on an invoice".into(),
         state: "building".into(),
         step: Some("building".into()),
+        agent: None,
         stories: vec![
             fee_type,
             s(

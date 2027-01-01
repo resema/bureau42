@@ -97,6 +97,9 @@ impl State {
 /// - from `exception`, back to `resume` or to `dropped`;
 /// - `built` goes to `accepted` or `dropped`, not to `exception` (G4 Q3 A; owner, 2026-12-25);
 /// - nothing leaves `accepted` or `dropped`.
+///
+/// An undo (ADR-0034) goes back to the state that asks without this rule, see
+/// `FeatureLane::rewind` in `shape.rs`.
 pub fn allowed(from: State, to: State, resume: Option<State>) -> bool {
     if from.is_final() {
         return false;

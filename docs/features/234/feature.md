@@ -43,8 +43,9 @@ The record and the commands:
 - ASSUMPTION: a pause has no end time; only the owner ends it. Auto mode never
   pauses or resumes, and its time keeps running during a pause.
 - ASSUMPTION: "owner only" means a command on the host or a key on the board.
-  No agent step can reach either (SYS-67, SYS-100), and there is no password or
-  role beyond that. The plan chat is not told to pause or resume.
+  No agent step can log in to either: it has no password (SYS-67). There is
+  no password or role beyond that. The plan chat is not told to pause or
+  resume.
 - ASSUMPTION: `b42 demo reset` leaves a pause alone.
 
 Deploy:

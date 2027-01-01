@@ -1,6 +1,7 @@
 # ADR-0038: A proxy per run is a step container's only way out
 
-- Status: proposed (ASSUMPTION until the owner approves the design)
+- Status: rejected: F184 dropped by the owner, 2026-12-30; its requirements are
+  deprecated
 - Requirements: StR-31, StR-33; SYS-100, SYS-101, SYS-102, SYS-105
 - Extends: ADR-0016 (two more facts an adapter owns)
 - ASSUMPTION: everything below; the owner asked only for the limit, the list
