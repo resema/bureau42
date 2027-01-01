@@ -14,11 +14,16 @@
 - `DockerCli::start_in` takes the TTY arguments from the mode.
   `run_args(spec)` is unchanged for its callers.
 - `SessionTail::new` takes an `Option<SessionRef>`.
-- Tests of `b42-store`, `b42-runner`, `b42-herdr` and every crate that depends
-  on one: 2079 run, 2078 passed, 1 failed, 4 skipped. All tests named for this
-  story pass. `cargo clippy -D warnings` passed for the three changed crates.
-  `cargo fmt` changed only line breaks in `session.rs`, after the test run.
-- **One test fails, so CI will be red:**
+- First attempt, which timed out after writing the code: tests of `b42-store`,
+  `b42-runner`, `b42-herdr` and every crate that depends on one: 2079 run,
+  2078 passed, 1 failed, 4 skipped. `cargo clippy -D warnings` passed for the
+  three changed crates. `cargo fmt` changed only line breaks in `session.rs`,
+  after the test run.
+- Retry: no code changed. `b42-runner` and `b42-herdr` ran again: 240 passed,
+  3 skipped, including the tests named for this story. A workspace run was
+  started and stopped before any result, to stay within the step's time limit.
+- **One test failed in the first attempt and is unchanged, so CI should be
+  red:**
   `b42-wire::agent`,
   `runner_limit::a_run_is_interactive_only_if_its_spec_asks_and_the_cli_can`.
   It expects no `session_id` for a headless Codex run. Codex reports one, and
@@ -57,6 +62,8 @@ Claude on the owner's behalf: yes. The spec of F230 run-mode says a reported ses
 
 ## Next
 
+- The owner already said yes to the change below (inbox item 679). It is not
+  made yet.
 - QUESTION: TEST CHANGE: crates/b42-wire/tests/agent.rs:1065: expect the id
   that Codex reports (`Some("0199a213-81c0-7800-8aa1-bbab2a035a53")`) instead
   of `None`; the spec id on line 1064 stays `None`.
