@@ -263,6 +263,9 @@ impl Pane for InboxPane {
     }
 
     fn set_data(&mut self, data: Vec<InboxItem>) {
+        // A good refresh ends a failed one; other messages wait for a key.
+        self.message
+            .take_if(|m| m.starts_with(crate::tui::REFRESH_FAILED));
         self.apply(data);
     }
 

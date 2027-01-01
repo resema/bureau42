@@ -12,6 +12,9 @@ Rules for AI agents working in this repository.
 - `scripts/mergechain.sh <pr>...`: merges PRs in order (rebase, green CI on the
   head, main unmoved, `--match-head-commit`, then cleanup). Merging still
   needs the owner's word; run it only for PRs the owner said to merge.
+  A PR in bureau42's own merge queue (`b42 queue status bureau42`) is the
+  queue's to merge: the script refuses it, and a PR whose migration number
+  main already has (#445).
 
 ## Rules
 

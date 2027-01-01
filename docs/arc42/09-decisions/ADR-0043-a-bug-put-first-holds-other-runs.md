@@ -21,7 +21,9 @@ lane alone would let a feature step take the room first.
 2. The choice **holds** while the bug can start a step now: it is `recorded` or
    `red`, so its next tick starts a run, and it has no run `running`. This is
    read from `bugs` and `step_runs` each time and not stored, so a row left
-   over from a finished bug holds nothing (`ASSUMPTION`).
+   over from a finished bug holds nothing (`ASSUMPTION`). While another bug of
+   its repository has a run `running`, it holds the runs of other bugs only,
+   not those of features (`ASSUMPTION`, owner 2027-01-01, #442).
 3. While it holds, `run_step` records no run other than the reproduce or fix
    run of that bug. It checks before cloning and again in the reservation
    transaction, beside the deploy hold. A refusal is a wait like the plan
@@ -52,8 +54,10 @@ lane alone would let a feature step take the room first.
 - Good: one rule in one place covers every lane, and lanes added later.
 - Good: no state of a bug, feature or story changes, so dropping the choice is
   deleting one row.
-- Bad: while the bug waits for the window, or for another bug step of its
-  repository to end, nothing else starts anywhere (`ASSUMPTION`: accepted).
+- Bad: while the bug waits for the window, nothing else starts anywhere
+  (`ASSUMPTION`: accepted).
+- While it waits for another bug step of its repository to end, features go on
+  and may use the room of the window before the bug does (`ASSUMPTION`).
 - Bad: a first run that hits the usage limit or fails is no longer first when
   it runs again.
 - Bad: a passing fault before the run, as GitHub being down, drops the choice.
