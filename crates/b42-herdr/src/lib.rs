@@ -28,6 +28,19 @@ pub const HERDR_VARS: [&str; 8] = [
     "HERDR_CONFIG_PATH",
 ];
 
+/// Whether the inherited variable turns color off, as an agent shell sets it
+/// for its own commands. Never passed on: the panes would lose their colors
+/// (bug #411). A value that turns color on stays.
+fn turns_color_off(name: &str, value: Option<OsString>) -> bool {
+    let Some(value) = value else { return false };
+    match name {
+        "NO_COLOR" => true,
+        "FORCE_COLOR" => value == "0" || value == "false",
+        "CLICOLOR" => value == "0",
+        _ => false,
+    }
+}
+
 /// bureau42's home: `$B42_HOME` or `~/.local/share/bureau42`.
 pub fn home_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("B42_HOME") {
@@ -109,7 +122,7 @@ impl Herdr {
     }
 
     /// `herdr <args>` for this instance: `XDG_CONFIG_HOME` set, every
-    /// `HERDR_*` removed.
+    /// `HERDR_*` removed, and so is what turns color off.
     pub fn command<I, S>(&self, args: I) -> Command
     where
         I: IntoIterator<Item = S>,
@@ -119,6 +132,11 @@ impl Herdr {
         c.args(args);
         for v in HERDR_VARS {
             c.env_remove(v);
+        }
+        for v in ["NO_COLOR", "FORCE_COLOR", "CLICOLOR"] {
+            if turns_color_off(v, std::env::var_os(v)) {
+                c.env_remove(v);
+            }
         }
         c.env("XDG_CONFIG_HOME", &self.dir);
         for (k, v) in &self.env {
