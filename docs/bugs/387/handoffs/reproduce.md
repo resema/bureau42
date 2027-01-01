@@ -2,18 +2,20 @@
 
 ## State
 
-I made the approved fixture change from Inbox item 658:
-`crates/b42/tests/bug386.rs` now puts `docs/features/3/feature.md` (a title
-line) in the fake's `files`. I changed no assertion and no product code.
+I made the approved fixture change from Inbox item 689:
+`World::new` in `crates/b42-acceptance/tests/f234.rs` now puts
+`docs/features/1/feature.md` (a title line) in the fake's `files`. I changed
+no assertion and no product code.
 
 - `cargo fmt --all --check` is clean.
-- `cargo nextest run -p b42 --test bug386 --profile ci`: 2 run, 2 passed.
+- `cargo nextest run -p b42-acceptance --test f234 --profile ci`: 4 run,
+  4 passed, after `cargo build -p b42`.
 - The default cargo cache is read-only here, so I set
   `CARGO_HOME=/tmp/cargo-home`.
 - I did not run the whole workspace or clippy in this run.
 
-Earlier Reproduce runs made the fixture changes of Inbox items 616 to 622; the
-previous version of this file in git lists them.
+Earlier Reproduce runs made the fixture changes of Inbox items 616 to 622 and
+658; earlier versions of this file in git list them.
 
 Which path set F367's stories `satisfied`, from reading the code (an earlier
 Reproduce run, not checked again):
@@ -30,19 +32,16 @@ Reproduce run, not checked again):
 - ASSUMPTION: F367's rows were written outside bureau42's lanes, by hand or by
   another program with database access. No run saw the live database or the
   rows kept outside git.
-- ASSUMPTION: the two `bug386` failures in the CI log came from the missing
-  spec on the fake main, since both tests pass with it added.
 
 ## Owner answers
 
-- Inbox item 658 (Claude on the owner's behalf): "yes", a fixture change only,
-  change no assertion. Main now has another migration with this PR's number;
-  the merge queue moves this PR's migration to the next free one. Do not name
-  the old number in docs or code comments of this fix. The migration is a
-  protected path, so the merge goes to the owner.
+- Inbox item 689 (Claude on the owner's behalf): "yes", a fixture change only.
+  The fake main gets the spec that a planned feature needs now; every assertion
+  of `f234` stays.
 
 ## Next
 
-The approved test change is in; item 658 asks for no other one. Do not renumber
-the migration by hand, as item 658 leaves that to the merge queue. See
-`fix.md` for what the fix does and what it assumes.
+The approved test change is in, and the `f234` failures named in `fix.md` no
+longer occur on this tree. See `fix.md` for what the fix does and what it
+assumes; its QUESTION is answered by item 689. Item 658 still applies: the
+merge queue renumbers the migration, and the merge goes to the owner.
