@@ -1,6 +1,7 @@
 # ADR-0039: The daemon scans what it is about to push
 
-- Status: proposed (ASSUMPTION until the owner approves the design)
+- Status: rejected: F184 dropped by the owner, 2026-12-30; its requirements are
+  deprecated
 - Requirements: StR-32, StR-33; SYS-103, SYS-104, SYS-106; SYS-61
 - ASSUMPTION: everything below; the owner asked only for the scan, the stop
   and the report (issue #184)

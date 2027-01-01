@@ -23,7 +23,7 @@ hold for an attached container. A run that waits for the owner is invisible.
 1. **Permission prompts go to the inbox.** The interactive command loads a
    `PermissionRequest` hook (`--settings '<json>'`). The hook is a POSIX `sh`
    script the runner writes into the run's home (`.b42/permission-hook.sh`,
-   `/home/claude/.b42/…` in the container). It writes Claude's request JSON to
+   `/home/agent/.b42/…` in the container). It writes Claude's request JSON to
    `.b42/permission/<n>.request.json`, waits for `<n>.answer` (`allow` or
    `deny`, then an optional message), prints Claude's decision JSON and exits.
    It removes its request file on every exit.

@@ -2,7 +2,7 @@
 
 use crate::{heartbeat, hold};
 use anyhow::Result;
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
 
 /// The columns of a [`Pause`]; `$1` is the host's time zone.
 const COLUMNS: &str = "to_char(paused_at at time zone \
@@ -70,6 +70,71 @@ pub async fn pause(pool: &PgPool, who: &str, via: &str, note: Option<&str>) -> R
     .await?;
     tx.commit().await?;
     Ok(paused)
+}
+
+/// The columns of `pauses` on the `search_path` of `db`; none without the table.
+async fn table_columns(db: &mut PgConnection) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "select attname::text from pg_attribute \
+         where attrelid = to_regclass('pauses') and attnum > 0 and not attisdropped \
+         order by attnum",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// The name of the sequence of `pauses.id`.
+async fn id_sequence(db: &mut PgConnection) -> Result<String> {
+    Ok(
+        sqlx::query_scalar("select pg_get_serial_sequence('pauses', 'id')")
+            .fetch_one(db)
+            .await?,
+    )
+}
+
+/// Replace the pauses of `to` with those of `from` (arc42 06 "A deploy during a pause"), in the
+/// columns both have, and set the sequence of `id` as in `from`. Without the table on either
+/// side it does nothing.
+pub async fn carry_over(from: &mut PgConnection, to: &mut PgConnection) -> Result<()> {
+    let there = table_columns(from).await?;
+    let columns = table_columns(to)
+        .await?
+        .into_iter()
+        .filter(|c| there.contains(c))
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // Also when a side has no table: it has no columns.
+    if columns.is_empty() {
+        return Ok(());
+    }
+    let rows: String = sqlx::query_scalar("select coalesce(json_agg(p), '[]')::text from pauses p")
+        .fetch_one(&mut *from)
+        .await?;
+    let sequence = id_sequence(from).await?;
+    let (last, called): (i64, bool) =
+        sqlx::query_as(&format!("select last_value, is_called from {sequence}"))
+            .fetch_one(&mut *from)
+            .await?;
+
+    let mut tx = to.begin().await?;
+    sqlx::query("delete from pauses").execute(&mut *tx).await?;
+    sqlx::query(&format!(
+        "insert into pauses ({columns}) \
+         select {columns} from json_populate_recordset(null::pauses, $1::json)"
+    ))
+    .bind(rows)
+    .execute(&mut *tx)
+    .await?;
+    let sequence = id_sequence(&mut tx).await?;
+    sqlx::query("select setval($1::regclass, $2, $3)")
+        .bind(sequence)
+        .bind(last)
+        .bind(called)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// End the open pause and give it; `None` when not paused.

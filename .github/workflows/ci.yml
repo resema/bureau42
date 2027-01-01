@@ -1,7 +1,7 @@
 name: ci
 
 # The lanes of bureau42 wait for check runs on the commits they push (lanes.yml calls this
-# workflow for `bug/**`, `story/**` and `accept/**`) and on `main`.
+# workflow for `bug/**`, `story/**`, `accept/**`, `undo/**` and `keep/**`) and on `main`.
 on:
   # A PR that only changes docs (`*.md`, `docs/`) does not run this workflow at all
   # (markdown.yml still does). playbooks/ and demo/ stay in: the binaries embed them with
@@ -49,7 +49,8 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository ||
       !(startsWith(github.head_ref, 'bug/') || startsWith(github.head_ref, 'story/') ||
-      startsWith(github.head_ref, 'accept/'))
+      startsWith(github.head_ref, 'accept/') || startsWith(github.head_ref, 'undo/') ||
+      startsWith(github.head_ref, 'keep/'))
     runs-on: ubuntu-latest
     services:
       postgres:

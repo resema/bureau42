@@ -1,7 +1,7 @@
 //! The data of the bureau42 panel and the pure functions that turn it into
 //! rows. No database types: [`crate::db`] or [`crate::demo`] fills it.
 
-use crate::cost::Codex;
+use crate::cost::AgentLimit;
 use crate::link::{Link, Shared};
 use crate::render::clip;
 use b42_store::pause::Pause;
@@ -23,7 +23,7 @@ pub struct BoardView {
     pub first: Option<String>,
     /// The open pause (SYS-175); `None` when bureau42 is not paused.
     pub paused: Option<PauseLine>,
-    /// Claude's plan window and the Codex spend (#190); `None` in the `--demo` data, and nothing
+    /// Claude's plan window and agent limits (#190); `None` in the `--demo` data, and nothing
     /// of them is drawn then.
     pub limits: Option<Limits>,
 }
@@ -67,7 +67,7 @@ impl PauseLine {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Limits {
     pub window: PlanWindow,
-    pub codex: Codex,
+    pub agents: Vec<AgentLimit>,
 }
 
 /// An open Inbox item.

@@ -5,6 +5,7 @@ use crate::plan_render::{SOFT, link_spans, prompt_line};
 use crate::render::{BLUE, DIM, TEXT, YELLOW, buffer_text, clip, put};
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::Column;
+use b42_store::agent_choice::Target;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -25,11 +26,14 @@ impl Widget for Screen<'_> {
                 (Column::Next, Some(p)) => format!(", number {p}"),
                 _ => String::new(),
             };
-            let at = format!(
+            let mut at = format!(
                 " · {}{place} · {}",
                 column_name(f.column),
                 milestone.reference()
             );
+            if let Some(agent) = app.agent(Target::Feature(f.id)) {
+                at.push_str(&format!(" · {agent}"));
+            }
             let name = app.view.short(f);
             // The title is cut before the column and the milestone are.
             let title_room = room.saturating_sub(name.chars().count() + at.chars().count() + 1);
@@ -52,7 +56,10 @@ impl Widget for Screen<'_> {
             );
         } else if let Some(bug) = app.selected_bug() {
             let number = app.view.short_bug(bug);
-            let state = format!(" · {}", clean(&bug.state));
+            let mut state = format!(" · {}", clean(&bug.state));
+            if let Some(agent) = app.agent(Target::Bug(bug.id)) {
+                state.push_str(&format!(" · {agent}"));
+            }
             // The title is cut before the state is.
             let title_room =
                 room.saturating_sub(number.chars().count() + state.chars().count() + 1);
@@ -90,7 +97,7 @@ impl Widget for Screen<'_> {
                 Some(_) => " · s start first",
                 None => "",
             };
-            let text = format!(" j/k h/l select{start} · nothing here is estimated");
+            let text = format!(" j/k h/l select · a agent{start} · nothing here is estimated");
             let hint = Line::styled(text, dim);
             put(buf, area, area.height - 1, hint, None);
         }

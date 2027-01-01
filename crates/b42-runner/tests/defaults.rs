@@ -258,6 +258,7 @@ async fn b42_step_run_with_no_model_named_takes_the_adapters_defaults() {
         prompt_file,
         pack_dir,
         budget_tokens: 5_000_000,
+        agent: None,
         model: None,
         effort: None,
         image: "img".into(),

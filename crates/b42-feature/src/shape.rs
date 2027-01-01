@@ -7,13 +7,16 @@
 //! forge ports, the same one-rerun-then-exception rule, the same "a retry
 //! needs new input" (SYS-9).
 
-use crate::check::{Gate, Stage};
+use crate::check::{Gate, Note, Stage, rows};
+use crate::cut::t2_body;
 use crate::ids::{self, Block};
-use crate::ports::{DesignHost, FeatureInbox};
+use crate::ports::{DesignHost, FeatureInbox, UndoHost, read_answer};
 use crate::state::State;
 use crate::store::{self, Feature};
 use anyhow::{Context, Result, bail};
-use b42_bug::handoff::{self, Work};
+use b42_auto::classify::Thing;
+use b42_auto::undo::{self, Containers, MergedPull, Revert, Reverter, Work, carry};
+use b42_bug::handoff;
 use b42_bug::playbook;
 use b42_bug::ports::{
     CodeHost, CommitInfo, FailReason, IssueForge, Queue, RepoRef, Step, StepRequest, StepRunner,
@@ -56,6 +59,8 @@ pub enum Outcome {
 pub struct FeatureLane {
     pub(crate) pool: PgPool,
     pub(crate) ports: Ports,
+    /// Without it an open undo only holds the feature.
+    undo: Option<Arc<dyn UndoHost>>,
 }
 
 impl Ports {
@@ -68,6 +73,397 @@ impl Ports {
             host: self.host.clone(),
             inbox: self.inbox.clone(),
         }
+    }
+}
+
+impl FeatureLane {
+    /// The lane with what it needs to carry out an undo (ADR-0034).
+    pub fn with_undo(self, undo: Arc<dyn UndoHost>) -> FeatureLane {
+        FeatureLane {
+            undo: Some(undo),
+            ..self
+        }
+    }
+}
+
+/// `UndoHost` as the ports of `b42_auto::undo::carry`.
+struct Carrier<'a> {
+    host: &'a dyn UndoHost,
+    repo: &'a RepoRef,
+}
+
+impl Reverter for Carrier<'_> {
+    async fn revert(&self, decision: i64, merged: &[MergedPull]) -> Result<Revert> {
+        self.host.revert(self.repo, decision, merged).await
+    }
+}
+
+impl Containers for Carrier<'_> {
+    async fn remove(&self, container: &str) -> Result<()> {
+        self.host.remove_container(container).await
+    }
+}
+
+/// The record of an undone decision.
+#[derive(sqlx::FromRow)]
+struct Undone {
+    number: i64,
+    item_case: String,
+    /// The title and the body of the judged item.
+    asked: String,
+    /// The judged head. For a `retry` it is the head before the rerun, and null when none was
+    /// recorded.
+    head: Option<String>,
+    /// The revert is published: something was merged.
+    reverting: bool,
+}
+
+/// The state the step of a feature exception runs in, by the step its body names.
+fn resume_of(step: &str) -> Result<State> {
+    Ok(match step {
+        "Shape" => State::Idea,
+        "Design" => State::IntentOk,
+        "Cut" => State::Designed,
+        "Rebase" | "the merge of the design pull request" | "the load of the plan" => State::CutOk,
+        "the story schedule" | "the check of main" => State::Building,
+        other => bail!("no state runs the step {other:?}"),
+    })
+}
+
+/// The body of the T1 item.
+fn t1_body(n: i32, title: &str, intent: &str, note: &Note) -> String {
+    format!(
+        "{}\n\nFeature F{n} \"{title}\" is shaped. {intent}{}\n\
+         What each answer does:\n\
+         - {APPROVE}: Design runs next\n\
+         - {SEND_BACK}: Shape runs again with your note\n\
+         - {DROP}: the feature is dropped\n",
+        note.first_line(),
+        note.section(),
+    )
+}
+
+// An open undo of a feature (ADR-0034).
+impl FeatureLane {
+    /// One tick of the undo of `decision`: stop, revert what was merged, then go back to the
+    /// state that asks. The undo is marked done last, so a failed step is tried again.
+    async fn carry_undo(&self, f: &mut Feature, repo: &RepoRef, decision: i64) -> Result<Outcome> {
+        let Some(host) = self.undo.as_deref() else {
+            return Ok(Outcome::Waiting);
+        };
+        let d: Undone = sqlx::query_as(
+            "select d.number, d.item_case, d.asked, d.head, u.revert_pr is not null as reverting
+             from auto_decisions d join auto_undos u on u.decision = d.number
+             where d.number = $1",
+        )
+        .bind(decision)
+        .fetch_one(&self.pool)
+        .await?;
+        let dropped = f.state()? == State::Dropped;
+        let carrier = Carrier { host, repo };
+        let mut work = Work::default();
+        let mut design_merged = false;
+        let rewind = if d.reverting {
+            let state: Option<String> = sqlx::query_scalar(
+                "select state from queue_entries where repo_id = $1 and branch = $2
+                 order by id desc limit 1",
+            )
+            .bind(repo.id)
+            .bind(format!("undo/{decision}"))
+            .fetch_optional(&self.pool)
+            .await?;
+            state.as_deref() == Some("merged")
+        } else {
+            work = self.stop_for_undo(f, repo, decision).await?;
+            // Read after the stop: nothing of the feature can be merged any more.
+            (work.merged, design_merged) = self.merged_for_undo(f, repo, &d).await?;
+            work.merged.is_empty()
+        };
+        let rewind = rewind && !dropped;
+        if rewind {
+            self.rewind(f, repo, host, &d).await?;
+        }
+        carry(&self.pool, repo.id, decision, &work, &carrier, &carrier).await?;
+        // The plan is reverted: its stories are loaded again from the next one. Without their
+        // rows the scheduler starts none of them while the revert waits.
+        if design_merged {
+            sqlx::query(
+                "delete from stories where feature_id = $1 and exists
+                     (select 1 from auto_undos where decision = $2 and state = 'reverting')",
+            )
+            .bind(f.id)
+            .bind(decision)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(if rewind {
+            Outcome::Advanced
+        } else {
+            Outcome::Waiting
+        })
+    }
+
+    /// Cancel the feature's queue entries and close the pull requests of its unmerged stories.
+    /// Returns the items `carry` is to close.
+    async fn stop_for_undo(&self, f: &Feature, repo: &RepoRef, decision: i64) -> Result<Work> {
+        let entries: Vec<(i64, Option<i64>)> = sqlx::query_as(
+            "select id, ask_item_id from queue_entries
+             where repo_id = $1 and ((pr_number = $3 and branch = $4) or id in (
+                 select queue_entry_id from features where id = $2
+                 union all select queue_entry_id from stories where feature_id = $2
+                 union all select queue_entry_id from accepts where feature_id = $2))",
+        )
+        .bind(repo.id)
+        .bind(f.id)
+        .bind(f.pr_number)
+        .bind(branch(f.issue_number))
+        .fetch_all(&self.pool)
+        .await?;
+        let ids: Vec<i64> = entries.iter().map(|e| e.0).collect();
+        let reason = format!("stopped by undo of decision {decision}");
+        sqlx::query(
+            "update queue_entries set state = 'cancelled', detail = $2, updated_at = now()
+             where id = any($1) and state in ('queued', 'updating', 'checking')",
+        )
+        .bind(&ids)
+        .bind(&reason)
+        .execute(&self.pool)
+        .await?;
+        let open: Vec<i32> = sqlx::query_scalar(
+            "select s.pr_number from stories s where s.feature_id = $1
+             and s.pr_number is not null and s.merge_sha is null and not exists
+                 (select 1 from queue_entries e where e.id = s.queue_entry_id
+                  and e.state = 'merged')",
+        )
+        .bind(f.id)
+        .fetch_all(&self.pool)
+        .await?;
+        for pr in open {
+            self.ports.host.close_pr(repo, pr, &reason).await?;
+        }
+        sqlx::query(
+            "update accepts set state = 'dropped' where feature_id = $1 and state <> 'accepted'",
+        )
+        .bind(f.id)
+        .execute(&self.pool)
+        .await?;
+        let mut items: Vec<i64> = sqlx::query_scalar(
+            "select inbox_item_id from stories where feature_id = $1 and inbox_item_id is not null
+             union all
+             select inbox_item_id from accepts
+             where feature_id = $1 and inbox_item_id is not null",
+        )
+        .bind(f.id)
+        .fetch_all(&self.pool)
+        .await?;
+        items.extend(f.inbox_item_id);
+        items.extend(entries.iter().filter_map(|e| e.1));
+        Ok(Work {
+            queue_entry: f.queue_entry_id,
+            items,
+            ..Work::default()
+        })
+    }
+
+    /// The merge commit of the design pull request, if it is merged. With `since`, only a merge
+    /// of the queue after that decision counts.
+    async fn design_merge(
+        &self,
+        f: &Feature,
+        repo: &RepoRef,
+        since: Option<i64>,
+    ) -> Result<Option<MergedPull>> {
+        let Some(number) = f.pr_number else {
+            return Ok(None);
+        };
+        let queued: Option<String> = sqlx::query_scalar(
+            "select merged_sha from queue_entries
+             where repo_id = $1 and pr_number = $2 and state = 'merged' and merged_sha is not null
+             and ($3::bigint is null or updated_at >=
+                 (select decided_at from auto_decisions where number = $3))
+             order by id desc limit 1",
+        )
+        .bind(repo.id)
+        .bind(number)
+        .bind(since)
+        .fetch_optional(&self.pool)
+        .await?;
+        let sha = match (queued, since) {
+            (None, None) => self.ports.code.pr_merge_sha(repo, number).await?,
+            (queued, _) => queued,
+        };
+        Ok(sha.map(|sha| MergedPull { number, sha }))
+    }
+
+    /// What was merged because of the decision, oldest first, and whether the design pull
+    /// request is among it. For a `retry` that is what merged after it; else every merged pull
+    /// request of the feature.
+    async fn merged_for_undo(
+        &self,
+        f: &Feature,
+        repo: &RepoRef,
+        d: &Undone,
+    ) -> Result<(Vec<MergedPull>, bool)> {
+        let since = (d.item_case == RETRY).then_some(d.number);
+        let design = self.design_merge(f, repo, since).await?;
+        let design_merged = design.is_some();
+        let rest: Vec<(i32, String)> = sqlx::query_as(
+            "select pr, sha from (
+                 select s.pr_number as pr, coalesce(s.merge_sha, e.merged_sha) as sha,
+                     coalesce(e.updated_at, s.shipped_at) as at, 0 as part, s.position
+                 from stories s left join queue_entries e
+                     on e.id = s.queue_entry_id and e.state = 'merged'
+                 where s.feature_id = $1
+                 union all
+                 select a.pr_number, coalesce(a.merge_sha, e.merged_sha),
+                     coalesce(e.updated_at, a.accepted_at), 1, 0
+                 from accepts a left join queue_entries e
+                     on e.id = a.queue_entry_id and e.state = 'merged'
+                 where a.feature_id = $1
+             ) m
+             where pr is not null and sha is not null
+             and ($2::bigint is null or at >=
+                 (select decided_at from auto_decisions where number = $2))
+             order by part, at, position",
+        )
+        .bind(f.id)
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut merged: Vec<MergedPull> = design.into_iter().collect();
+        merged.extend(
+            rest.into_iter()
+                .map(|(number, sha)| MergedPull { number, sha }),
+        );
+        Ok((merged, design_merged))
+    }
+
+    /// Put the branch back and go back to the state that asks. This is not a move of
+    /// [`crate::state::allowed`], which knows no way back.
+    async fn rewind(
+        &self,
+        f: &mut Feature,
+        repo: &RepoRef,
+        host: &dyn UndoHost,
+        d: &Undone,
+    ) -> Result<()> {
+        let n = f.issue_number;
+        let br = branch(n);
+        let mut note = format!("bureau42's decision {} was undone.", d.number);
+        if d.reverting {
+            // A merged pull request cannot be used again. A new one is not merged yet, so a
+            // second try opens no third one.
+            let since = (d.item_case == RETRY).then_some(d.number);
+            if self.design_merge(f, repo, since).await?.is_some() {
+                if let Some(head) = &d.head {
+                    host.reapply_branch(repo, &br, head).await?;
+                    let body = crate::brief::top(n);
+                    let title = format!("Design #{n}: {}", f.title);
+                    let pr = self.ports.code.open_pr(repo, &br, &title, &body).await?;
+                    f.pr_number = Some(pr);
+                    f.queue_entry_id = None;
+                    store::save(&self.pool, f).await?;
+                } else {
+                    note.push_str(
+                        " The merged design pull request is reverted. No head was recorded, so \
+                         the branch was not rebuilt.",
+                    );
+                }
+            }
+            sqlx::query("delete from accepts where feature_id = $1")
+                .bind(f.id)
+                .execute(&self.pool)
+                .await?;
+            sqlx::query("update features set built_at = null where id = $1")
+                .bind(f.id)
+                .execute(&self.pool)
+                .await?;
+        } else {
+            match &d.head {
+                Some(head) if f.pr_number.is_some() => {
+                    host.restore_branch(repo, &br, head).await?;
+                }
+                Some(_) => {}
+                None => note.push_str(" No head was recorded, so the branch stays as it is."),
+            }
+        }
+
+        f.inbox_item_id = None;
+        f.queue_entry_id = None;
+        f.retries = 0;
+        f.input = None;
+        f.rebased = false;
+        f.resume_state = None;
+        // The intent is read from the branch again: `detail` may hold a rerun's.
+        f.detail.clear();
+        let (state, item) = match d.item_case.as_str() {
+            "intent" => {
+                let intent = self.intent_for(f, repo).await?;
+                let check = self.last_check(f, Stage::T1).await?;
+                let body = format!("{note}\n\n{}", t1_body(n, &f.title, &intent, &check));
+                let title = format!("Intent of F{n}: {}", f.title);
+                let options = [APPROVE, SEND_BACK, DROP].as_slice();
+                (State::Shaped, Some(("intent", title, body, options)))
+            }
+            "cut" => {
+                let check = self.last_check(f, Stage::T2).await?;
+                let mut facts = self.t2_reasons(f, repo, check).await?;
+                facts.why.insert(0, note);
+                let title = format!("Cut of F{n}: {}", f.title);
+                let body = t2_body(n, &f.title, &facts);
+                let options = [APPROVE, SEND_BACK, DROP].as_slice();
+                (State::Cut, Some(("cut", title, body, options)))
+            }
+            // The queue asks about the protected paths of the new entry.
+            "protected-path" => (State::CutOk, None),
+            "retry" => {
+                let (title, body) = d
+                    .asked
+                    .split_once("\n\n")
+                    .context("the record of the retry has no body")?;
+                let step = body
+                    .split_once("What was tried: ")
+                    .and_then(|(_, rest)| rest.split_once(" ran"))
+                    .context("the record of the retry names no step")?
+                    .0;
+                f.resume_state = Some(resume_of(step)?.as_str().to_owned());
+                f.detail = body
+                    .split_once("The error text:\n\n")
+                    .and_then(|(_, rest)| rest.split_once("\n\nWhat each option does:"))
+                    .map(|(text, _)| text.to_owned())
+                    .unwrap_or_default();
+                let body = format!("{note}\n\n{body}");
+                let options = [RETRY, DROP].as_slice();
+                (
+                    State::Exception,
+                    Some(("exception", title.to_owned(), body, options)),
+                )
+            }
+            other => bail!("the feature lane cannot undo a `{other}` decision"),
+        };
+        f.state = state.as_str().into();
+        if let Some((kind, title, body, options)) = item {
+            let id = self
+                .ports
+                .inbox
+                .raise(kind, &Self::subject(f), &title, &body, options)
+                .await?;
+            f.inbox_item_id = Some(id);
+        }
+        store::save(&self.pool, f).await
+    }
+
+    /// What the last Check run of `stage` said. An undo runs no step.
+    async fn last_check(&self, f: &Feature, stage: Stage) -> Result<Note> {
+        let row = rows(&self.pool, f.id, stage.as_str()).await?.pop();
+        Ok(match row {
+            None => Note::NotChecked("no Check result is on record".into()),
+            Some(row) if row.verdict == "failed" => Note::NotChecked(row.note),
+            Some(row) => Note::Checked {
+                fixed: 0,
+                open: row.open,
+            },
+        })
     }
 }
 
@@ -329,7 +725,11 @@ fn prompt(
 
 impl FeatureLane {
     pub fn new(pool: PgPool, ports: Ports) -> FeatureLane {
-        FeatureLane { pool, ports }
+        FeatureLane {
+            pool,
+            ports,
+            undo: None,
+        }
     }
 
     pub(crate) async fn repo(&self, id: i64) -> Result<RepoRef> {
@@ -357,6 +757,10 @@ impl FeatureLane {
             .await?
             .with_context(|| format!("no feature {feature_id}"))?;
         let repo = self.repo(f.repo_id).await?;
+        // Before the state: an undo reaches a feature in any state, and holds its steps.
+        if let Some(decision) = undo::open(&self.pool, &Thing::Feature(f.id)).await? {
+            return self.carry_undo(&mut f, &repo, decision).await;
+        }
         let out = match f.state()? {
             State::Idea => self.shape(&mut f, &repo).await?,
             State::Shaped => self.intent(&mut f, &repo).await?,
@@ -482,7 +886,8 @@ impl FeatureLane {
             limit: DEFAULT_LIMIT,
         });
         eprintln!("b42: feature {} (#{n}) shape: {}", f.id, pack.listing());
-        let hpath = handoff::path(Work::Feature, n, Step::Shape).expect("shape has a handoff");
+        let hpath =
+            handoff::path(handoff::Work::Feature, n, Step::Shape).expect("shape has a handoff");
 
         b42_store::unsaved::mark(&self.pool).await?;
         let res = self
@@ -625,17 +1030,7 @@ impl FeatureLane {
                 Gate::Revised => return Ok(Outcome::Advanced),
             };
             let intent = self.intent_for(f, repo).await?;
-            let body = format!(
-                "{}\n\nFeature F{n} \"{}\" is shaped. {}{}\n\
-                 What each answer does:\n\
-                 - {APPROVE}: Design runs next\n\
-                 - {SEND_BACK}: Shape runs again with your note\n\
-                 - {DROP}: the feature is dropped\n",
-                note.first_line(),
-                f.title,
-                intent,
-                note.section(),
-            );
+            let body = t1_body(n, &f.title, &intent, &note);
             let id = self
                 .ports
                 .inbox
@@ -652,26 +1047,23 @@ impl FeatureLane {
             store::save(&self.pool, f).await?;
             return Ok(Outcome::Waiting);
         };
-        let Some(a) = self.ports.inbox.answer(item).await? else {
+        let Some(a) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match a.option.as_str() {
             APPROVE => {
-                // ASSUMPTION: a note on `approve` goes to Design as the owner's
+                // ASSUMPTION: a note on `approve` goes to Design as the
                 // T1 note (SYS-25); the docs do not say what an approve note is for.
-                f.input = a.note.filter(|t| !t.trim().is_empty());
+                f.input = a.note().map(|n| a.passed_on(n));
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(State::IntentOk)?;
                 Ok(Outcome::Advanced)
             }
             SEND_BACK => {
-                let note = a
-                    .note
-                    .filter(|t| !t.trim().is_empty())
-                    .context("`send back` answered without a note")?;
+                let note = a.note().context("`send back` answered without a note")?;
                 // The note is the next run's new input (SYS-9, SYS-20).
-                f.input = Some(note);
+                f.input = Some(a.passed_on(note));
                 f.retries = 0;
                 f.inbox_item_id = None;
                 f.transition(State::Idea)?;
@@ -704,7 +1096,7 @@ impl FeatureLane {
     // exception: wait for the owner's answer.
     async fn exception(&self, f: &mut Feature, repo: &RepoRef) -> Result<Outcome> {
         let item = f.inbox_item_id.context("exception without inbox item")?;
-        let Some(a) = self.ports.inbox.answer(item).await? else {
+        let Some(a) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match a.option.as_str() {
@@ -716,10 +1108,7 @@ impl FeatureLane {
                     .transpose()?
                     .unwrap_or(State::Idea);
                 let detail = std::mem::take(&mut f.detail);
-                f.input = Some(match a.note.filter(|t| !t.trim().is_empty()) {
-                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
-                    None => detail,
-                });
+                f.input = Some(a.retry_input(detail));
                 f.queue_entry_id = None;
                 // A retried feature may be rebased again on its next conflict.
                 f.rebased = false;

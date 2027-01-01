@@ -215,12 +215,16 @@ async fn judge_first(
     Ok(false)
 }
 
-/// The budget's judgment of a run billed per token. It takes the plan window's lock, which
-/// `conn`'s transaction keeps.
-async fn judge_budget(conn: &mut PgConnection, spec: &StepSpec) -> Result<budget::Judgment> {
+/// The budget's judgment of a run billed per token, under the run's agent's budget keys. It
+/// takes the plan window's lock, which `conn`'s transaction keeps.
+async fn judge_budget(
+    conn: &mut PgConnection,
+    agent: &dyn AgentCli,
+    spec: &StepSpec,
+) -> Result<budget::Judgment> {
     // An empty model is the CLI's own default: it has no price.
     let model = Some(spec.model.as_str()).filter(|m| !m.is_empty());
-    budget::judge(conn, spec.step.as_str(), model).await
+    budget::judge_billed(conn, agent.id().0, spec.step.as_str(), model).await
 }
 
 /// Whether the step has a run for this owner: only then can the same input already be there.
@@ -329,15 +333,21 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let step = req.spec.step.as_str();
     refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
-    let billed = agent.capabilities().billed_per_token;
+    let window = agent.run_window();
+    let billed = window.is_none() && agent.capabilities().billed_per_token;
     if billed {
         let mut tx = pool.begin().await?;
-        let early = judge_budget(&mut tx, &req.spec).await?;
+        let early = judge_budget(&mut tx, agent, &req.spec).await?;
         tx.rollback().await?;
         // A step that ran before may have this very input: the clone tells, and that refusal
         // comes before the budget's.
         if let budget::Judgment::Wait(why) = early
             && !ran_before(pool, &req.spec).await?
+        {
+            return Err(RunnerError::Budget(why).into());
+        }
+    } else if let Some(limit) = window {
+        if let Some(why) = usage::judge_runs(&mut *pool.begin().await?, agent.id().0, limit).await?
         {
             return Err(RunnerError::Budget(why).into());
         }
@@ -424,7 +434,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     // The budget or the guard, for a billed or another CLI. A billed run gets its price and
     // the spend expected of it.
     let room: Result<Option<(Price, f64)>> = if billed {
-        match judge_budget(&mut tx, spec).await {
+        match judge_budget(&mut tx, agent, spec).await {
             Ok(budget::Judgment::Start {
                 price,
                 expected_usd,
@@ -441,6 +451,12 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
                     Err(e) => Err(e),
                 }
             }
+            Err(e) => Err(e),
+        }
+    } else if let Some(limit) = window {
+        match usage::judge_runs(&mut tx, agent.id().0, limit).await {
+            Ok(None) => Ok(None),
+            Ok(Some(why)) => Err(RunnerError::Budget(why).into()),
             Err(e) => Err(e),
         }
     } else {
@@ -472,8 +488,8 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
         "insert into step_runs \
              ({owner_col}, step, input_hash, status, model, session_id, story_id, agent, \
-              cost_usd, cost_estimated) \
-         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9) returning id"
+              cost_usd, cost_estimated, counted_plan) \
+         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9, $10) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -484,6 +500,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     .bind(agent.id().0)
     .bind(room.map(|(_, expected)| expected))
     .bind(price.is_some())
+    .bind(window.is_some())
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {
@@ -645,7 +662,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     };
     launch.install(&home_dir)?;
 
-    let token = tokens.token()?;
+    let token = match agent.run_login()? {
+        Some(login) => Secret::new(login),
+        None => tokens.token()?,
+    };
+    let forms = agent.login_forms(token.expose());
+    let token = token.with_forms(forms);
     *token_out = Some(token.clone());
     let container = ContainerSpec {
         name: container_name(run_id),
@@ -882,7 +904,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let proposal = (restriction_kept && reason.is_none())
         .then(|| read_proposal(&work_dir))
         .flatten()
-        .filter(|p| !p.contains(token.expose()));
+        .filter(|p| token.redact(p) == **p);
 
     Ok(StepOutcome {
         proposal,

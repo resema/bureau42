@@ -2,6 +2,7 @@
 //! the exact list of names: later stories add to it.
 
 use b42_agents::{AgentTable, Registry};
+use b42_runner::Step;
 
 fn registry(text: &str) -> Result<Registry, String> {
     let table = AgentTable::parse(text).map_err(|e| format!("{e:#}"))?;
@@ -11,7 +12,9 @@ fn registry(text: &str) -> Result<Registry, String> {
 #[test]
 fn an_adapter_that_no_step_is_routed_to_is_found_by_name() {
     let claude_only = registry("").unwrap();
-    assert!(claude_only.agents().all(|(name, _)| name != "codex"));
+    for step in Step::ALL {
+        assert_ne!(claude_only.route(step.as_str()).agent.id().0, "codex");
+    }
 
     for name in ["claude", "codex"] {
         let agent = Registry::adapter(name).unwrap_or_else(|| panic!("no adapter {name}"));
