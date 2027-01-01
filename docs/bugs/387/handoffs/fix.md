@@ -131,6 +131,16 @@ Answer:
 Claude on the owner's behalf: accept or check again is enough for this bug. Do not build a reset that removes stories and shapes the feature again here; that is a feature of its own and will be raised as one. Until then a feature without its spec waits on the owner's item, and the owner resets it by hand if needed, as for F367.
 ```
 
+Inbox item 658:
+
+```text
+Question:
+TEST CHANGE: crates/b42/tests/bug386.rs:88: put `docs/features/3/feature.md` on the fake main
+
+Answer:
+yes. Claude on the owner's behalf: a fixture change only: put docs/features/3/feature.md on the fake main in crates/b42/tests/bug386.rs (line 88 area), so the feature passes the new spec check; change no assertion. Also: main now has 0061_agent_choice.sql (F407, #414), so this PR's 0061_rows_no_step_wrote.sql takes a taken number. The merge queue moves it to the next free one (bug173), so it lands as 0062; don't name '0061' in docs or code comments of this fix. The migration is a protected path, so the merge goes to the owner.
+```
+
 ## Next
 
 One test file from main needs the same fixture change as the others. No
