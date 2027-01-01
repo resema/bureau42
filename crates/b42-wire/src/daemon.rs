@@ -13,7 +13,7 @@ use b42_bug::{Lane, Outcome};
 use b42_runner::DockerCli;
 use b42_runner::runtime::{ContainerRuntime, container_name};
 use b42_runner::workspace::{self, git};
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -282,15 +282,16 @@ pub async fn with_lane_lock(
     if !got {
         return Ok(());
     }
+    // Out of the pool: the work can last as long as a step, and the pool is small (#423).
+    let mut lock = lock.detach();
     let result = work.await;
-    let unlocked = sqlx::query_scalar::<_, bool>(&format!("select pg_advisory_unlock({key})"))
+    // Unlock first, so that the lock is free when this returns. A connection that fails here
+    // is closed or dropped, which releases the lock too.
+    let _ = sqlx::query(&format!("select pg_advisory_unlock({key})"))
         .bind(repo as i32)
-        .fetch_one(&mut *lock)
+        .execute(&mut lock)
         .await;
-    if !matches!(unlocked, Ok(true)) {
-        // Do not hand a connection that may still hold the lock back to the pool.
-        drop(lock.detach());
-    }
+    let _ = lock.close().await;
     result
 }
 
