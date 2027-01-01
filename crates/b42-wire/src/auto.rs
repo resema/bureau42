@@ -177,6 +177,27 @@ async fn pull_of(pool: &PgPool, item: i64, thing: &Thing) -> Result<(Repo, i32)>
     Ok((repo, pr.context("the item has no pull request")?))
 }
 
+/// The branch the thing is worked on, if its record names one.
+async fn branch_of(pool: &PgPool, thing: &Thing) -> Result<Option<String>> {
+    let query = match thing {
+        Thing::Bug(id) => sqlx::query_scalar("select branch from bugs where id = $1").bind(*id),
+        Thing::Feature(id) => {
+            sqlx::query_scalar("select 'feature/' || issue_number from features where id = $1")
+                .bind(*id)
+        }
+        Thing::Story { feature, story } => {
+            sqlx::query_scalar("select branch from stories where feature_id = $1 and story_id = $2")
+                .bind(*feature)
+                .bind(story)
+        }
+        Thing::Acceptance(id) => {
+            sqlx::query_scalar("select branch from accepts where feature_id = $1").bind(*id)
+        }
+        Thing::Question { .. } | Thing::Deploy(_) | Thing::Run(_) => return Ok(None),
+    };
+    Ok(query.fetch_one(pool).await?)
+}
+
 /// The case as the run is told, and the answers it may give (those the gate of the pass takes).
 fn case_words(case: Case) -> (&'static str, &'static str) {
     const APPROVE_OR_BACK: &str = "`approve` or `send back`";
@@ -628,6 +649,28 @@ impl GitHub for LiveGitHub {
             .as_str()
             .context("pull request answer without head sha")?
             .to_owned())
+    }
+
+    async fn branch_head(&self, _: i64, thing: &Thing) -> Result<Option<String>> {
+        let Some(branch) = branch_of(&self.pool, thing).await? else {
+            return Ok(None);
+        };
+        let repo = repo_of(&self.pool, thing, None).await?;
+        let path = format!(
+            "repos/{}/git/ref/heads/{}",
+            repo.github,
+            crate::gh::enc(&branch)
+        );
+        // A 404: the branch is not there (any more).
+        let Some(v) = self.gh.api_opt(&path).await? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            v["object"]["sha"]
+                .as_str()
+                .context("branch answer without sha")?
+                .to_owned(),
+        ))
     }
 
     async fn compare(&self, base: &str, head: &str) -> Result<Diff> {

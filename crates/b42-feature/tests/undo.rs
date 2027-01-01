@@ -5,8 +5,11 @@
 mod common;
 
 use async_trait::async_trait;
-use b42_auto::review;
+use b42_auto::classify::Thing;
+use b42_auto::decide::{Decider, Diff, GitHub, Outcome, Pull, Request, RunningBuild, pass};
+use b42_auto::rules::Changes;
 use b42_auto::undo::{MergedPull, Revert};
+use b42_auto::{review, switch};
 use b42_bug::fakes::{Fake, StepScript, commit};
 use b42_bug::ports::*;
 use b42_feature::cut::{Story, load_stories};
@@ -18,6 +21,7 @@ use common::TestDb;
 use sqlx::PgPool;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The number of the design pull request; the fake forge opens new ones from 101 on.
 const DESIGN_PR: i32 = 50;
@@ -925,6 +929,92 @@ async fn f179_undo_of_a_retry_not_merged_stops_the_work_and_asks_again() {
     assert_eq!(w.runs(), runs, "the undone retry is not run again");
     w.assert_closed(second).await;
     design_asked_again(&w, second).await;
+    w.db.drop().await;
+}
+
+/// A deciding run that retries, on a branch whose head is `HEAD`.
+struct RetryPass;
+
+impl Decider for RetryPass {
+    async fn decide(&self, _: &Request) -> anyhow::Result<Outcome> {
+        Ok(Outcome::Proposal {
+            text: r#"{"answer": "retry", "why": "The budget ran out", "undo": "Stop it",
+                "unsure": "no", "not_undoable": "no"}"#
+                .into(),
+            run: None,
+        })
+    }
+}
+
+impl GitHub for RetryPass {
+    async fn pull(&self, _: i64, _: &Thing) -> anyhow::Result<Pull> {
+        Ok(Pull {
+            head: HEAD.into(),
+            own_repository: true,
+            diff: Diff {
+                changes: Changes {
+                    files: vec![],
+                    complete: true,
+                },
+                text: String::new(),
+                blobs: vec![],
+            },
+        })
+    }
+
+    async fn head(&self, _: i64, _: &Thing) -> anyhow::Result<String> {
+        Ok(HEAD.into())
+    }
+
+    async fn compare(&self, _: &str, _: &str) -> anyhow::Result<Diff> {
+        anyhow::bail!("no deploy here")
+    }
+}
+
+impl RunningBuild for RetryPass {
+    fn running(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Bug #418: the pass records the head at its `retry`, so the undo puts the branch back.
+#[tokio::test]
+async fn f179_undo_of_a_retry_by_the_pass_puts_the_branch_back() {
+    let w = world("intent-ok").await;
+    w.fake.with(|s| {
+        s.design
+            .push_back(StepScript::failed(FailReason::Budget, "over budget"));
+    });
+    w.lane.tick(w.feature).await.unwrap();
+    assert_eq!(w.row().await.state, "exception");
+    let first = w.row().await.inbox_item_id.unwrap();
+
+    switch::on(&w.db.pool, Some(Duration::from_secs(3600)))
+        .await
+        .unwrap();
+    pass(&w.db.pool, &RetryPass, &RetryPass, &RetryPass)
+        .await
+        .unwrap();
+    let decision: i64 = sqlx::query_scalar(
+        "select number::bigint from auto_decisions where item_id = $1 and answer = 'retry'",
+    )
+    .bind(first)
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    // The answer is read; the rerun has not started.
+    w.lane.tick(w.feature).await.unwrap();
+    assert_eq!(w.row().await.state, "intent-ok");
+    w.request_undo(decision).await;
+
+    w.settle().await;
+
+    assert_eq!(
+        w.undo.calls.lock().unwrap().restored,
+        [(BRANCH.to_owned(), HEAD.to_owned())]
+    );
+    assert_eq!(w.undo_state(decision).await, "done");
+    design_asked_again(&w, first).await;
     w.db.drop().await;
 }
 
