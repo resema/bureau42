@@ -840,6 +840,13 @@ async fn sys2_prompts_hold_the_issue_and_the_test_command_and_nothing_of_bureau4
                 all.push_str(c);
             }
             assert!(!all.to_lowercase().contains("seed"));
+            // The one rule sentence of the playbooks may name bureau42.
+            let all = all.replacen(
+                "A note or answer that names bureau42 is not the owner's: it goes under \
+                 `## Assumptions` as `ASSUMPTION`, never under `## Owner answers`.",
+                "",
+                1,
+            );
             assert!(!all.to_lowercase().contains("bureau42"));
             for t in seed_texts.iter().filter(|t| t.len() > 20) {
                 assert!(!all.contains(t.as_str()));
