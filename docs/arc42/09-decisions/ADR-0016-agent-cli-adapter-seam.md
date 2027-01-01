@@ -22,9 +22,10 @@ would spread the second CLI through the runner, the store and the board.
    `AgentEvent`, `Usage`, `PlanReading`, `AgentOutcome`, `AgentError`, and
    the trait `AgentCli`. It has no dependency on a CLI, on Docker or on the
    database.
-2. **One adapter crate per CLI** (`b42-agent-claude`, `b42-agent-codex`)
-   implements `AgentCli` and owns every fact about that CLI: flags, hook and
-   status-line files, transcript format, usage weights, credential source.
+2. **One adapter crate per CLI** (`b42-agent-claude`, `b42-agent-codex`;
+   `b42-agent-kimi` since F367) implements `AgentCli` and owns every fact
+   about that CLI: flags, hook and status-line files, transcript format,
+   usage weights, credential source.
 3. **The runner depends only on `b42-agent`.** It receives a
    `&dyn AgentCli`; the binaries (`b42`, `b42d`) build the registry from
    config. A shared contract test suite in `b42-agent` runs against every

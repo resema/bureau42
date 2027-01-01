@@ -646,7 +646,7 @@ pub fn cost_input() -> CostInput {
         planned_features: 4,
         running_pu: 0.07,
         window: PlanWindow::read(0.95, 2.5, 38.0, Some("16:00".into())),
-        codex: None,
+        agents: vec![],
         ci: Some(CiToday {
             minutes: 27,
             free_per_month: 2000,

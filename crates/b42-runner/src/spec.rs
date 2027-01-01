@@ -87,6 +87,22 @@ pub enum Step {
 }
 
 impl Step {
+    /// Every step.
+    pub const ALL: [Step; 12] = [
+        Step::Reproduce,
+        Step::Fix,
+        Step::Shape,
+        Step::Design,
+        Step::Cut,
+        Step::Rebase,
+        Step::Check,
+        Step::Test,
+        Step::Build,
+        Step::Resolve,
+        Step::Accept,
+        Step::Decide,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Step::Reproduce => "reproduce",

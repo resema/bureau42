@@ -462,9 +462,9 @@ impl Widget for Screen<'_> {
                 &mut y,
             );
         }
-        if let Some(codex) = &v.codex {
-            let st = if codex.full() { bold(RED) } else { fg(TEXT) };
-            for l in wrap(&codex.text(), w) {
+        for agent in &v.agents {
+            let st = if agent.full() { bold(RED) } else { fg(TEXT) };
+            for l in wrap(&agent.text(), w) {
                 row(Line::styled(l, st), None, &mut y);
             }
         }

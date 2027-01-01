@@ -587,3 +587,57 @@ async fn codex_budget_an_invalid_settings_file_is_an_error_and_no_run_starts() {
     waits(&db).await;
     db.drop().await;
 }
+
+#[tokio::test]
+async fn plan_starts_and_limit_hits_are_isolated_from_api_and_other_agents() {
+    let config = Config::take().await;
+    config.priced("codex_monthly_budget_usd = 1.50");
+    let db = db().await;
+    spent(&db, 1.0).await;
+    let mut tx = db.pool.begin().await.unwrap();
+    assert_eq!(
+        usage::judge_runs(&mut tx, "codex", (1, 5)).await.unwrap(),
+        None
+    );
+    sqlx::query(
+        "insert into step_runs (bug_id,step,input_hash,status,agent,counted_plan)
+        select id,'fix','plan','running','codex',true from bugs",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut api = db.pool.begin().await.unwrap();
+    assert!(matches!(
+        budget::judge(&mut api, "fix", Some(MODEL)).await.unwrap(),
+        Judgment::Start { .. }
+    ));
+    api.rollback().await.unwrap();
+    let mut tx = db.pool.begin().await.unwrap();
+    assert!(
+        usage::judge_runs(&mut tx, "codex", (1, 5))
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("codex plan")
+    );
+    assert_eq!(
+        usage::judge_runs(&mut tx, "other", (1, 5)).await.unwrap(),
+        None
+    );
+    sqlx::query("update step_runs set status='failed',exit_reason='usage-limit',ended_at=now() where counted_plan").execute(&mut *tx).await.unwrap();
+    assert!(
+        usage::judge_runs(&mut tx, "codex", (5, 5))
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("limit hit")
+    );
+    sqlx::query("update step_runs set started_at=now()-interval '7 hours',ended_at=now()-interval '6 hours' where counted_plan").execute(&mut *tx).await.unwrap();
+    assert_eq!(
+        usage::judge_runs(&mut tx, "codex", (1, 5)).await.unwrap(),
+        None
+    );
+    tx.rollback().await.unwrap();
+    db.drop().await;
+}
