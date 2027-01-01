@@ -305,7 +305,7 @@ async fn f188_the_chosen_bugs_run_is_recorded_the_choice_is_gone_and_the_others_
     .await
     .unwrap();
     w.choose().await;
-    assert_refused(w.run(w.shape()).await);
+    w.run(w.shape()).await.unwrap();
 
     let out = w.run(w.reproduce(w.chosen)).await.unwrap();
     assert_eq!(out.status, "succeeded");
@@ -324,8 +324,9 @@ async fn f188_the_chosen_bugs_run_is_recorded_the_choice_is_gone_and_the_others_
     assert_eq!(in_flight, "running");
 
     w.run(w.reproduce(w.other)).await.unwrap();
-    w.run(w.shape()).await.unwrap();
-    assert_eq!(w.rt.starts(), 3);
+    let again = StepSpec::for_feature(Step::Shape, w.feature, "shape it again");
+    w.run(again).await.unwrap();
+    assert_eq!(w.rt.starts(), 4);
 }
 
 #[tokio::test]
