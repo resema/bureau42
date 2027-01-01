@@ -362,6 +362,11 @@ fn outcome(ran: Result<b42_runner::StepOutcome>) -> Result<Outcome> {
     if run.exit_reason.as_deref() == Some("usage-limit") {
         return Ok(Outcome::Refused("Claude's usage limit was hit".into()));
     }
+    if run.exit_reason.as_deref() == Some("rate-limit") {
+        return Ok(Outcome::Refused(
+            "the tokens-per-minute limit was hit".into(),
+        ));
+    }
     let text = run.proposal().ok_or_else(|| {
         anyhow!(
             "the deciding run {} gave no proposal ({})",
