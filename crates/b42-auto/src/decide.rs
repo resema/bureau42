@@ -187,6 +187,9 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     };
     let case = classified.case;
     let thing = thing_text(&classified.thing);
+    if crate::undo::undone(db, &thing).await? {
+        return Ok(Verdict::Left(UNDONE.to_owned()));
+    }
     if let Some(why) = used_up(db, period, case, &thing).await? {
         return Ok(Verdict::Left(why.to_owned()));
     }
@@ -398,6 +401,9 @@ pub(crate) fn thing_text(thing: &Thing) -> String {
     }
 }
 
+/// Why an item about a thing with an undone decision is left.
+const UNDONE: &str = "the owner undid a decision on it";
+
 /// Why the once-only limits of this period leave the item: one retry of a thing, one send back
 /// of a step (the case of a thing).
 async fn used_up<'e>(
@@ -484,6 +490,12 @@ async fn write(db: &PgPool, item: i64, period: i64, decision: &Decision) -> Resu
         .await?
         .is_some()
     {
+        return Ok(());
+    }
+    // Again: an undo may have been requested and carried out during the run.
+    if crate::undo::undone(&mut *tx, &decision.thing).await? {
+        insert_left(&mut tx, item, period, UNDONE).await?;
+        tx.commit().await?;
         return Ok(());
     }
     // Again: a run beside this one may have used the limit up.
