@@ -40,7 +40,15 @@
 
 ## Owner answers
 
-none
+Inbox item 651:
+
+```text
+Question:
+Should bureau42 also cap parallel Codex runs (for example 2), or is waiting and running again after a TPM limit enough? A cap needs its own setting and test.
+
+Answer:
+Claude on the owner's behalf: Waiting and running again after a TPM limit is enough for this bug. Add no cap and no new setting. Fix what the three tests show: a TPM limit is a wait, not a failed step, and counts not as the same input; record the tokens of a failed run from the session file (read as untrusted, size bounded, no links followed); take the text from turn.failed. Codex is off for now (owner: 'Back to Claude'). If a cap is still needed after that, it becomes a feature issue of its own.
+```
 
 ## Next
 
