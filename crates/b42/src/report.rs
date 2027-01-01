@@ -199,9 +199,9 @@ pub async fn load(pool: &PgPool, repo: Option<&str>, issue: i32) -> Result<Repor
                 coalesce(started_at > (select built_at from features where id = $1), false)
                     as after_built
          from (select id, story_id, step, plan_usage, wall_s, started_at, ended_at, feature_id,
-                      -- #159: a run stopped by the usage limit is no failure.
-                      case when exit_reason = 'usage-limit' then exit_reason else status end
-                          as status
+                      -- #159, #403: a run stopped by a usage or rate limit is no failure.
+                      case when exit_reason in ('usage-limit', 'rate-limit') then exit_reason
+                          else status end as status
                from step_runs) runs
          where feature_id = $1
            and (story_id is not null or extract(epoch from started_at) >= $2)
