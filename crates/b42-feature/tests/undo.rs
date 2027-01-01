@@ -745,6 +745,49 @@ async fn f179_undo_of_cut_merged_reverts_every_merged_pull_request_and_asks_agai
     w.db.drop().await;
 }
 
+/// #438: the issue of a reverted Accept is reopened (Inbox 663).
+#[tokio::test]
+async fn bug438_undo_that_takes_a_feature_out_of_accepted_reopens_its_issue() {
+    const ACCEPT_PR: i32 = 63;
+    let w = world("cut").await;
+    let judged = w.item("cut", &ANSWERS).await;
+    let decision = w.decided("cut", judged, "approve", Some(HEAD)).await;
+    w.set_state("accepted").await;
+    w.design_entry("merged").await;
+    w.shipped_stories().await;
+    // The Accept pull request is merged and the feature's issue is closed (#319).
+    sqlx::query(
+        "insert into accepts (feature_id, state, pr_number, merge_sha, accepted_at, issue_closed)
+         values ($1, 'accepted', $2, $3, now(), true)",
+    )
+    .bind(w.feature)
+    .bind(ACCEPT_PR)
+    .bind(merge_sha(ACCEPT_PR))
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    let issue = w.row().await.issue_number;
+    let repo = RepoRef {
+        id: w.repo,
+        name: "demo".into(),
+        github: "o/demo".into(),
+        default_branch: "main".into(),
+    };
+    w.fake.close(&repo, issue, "Accepted.").await.unwrap();
+    w.request_undo(decision).await;
+
+    w.merge_revert(decision, &[DESIGN_PR, 61, 62, ACCEPT_PR])
+        .await;
+
+    assert_eq!(w.row().await.state, "cut", "no longer accepted");
+    assert_eq!(
+        w.fake.closed_as(&repo, issue).await.unwrap(),
+        None,
+        "the feature's issue is open again"
+    );
+    w.db.drop().await;
+}
+
 /// bureau42 answered the protected-path item of the queued design pull request.
 async fn protected_path(w: &World, answer: &str) -> (i64, i64) {
     let entry = w.design_entry("queued").await;
