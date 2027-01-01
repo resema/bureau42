@@ -162,6 +162,39 @@ async fn f188_another_bugs_run_is_refused_and_leaves_no_run_row() {
     w.assert_no_staging_left();
 }
 
+/// #442: the bug lane runs one step at a time per repository, so the chosen bug cannot start
+/// while another bug's step runs there. Until that step ends, it holds no story run.
+#[tokio::test]
+async fn a_bug_put_first_holds_no_story_run_while_another_bugs_step_runs() {
+    let w = world().await;
+    w.exec(&format!(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         values ({}, 'fix', 'in-flight', 'running')",
+        w.other
+    ))
+    .await;
+    w.choose().await;
+    let mut story = StepSpec::for_feature(Step::Build, w.feature, "build it");
+    story.story_id = Some("F3.1".into());
+
+    let res = w.run(story).await;
+    assert!(
+        res.is_ok(),
+        "the story run was held: {:#}",
+        res.err().unwrap()
+    );
+    assert_eq!(
+        w.choice().await,
+        Some(w.chosen),
+        "a story run does not end the choice"
+    );
+
+    // The lane is free again: the chosen bug holds until its own step starts.
+    w.exec("update step_runs set status = 'succeeded' where input_hash = 'in-flight'")
+        .await;
+    assert_refused(w.run(w.shape()).await);
+}
+
 #[tokio::test]
 async fn f188_a_features_run_is_refused_and_leaves_no_run_row() {
     let w = world().await;
