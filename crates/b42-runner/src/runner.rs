@@ -313,14 +313,9 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let step = req.spec.step.as_str();
     refuse_stopped(&mut *pool.acquire().await?).await?;
     judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
-    let billed = agent.capabilities().billed_per_token;
     let window = agent.run_window();
-    if let Some(limit) = window {
-        if let Some(why) = usage::judge_runs(&mut *pool.begin().await?, agent.id().0, limit).await?
-        {
-            return Err(RunnerError::Budget(why).into());
-        }
-    } else if billed {
+    let billed = window.is_none() && agent.capabilities().billed_per_token;
+    if billed {
         let mut tx = pool.begin().await?;
         let early = judge_budget(&mut tx, &req.spec).await?;
         tx.rollback().await?;
@@ -328,6 +323,11 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
         // comes before the budget's.
         if let budget::Judgment::Wait(why) = early
             && !ran_before(pool, &req.spec).await?
+        {
+            return Err(RunnerError::Budget(why).into());
+        }
+    } else if let Some(limit) = window {
+        if let Some(why) = usage::judge_runs(&mut *pool.begin().await?, agent.id().0, limit).await?
         {
             return Err(RunnerError::Budget(why).into());
         }
@@ -427,13 +427,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let mut tx = pool.begin().await?;
     // The budget or the guard, for a billed or another CLI. A billed run gets its price and
     // the spend expected of it.
-    let room: Result<Option<(Price, f64)>> = if let Some(limit) = window {
-        match usage::judge_runs(&mut tx, agent.id().0, limit).await {
-            Ok(None) => Ok(None),
-            Ok(Some(why)) => Err(RunnerError::Budget(why).into()),
-            Err(e) => Err(e),
-        }
-    } else if billed {
+    let room: Result<Option<(Price, f64)>> = if billed {
         match judge_budget(&mut tx, spec).await {
             Ok(budget::Judgment::Start {
                 price,
@@ -451,6 +445,12 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
                     Err(e) => Err(e),
                 }
             }
+            Err(e) => Err(e),
+        }
+    } else if let Some(limit) = window {
+        match usage::judge_runs(&mut tx, agent.id().0, limit).await {
+            Ok(None) => Ok(None),
+            Ok(Some(why)) => Err(RunnerError::Budget(why).into()),
             Err(e) => Err(e),
         }
     } else {
