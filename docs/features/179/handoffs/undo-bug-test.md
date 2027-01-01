@@ -39,7 +39,15 @@
 
 ## Owner answers
 
-none
+Inbox item 641:
+
+```text
+Question:
+when the undo of a merged bug fix asks again, should bureau42 reopen the bug's issue? The tests accept either.
+
+Answer:
+Owner (relayed by Claude): yes, reopen the bug's issue when the undo of a merged bug fix asks again, so the issue is not closed while its fix is reverted; the rewound bug must not stay closed as done.
+```
 
 ## Next
 
