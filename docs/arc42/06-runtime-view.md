@@ -620,13 +620,17 @@ no longer lists, as for any thing that cleared.
 
 ## A step runs on the routed CLI (#230)
 
-All of this is `ASSUMPTION`.
+The owner, 2026-12-28 (ADR-0079): "the run pane is the live agent chat in the
+container, typed into directly, for every agent; no vendor lock-in". All else
+here is `ASSUMPTION`.
 
 1. The lane's step is routed to an adapter with its model and effort, from the
    settings or the adapter's defaults.
 2. The runner sets the mode: interactive only if it is asked for and the
-   adapter can, else headless. For an adapter without interactive mode that is
-   no error (SYS-164).
+   adapter can, else headless. Headless is a fallback for an adapter that has
+   no live chat yet, and no error (SYS-164). The deciding run stays headless
+   (ADR-0036). The mode is stored in `step_runs.interactive`; the runtime is
+   told it, and runner and panes read it, never the presence of a session id.
 3. It judges the holds. A CLI billed per token is judged by its money budget
    (F190). Another one is judged by its own plan window if it has usage
    readings, else by neither (ADR-0070). Deploy hold, a bug put first and this
@@ -634,12 +638,15 @@ All of this is `ASSUMPTION`.
 4. It records the run with agent, mode and, if the adapter takes one, a chosen
    session id. It builds `Launch`; allowed hosts come from the adapter
    (F184 dropped by the owner, 2026-12-30; not built).
-5. Headless: it reads standard output through the decoder. A `Session` event
-   fills the row's session id if it has none.
-6. Interactive: it reads the file `transcript` names. Without a chosen id the
-   adapter finds the session in the run's own home, which holds only that one.
-   Permission requests are watched only if the adapter has prompts, status
-   line readings only if it names a file.
+5. Headless: it reads standard output through the decoder. The run pane
+   follows it. For an adapter with no live chat the pane's first line says so,
+   and that the view is read only.
+6. Interactive: the run pane attaches to the container, and the runner reads
+   the file `transcript` names. Without a chosen id the adapter finds the
+   session in the run's own home, which holds only that one. Permission
+   requests are watched only if the adapter has prompts, status line readings
+   only if it names a file. In either mode a `Session` event fills the row's
+   session id if it has none.
 7. It ends the run. A billed run records its dollars as F190 does.
    `plan_usage` is null for it and without usage readings.
 

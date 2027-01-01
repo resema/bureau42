@@ -415,12 +415,17 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
         Some(f) => ("feature_id", Some(f)),
         None => ("bug_id", Some(spec.bug_id)),
     };
-    // An interactive run has a session id from the start: the pane manager reads it to
-    // decide between attaching and following. `decide` is headless whatever the mode says
-    // (ADR-0036). A CLI that cannot run interactively runs headless (ADR-0054).
-    let interactive =
-        !decide && spec.mode == RunMode::Interactive && agent.capabilities().interactive;
-    let session_id: Option<String> = if interactive {
+    // The mode is decided here, once, and stored with the run (ADR-0069). `decide` is
+    // headless whatever the spec says (ADR-0036), as is a CLI with no live chat.
+    let caps = agent.capabilities();
+    let interactive = !decide && spec.mode == RunMode::Interactive && caps.interactive;
+    let mode = if interactive {
+        RunMode::Interactive
+    } else {
+        RunMode::Headless
+    };
+    // A session id is chosen only for a CLI that takes one; another reports its own.
+    let session_id: Option<String> = if interactive && caps.chooses_session_id {
         Some(
             sqlx::query_scalar("select gen_random_uuid()::text")
                 .fetch_one(pool)
@@ -488,8 +493,8 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let inserted: Result<i64, sqlx::Error> = sqlx::query_scalar(&format!(
         "insert into step_runs \
              ({owner_col}, step, input_hash, status, model, session_id, story_id, agent, \
-              cost_usd, cost_estimated, counted_plan) \
-         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9, $10) returning id"
+              cost_usd, cost_estimated, counted_plan, interactive) \
+         values ($1, $2, $3, 'running', $4, $5, $6, $7, $8, $9, $10, $11) returning id"
     ))
     .bind(owner_id)
     .bind(spec.step.as_str())
@@ -501,6 +506,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     .bind(room.map(|(_, expected)| expected))
     .bind(price.is_some())
     .bind(window.is_some())
+    .bind(interactive)
     .fetch_one(&mut *tx)
     .await;
     let inserted = match inserted {
@@ -565,6 +571,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
         merge_head,
         &staging,
         &run_dir,
+        mode,
         session_id.as_deref(),
         &mut token,
         &mut started,
@@ -600,6 +607,17 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     }
 }
 
+/// Store the session id the CLI reported, unless the run has one.
+async fn record_session(pool: &PgPool, run_id: i64, id: &str) -> Result<()> {
+    sqlx::query("update step_runs set session_id = $2 where id = $1 and session_id is null")
+        .bind(run_id)
+        .bind(id)
+        .execute(pool)
+        .await
+        .context("cannot record the session id")?;
+    Ok(())
+}
+
 fn redact(text: &str, token: Option<&Secret>) -> String {
     token.map_or_else(|| text.to_owned(), |t| t.redact(text))
 }
@@ -616,6 +634,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     merge_head: Option<String>,
     staging: &Path,
     run_dir: &Path,
+    // The run's stored mode.
+    mode: RunMode,
     session_id: Option<&str>,
     token_out: &mut Option<Secret>,
     started: &mut bool,
@@ -651,11 +671,6 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         // Restricted: the repository's `allow` is not added.
         agent.restricted_launch(&request)?
     } else {
-        let mode = if session.is_some() {
-            RunMode::Interactive
-        } else {
-            RunMode::Headless
-        };
         let mut launch = agent.launch(&request, mode)?;
         agent.allow_tools(&mut launch.command, &spec.allow);
         launch
@@ -685,7 +700,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let transcript_path = run_dir.join("transcript.jsonl");
     let mut transcript = std::fs::File::create(&transcript_path)?;
     let t0 = Instant::now();
-    let mut running = runtime.start(&container).await?;
+    let mut running = runtime.start_in(&container, mode).await?;
     *started = true;
 
     let mut decoder = agent.decoder();
@@ -697,11 +712,11 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut limit: Option<Option<ResetClock>> = None;
     let deadline = tokio::time::sleep(spec.wall_timeout);
     tokio::pin!(deadline);
-    if let Some(sid) = session_id {
+    if mode == RunMode::Interactive {
         // Interactive: tail the session JSONL; the run is over when the last turn ended, no
         // background command runs (#168) and nothing new arrived for the grace (a typed line
         // resets it), or the container exited.
-        let mut tail = SessionTail::new(agent, &home_dir, SessionRef(sid.to_owned()));
+        let mut tail = SessionTail::new(agent, &home_dir, session);
         let mut turn_ended = false;
         let mut typed_text: Vec<String> = Vec::new();
         let mut background: HashSet<String> = HashSet::new();
@@ -757,8 +772,9 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                         AgentEvent::BackgroundEnded(id) => {
                             background.remove(&id);
                         }
-                        // An interactive run so far has the id the runner chose.
-                        AgentEvent::Session(_) => {}
+                        AgentEvent::Session(id) => {
+                            record_session(pool, run_id, &token.redact(&id)).await?;
+                        }
                     }
                 }
                 if typed_text.len() != typed_before {
@@ -822,6 +838,9 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                                 AgentEvent::Usage(u) => usage.add(&u),
                                 AgentEvent::UsageLimit(reset) => {
                                     limit.get_or_insert(reset);
+                                }
+                                AgentEvent::Session(id) => {
+                                    record_session(pool, run_id, &token.redact(&id)).await?;
                                 }
                                 _ => {}
                             }

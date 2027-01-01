@@ -95,8 +95,8 @@ pub struct ContainerSpec {
     pub token_env: String,
     /// `uid:gid` the container runs as.
     pub user: String,
-    /// `Some` for an interactive run (ADR-0009): the CLI's session id. The container then
-    /// has a TTY, is detached and kept (not `--rm`) until the result is collected.
+    /// The session id the runner chose. It does not say the run's mode: an interactive run
+    /// of a CLI that takes no id has none ([`ContainerRuntime::start_in`]).
     pub session_id: Option<String>,
 }
 
@@ -150,8 +150,9 @@ pub trait ContainerRuntime {
     async fn start(&self, spec: &ContainerSpec) -> Result<Self::Running>;
     /// [`ContainerRuntime::start`] told the run's mode, which the spec does not say: an
     /// interactive run may have no session id (ADR-0069).
-    async fn start_in(&self, _spec: &ContainerSpec, _mode: RunMode) -> Result<Self::Running> {
-        todo!()
+    /// The default is for runtimes that treat both modes alike.
+    async fn start_in(&self, spec: &ContainerSpec, _mode: RunMode) -> Result<Self::Running> {
+        self.start(spec).await
     }
     /// Remove a container by name, running or not; absent is not an error. Used for the
     /// containers of runs a restarted daemon lost.
@@ -171,9 +172,16 @@ pub struct DockerCli;
 impl DockerCli {
     /// The `docker run` arguments. The token is passed by name only: its value goes
     /// through the child's environment, never the command line.
+    ///
+    /// The spec alone does not say the mode: a spec without a session id gives the headless
+    /// arguments. A run is started with [`ContainerRuntime::start_in`].
     pub fn run_args(spec: &ContainerSpec) -> Vec<String> {
+        Self::args(spec, spec.interactive())
+    }
+
+    fn args(spec: &ContainerSpec, interactive: bool) -> Vec<String> {
         // Interactive (ADR-0009): detached with a TTY and stdin, kept until the runner removed it.
-        let mode: &[&str] = if spec.interactive() {
+        let mode: &[&str] = if interactive {
             &["-d", "-t", "-i", "--init"]
         } else {
             &["--rm", "--init"]
@@ -240,11 +248,21 @@ impl ContainerRuntime for DockerCli {
     }
 
     async fn start(&self, spec: &ContainerSpec) -> Result<DockerRun> {
-        if spec.interactive() {
+        let mode = if spec.interactive() {
+            RunMode::Interactive
+        } else {
+            RunMode::Headless
+        };
+        self.start_in(spec, mode).await
+    }
+
+    async fn start_in(&self, spec: &ContainerSpec, mode: RunMode) -> Result<DockerRun> {
+        let interactive = mode == RunMode::Interactive;
+        if interactive {
             // `docker run -d` prints the container id and returns; the session lives on in the
             // container, the pane attaches to it.
             let out = Command::new("docker")
-                .args(Self::run_args(spec))
+                .args(Self::args(spec, interactive))
                 .env(&spec.token_env, spec.token.expose())
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -262,7 +280,7 @@ impl ContainerRuntime for DockerCli {
             });
         }
         let mut child = Command::new("docker")
-            .args(Self::run_args(spec))
+            .args(Self::args(spec, interactive))
             .env(&spec.token_env, spec.token.expose())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())

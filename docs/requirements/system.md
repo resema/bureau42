@@ -1440,10 +1440,11 @@ whole entry.)
 ## Feature 230: add an agent CLI in one place
 
 From [the feature](../features/230/feature.md). Approved with design PR #231.
-SYS-166 narrows SYS-15, SYS-38 and SYS-45 for a CLI without usage readings,
-SYS-165 narrows SYS-44, and SYS-164 amends
-[ADR-0009](../arc42/09-decisions/ADR-0009-run-panes-are-interactive.md) for a
-CLI without interactive mode (`ASSUMPTION`).
+SYS-166 narrows SYS-15, SYS-38 and SYS-45 for a CLI that is neither billed per
+token nor read for usage, SYS-165 narrows SYS-44, and SYS-164 is the fallback
+of [ADR-0009](../arc42/09-decisions/ADR-0009-run-panes-are-interactive.md), as
+[ADR-0079](../arc42/09-decisions/ADR-0079-live-chat-for-every-agent.md) amends
+it, for a CLI without a live chat (`ASSUMPTION`).
 
 ### SYS-160 The places a new CLI touches
 
@@ -1476,8 +1477,11 @@ are not checked.)
 ### SYS-164 A CLI without interactive mode
 
 WHEN a step would run interactively and its adapter has no interactive mode,
-THE SYSTEM SHALL run it headless and follow its output in its run pane. (StR-92.
-`ASSUMPTION`: the whole entry.)
+THE SYSTEM SHALL run it headless and follow its output in its run pane, whose
+first line says that the CLI has no live chat yet and the view is read only.
+(StR-92. Owner, 2026-12-28, ADR-0079: "the run pane is the live agent chat in
+the container, typed into directly, for every agent; no vendor lock-in", so
+this is only a fallback. `ASSUMPTION`: the rest of the entry.)
 
 ### SYS-165 A CLI without permission prompts
 
@@ -1487,11 +1491,12 @@ it. (StR-92. `ASSUMPTION`: the whole entry.)
 
 ### SYS-166 A CLI without usage readings
 
-WHERE an adapter has no usage readings, THE SYSTEM SHALL start its runs with no
-plan window, count them in no other agent's window, record no plan usage for
-them (not zero), estimate no usage, pu or dollars, leave them out of the pu,
-dollar and budget figures and say so in the cost pane. (StR-92. `ASSUMPTION`:
-the whole entry; a limit the CLI reports when hit still makes its runs wait.)
+WHERE an adapter has no usage readings and its CLI is not billed per token, THE
+SYSTEM SHALL start its runs with no plan window, count them in no other agent's
+window, record no plan usage for them (not zero), estimate no usage, pu or
+dollars, leave them out of the pu, dollar and budget figures and say so in the
+cost pane. (StR-92. `ASSUMPTION`: the whole entry, narrowed by ADR-0070; a
+limit the CLI reports when hit still makes its runs wait.)
 
 ### SYS-167 A CLI that chooses its own session id
 
