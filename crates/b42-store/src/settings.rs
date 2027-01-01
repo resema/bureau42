@@ -46,11 +46,19 @@ struct Settings {
     /// The prices of the Codex models, by name (#190).
     #[serde(default)]
     codex_price: BTreeMap<String, Price>,
+    /// Dollars the Kimi runs may cost in a calendar month (F367).
+    kimi_monthly_budget_usd: Option<f64>,
+    /// Dollars the Kimi runs may cost in a calendar day (F367).
+    kimi_daily_budget_usd: Option<f64>,
+    /// The prices of the Kimi models, by name (F367).
+    #[serde(default)]
+    kimi_price: BTreeMap<String, Price>,
 }
 
-/// The Codex keys of the file (#190); a budget `None`: not set.
+/// The billed budgets and prices of one agent, from its keys of the file
+/// (`{agent}_monthly_budget_usd` and so on, #190, F367); a budget `None`: not set.
 #[derive(Debug, Default)]
-pub(crate) struct CodexSettings {
+pub(crate) struct BilledSettings {
     pub monthly_budget_usd: Option<f64>,
     pub daily_budget_usd: Option<f64>,
     pub prices: BTreeMap<String, Price>,
@@ -117,7 +125,7 @@ pub fn deploy() -> Result<DeploySettings> {
 }
 
 /// What `parse` finds in the file; without a file, the default.
-fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
+fn read<T: Default>(parse: impl FnOnce(&str) -> Result<T>) -> Result<T> {
     let Some(file) = FILE.get() else {
         return Ok(T::default());
     };
@@ -129,12 +137,82 @@ fn read<T: Default>(parse: fn(&str) -> Result<T>) -> Result<T> {
     parse(&text).with_context(|| format!("invalid settings in {}", file.display()))
 }
 
-/// The Codex budgets and prices.
-pub(crate) fn codex() -> Result<CodexSettings> {
-    read(codex_in)
+/// The billed budgets and prices of the agent `agent`, from its keys of the file
+/// (`{agent}_monthly_budget_usd` and so on, #190, F367); a budget `None`: not set. Any billed
+/// agent reads its own keys here: adding a CLI names no store code (F230).
+pub(crate) fn billed(agent: &str) -> Result<BilledSettings> {
+    read(|text| billed_in(text, agent))
 }
 
-/// The whole file, as every reader takes it: an invalid Codex figure stops each of them.
+/// [`billed`] of a parsed file; the figures validate as the typed readers validate theirs.
+fn billed_in(text: &str, agent: &str) -> Result<BilledSettings> {
+    let file = toml::from_str::<toml::Table>(text)?;
+    let valid = |key: &str, v: f64| {
+        anyhow::ensure!(
+            v.is_finite() && v >= 0.0,
+            "{key} must be 0 or more, got {v}"
+        );
+        Ok(())
+    };
+    let figure = |part: &str| -> Result<Option<f64>> {
+        let name = format!("{agent}_{part}");
+        let Some(v) = file.get(&name) else {
+            return Ok(None);
+        };
+        let v = match v {
+            toml::Value::Float(f) => *f,
+            toml::Value::Integer(i) => *i as f64,
+            _ => anyhow::bail!("{name} must be a number, got {v}"),
+        };
+        valid(&name, v)?;
+        Ok(Some(v))
+    };
+    let name = format!("{agent}_price");
+    let mut prices = BTreeMap::new();
+    if let Some(v) = file.get(&name) {
+        let toml::Value::Table(models) = v else {
+            anyhow::bail!("{name} must be a table, got {v}");
+        };
+        for (model, v) in models {
+            let price: Price = v
+                .clone()
+                .try_into()
+                .with_context(|| format!("{name}.{model:?} is not a price"))?;
+            for (field, x) in [
+                ("input", price.input),
+                ("cached_input", price.cached_input),
+                ("output", price.output),
+            ] {
+                valid(&format!("{name}.{model:?}.{field}"), x)?;
+            }
+            prices.insert(model.clone(), price);
+        }
+    }
+    // A key of this agent that no reader takes (a `{agent}_weekly_budget_usd`, a typo) is
+    // an error, not a setting that silently does nothing (#190's strictness, per agent).
+    let known = [
+        format!("{agent}_monthly_budget_usd"),
+        format!("{agent}_daily_budget_usd"),
+        name.clone(),
+    ];
+    for key in file.keys() {
+        if key.starts_with(&format!("{agent}_")) && !known.contains(key) {
+            anyhow::bail!("{key} is not a key bureau42 reads");
+        }
+    }
+    Ok(BilledSettings {
+        monthly_budget_usd: figure("monthly_budget_usd")?,
+        daily_budget_usd: figure("daily_budget_usd")?,
+        prices,
+    })
+}
+
+/// The Codex budgets and prices.
+pub(crate) fn codex() -> Result<BilledSettings> {
+    billed("codex")
+}
+
+/// The whole file, as every reader takes it: an invalid figure stops each of them.
 fn settings_in(text: &str) -> Result<Settings> {
     let settings = toml::from_str::<Settings>(text)?;
     let valid = |key: &str, v: f64| {
@@ -144,31 +222,37 @@ fn settings_in(text: &str) -> Result<Settings> {
         );
         Ok(())
     };
-    if let Some(usd) = settings.codex_monthly_budget_usd {
-        valid("codex_monthly_budget_usd", usd)?;
-    }
-    if let Some(usd) = settings.codex_daily_budget_usd {
-        valid("codex_daily_budget_usd", usd)?;
-    }
-    for (model, price) in &settings.codex_price {
-        for (field, v) in [
-            ("input", price.input),
-            ("cached_input", price.cached_input),
-            ("output", price.output),
-        ] {
-            valid(&format!("codex_price.{model:?}.{field}"), v)?;
+    for (agent, monthly, daily, prices) in [
+        (
+            "codex",
+            &settings.codex_monthly_budget_usd,
+            &settings.codex_daily_budget_usd,
+            &settings.codex_price,
+        ),
+        (
+            "kimi",
+            &settings.kimi_monthly_budget_usd,
+            &settings.kimi_daily_budget_usd,
+            &settings.kimi_price,
+        ),
+    ] {
+        if let Some(usd) = monthly {
+            valid(&format!("{agent}_monthly_budget_usd"), *usd)?;
+        }
+        if let Some(usd) = daily {
+            valid(&format!("{agent}_daily_budget_usd"), *usd)?;
+        }
+        for (model, price) in prices {
+            for (field, v) in [
+                ("input", price.input),
+                ("cached_input", price.cached_input),
+                ("output", price.output),
+            ] {
+                valid(&format!("{agent}_price.{model:?}.{field}"), v)?;
+            }
         }
     }
     Ok(settings)
-}
-
-fn codex_in(text: &str) -> Result<CodexSettings> {
-    let settings = settings_in(text)?;
-    Ok(CodexSettings {
-        monthly_budget_usd: settings.codex_monthly_budget_usd,
-        daily_budget_usd: settings.codex_daily_budget_usd,
-        prices: settings.codex_price,
-    })
 }
 
 fn step_budget_tokens_in(text: &str) -> Result<Option<u64>> {
@@ -224,6 +308,47 @@ fn is_host_name(host: &str) -> bool {
         None => l.bytes().all(|b| b.is_ascii_digit()),
     };
     host.len() <= 253 && host.split('.').all(label) && !host.rsplit('.').next().is_some_and(number)
+}
+
+/// Host-selected credential and fallback guard for one CLI.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "auth", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Login {
+    ApiKey {},
+    Plan {
+        runs: std::num::NonZeroU32,
+        hours: std::num::NonZeroU32,
+    },
+}
+
+pub fn logins() -> Result<BTreeMap<String, Login>> {
+    read(|text| {
+        let Some(agent) = settings_in(text)?._agent else {
+            return Ok(BTreeMap::new());
+        };
+        Ok(agent
+            .get("login")
+            .cloned()
+            .map(toml::Value::try_into)
+            .transpose()?
+            .unwrap_or_default())
+    })
+}
+
+/// Agents with explicit price or budget settings, even before their first run.
+pub fn budget_agents() -> Result<std::collections::BTreeSet<String>> {
+    read(|text| {
+        settings_in(text)?;
+        let table = toml::from_str::<toml::Table>(text)?;
+        Ok(table
+            .keys()
+            .filter_map(|key| {
+                ["_daily_budget_usd", "_monthly_budget_usd", "_price"]
+                    .iter()
+                    .find_map(|suffix| key.strip_suffix(suffix).map(str::to_owned))
+            })
+            .collect())
+    })
 }
 
 #[cfg(test)]

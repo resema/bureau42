@@ -42,6 +42,7 @@
 //! own on the default branch; the acceptance test stays on the unmerged `accept/<n>`. A second
 //! red round is an Inbox exception, and so is a bug the owner dropped.
 
+use crate::ports::{read_answer, sent_back};
 use crate::sched::AcceptStepper;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
@@ -1070,10 +1071,7 @@ impl AcceptLane {
             // SYS-62: the owner's note is the Accept step's new input.
             QueueState::SentBack => {
                 a.queue_entry_id = None;
-                a.input = Some(format!(
-                    "The owner sent the pull request back: {}",
-                    e.detail
-                ));
+                a.input = Some(sent_back(&e.detail));
                 a.retries = 0;
                 a.state = state::READY.into();
                 Ok(Outcome::Advanced)
@@ -1167,17 +1165,14 @@ impl AcceptLane {
     // exception: wait for the owner's answer.
     async fn exception(&self, a: &mut AcceptRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let item = a.inbox_item_id.context("exception without inbox item")?;
-        let Some(ans) = self.ports.inbox.answer(item).await? else {
+        let Some(ans) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match ans.option.as_str() {
             RETRY => {
                 let resume = a.resume_state.take().unwrap_or_else(|| state::READY.into());
                 let detail = std::mem::take(&mut a.detail);
-                let text = match ans.note.filter(|t| !t.trim().is_empty()) {
-                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
-                    None => detail,
-                };
+                let text = ans.retry_input(detail);
                 // `queued` keeps its entry: a merged one is read again, so only CI on `main` is
                 // checked anew (the failed-entry path has cleared it already).
                 // Only the step reads the text; the queue state needs none.

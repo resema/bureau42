@@ -4,6 +4,7 @@
 
 mod adoption;
 pub mod agent;
+pub mod auto;
 pub mod daemon;
 pub mod decisions;
 pub mod deploy;
@@ -15,6 +16,7 @@ pub mod github;
 pub mod inbox;
 pub mod question;
 pub mod queue;
+pub mod revert;
 pub mod routing;
 
 use b42_agents::Registry;

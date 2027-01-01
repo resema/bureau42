@@ -56,6 +56,56 @@ pub async fn read(conn: &mut PgConnection, repo_id: i64, issue: i32) -> Result<O
     }))
 }
 
+/// Give the recorded feature and bug of an issue the adopted title and body, unless their text
+/// was taken for a step. Gives the kinds (`feature`, `bug`) that keep another, older text.
+///
+/// Each replacement and its condition are one statement: a lane that takes the text while this
+/// runs holds the row, and the condition is judged again once it lets go.
+pub async fn replace_untaken_text(
+    conn: &mut PgConnection,
+    repo_id: i64,
+    issue: i32,
+    adoption: &Adoption,
+) -> Result<Vec<&'static str>> {
+    let mut kept = Vec::new();
+    for (kind, update, differs) in [
+        (
+            "feature",
+            "update features set title = $3, body = $4, updated_at = now() \
+             where repo_id = $1 and issue_number = $2 and state = 'idea' and started_at is null",
+            "select exists (select 1 from features where repo_id = $1 and issue_number = $2 \
+             and (title <> $3 or body <> $4))",
+        ),
+        (
+            "bug",
+            "update bugs set title = $3, body = $4, updated_at = now() \
+             where repo_id = $1 and issue_number = $2 and state = 'recorded' \
+             and text_taken_at is null",
+            "select exists (select 1 from bugs where repo_id = $1 and issue_number = $2 \
+             and (title <> $3 or body <> $4))",
+        ),
+    ] {
+        sqlx::query(update)
+            .bind(repo_id)
+            .bind(issue)
+            .bind(&adoption.title)
+            .bind(&adoption.body)
+            .execute(&mut *conn)
+            .await?;
+        let older: bool = sqlx::query_scalar(differs)
+            .bind(repo_id)
+            .bind(issue)
+            .bind(&adoption.title)
+            .bind(&adoption.body)
+            .fetch_one(&mut *conn)
+            .await?;
+        if older {
+            kept.push(kind);
+        }
+    }
+    Ok(kept)
+}
+
 fn subject(issue: i32) -> String {
     format!("issue #{issue}")
 }

@@ -389,3 +389,28 @@ async fn a_waiting_bug_put_first_holds_no_codex_run() {
     assert_eq!(rt.starts(), 1);
     db.drop().await;
 }
+
+#[tokio::test]
+async fn mixed_codex_plan_kimi_api_and_claude_windows() {
+    let config = Config::with(
+        "kimi_daily_budget_usd=0\n[kimi_price.'kimi-k3']\ninput=2.0\ncached_input=0.5\noutput=8.0",
+    )
+    .await;
+    let db = TestDb::migrated().await;
+    b42_testdb::seed_usage_reading(&db.pool, 99.0).await;
+    let registry=Registry::from_table(AgentTable::parse("[agent.steps.test]\nagent='codex'\n[agent.login.codex]\nauth='plan'\nruns=1\nhours=5\n[agent.steps.build]\nagent='kimi'\nmodel='kimi-k3'").unwrap()).unwrap();
+    let g = gate(&db, registry);
+    assert!(g.waits(Step::Test).await.unwrap().is_none());
+    let why = g.waits(Step::Build).await.unwrap().unwrap();
+    assert!(why.contains("Kimi") && why.contains("daily"), "{why}");
+    assert!(
+        g.waits(Step::Resolve)
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("99 %")
+    );
+    config.write("[kimi_price.'kimi-k3']\ninput=2.0\ncached_input=0.5\noutput=8.0");
+    assert!(g.waits(Step::Build).await.unwrap().is_none());
+    db.drop().await;
+}

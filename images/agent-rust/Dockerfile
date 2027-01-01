@@ -9,7 +9,7 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends nodejs npm git bash ripgrep make python3 curl \
 		ca-certificates postgresql-17 libnss-wrapper \
 	&& rm -rf /var/lib/apt/lists/* \
-	&& useradd -m -u 1000 claude \
+	&& useradd -m -u 1000 agent \
 	&& rustup component add clippy rustfmt
 # Exact pins, as in images/agent: change both together.
 ARG CLAUDE_CODE_VERSION=2.1.358
@@ -20,6 +20,11 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
 ARG CODEX_VERSION=0.180.0
 RUN npm install -g @openai/codex@${CODEX_VERSION} \
 	&& codex --version \
+	&& npm cache clean --force
+# Kimi Code CLI, as in images/agent: change both together.
+ARG KIMI_VERSION=2.11.1
+RUN npm install -g @moonshot-ai/kimi-code@${KIMI_VERSION} \
+	&& kimi --version \
 	&& npm cache clean --force
 # The version of .github/workflows/ci.yml.
 ARG NEXTEST_VERSION=0.9.154
@@ -35,12 +40,12 @@ RUN set -eu; arch=$(uname -m); \
 	rm /tmp/nextest.tgz; \
 	cargo nextest --version
 COPY --chmod=755 b42-postgres /usr/local/bin/b42-postgres
-USER claude
+USER agent
 # The run has an arbitrary uid: the registry goes into its mounted HOME, the build into the
 # container's own /tmp (faster than a bind mount and not left in /work). The toolchain in
 # /usr/local/rustup stays read-only. No debuginfo, as in CI: it halves link memory.
-ENV HOME=/home/claude \
-	CARGO_HOME=/home/claude/.cargo \
+ENV HOME=/home/agent \
+	CARGO_HOME=/home/agent/.cargo \
 	CARGO_TARGET_DIR=/tmp/target \
 	CARGO_PROFILE_DEV_DEBUG=0 \
 	CARGO_PROFILE_TEST_DEBUG=0 \
