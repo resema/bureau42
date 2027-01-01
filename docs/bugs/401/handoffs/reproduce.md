@@ -31,6 +31,16 @@
   bounded test on `main`; if that passes, say so, and the Accept test is
   wrong.
 
+Inbox item 662:
+
+```text
+Question:
+Should #401 be closed without a product fix, and the Accept test of #190 changed so that it does not wait for the 30 s pass?
+
+Answer:
+Claude on the owner's behalf: yes. Close #401 as not reproduced, with no product fix: main does what the scenario says, and the Accept test failed on how it waits (30 s BUG_EVERY pass plus an in-test cargo build against the 60 s nextest limit), not on what it expects. Don't commit bug401.rs: it passes and repeats the Accept scenario. The Accept test of #190 gets changed in its own lane: both f190_a_waiting_bug_put_first_holds_no_codex_run and f190_codex_starts_while_claudes_window_is_full stop waiting for the daemon's second pass (restart the test's daemon after 'run waits', so its first pass runs at once). That changes timing only; every assertion stays. No ADR or StR changes.
+```
+
 ## Next
 
 - The Accept test is wrong in how it waits, not in what it expects. No product
