@@ -765,6 +765,19 @@ async fn f179_a_retry_is_answered_and_not_critical() {
     assert!(!db.record(item).await.critical);
 }
 
+/// Bug #418: an undo of a `retry` puts the branch back to this head (SYS-98).
+#[tokio::test]
+async fn f179_a_retry_records_the_head_of_the_branch() {
+    let db = Db::on().await;
+    let item = db.retry().await;
+    db.pass(&Agent::yes()).await;
+
+    db.assert_answered(item, "retry").await;
+    let record = db.record(item).await;
+    assert_eq!(record.head.as_deref(), Some(HEAD));
+    assert_eq!(record.fingerprint, None, "no diff was judged");
+}
+
 #[tokio::test]
 async fn f179_a_run_permission_is_denied_with_a_note_and_not_critical() {
     let db = Db::on().await;
