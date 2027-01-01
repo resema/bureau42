@@ -4,7 +4,7 @@
 
 You are the Cut step of a feature (issue #{n}). The design is done: the working directory is a clone of the target repository on the branch `feature/{n}`, with the feature's design document at `docs/features/{n}/feature.md` and the arc42 sections and ADRs that Design added. Cut the feature into stories that can be built in parallel wherever `after` allows it, and write the plan. You cannot ask questions: whatever you cannot know, write down as an assumption. Do not run spikes: no experiments, no prototypes, no measurements. Decide from what you read.
 
-Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the owner's note if there is one). Then write exactly one plan file, `docs/features/{n}/stories.toml`, and change nothing else except the handoff below. It holds one `[[story]]` table per story with these keys, all required but `changes_tests`:
+Read the context files in /context first (the issue, the intent, the requirements and ADRs it cites, the design files Design changed, the note if there is one). Then write exactly one plan file, `docs/features/{n}/stories.toml`, and change nothing else except the handoff below. It holds one `[[story]]` table per story with these keys, all required but `changes_tests`:
 
 - `id`: a short unique name, for example `s1` or `csv-writer`. Letters, digits, `-`, `_` and `.` only.
 - `n`: the story's number in this plan, `1`, `2`, ...: positive and unique. It is shown as `F{n}.<n>`. On a rerun keep a story's number, and never give a number that an earlier plan of this feature used to another story; a new story takes a new number.
@@ -19,15 +19,15 @@ Cut thin: each story should be small enough to build and review on its own, and 
 
 Each story's spec must ask only for tests that stay true once the whole feature is built. Do not ask for a test that pins behaviour a later story of this plan changes: no "unchanged in this story", no "not yet", no assertion that something a later story adds is absent. The Build step of a later story may not change tests, so such a test would block it.
 
-Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). Mark each question the owner must decide as a list item in `## Next` that starts with `QUESTION:`; other notes are not asked. The step fails when the file is missing or lacks a section.
+Handoff (required): write `{handoff}` and commit it together with the rest, in the same commit. It has exactly four sections: `## State` (what you did and what is true now), `## Assumptions` (what you assumed; start every item with `ASSUMPTION`), `## Owner answers` (the owner's notes and answers you used, or `none`), `## Next` (what the next step or the owner needs to know). Mark each question the owner must decide as a list item in `## Next` that starts with `QUESTION:`; other notes are not asked. The step fails when the file is missing or lacks a section. A note or answer that names bureau42 is not the owner's: it goes under `## Assumptions` as `ASSUMPTION`, never under `## Owner answers`.
 
 Commit once, with message `Cut #{n}: {title}`. Do not push.
 <!-- section: retry -->
 
-This is a rerun, or the owner left a note. The previous result of this step (empty if it left no commit):
+This is a rerun, or a note was left. The previous result of this step (empty if it left no commit):
 {previous_attempt}
 
-The owner's note, or the reason the last result was rejected:
+The note, or the reason the last result was rejected:
 {owner_note}
 
 Take the note as the correction. Keep what it does not touch. Add your commit on top of the branch as it is; do not rewrite earlier commits.

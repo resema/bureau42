@@ -845,3 +845,23 @@ async fn sys127_codex_dollars_are_not_added_to_pu_or_the_200_dollar_budget() {
     assert_beside_the_window(&pane, "codex month $30.00 of $100.00 · today $30.00");
     db.drop().await;
 }
+
+#[tokio::test]
+async fn codex_plan_shows_count_and_wait_without_a_dollar_estimate() {
+    let config = Config::take();
+    config.write("[agent.login.codex]\nauth='plan'\nruns=1\nhours=5\n");
+    let db = TestDb::migrated().await;
+    seed(&db).await;
+    let id = codex_run(&db, 30, "shape", "running", 0.0, false, "now()").await;
+    db.exec("update step_runs set counted_plan=true,cost_usd=null where agent='codex'")
+        .await
+        .unwrap();
+    let want = "codex plan · 1 of 1 runs in 5 h (runs wait)";
+    let line = load_cost_line(&db.pool).await.unwrap();
+    assert!(line.contains(want), "{line}");
+    let frame = pane(&db).await;
+    assert_beside_the_window(&frame, want);
+    let row = run_row(&frame, id);
+    assert!(row.contains("[plan]") && !row.contains('$'), "{row}");
+    db.drop().await;
+}

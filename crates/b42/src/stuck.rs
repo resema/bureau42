@@ -18,7 +18,8 @@ pub const ITEM_OPEN: Duration = Duration::from_secs(10 * 60);
 pub const STEP_RUNNING: Duration = Duration::from_secs(30 * 60);
 /// A queue entry is stuck after this long without a change.
 pub const QUEUE_STILL: Duration = Duration::from_secs(30 * 60);
-/// A story is stuck after waiting this long for a story slot (#259, ASSUMPTION: the limit).
+/// A story is stuck after waiting this long for a story slot (#259, ASSUMPTION: the limit), or
+/// after its runs were refused for this long (#386, ASSUMPTION: the same limit).
 pub const SLOT_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// The limit instead of [`QUEUE_STILL`] for an entry in `checking` while a queue run holds
@@ -236,17 +237,19 @@ pub async fn look(conn: &mut PgConnection) -> Result<Look> {
     );
     stuck.extend(rows(&mut tx, Kind::Queue, &entries, QUEUE_STILL, &zone).await?);
 
+    // #386: a refused story names why, also while it waits for a slot to be asked again.
+    let since = "coalesce(s.refused_since, s.slot_wait_since)";
     let stories = format!(
         "select s.feature_id || '/' || s.story_id, \
                 r.name || ' F' || f.issue_number || '.' || coalesce(s.n, s.position + 1), \
-                'story waiting for a slot', s.slot_wait_since::text, {shown}, false \
+                coalesce(s.refusal, 'story waiting for a slot'), {since}::text, {shown}, false \
          from stories s \
          join features f on f.id = s.feature_id \
          join repos r on r.id = f.repo_id \
-         where s.slot_wait_since <= now() - make_interval(secs => $1) \
+         where {since} <= now() - make_interval(secs => $1) \
            and f.state in ('planned', 'building') and {NEEDS_RUN} \
-         order by s.slot_wait_since, s.feature_id, s.position",
-        shown = shown("s.slot_wait_since"),
+         order by {since}, s.feature_id, s.position",
+        shown = shown(since),
     );
     stuck.extend(rows(&mut tx, Kind::Story, &stories, SLOT_WAIT, &zone).await?);
 

@@ -1,6 +1,7 @@
 //! Postgres access for bureau42: connection and embedded migrations.
 
 pub mod adoptions;
+pub mod agent_choice;
 pub mod budget;
 pub mod connections;
 pub mod database;

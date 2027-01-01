@@ -88,6 +88,8 @@ pub fn board() -> BoardView {
         ],
         shipped_cost_pu: 0.22,
         first: None,
+        auto: None,
+        critical: Vec::new(),
         paused: None,
         limits: None,
         daemon: DaemonStatus {
@@ -341,6 +343,7 @@ pub fn plan() -> PlanView {
         chosen: false,
     };
     PlanView {
+        agents: Default::default(),
         bugs: vec![
             bug(16, "CI red after retry", "exception"),
             bug(17, "round per line", "fixing"),
@@ -646,7 +649,7 @@ pub fn cost_input() -> CostInput {
         planned_features: 4,
         running_pu: 0.07,
         window: PlanWindow::read(0.95, 2.5, 38.0, Some("16:00".into())),
-        codex: None,
+        agents: vec![],
         ci: Some(CiToday {
             minutes: 27,
             free_per_month: 2000,

@@ -124,6 +124,7 @@ pub(crate) async fn approved(pool: &PgPool, repo: i64, pr: i32, p: &Protected) -
          where e.repo_id = $1 and e.pr_number = $2 and e.ask_fingerprint = $3 and i.answer = $4
            and (i.answered_by = 'owner' or exists (
              select 1 from auto_decisions d where d.item_id = i.id
+               and not exists (select 1 from auto_undos u where u.decision = d.number)
                and (d.review = 'kept' or (d.review is null and d.fingerprint = $5)))))",
     )
     .bind(repo)
@@ -225,7 +226,7 @@ pub(crate) async fn ask(
     pr: i32,
     info: &PrInfo,
     p: &Protected,
-) -> Result<(String, String)> {
+) -> Result<Option<(String, String)>> {
     let subject = subject(repo, &info.head_ref, pr);
     let title = format!("Protected paths in {repo} #{pr}: {}", info.title);
     let summary: Vec<&str> = info.body.lines().take(SUMMARY_LINES).collect();
@@ -258,9 +259,9 @@ pub(crate) async fn ask(
     .bind(repo_id)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
+    let updated = sqlx::query(
         "update queue_entries set state = 'queued', ask_item_id = $2, ask_fingerprint = $3,
-         detail = $4, updated_at = now() where id = $1",
+         detail = $4, updated_at = now() where id = $1 and state <> 'cancelled'",
     )
     .bind(entry)
     .bind(item)
@@ -268,6 +269,9 @@ pub(crate) async fn ask(
     .bind(format!("waiting for the owner (inbox #{item})"))
     .execute(&mut *tx)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(None);
+    }
     tx.commit().await?;
-    Ok((subject, title))
+    Ok(Some((subject, title)))
 }

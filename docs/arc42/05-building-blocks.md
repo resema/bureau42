@@ -226,12 +226,18 @@ Switching on while on keeps the period and moves its end.
 
 ## Limit and scan (#184)
 
+(F184 dropped by the owner, 2026-12-30; the proxy and the push scan are not
+built. Of it exist `allowed_hosts` in the settings of `b42-store`, the Inbox
+kind `refused` and the adapters' `api_hosts`; SYS-169 keeps the redaction of
+the login.)
+
 ```text
 b42-egress (new)    the proxy: library and binary, no database
 b42-scan (new)      what is new in a commit range, and what is secret in it
 b42-agent           adds `Logins`, `AgentCli::api_hosts`, `Launch.env`
 b42-agent-claude    `api.anthropic.com`; turns off non-essential traffic
 b42-agent-codex     `api.openai.com`
+b42-agent-kimi      `api.moonshot.ai` (F367)
 b42-runner
   runtime.rs        network and proxy around each step container
   egress.rs (new)   builds the list, raises items for refusals
@@ -430,10 +436,12 @@ screen is as before, and so are its `--demo` data (`ASSUMPTION`).
 b42-agent           Capabilities: adds `billed_per_token`
 b42-agent-claude    false
 b42-agent-codex     true
+b42-agent-kimi      true (F367)
 b42-store
   usage.rs          the plan window; counts Claude's runs only
-  budget.rs         new: the Codex budgets, prices, spend and cost
-  settings.rs       adds the budget keys and `codex_price`
+  budget.rs         new: the budgets, prices, spend and cost, per billed
+                    agent (Codex #190; Kimi F367)
+  settings.rs       adds the budget keys and `{agent}_price`
   migrations/       next free number: `agent`, `cost_usd`, `cost_estimated`
 b42-runner          picks the limit from the capabilities, the run mode from
                     them and the step's own mode
@@ -471,8 +479,8 @@ as before.
 
 | Column of `step_runs` | Meaning |
 | --- | --- |
-| `agent` | `claude` or `codex`; default `claude`, so old rows are Claude's |
-| `cost_usd` | dollars of a Codex run; null for a Claude run |
+| `agent` | `claude`, `codex` or `kimi`; default `claude`, so old rows are Claude's |
+| `cost_usd` | dollars of a billed run; null for a Claude run |
 | `cost_estimated` | true while `cost_usd` is the expected spend |
 
 Settings file of the host, read at each use:
@@ -482,6 +490,9 @@ Settings file of the host, read at each use:
 | `codex_monthly_budget_usd` | 0 or more; $10 without the key |
 | `codex_daily_budget_usd` | 0 or more; no daily limit without the key |
 | `codex_price."<model>"` | `input`, `cached_input`, `output`, $ per million |
+| `kimi_monthly_budget_usd` | the same for Kimi (F367) |
+| `kimi_daily_budget_usd` | the same for Kimi (F367) |
+| `kimi_price."<model>"` | the same for Kimi (F367) |
 
 `ASSUMPTION`: a price entry needs all three. The settings file takes these keys
 and `[agent]` together, which needs #189.
@@ -678,6 +689,7 @@ items below, it is used and not built twice (ADR-0068 to ADR-0070; all
 b42-agent             the trait, the contract, the neutral AGENT_HOME
 b42-agent-claude      all Claude facts, its default model and effort too
 b42-agent-codex       all Codex facts
+b42-agent-kimi        all Kimi facts (F367)
 b42-agent-template    (new) a copy to start from; in no registry
 b42-agent-fake        (new) the fake CLI's adapter, for tests
 b42-agents            the one list; lookup by name; feature `fake`
@@ -710,7 +722,7 @@ docs/how-to/add-an-agent-cli.md   (new)
 | `launch`, `credential` | argv, home files, variable, Keychain item | none |
 | `decoder`, `render_line` | events and readable lines | none |
 | `defaults` | model and effort when the settings name none | none |
-| `api_hosts` | hosts for the run's allowed list (SYS-101) | none |
+| `api_hosts` | hosts for the run's allowed list (F184 dropped by the owner, 2026-12-30; no proxy built) | none |
 | `login_forms` | further forms of the login for the scan | none |
 | `transcript` | the session file, with or without a known id | no file |
 | `usage_query`, `plan_reading_file` | plan usage | nothing |
@@ -719,9 +731,10 @@ docs/how-to/add-an-agent-cli.md   (new)
 "None" means the adapter must write the method, so that a copy of the template
 cannot forget it. `api_hosts` may return no host. The scan of a push already
 looks for the raw value and its usual encodings; `login_forms` adds what only
-the CLI knows, such as a part of a structured login (SYS-169). `api_hosts` is
-the method of #184; if #184 is not built yet, this feature declares both
-methods and #184 reads them.
+the CLI knows, such as a part of a structured login (SYS-169). (F184 dropped by
+the owner, 2026-12-30; the push scan is not built.) `api_hosts` is the method
+of #184; if #184 is not built yet, this feature declares both methods and #184
+reads them. (F184 dropped by the owner, 2026-12-30; not built.)
 
 `AgentEvent` gains `Session(id)`, for a CLI that reports its own session id.
 `Capabilities::plan_readings` becomes `usage_readings`. Billed per token is the

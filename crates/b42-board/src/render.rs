@@ -1,7 +1,9 @@
 //! Draws the bureau42 panel. Pure: no I/O, so it renders into any buffer.
 //! Colours are the click dummy's (Tokyo Night).
 
+use crate::auto::AutoMode;
 use crate::model::{App, BoardView, Limits, Prompt, Row, Tone, View};
+use crate::plan::clean;
 use crate::plan_render::prompt_line;
 use crate::prs_render::wrap;
 use ratatui::{
@@ -166,7 +168,7 @@ fn row_lines(r: &Row, width: usize) -> [Line<'static>; 2] {
     [first, Line::from(sub)]
 }
 
-/// Claude's plan window, then the Codex spend of this month and of today (#190). A limit that
+/// Claude's plan window, then each CLI’s spend of this month and of today (#190). A limit that
 /// makes new runs wait says so after its figure, in red; a narrow pane wraps, never cuts.
 fn limit_lines(limits: &Limits, width: usize) -> Vec<Line<'static>> {
     let w = &limits.window;
@@ -183,32 +185,83 @@ fn limit_lines(limits: &Limits, width: usize) -> Vec<Line<'static>> {
     // As in the cost pane: a reading that failed makes runs wait too.
     let claude_waits = w.held() || (w.claude_pct.is_none() && w.unread.is_some());
 
-    let codex = &limits.codex;
-    let spend = |name: &str, spent: f64, budget: Option<f64>| {
-        let of = budget.map_or(String::new(), |b| format!(" of ${b:.2}"));
-        (
-            format!("codex {name} ${spent:.2}{of}"),
-            budget.is_some_and(|b| spent >= b),
-        )
-    };
-    [
-        (claude, claude_waits),
-        spend("month", codex.month_usd, Some(codex.month_budget_usd)),
-        spend("today", codex.day_usd, codex.day_budget_usd),
-    ]
-    .into_iter()
-    .flat_map(|(mut text, waits)| {
-        let style = if waits {
-            text.push_str(" (runs wait)");
-            fg(RED).add_modifier(Modifier::BOLD)
+    let mut lines = vec![(claude, claude_waits)];
+    for agent in &limits.agents {
+        if let Some(plan) = agent.plan {
+            lines.push((plan.text(&agent.agent), plan.held()));
+            continue;
+        }
+        for (name, spent, budget) in [
+            ("month", agent.month_usd, Some(agent.month_budget_usd)),
+            ("today", agent.day_usd, agent.day_budget_usd),
+        ] {
+            let of = budget.map_or(String::new(), |b| format!(" of ${b:.2}"));
+            lines.push((
+                format!("{} {name} ${spent:.2}{of}", agent.agent),
+                budget.is_some_and(|b| spent >= b),
+            ));
+        }
+    }
+    lines
+        .into_iter()
+        .flat_map(|(mut text, waits)| {
+            let style = if waits {
+                text.push_str(" (runs wait)");
+                fg(RED).add_modifier(Modifier::BOLD)
+            } else {
+                fg(TEXT)
+            };
+            wrap(&text, width)
+                .into_iter()
+                .map(move |l| Line::styled(l, style))
+        })
+        .collect()
+}
+
+/// The lines of the critical list that fit into `height`: each decision in full, the selected one
+/// with its reason and what undoing takes, and scrolled so that it is in view.
+fn list_lines(
+    app: &App,
+    selected: usize,
+    width: usize,
+    height: usize,
+) -> Vec<(Line<'static>, Option<Color>)> {
+    if app.data.critical.is_empty() {
+        let none = "  no critical decisions wait for review";
+        return vec![(Line::styled(clip(none, width), fg(DIM)), None)];
+    }
+    let mut lines = Vec::new();
+    let (mut start, mut end) = (0, 0);
+    for (n, d) in app.data.critical.iter().enumerate() {
+        let chosen = n == selected;
+        let bg = chosen.then_some(SELECTED);
+        let offers = if d.offers_undo {
+            "keep or undo"
         } else {
-            fg(TEXT)
+            "keep only"
         };
-        wrap(&text, width)
-            .into_iter()
-            .map(move |l| Line::styled(l, style))
-    })
-    .collect()
+        let mut texts = vec![
+            (format!("◆ {} {}", d.number, d.asked), TEXT),
+            (format!("answer: {} · {offers}", d.answer), YELLOW),
+        ];
+        if chosen {
+            start = lines.len();
+            texts.push((format!("why: {}", d.why), DIM));
+            texts.push((format!("undo: {}", d.undo), DIM));
+        }
+        for (text, color) in texts {
+            for part in wrap(&text, width.saturating_sub(1)) {
+                let part = format!(" {}", clean(&part));
+                lines.push((Line::styled(part, fg(color)), bg));
+            }
+        }
+        if chosen {
+            end = lines.len();
+        }
+    }
+    // A block taller than the pane shows its head.
+    let offset = end.saturating_sub(height).min(start);
+    lines.into_iter().skip(offset).collect()
 }
 
 pub struct Screen<'a>(pub &'a App);
@@ -224,19 +277,31 @@ impl Widget for Screen<'_> {
         let mut title = 1u16;
         let paused = app.data.paused.as_ref().map(|p| p.fit(w));
         let first = app.data.first.as_ref().map(|f| clip(f, w));
-        for banner in [paused, first].into_iter().flatten() {
+        // Auto mode (F179) wraps: a narrow pane must not lose the times or the count.
+        let auto = app.data.auto.as_ref().map(|a| match a {
+            AutoMode::On { since, until } => format!("AUTO since {since} until {until}"),
+            AutoMode::Ended { at } => {
+                let waiting = app.data.critical.len();
+                let count = counted(waiting, "decision waits", "decisions wait");
+                format!("auto mode ended {at} · {count}")
+            }
+        });
+        let auto = auto.map_or_else(Vec::new, |a| wrap(&a, w));
+        for banner in paused.into_iter().chain(auto).chain(first) {
             put(buf, area, title, Line::styled(banner, fg(YELLOW)), None);
             title += 1;
         }
         let title = title.max(2);
+        let list = app.list_selected();
+        let heading = match list {
+            Some(_) => format!("critical list · {}", app.data.critical.len()),
+            None => app.data.title(app.view),
+        };
         put(
             buf,
             area,
             title,
-            Line::styled(
-                clip(&app.data.title(app.view), w),
-                fg(BLUE).add_modifier(Modifier::BOLD),
-            ),
+            Line::styled(clip(&heading, w), fg(BLUE).add_modifier(Modifier::BOLD)),
             None,
         );
 
@@ -255,24 +320,31 @@ impl Widget for Screen<'_> {
         for (y, line) in (last..footer).zip(limits) {
             put(buf, area, y, line, None);
         }
-        let capacity = (last.saturating_sub(first) / 2) as usize;
-        let rows = app.data.rows(app.view);
-        if rows.is_empty() {
-            put(
-                buf,
-                area,
-                first,
-                Line::styled(format!("  {}", BoardView::empty_text(app.view)), fg(DIM)),
-                None,
-            );
-        }
-        let offset = (app.selected + 1).saturating_sub(capacity.max(1));
-        for (n, r) in rows.iter().skip(offset).take(capacity).enumerate() {
-            let y = first + (n as u16) * 2;
-            let bg = (offset + n == app.selected).then_some(SELECTED);
-            let [a, b] = row_lines(r, w);
-            put(buf, area, y, a, bg);
-            put(buf, area, y + 1, b, bg);
+        if let Some(selected) = list {
+            let height = last.saturating_sub(first) as usize;
+            for (y, (line, bg)) in (first..last).zip(list_lines(app, selected, w, height)) {
+                put(buf, area, y, line, bg);
+            }
+        } else {
+            let capacity = (last.saturating_sub(first) / 2) as usize;
+            let rows = app.data.rows(app.view);
+            if rows.is_empty() {
+                put(
+                    buf,
+                    area,
+                    first,
+                    Line::styled(format!("  {}", BoardView::empty_text(app.view)), fg(DIM)),
+                    None,
+                );
+            }
+            let offset = (app.selected + 1).saturating_sub(capacity.max(1));
+            for (n, r) in rows.iter().skip(offset).take(capacity).enumerate() {
+                let y = first + (n as u16) * 2;
+                let bg = (offset + n == app.selected).then_some(SELECTED);
+                let [a, b] = row_lines(r, w);
+                put(buf, area, y, a, bg);
+                put(buf, area, y + 1, b, bg);
+            }
         }
 
         // Footer: the prompt line of `p`, the message (e.g. the command Enter named) or the
@@ -281,14 +353,15 @@ impl Widget for Screen<'_> {
             let prompt = app.prompt().map(|p| match p {
                 Prompt::Pause(note) => prompt_line("pause, note", note, w),
                 Prompt::Resume => clip("resume? enter yes · esc no", w),
+                Prompt::Auto(time) => prompt_line("auto mode on for", time, w),
             });
+            let keys = match list {
+                Some(_) => "k keep · u undo · esc back",
+                None => "enter answer · tab view · prefix+i",
+            };
             let hint = match prompt.or_else(|| app.message.as_ref().map(|m| clip(m, w))) {
                 Some(text) => Line::styled(text, fg(YELLOW)),
-                None => spread(
-                    vec![],
-                    Span::styled("enter answer · tab view · prefix+i", fg(DIM)),
-                    w,
-                ),
+                None => spread(vec![], Span::styled(keys, fg(DIM)), w),
             };
             put(buf, area, h - 2, hint, None);
             let d = &app.data.daemon;

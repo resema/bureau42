@@ -44,7 +44,7 @@
 //! ([`question::gate`]); CI waits and queue polls go on. Later runs get the answers in their pack.
 
 use crate::names;
-use crate::ports::{DesignHost, FeatureInbox};
+use crate::ports::{DesignHost, FeatureInbox, holds_retry_note, read_answer, sent_back};
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::store as feature_store;
 use anyhow::{Context, Result};
@@ -792,7 +792,7 @@ pub fn resolve_prompt(
     )
     .expect("resolve playbook renders");
     // Only a rerun (a rejected result or an owner's note) has the second section.
-    if s.retries > 0 || failure.contains("Owner's note:") {
+    if s.retries > 0 || holds_retry_note(failure) {
         p.push_str(
             &playbook::render(
                 playbook::section(RESOLVE, "retry").expect("resolve playbook"),
@@ -1930,10 +1930,7 @@ impl StoryLane {
                 s.queue_entry_id = None;
                 s.green_sha = None;
                 s.green_ci_url = None;
-                s.input = Some(format!(
-                    "The owner sent the pull request back: {}",
-                    e.detail
-                ));
+                s.input = Some(sent_back(&e.detail));
                 s.retries = 0;
                 s.state = state::BUILDING.into();
                 Ok(Outcome::Advanced)
@@ -2097,17 +2094,14 @@ impl StoryLane {
     // exception: wait for the owner's answer.
     async fn exception(&self, s: &mut StoryRow, repo: &RepoRef, n: i32) -> Result<Outcome> {
         let item = s.inbox_item_id.context("exception without inbox item")?;
-        let Some(a) = self.ports.inbox.answer(item).await? else {
+        let Some(a) = read_answer(self.ports.inbox.as_ref(), &self.pool, item).await? else {
             return Ok(Outcome::Waiting);
         };
         match a.option.as_str() {
             RETRY => {
                 let resume = s.resume_state.take().unwrap_or_else(|| state::READY.into());
                 let detail = std::mem::take(&mut s.detail);
-                s.input = Some(match a.note.filter(|t| !t.trim().is_empty()) {
-                    Some(note) => format!("{detail}\n\nOwner's note:\n{note}"),
-                    None => detail,
-                });
+                s.input = Some(a.retry_input(detail));
                 s.retries = 0;
                 s.inbox_item_id = None;
                 if resume == state::BUILDING {

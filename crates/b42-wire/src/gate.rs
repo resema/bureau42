@@ -8,6 +8,7 @@ use b42_agents::Registry;
 use b42_bug::ports::Step;
 use b42_feature::ports::StepGate;
 use b42_runner::RunnerError;
+use b42_store::agent_choice::{self, Target};
 use b42_store::{budget, usage};
 use sqlx::PgPool;
 
@@ -41,13 +42,27 @@ impl RegistryGate {
 impl StepGate for RegistryGate {
     /// Reads no plan usage: the recorded reading decides.
     async fn waits(&self, step: Step) -> Result<Option<String>> {
+        self.judge(step, None).await
+    }
+
+    /// F407: the limit of the chosen agent; the run waits on it, never another CLI.
+    async fn waits_of(&self, step: Step, of: Target) -> Result<Option<String>> {
+        let chosen = agent_choice::chosen(&self.pool, &of).await?;
+        self.judge(step, chosen.as_deref()).await
+    }
+}
+
+impl RegistryGate {
+    async fn judge(&self, step: Step, chosen: Option<&str>) -> Result<Option<String>> {
         let step = spec_step(step).as_str();
-        let route = self.registry.route(step);
+        let route = self.registry.route_for(step, chosen);
         // Never committed: the judgment's lock ends with it and nothing is recorded.
         let mut tx = self.pool.begin().await?;
-        let why = if route.agent.capabilities().billed_per_token {
+        let why = if let Some(limit) = route.agent.run_window() {
+            usage::judge_runs(&mut tx, route.agent.id().0, limit).await?
+        } else if route.agent.capabilities().billed_per_token {
             let model = route.model.as_deref().filter(|m| !m.is_empty());
-            match budget::judge(&mut tx, step, model).await? {
+            match budget::judge_billed(&mut tx, route.agent.id().0, step, model).await? {
                 budget::Judgment::Start { .. } => None,
                 budget::Judgment::Wait(why) => Some(RunnerError::Budget(why).to_string()),
             }

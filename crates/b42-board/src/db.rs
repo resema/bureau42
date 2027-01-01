@@ -3,7 +3,8 @@
 //! [`save_window`]) and the board's pause and resume ([`pause_from_board`],
 //! [`resume_from_board`]). The state-to-step mapping lives in [`crate::steps`].
 
-use crate::cost::{self, Codex, CostInput, CostView, KindInput, RunInput};
+use crate::auto::AutoMode;
+use crate::cost::{self, AgentLimit, CostInput, CostView, KindInput, RunInput};
 use crate::dbpane::{self, DbInput, DbView, TableRow};
 use crate::feature::{FeatureView, Handoff, StoryLine};
 use crate::inbox::InboxItem;
@@ -11,7 +12,8 @@ use crate::model::{BoardView, DaemonStatus, Limits, NeedsYou, Running, Shipped};
 use crate::plan::{self, Bug, Feature, MilestoneNode, PlanView, Story, Waiting};
 use crate::prs::{self, PrInput, PrKind, PrsView};
 use crate::steps::{self, BugRow, FeatureRow, StepsView};
-use anyhow::Context;
+
+use b42_auto::review;
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::{Column, column};
 use b42_feature::state::State;
@@ -19,7 +21,6 @@ use b42_store::first::{self, Wait};
 use b42_store::{refs, shipped, usage};
 use sqlx::{PgPool, Row};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 
 /// The panel's data, as of now.
 pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
@@ -33,8 +34,30 @@ pub async fn load_board(pool: &PgPool) -> anyhow::Result<BoardView> {
         paused: load_pause(pool).await?.map(Into::into),
         limits: Some(Limits {
             window: usage::plan_window(pool, usage::window_pu_from_env()?).await?,
-            codex: codex(pool).await?,
+            agents: agent_limits(pool).await?,
         }),
+        auto: auto_mode(pool).await?,
+        critical: review::critical_list(pool).await?,
+    })
+}
+
+/// What the banner says of auto mode, by the database's clock: `None` when it was never on,
+/// was switched off, or ran out and the list was opened since.
+async fn auto_mode(pool: &PgPool) -> anyhow::Result<Option<AutoMode>> {
+    let row: Option<(bool, bool, String, String)> = sqlx::query_as(&format!(
+        "select statement_timestamp() < ends_at, \
+                coalesce(list_opened_at >= ends_at, false), \
+                to_char(on_since at time zone {ZONE}, 'YYYY-MM-DD HH24:MI'), \
+                to_char(ends_at at time zone {ZONE}, 'YYYY-MM-DD HH24:MI') \
+         from auto_mode where switched_off_at is null"
+    ))
+    .bind(b42_store::heartbeat::local_zone())
+    .fetch_optional(pool)
+    .await?;
+    Ok(match row {
+        Some((true, _, since, until)) => Some(AutoMode::On { since, until }),
+        Some((false, false, _, at)) => Some(AutoMode::Ended { at }),
+        _ => None,
     })
 }
 
@@ -240,6 +263,7 @@ pub async fn load_plan(pool: &PgPool) -> anyhow::Result<PlanView> {
         milestones: nodes,
         requirements,
         bugs: open_bugs(pool).await?,
+        agents: b42_store::agent_choice::all(pool).await?,
     })
 }
 
@@ -452,7 +476,8 @@ pub async fn resolve_feature(pool: &PgPool, issue: i32, repo: Option<&str>) -> a
 pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView> {
     let f = sqlx::query(
         "select r.name || ' F' || f.issue_number as reference, f.issue_number, f.title, f.state, \
-         f.resume_state from features f join repos r on r.id = f.repo_id where f.id = $1",
+         f.resume_state, f.agent from features f join repos r on r.id = f.repo_id \
+         where f.id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -471,7 +496,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
     });
     let rows = sqlx::query(
         "select story_id, coalesce(n, position + 1) as n, title, after, paths, spec, state, \
-         pr_number, detail \
+         pr_number, detail, agent \
          from stories where feature_id = $1 order by position",
     )
     .bind(id)
@@ -513,6 +538,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
                 detail: s.try_get("detail")?,
                 never: vec![],
                 handoffs,
+                agent: s.try_get("agent")?,
             })
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -522,6 +548,7 @@ pub async fn load_feature(pool: &PgPool, id: i64) -> anyhow::Result<FeatureView>
         title: f.try_get("title")?,
         state,
         step: step.map(str::to_owned),
+        agent: f.try_get("agent")?,
         stories,
     })
 }
@@ -899,94 +926,65 @@ async fn today_and_running(pool: &PgPool) -> anyhow::Result<(f64, f64)> {
     .await?)
 }
 
-/// `ASSUMPTION`: the monthly Codex budget without its key (owner, 2026-12-27), as in
-/// `b42_store::budget`.
-const CODEX_MONTHLY_BUDGET_USD: f64 = 10.0;
-
-/// The Codex spend of this month and of today against the budgets (#190). The spend is what
-/// `b42_store::budget` counts: a run in flight is not spend yet. Change both together.
-async fn codex(pool: &PgPool) -> anyhow::Result<Codex> {
-    let (month_budget, day_budget_usd) = codex_budgets()?;
-    let (month_usd, day_usd): (f64, f64) = sqlx::query_as(&format!(
-        "select coalesce(sum(cost_usd) filter (where started_at >= {month}), 0)::float8, \
+/// Keep the existing Codex row and add each configured or previously billed CLI.
+async fn agent_limits(pool: &PgPool) -> anyhow::Result<Vec<AgentLimit>> {
+    let logins = b42_store::settings::logins()?;
+    let mut names = b42_store::settings::budget_agents()?;
+    names.insert("codex".into());
+    names.extend(logins.keys().cloned());
+    names.extend(
+        sqlx::query_scalar::<_, String>(
+            "select distinct agent from step_runs where cost_usd is not null or counted_plan",
+        )
+        .fetch_all(pool)
+        .await?,
+    );
+    let mut limits = vec![];
+    for agent in names {
+        let plan = match logins.get(&agent) {
+            Some(b42_store::settings::Login::Plan { runs, hours }) => Some(
+                usage::run_window(
+                    &mut *pool.acquire().await?,
+                    &agent,
+                    (runs.get(), hours.get()),
+                )
+                .await?,
+            ),
+            _ => None,
+        };
+        let (month_budget_usd, day_budget_usd) = b42_store::budget::limits(&agent)?;
+        let (month_usd, day_usd): (f64, f64) = sqlx::query_as(&format!(
+            "select coalesce(sum(cost_usd) filter (where started_at >= {month}), 0)::float8, \
                 coalesce(sum(cost_usd) filter (where started_at >= {today}), 0)::float8 \
          from step_runs \
-         where agent = 'codex' and not (status = 'running' \
+         where agent = $2 and not counted_plan and not (status = 'running' \
                and started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes')",
-        month = month_start(),
-        today = today_start(),
-        IN_FLIGHT_MINUTES = usage::IN_FLIGHT_MINUTES,
-    ))
-    .bind(b42_store::heartbeat::local_zone())
-    .fetch_one(pool)
-    .await?;
-    Ok(Codex {
-        month_usd,
-        day_usd,
-        month_budget_usd: month_budget.unwrap_or(CODEX_MONTHLY_BUDGET_USD),
-        day_budget_usd,
-    })
-}
-
-/// The monthly and the daily Codex budget of the settings file, read at each call.
-///
-/// `ASSUMPTION`: `b42_store` keeps its reader of these keys to itself, so the file is found by
-/// the rule of `b42_store::settings::enable` and only the two keys are taken from it, after
-/// `b42_store` checked the file.
-fn codex_budgets() -> anyhow::Result<(Option<f64>, Option<f64>)> {
-    b42_store::settings::usage_limit()?;
-    let set = |v: &str| std::env::var_os(v).filter(|p| !p.is_empty());
-    let Some(file) = set(b42_store::settings::FILE_ENV)
-        .map(PathBuf::from)
-        .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".config/bureau42/config.toml")))
-    else {
-        return Ok((None, None));
-    };
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
-    };
-    Ok((
-        top_level_number(&text, "codex_monthly_budget_usd")?,
-        top_level_number(&text, "codex_daily_budget_usd")?,
-    ))
-}
-
-/// The number of `key` among the top-level keys of a TOML file, those before its first table.
-fn top_level_number(text: &str, key: &str) -> anyhow::Result<Option<f64>> {
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            break;
-        }
-        let Some((name, value)) = line.split_once('=') else {
-            continue;
-        };
-        if name.trim().trim_matches(['"', '\'']) != key {
-            continue;
-        }
-        let value = value.split('#').next().unwrap_or_default();
-        let value = value.trim().replace('_', "");
-        let radix = [("0x", 16), ("0o", 8), ("0b", 2)]
-            .iter()
-            .find_map(|(prefix, radix)| value.strip_prefix(prefix).map(|d| (d, *radix)));
-        let number = match radix {
-            Some((digits, radix)) => i64::from_str_radix(digits, radix).ok().map(|n| n as f64),
-            None => value.parse().ok(),
-        };
-        return number
-            .map(Some)
-            .with_context(|| format!("cannot read {key} from the settings file"));
+            month = month_start(),
+            today = today_start(),
+            IN_FLIGHT_MINUTES = usage::IN_FLIGHT_MINUTES,
+        ))
+        .bind(b42_store::heartbeat::local_zone())
+        .bind(&agent)
+        .fetch_one(pool)
+        .await?;
+        limits.push(AgentLimit {
+            agent,
+            plan,
+            month_usd,
+            day_usd,
+            month_budget_usd,
+            day_budget_usd,
+        });
     }
-    Ok(None)
+    Ok(limits)
 }
 
 /// The one line of the runs tab (`b42 cost --line`).
 pub async fn load_cost_line(pool: &PgPool) -> anyhow::Result<String> {
     let (today, running) = today_and_running(pool).await?;
     let window = usage::plan_window(pool, usage::window_pu_from_env()?).await?;
-    let codex = codex(pool).await?;
-    Ok(cost::line_with_codex(today, running, &window, Some(&codex)))
+    let agents = agent_limits(pool).await?;
+    Ok(cost::line_with_agents(today, running, &window, &agents))
 }
 
 /// The cost pane's data, as of now. Read only.
@@ -1043,9 +1041,9 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                 {reference} as reference, \
                 coalesce(f.title, b.title, '') as title, \
                 s.tokens_in, s.tokens_out, s.cache_read, s.cache_write, \
-                s.plan_usage::float8 as plan_usage, s.wall_s::float8 as wall_s, \
+                case when not s.counted_plan and s.cost_usd is null then s.plan_usage::float8 end as plan_usage, s.wall_s::float8 as wall_s, \
                 s.status, s.exit_reason, s.model, s.transcript_path is not null as has_transcript, \
-                s.agent, s.cost_usd, s.cost_estimated, \
+                s.agent, s.counted_plan, s.cost_usd, s.cost_estimated, \
                 case when s.id = (select max(x.id) from step_runs x where x.step = s.step \
                                   and x.feature_id is not distinct from s.feature_id \
                                   and x.bug_id is not distinct from s.bug_id) \
@@ -1069,7 +1067,11 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
                 started: r.try_get("started")?,
                 step: r.try_get("step")?,
                 reference: r.try_get("reference")?,
-                title: r.try_get("title")?,
+                title: if r.try_get("counted_plan")? {
+                    format!("[plan] {}", r.try_get::<String, _>("title")?)
+                } else {
+                    r.try_get("title")?
+                },
                 tokens_in: r.try_get("tokens_in")?,
                 tokens_out: r.try_get("tokens_out")?,
                 cache_read: r.try_get("cache_read")?,
@@ -1097,7 +1099,7 @@ pub async fn load_cost(pool: &PgPool) -> anyhow::Result<CostView> {
         planned_features,
         running_pu,
         window,
-        codex: Some(codex(pool).await?),
+        agents: agent_limits(pool).await?,
         ci: None,
         extra_kinds: vec![],
         kinds,

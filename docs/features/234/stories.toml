@@ -229,7 +229,9 @@ spec = """
 in the columns `to` has, the id sequence included. `restore_live` calls it
 after the live database is renamed to `<db>_failed` and before the restored one
 takes its name (arc42 06 "A deploy during a pause"). A table missing on either
-side is skipped; a failed copy fails the rollback and keeps the hold; a run
+side is skipped. A failed copy leaves the restored database paused and reports
+the replacement pause in the rollback Inbox item. If writing that pause also
+fails, the rollback keeps the hold and stops before the rename. A run
 that died between the renames copies again. Deploy code writes the pause in no
 other place.
 Done when tests show: a deploy that goes live keeps who, since and note; a

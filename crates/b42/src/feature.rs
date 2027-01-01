@@ -3,6 +3,7 @@
 use crate::forge::{Forge, NewIssue};
 use anyhow::{Context, Result};
 use b42_feature::{milestone, names, store};
+use b42_store::agent_choice::{self, Target};
 use sqlx::PgPool;
 
 pub const FEATURE_LABEL: &str = "feature";
@@ -42,11 +43,25 @@ pub async fn new_idea(
     let Some((pool, milestone)) = milestone else {
         return open(forge, repo, text);
     };
+    recorded(forge, repo, text, pool, Some(milestone), None).await
+}
+
+/// File a new idea and record it at once, with its milestone and the agent chosen for it
+/// (F407), if given.
+pub async fn recorded(
+    forge: &dyn Forge,
+    repo: &str,
+    text: &str,
+    pool: &PgPool,
+    milestone: Option<i64>,
+    agent: Option<&str>,
+) -> Result<NewIssue> {
     // Everything that can refuse is asked before the issue exists.
-    if !milestone::list(pool)
-        .await?
-        .iter()
-        .any(|m| m.id == milestone)
+    if let Some(milestone) = milestone
+        && !milestone::list(pool)
+            .await?
+            .iter()
+            .any(|m| m.id == milestone)
     {
         return crate::refuse(format!("no milestone {}", names::milestone(milestone)));
     }
@@ -58,28 +73,39 @@ pub async fn new_idea(
         return crate::refuse(format!("{repo} is not a registered repository"));
     };
     let issue = open(forge, repo, text)?;
-    record(pool, repo_id, &issue, text, milestone)
+    record(pool, repo_id, &issue, text, milestone, agent)
         .await
         .with_context(|| {
+            let n = issue.number;
+            let (mut lost, mut then) = (Vec::new(), Vec::new());
+            if let Some(agent) = agent {
+                lost.push("its agent");
+                then.push(format!("`b42 feature agent {n} {agent} --repo {repo}`"));
+            }
+            if let Some(m) = milestone {
+                lost.push("a milestone");
+                let m = names::milestone(m);
+                then.push(format!("`b42 milestone add {m} {n} --repo {repo}`"));
+            }
             format!(
                 "the issue {url} is open, but the database write failed: intake records the \
-                 feature without a milestone; then put it in with \
-                 `b42 milestone add {m} {n} --repo {repo}`",
+                 feature without {}; then run {}",
+                lost.join(" and "),
+                then.join(" and "),
                 url = issue.url,
-                m = names::milestone(milestone),
-                n = issue.number,
             )
         })?;
     Ok(issue)
 }
 
-/// Record the feature of `issue` as intake would and put it into `milestone`.
+/// Record the feature of `issue` as intake would, with its agent and its milestone.
 async fn record(
     pool: &PgPool,
     repo_id: i64,
     issue: &NewIssue,
     text: &str,
-    milestone: i64,
+    milestone: Option<i64>,
+    agent: Option<&str>,
 ) -> Result<()> {
     let number = i32::try_from(issue.number)?;
     let (title, body) = title_and_body(text);
@@ -91,7 +117,13 @@ async fn record(
             .bind(number)
             .fetch_one(pool)
             .await?;
-    milestone::add(pool, milestone, id).await
+    if agent.is_some() {
+        agent_choice::set(pool, &Target::Feature(id), agent).await?;
+    }
+    if let Some(milestone) = milestone {
+        milestone::add(pool, milestone, id).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
