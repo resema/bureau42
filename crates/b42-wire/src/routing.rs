@@ -2,6 +2,7 @@
 //! by the [`Registry`] (Q4 A: manual choice in `bureau42.toml`).
 
 use crate::agent::{AgentRunner, spec_step};
+use crate::gate::RegistryGate;
 use anyhow::Result;
 use async_trait::async_trait;
 use b42_agents::Registry;
@@ -13,6 +14,8 @@ use std::collections::BTreeMap;
 pub struct RoutedRunner {
     registry: Registry,
     runners: BTreeMap<String, AgentRunner<DockerCli, Keychain>>,
+    /// Says whether a bug put first could start its own step (F188).
+    gate: RegistryGate,
 }
 
 impl RoutedRunner {
@@ -29,6 +32,7 @@ impl RoutedRunner {
         Ok(RoutedRunner {
             registry: registry.clone(),
             runners,
+            gate: RegistryGate::from_env(pool, registry.clone()),
         })
     }
 }
@@ -39,7 +43,12 @@ impl p::StepRunner for RoutedRunner {
         let route = self.registry.route(spec_step(req.step).as_str());
         let runner = &self.runners[route.agent.id().0];
         runner
-            .execute_with(req, route.model.as_deref(), route.effort.as_deref())
+            .execute_gated(
+                req,
+                route.model.as_deref(),
+                route.effort.as_deref(),
+                &self.gate,
+            )
             .await
     }
 }

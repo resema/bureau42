@@ -3,7 +3,7 @@
 # Which CLI runs a step is the config's choice (`[agent]` in bureau42.toml), not the image's.
 FROM alpine:3.22
 RUN apk add --no-cache nodejs npm git bash ripgrep make uv python3 \
-	&& adduser -D -u 1000 claude
+	&& adduser -D -u 1000 agent
 # Exact pin, not `latest`: a run must be reproducible (its cost and input hash depend on the CLI).
 # The newest release when pinned (owner, 2026-12-25), not the slower stable channel.
 ARG CLAUDE_CODE_VERSION=2.1.358
@@ -26,6 +26,6 @@ ARG KIMI_VERSION=2.11.1
 RUN npm install -g @moonshot-ai/kimi-code@${KIMI_VERSION} \
 	&& kimi --version \
 	&& npm cache clean --force
-USER claude
-ENV HOME=/home/claude
+USER agent
+ENV HOME=/home/agent
 WORKDIR /work

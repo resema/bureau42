@@ -695,6 +695,42 @@ fn f149_park_p_on_a_feature_in_next_puts_it_in_later_and_it_does_not_start() {
 }
 
 #[test]
+fn bug378_k_on_the_first_and_j_on_the_last_of_next_say_so() {
+    // F31 is the only feature in next, so it is the first and the last.
+    let mut t = Planned::new("nextval('features_next_rank_seq')");
+    for (key, want) in [
+        ('K', "F31 is already first in next"),
+        ('J', "F31 is already last in next"),
+    ] {
+        t.press(key);
+        let text = selected_text(&t.app.0);
+        assert!(text.contains(want), "{key}:\n{text}");
+    }
+    t.drop();
+}
+
+#[test]
+fn bug378_a_planning_key_that_is_not_allowed_says_why() {
+    let order = "only features in next have an order";
+    for (feature, key, want) in [
+        (20, 'K', format!("F20 is in now: {order}")),
+        (20, 'J', format!("F20 is in now: {order}")),
+        (26, 'K', format!("F26 is in later: {order}")),
+        (12, 'J', format!("F12 is in done: {order}")),
+        (20, 'p', "F20 is in now".to_owned()),
+        (12, 'm', "F12 is in done".to_owned()),
+    ] {
+        let fake = Fake::default();
+        let mut app = app(feature, &fake);
+        press(&mut app, key);
+        for text in [selected_text(&app), roadmap_text(&app)] {
+            assert!(text.contains(&want), "F{feature} {key}: {want:?}:\n{text}");
+        }
+        assert_eq!(fake.calls(), [], "F{feature} {key}");
+    }
+}
+
+#[test]
 fn f149_regroup_m_until_no_milestone_puts_the_feature_in_that_row() {
     let mut t = Planned::new("null");
     let ids: Vec<i64> = t

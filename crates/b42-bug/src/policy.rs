@@ -553,6 +553,46 @@ pub fn check_fix_allowing(
     FixVerdict::Accept
 }
 
+/// What a Test or Reproduce run for an approved test change committed (bug #366): exactly one
+/// commit that changes only test files the approved questions name (`approved`). Returns the
+/// changed files; `Err` is the text fed back as new input.
+pub fn check_test_change(
+    policy: &Policy,
+    commits: &[CommitInfo],
+    approved: &[String],
+) -> Result<Vec<String>, String> {
+    let [c] = commits else {
+        return Err(format!(
+            "The test change must be exactly one commit, there are {}.",
+            commits.len()
+        ));
+    };
+    if c.parents.len() > 1 {
+        return Err("The test change must not be a merge commit.".into());
+    }
+    // A renamed path is only in `removed`, not in `files`.
+    let mut files: Vec<String> = c.files.iter().chain(c.removed.keys()).cloned().collect();
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return Err("The commit changes no test file.".into());
+    }
+    let other: Vec<&str> = files
+        .iter()
+        .filter(|f| !approved.contains(f) || !policy.is_test_path(f) || policy.is_never_path(f))
+        .map(String::as_str)
+        .collect();
+    if !other.is_empty() {
+        return Err(format!(
+            "The test change may only change the test files the owner approved ({}), it changed: \
+             {}.",
+            approved.join(", "),
+            other.join(", ")
+        ));
+    }
+    Ok(files)
+}
+
 /// A line a conflict leaves in a file. ASSUMPTION: a line that is exactly
 /// seven `=` counts too, so a Markdown heading underline of exactly seven
 /// `=` is rejected; that is the price of catching a half-cleaned conflict.

@@ -153,7 +153,8 @@ pub async fn run_step<R: ContainerRuntime, T: TokenSource>(
     run_step_with_window(pool, runtime, tokens, agent, req, window_pu_from_env()?).await
 }
 
-fn refused(g: usage::Guard) -> anyhow::Error {
+/// The refusal of a run the usage guard holds.
+pub fn refused(g: usage::Guard) -> anyhow::Error {
     let week = g.window.week_hold();
     // #233: the seven day window is named also beside a hit usage limit: it may end later.
     if week.is_none()
@@ -187,8 +188,13 @@ async fn refuse_stopped(conn: &mut PgConnection) -> Result<()> {
 }
 
 /// Refuse the run while a bug put first holds other runs (F188, ADR-0043). True when it is
-/// that bug's own reproduce or fix run: recording it ends the choice.
-async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
+/// that bug's own reproduce or fix run: recording it ends the choice. `waiting` is the bug put
+/// first whose own step could not start now: it holds nothing (#190).
+async fn judge_first(
+    conn: &mut PgConnection,
+    spec: &StepSpec,
+    waiting: Option<i64>,
+) -> Result<bool> {
     let Some(chosen) = first::read(&mut *conn).await? else {
         return Ok(false);
     };
@@ -199,7 +205,7 @@ async fn judge_first(conn: &mut PgConnection, spec: &StepSpec) -> Result<bool> {
     {
         return Ok(true);
     }
-    if first::holds(&mut *conn).await? {
+    if waiting != Some(chosen.bug_id) && first::holds(&mut *conn).await? {
         return Err(RunnerError::BugFirst {
             repo: chosen.repo,
             issue: chosen.issue,
@@ -282,9 +288,35 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     req: &RunRequest,
     window_pu: f64,
 ) -> Result<StepOutcome> {
+    run_judged(pool, runtime, tokens, agent, req, window_pu, None).await
+}
+
+/// [`run_step`], told which bug put first could not start its own step now: that bug holds no
+/// run (#190, F188). The caller asks before this, outside the plan window's lock.
+pub async fn run_step_past<R: ContainerRuntime, T: TokenSource>(
+    pool: &PgPool,
+    runtime: &R,
+    tokens: &T,
+    agent: &dyn AgentCli,
+    req: &RunRequest,
+    waiting_first: Option<i64>,
+) -> Result<StepOutcome> {
+    let window_pu = window_pu_from_env()?;
+    run_judged(pool, runtime, tokens, agent, req, window_pu, waiting_first).await
+}
+
+async fn run_judged<R: ContainerRuntime, T: TokenSource>(
+    pool: &PgPool,
+    runtime: &R,
+    tokens: &T,
+    agent: &dyn AgentCli,
+    req: &RunRequest,
+    window_pu: f64,
+    waiting_first: Option<i64>,
+) -> Result<StepOutcome> {
     let step = req.spec.step.as_str();
     refuse_stopped(&mut *pool.acquire().await?).await?;
-    judge_first(&mut *pool.acquire().await?, &req.spec).await?;
+    judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
     let billed = agent.capabilities().billed_per_token;
     if billed {
         let mut tx = pool.begin().await?;
@@ -424,7 +456,9 @@ pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
     // `first::choose` its choice: read all after it.
     let guard = match room {
         Ok(room) => match refuse_stopped(&mut tx).await {
-            Ok(()) => judge_first(&mut tx, spec).await.map(|ends| (ends, room)),
+            Ok(()) => judge_first(&mut tx, spec, waiting_first)
+                .await
+                .map(|ends| (ends, room)),
             Err(e) => Err(e),
         },
         Err(e) => Err(e),
