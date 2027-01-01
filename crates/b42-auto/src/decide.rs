@@ -1,6 +1,6 @@
 //! One pass of auto mode (F179 story `pass`).
 
-use crate::classify::{Case, Class, Classified, Thing, classify};
+use crate::classify::{Case, Class, Classified, Thing, classify_linked};
 use crate::rules::{self, Changes};
 use crate::switch;
 use anyhow::{Result, anyhow, bail};
@@ -101,7 +101,7 @@ pub async fn pass<A: Decider, G: GitHub, B: RunningBuild>(
     // An undo must not consume one of the three slots on every pass.
     let mut ready = Vec::new();
     for item in open {
-        let class = classify(db, item.id).await;
+        let class = classify_linked(db, item.id).await;
         if let Ok(Class::Case(c)) = &class
             && crate::undo::open(db, &c.thing).await?.is_some()
         {
@@ -126,7 +126,7 @@ pub async fn pass<A: Decider, G: GitHub, B: RunningBuild>(
 }
 
 /// What one pass does with one item.
-enum Verdict {
+pub(crate) enum Verdict {
     Answer(Box<Decision>),
     /// Left to the owner, and why.
     Left(String),
@@ -135,18 +135,18 @@ enum Verdict {
 }
 
 /// An answer that passed the gate, and its record.
-struct Decision {
-    case: Case,
-    thing: String,
-    asked: String,
-    answer: String,
-    note: Option<String>,
-    why: String,
-    undo: String,
-    critical: bool,
-    head: Option<String>,
-    fingerprint: Option<String>,
-    run: Option<i64>,
+pub(crate) struct Decision {
+    pub(crate) case: Case,
+    pub(crate) thing: String,
+    pub(crate) asked: String,
+    pub(crate) answer: String,
+    pub(crate) note: Option<String>,
+    pub(crate) why: String,
+    pub(crate) undo: String,
+    pub(crate) critical: bool,
+    pub(crate) head: Option<String>,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) run: Option<i64>,
 }
 
 async fn take_item<A: Decider, G: GitHub, B: RunningBuild>(
@@ -171,8 +171,9 @@ async fn take_item<A: Decider, G: GitHub, B: RunningBuild>(
     }
 }
 
-/// Classify, apply what needs no agent, run the agent and gate its proposal.
-async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
+/// The judging of one item, which writes nothing: take its class, apply what needs no agent,
+/// run the agent and gate its proposal.
+pub(crate) async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     db: &PgPool,
     agent: &A,
     github: &G,
