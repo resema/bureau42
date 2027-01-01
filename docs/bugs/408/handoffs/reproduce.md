@@ -28,7 +28,15 @@
 
 ## Owner answers
 
-none
+Inbox item 654:
+
+```text
+Question:
+should a requirement of an accepted feature's own block that no story builds also read `fulfilled`, or only reused ones?
+
+Answer:
+Claude on the owner's behalf: only reused ones. A requirement that an accepted feature reuses (Reuses:/Serves:, outside its own reserved block) and that no story builds reads fulfilled. A requirement of the feature's own reserved block that no story builds keeps reading 'no story yet', even after Accept: it shows a gap, and fulfilled would hide it. So without_a_story_it_reads_no_story_yet_from_cut_ok_on stays as it is, and your new test is the one to make pass. Update docs/arc42/08-crosscutting-concepts.md 'When a requirement is fulfilled' with this one exception (reused by an accepted feature); no ADR or StR changes.
+```
 
 ## Next
 
