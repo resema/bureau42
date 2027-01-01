@@ -8,6 +8,7 @@ use crate::model::Key;
 use b42_feature::names;
 use b42_feature::requirements::Requirement;
 use b42_feature::roadmap::Column;
+use b42_store::agent_choice::{self, Target};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -38,6 +39,8 @@ pub struct PlanView {
     pub requirements: BTreeMap<(String, String), Requirement>,
     /// Every bug that is neither done nor dropped, in the order of the list `bugs`.
     pub bugs: Vec<Bug>,
+    /// The agent chosen on a feature, a story or a bug itself (F407).
+    pub agents: BTreeMap<Target, String>,
 }
 
 /// One line of the list `bugs`.
@@ -240,6 +243,10 @@ pub trait Writer {
         milestone: Option<i64>,
         text: &str,
     ) -> anyhow::Result<()>;
+    /// `a`: store the agent of the selected feature or bug; `None` clears it (F407).
+    fn set_agent(&mut self, _target: &Target, _agent: Option<&str>) -> anyhow::Result<()> {
+        anyhow::bail!("this pane chooses no agent")
+    }
     /// `s` on a selected bug: put the bug with issue number `issue` of the repository named
     /// `repo` first, as `b42 bug start` does.
     fn start_bug(&mut self, _issue: i32, _repo: &str) -> anyhow::Result<()> {
@@ -484,6 +491,23 @@ impl PlanApp {
             },
             _ => {}
         }
+    }
+
+    /// The agent chosen on `target` itself.
+    pub fn agent(&self, target: Target) -> Option<&str> {
+        self.view.agents.get(&target).map(String::as_str)
+    }
+
+    /// `a`: the next agent of the selected bug or feature: none, claude, codex, kimi, none.
+    /// ASSUMPTION: the tab selects no story, so a story's agent is chosen by the command.
+    fn cycle_agent(&mut self) {
+        let target = match (self.selected_bug(), self.selected()) {
+            (Some(bug), _) => Target::Bug(bug.id),
+            (None, Some((_, feature))) => Target::Feature(feature.id),
+            (None, None) => return,
+        };
+        let next = agent_choice::next(self.agent(target.clone()));
+        self.write(|w| w.set_agent(&target, next));
     }
 
     /// `s`: put the selected bug first. Without a selected bug it does nothing.
@@ -736,6 +760,10 @@ impl PlanApp {
         }
         if let Key::Char(c @ ('K' | 'J' | 'p' | 'm' | 'n' | 'i')) = key {
             self.plan(c);
+            return false;
+        }
+        if key == Key::Char('a') {
+            self.cycle_agent();
             return false;
         }
         if key == Key::Char('s') {

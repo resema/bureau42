@@ -88,6 +88,8 @@ pub fn board() -> BoardView {
         ],
         shipped_cost_pu: 0.22,
         first: None,
+        auto: None,
+        critical: Vec::new(),
         paused: None,
         limits: None,
         daemon: DaemonStatus {
@@ -341,6 +343,7 @@ pub fn plan() -> PlanView {
         chosen: false,
     };
     PlanView {
+        agents: Default::default(),
         bugs: vec![
             bug(16, "CI red after retry", "exception"),
             bug(17, "round per line", "fixing"),
