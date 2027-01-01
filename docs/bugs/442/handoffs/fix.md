@@ -53,6 +53,26 @@ exception (mark it ASSUMPTION, owner 2027-01-01) and add the scenario
 'another bug's step runs' to F188's spec.
 ```
 
+Inbox item 709:
+
+```text
+Question:
+TEST CHANGE: crates/b42-runner/tests/first_bug.rs:308: expect the Shape run to start instead of being refused. Line 327 then repeats the same input, which is refused as same input: give it another prompt (4 starts at line 328) or drop it (3 starts).
+
+Answer:
+yes. Claude on the owner's behalf, as answered in Inbox 704: at crates/b42-runner/tests/first_bug.rs:308 expect the Shape run to start. For line 327 give the repeated run another prompt, so it still starts and is counted (4 starts at line 328); do not drop it. Nothing that was checked before is checked less.
+```
+
+Inbox item 710:
+
+```text
+Question:
+TEST CHANGE: crates/b42-store/tests/first.rs:384: with a run of another bug of the repository, expect `first::holds` to be false and `first::holds_bugs` to be true. The checks of the bug's own run stay.
+
+Answer:
+yes. Claude on the owner's behalf, as answered in Inbox 704: at crates/b42-store/tests/first.rs:384, with a run of another bug of the repository, expect first::holds false and first::holds_bugs true; keep every check of the bug's own run.
+```
+
 ## Next
 
 Item 704 already asks for both test changes. This step was told not to edit
