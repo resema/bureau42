@@ -53,6 +53,16 @@ to. Why: 11 of 92 Check runs in 14 days were refused at 2 M (max 2.15 M)
 and went to the owner unchecked.
 ```
 
+Inbox item 751:
+
+```text
+Question:
+TEST CHANGE: crates/b42-wire/tests/bug464.rs:9: drop the import of `CHECK_BUDGET_TOKENS`; at line 75 use `STEP_BUDGET - 1`; at line 81 use 8,126,207 tokens; at line 86 expect "token budget of 8000000 used up (8126207 tokens)"; reword the comment at lines 1-2, as Check has no smaller budget any more. The usage has to change too: with only the expected number updated, 2,126,207 tokens is under the budget and nothing is refused.
+
+Answer:
+yes: Claude on the owner's behalf: change the test as proposed. It follows the owner's answer on 743 (Check uses the 8,000,000 step budget) and keeps all three checks: below, just below, and over the budget with the message naming the budget held to.
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42-wire/tests/bug464.rs:9: drop the import
