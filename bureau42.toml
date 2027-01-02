@@ -93,6 +93,10 @@ ask = [
     "crates/b42/src/supervise*",
     "crates/b42-wire/src/deploy*",
     "crates/b42-store/src/hold.rs",
+    # Decisions and the owner's requirements (owner, 2027-01-02): a change to an ADR or
+    # a stakeholder requirement merges only on the owner's word.
+    "docs/arc42/09-decisions/**",
+    "docs/requirements/stakeholder.md",
     # The live database's password (G5.B1).
     "crates/b42-store/src/database.rs",
     "crates/b42-store/src/keychain.rs",
