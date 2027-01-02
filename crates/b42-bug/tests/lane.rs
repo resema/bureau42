@@ -1,5 +1,6 @@
 mod common;
 
+use b42_auto::classify::{Case, Class, Classified, Thing, classify};
 use b42_bug::fakes::*;
 use b42_bug::ports::*;
 use b42_bug::store::{self, Bug};
@@ -764,6 +765,43 @@ async fn sys8_answer_retry_reruns_the_failed_step_with_the_failure_text_as_input
     w.fake.with(|f| {
         assert!(f.runs[1].prompt.contains("token budget used up"));
     });
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn bug425_an_answered_retry_item_keeps_its_case() {
+    let w = world().await;
+    let id = w.bug_id().await;
+    // The row of the fake inbox's first item, there before the lane raises it.
+    let item: i64 = sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, body, options) \
+         values ('exception', 'bug #7', 't', 'b', '{retry,drop}') returning id",
+    )
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(item, 1);
+    w.script_repro(StepScript::failed(
+        FailReason::Budget,
+        "token budget used up",
+    ));
+    w.drive(id).await;
+    let expected = Class::Case(Classified {
+        case: Case::Retry,
+        thing: Thing::Bug(id),
+        options: ["retry", "drop"].map(String::from).to_vec(),
+    });
+    assert_eq!(classify(&w.db.pool, item).await.unwrap(), expected);
+
+    w.script_repro(repro());
+    w.script_fix(fix());
+    w.script_ci(red_on_new_test());
+    w.script_ci(ci_green());
+    w.fake.with(|f| f.answers.insert(item, "retry".into()));
+    assert_eq!(w.drive(id).await, Outcome::Stopped);
+
+    // A replay asks what the answered item was about.
+    assert_eq!(classify(&w.db.pool, item).await.unwrap(), expected);
     w.db.drop().await;
 }
 
