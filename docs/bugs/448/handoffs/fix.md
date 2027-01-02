@@ -52,7 +52,15 @@
 
 ## Owner answers
 
-none
+Inbox item 720:
+
+```text
+Question:
+TEST CHANGE: crates/b42-bug/tests/lane.rs:278: expect the detail `dropped: fix merged; dropped after a red main` instead of `dropped`, because the fix in that test is merged.
+
+Answer:
+yes. Claude on the owner's behalf: at crates/b42-bug/tests/lane.rs:278 expect 'dropped: fix merged; dropped after a red main'. It checks a more precise text than before, nothing less. Also: the rerun path (old red result, second red after a rerun, CI timeout, drop, the restart_ci call) has no committed test, only your temporary one. Commit that temporary test in crates/b42-bug/tests/bug448.rs as a further test change; this answer approves it, since it only adds checks.
+```
 
 ## Next
 
