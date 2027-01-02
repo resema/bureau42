@@ -610,6 +610,26 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     }
 }
 
+/// A run that has committed when its time limit hits runs on for this fraction of the limit
+/// (2 minutes of 20) to finish its handoff (#455). ASSUMPTION: that is enough.
+const COMMIT_GRACE_DIVISOR: u32 = 10;
+
+/// Whether the running agent has committed. The clone is read only while the container is
+/// paused, so the agent cannot change it between the checks of [`Trusted::of`] and the read
+/// (SYS-61). Any failure counts as no commit: the time limit then applies as it is.
+async fn has_committed<C: RunningContainer>(
+    running: &mut C,
+    work_dir: &Path,
+    base_sha: &str,
+) -> bool {
+    if running.pause().await.is_err() {
+        return false;
+    }
+    let head = Trusted::of(work_dir).and_then(|r| r.git(&["rev-parse", "HEAD"]));
+    let resumed = running.unpause().await.is_ok();
+    resumed && head.is_ok_and(|h| h != base_sha)
+}
+
 fn redact(text: &str, token: Option<&Secret>) -> String {
     token.map_or_else(|| text.to_owned(), |t| t.redact(text))
 }
@@ -707,6 +727,9 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut limit: Option<Option<ResetClock>> = None;
     let deadline = tokio::time::sleep(spec.wall_timeout);
     tokio::pin!(deadline);
+    // Set once the deadline was moved for a committed run; it moves once.
+    let mut graced = false;
+    let grace = spec.wall_timeout / COMMIT_GRACE_DIVISOR;
     if let Some(sid) = session_id {
         // Interactive: tail the session JSONL; the run is over when the last turn ended, no
         // background command runs (#168) and nothing new arrived for the grace (a typed line
@@ -731,9 +754,14 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             tokio::select! {
                 biased;
                 () = &mut deadline => {
-                    running.kill().await?;
-                    reason = Some("timeout");
-                    break;
+                    if !graced && has_committed(&mut running, &work_dir, base_sha).await {
+                        graced = true;
+                        deadline.as_mut().reset(tokio::time::Instant::now() + grace);
+                    } else {
+                        running.kill().await?;
+                        reason = Some("timeout");
+                        break;
+                    }
                 }
                 () = tokio::time::sleep(poll) => {}
             }
@@ -816,9 +844,14 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             tokio::select! {
                 biased;
                 () = &mut deadline => {
-                    running.kill().await?;
-                    reason = Some("timeout");
-                    break;
+                    if !graced && has_committed(&mut running, &work_dir, base_sha).await {
+                        graced = true;
+                        deadline.as_mut().reset(tokio::time::Instant::now() + grace);
+                    } else {
+                        running.kill().await?;
+                        reason = Some("timeout");
+                        break;
+                    }
                 }
                 line = running.next_line() => match line? {
                     None => break,

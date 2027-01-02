@@ -129,6 +129,15 @@ pub trait RunningContainer: Send {
     async fn next_line(&mut self) -> Result<Option<String>>;
     /// Stop the container now.
     async fn kill(&mut self) -> Result<()>;
+    /// Freeze the container, so the host can read the clone while nothing writes it (#455).
+    /// The default is for fakes, which have no process to freeze.
+    async fn pause(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Undo `pause`.
+    async fn unpause(&mut self) -> Result<()> {
+        Ok(())
+    }
     async fn wait(&mut self) -> Result<ContainerExit>;
     /// Interactive runs only: false once the container has exited on its own.
     async fn is_running(&mut self) -> Result<bool> {
@@ -323,6 +332,28 @@ impl RunningContainer for DockerRun {
         {
             // The container may already be gone; make sure the client dies too.
             let _ = h.child.kill().await;
+        }
+        Ok(())
+    }
+
+    async fn pause(&mut self) -> Result<()> {
+        let out = self.docker(&["pause", &self.name]).await?;
+        if !out.status.success() {
+            bail!(
+                "docker pause failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    }
+
+    async fn unpause(&mut self) -> Result<()> {
+        let out = self.docker(&["unpause", &self.name]).await?;
+        if !out.status.success() {
+            bail!(
+                "docker unpause failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
         }
         Ok(())
     }
