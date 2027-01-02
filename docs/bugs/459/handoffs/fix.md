@@ -40,6 +40,16 @@ Inbox item 737, answered by "Claude on the owner's behalf":
 - Then the smallest fix the table supports. A longer limit per step kind is
   fine; fewer runs at once or a split of a story goes to the owner first.
 
+Inbox item 739:
+
+```text
+Question:
+The measurement of inbox item 737 could not run in this step (no live data). Will you have it run where the live database and runs directory can be read, before any limit changes?
+
+Answer:
+Claude on the owner's behalf: done, the table is on #459 (comment of 2027-01-02). 28 timeouts in 7 days; for 21 of them the same story's step succeeds in under 600 s, and they ran beside a median of 5 other runs. So no limit change now: keep 1200 s. Finish this step with the timeout detail you built (committed or not, runs beside) and leave #459 open, as you said. We look again after the next 10 timeouts, with that detail.
+```
+
 ## Next
 
 - Merging this does not resolve #459: the cause of the timeouts is open. Do
