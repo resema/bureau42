@@ -339,9 +339,13 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
             let why = if self.agent.run_window().is_some() {
                 format!("waiting: {} plan usage limit was hit", self.agent.id().0)
             } else {
-                match b42_store::usage::limit_hold(&self.pool).await? {
+                let id = self.agent.id().0;
+                match b42_store::usage::limit_hold_for(&self.pool, id).await? {
                     Some(hold) => RunnerError::UsageLimit(hold).to_string(),
-                    None => "waiting: Claude's usage limit was hit".to_owned(),
+                    None if id == b42_store::usage::CLAUDE => {
+                        "waiting: Claude's usage limit was hit".to_owned()
+                    }
+                    None => format!("waiting: {id}'s usage limit was hit"),
                 }
             };
             return Err(anyhow::Error::new(b42_bug::ports::PlanWindowHeld(format!(

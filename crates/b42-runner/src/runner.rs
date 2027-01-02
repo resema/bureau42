@@ -348,14 +348,17 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let window = agent.run_window();
     let billed = window.is_none() && agent.capabilities().billed_per_token;
     let id = agent.id().0;
-    let read = plan_usage::has_window(agent);
-    if read {
+    let read = plan_usage::window_of(agent);
+    // The guard of its own window holds for its reported limit too.
+    let own = read == Some(id);
+    if let Some(of) = read {
         plan_usage::refresh(pool, agent).await?;
-        let early = usage::guard_for(&mut *pool.begin().await?, id, window_pu, step).await?;
+        let early = usage::guard_for(&mut *pool.begin().await?, of, window_pu, step).await?;
         if early.held() {
             return Err(refused(early));
         }
-    } else {
+    }
+    if !own {
         if let Some(limit) = window
             && let Some(why) = usage::judge_runs(&mut *pool.begin().await?, id, limit).await?
         {
@@ -457,7 +460,7 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     let mut tx = pool.begin().await?;
     // A reported limit, then the budget or the guard. A billed run gets its price and the spend
     // expected of it.
-    let limited = if read {
+    let limited = if own {
         Ok(None)
     } else {
         usage::limit_guard(&mut tx, id).await
@@ -492,8 +495,8 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
             Ok(Some(why)) => Err(RunnerError::Budget(why).into()),
             Err(e) => Err(e),
         }
-    } else if read {
-        match usage::guard_for(&mut tx, id, window_pu, step).await {
+    } else if let Some(of) = read {
+        match usage::guard_for(&mut tx, of, window_pu, step).await {
             Ok(g) if !g.held() => Ok(None),
             Ok(g) => Err(refused(g)),
             Err(e) => Err(e),
@@ -955,7 +958,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     .bind(usage.cache_read as i64)
     .bind(usage.cache_write as i64)
     // Null, not 0, for a run that counts in no plan window.
-    .bind(plan_usage::has_window(agent).then_some(usage.plan_usage))
+    .bind(plan_usage::window_of(agent).map(|_| usage.plan_usage))
     .bind(wall_s)
     .bind(spent_usd(price, usage))
     .execute(pool)

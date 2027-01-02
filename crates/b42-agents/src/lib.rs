@@ -121,12 +121,6 @@ pub fn recorded_agent(recorded: Option<&str>) -> Result<Arc<dyn AgentCli>> {
     Registry::adapter(name).with_context(|| format!("no adapter for the run's agent {name:?}"))
 }
 
-/// The adapter that reads the plan usage for the daemon: the plan window is the Claude
-/// account's, whatever the steps run on.
-pub fn plan_agent() -> Arc<dyn AgentCli> {
-    Arc::new(b42_agent_claude::ClaudeAgent)
-}
-
 /// What one step runs on.
 #[derive(Clone)]
 pub struct Route {
@@ -205,6 +199,17 @@ impl Registry {
                 )
             })
         })
+    }
+
+    /// Every adapter the config routes a step to, each once, with its login.
+    pub fn routed(&self) -> Vec<Arc<dyn AgentCli>> {
+        Step::ALL
+            .into_iter()
+            .map(|step| self.route(step.as_str()).agent)
+            .map(|agent| (agent.id().0, agent))
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect()
     }
 
     /// The agent, model and effort the config gives a step (`Step::as_str`).

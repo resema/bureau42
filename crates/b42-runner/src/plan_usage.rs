@@ -22,15 +22,17 @@ pub enum Refresh {
     Failed(String),
 }
 
-/// Whether the runs of `agent` are held by a plan window of its own: it has usage readings and
-/// a query to read them with, is not billed per token (that is asked first) and does not count
-/// its runs instead.
-pub fn has_window(agent: &dyn AgentCli) -> bool {
+/// Whose plan window holds the runs of `agent`; `None`: none does. A CLI billed per token (that
+/// is asked first), one that counts its runs and one without usage readings have none.
+/// `ASSUMPTION`: one that claims readings and has no query to read them, which the adapter
+/// contract forbids, is judged by Claude's window, as every such CLI was before.
+pub fn window_of(agent: &dyn AgentCli) -> Option<&'static str> {
     let caps = agent.capabilities();
-    agent.run_window().is_none()
-        && !caps.billed_per_token
-        && caps.usage_readings
-        && agent.usage_query().is_some()
+    let read = agent.run_window().is_none() && !caps.billed_per_token && caps.usage_readings;
+    read.then(|| match agent.usage_query() {
+        Some(_) => agent.id().0,
+        None => usage::CLAUDE,
+    })
 }
 
 /// Ask for the usage when it is due. One caller at a time, so an expired reading is read once.

@@ -128,18 +128,25 @@ async fn report_loop(pool: sqlx::PgPool) {
     }
 }
 
-/// SYS-38: keep a current reading of the plan usage, for the guard and the cost pane: read it
-/// when the last one expired, and after a failure try again a minute later.
-async fn usage_loop(pool: sqlx::PgPool) {
-    use b42_runner::plan_usage::{Refresh, refresh};
-    let agent = b42_agents::plan_agent();
+/// SYS-38: keep a current reading of the plan usage of every routed CLI that has a plan window,
+/// for the guard and the cost pane: read it when the last one expired, and after a failure try
+/// again a minute later.
+async fn usage_loop(pool: sqlx::PgPool, agents: b42_agents::Registry) {
+    use b42_runner::plan_usage::{Refresh, refresh, window_of};
+    let mut read = agents.routed();
+    read.retain(|agent| window_of(agent.as_ref()) == Some(agent.id().0));
     loop {
-        match refresh(&pool, agent.as_ref()).await {
-            Ok(Refresh::Failed(why)) => {
-                eprintln!("b42d: cannot read the plan usage, no new run starts: {why}");
+        for agent in &read {
+            let id = agent.id().0;
+            match refresh(&pool, agent.as_ref()).await {
+                Ok(Refresh::Failed(why)) => {
+                    eprintln!(
+                        "b42d: cannot read the plan usage of {id}, no new run of it starts: {why}"
+                    );
+                }
+                Ok(Refresh::Read | Refresh::NotDue) => {}
+                Err(e) => eprintln!("b42d: plan usage of {id}: {e:#}"),
             }
-            Ok(Refresh::Read | Refresh::NotDue) => {}
-            Err(e) => eprintln!("b42d: plan usage: {e:#}"),
         }
         tokio::time::sleep(USAGE_EVERY).await;
     }
@@ -280,7 +287,7 @@ async fn run() -> anyhow::Result<()> {
         ),
     )
     // #190: the story scheduler asks per step, by the CLI the step is routed to.
-    .with_gate(Arc::new(b42_wire::gate::RegistryGate::from_env(
+    .with_gate(Arc::new(b42_wire::routing::HoldGate::from_env(
         pool.clone(),
         agents.clone(),
     )));
@@ -407,7 +414,7 @@ async fn run() -> anyhow::Result<()> {
         _ = pane_loop(pool.clone()) => {}
         // U3: heartbeat and sidebar tokens.
         _ = report_loop(pool.clone()) => {}
-        _ = usage_loop(pool.clone()) => {}
+        _ = usage_loop(pool.clone(), agents.clone()) => {}
     }
     auto.abort();
     pool.close().await;
