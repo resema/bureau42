@@ -49,6 +49,7 @@ The fake CLI:
   test token source, as there is no Keychain.
 - ASSUMPTION: it also writes the handoff file, as a step without one fails
   (SYS-32), and it prints token usage.
+- ASSUMPTION: it has a live chat that echoes typed text.
 
 Neutral places:
 
@@ -66,16 +67,18 @@ Neutral places:
 
 Fallbacks:
 
-- ASSUMPTION: no interactive mode: the step runs headless and its run pane
-  follows the output, even when interactive runs are asked for. Today such a
-  run fails.
+- ASSUMPTION: no live chat yet: the step runs headless and its run pane
+  follows the output, even when interactive runs are asked for. The pane's
+  first line says the CLI has no live chat yet and the view is read only.
 - ASSUMPTION: no permission prompts: the CLI runs with every tool allowed
-  inside its container. The container and its limits are the boundary.
-- ASSUMPTION: no usage readings: no plan window holds that CLI's runs, and its
-  runs count in no other CLI's window. A limit the CLI reports when hit still
-  makes its runs wait. Today Claude's window holds every run.
-- ASSUMPTION: no plan units: the cost pane shows that CLI's tokens and wall
-  time and says it has no pu and no dollars. They are not estimated.
+  inside its container. ADR-0079 says what limits it and what does not: the
+  network is open and the vendor's login is inside the container.
+- ASSUMPTION: neither billed per token nor read for usage (ADR-0070): no plan
+  window holds that CLI's runs, and its runs count in no other CLI's window. A
+  limit the CLI reports when hit still makes its runs wait. A billed CLI, as
+  Codex, is held by its money budget.
+- ASSUMPTION: for a CLI that is neither, the cost pane shows its tokens and
+  wall time and says it has no pu and no dollars. They are not estimated.
 - ASSUMPTION: no chosen session id: the run takes the id the CLI reports, or
   none; the run pane is found by the run, not by the id.
 - ASSUMPTION: token usage is not an optional capability: every adapter reports
@@ -83,11 +86,13 @@ Fallbacks:
 
 What it changes in earlier decisions, approved with this design:
 
-- ASSUMPTION: ADR-0009 (every agent step is an interactive session) is amended:
-  it holds for a CLI with an interactive mode, and a CLI without one runs
-  headless (SYS-164). The design records the amendment in an ADR.
-- ASSUMPTION: SYS-15 is narrowed: for a CLI without usage readings a run records
-  model, tokens and wall time, and no plan usage, not even zero (SYS-166).
+- ADR-0009 is amended by ADR-0079. The owner, 2026-12-28: "the run pane is the
+  live agent chat in the container, typed into directly, for every agent; no
+  vendor lock-in". ASSUMPTION: headless is only a fallback for a CLI that has
+  no live chat yet (SYS-164).
+- ASSUMPTION: SYS-15 is narrowed: for a CLI that is neither billed per token
+  nor read for usage a run records model, tokens and wall time, and no plan
+  usage, not even zero (SYS-166).
 - ASSUMPTION: SYS-45 is narrowed: such runs have no pu or dollars, so the pu and
   dollar figures and the share of the monthly budget leave them out, and the
   cost pane says so (SYS-166).
@@ -106,6 +111,12 @@ Scenario: a third CLI runs a step
 - Then the fake's file is committed on the bug's branch
 - And the run's row names `fake`, and its run pane shows the fake's output
 
+Scenario: the owner types into the run
+
+- Given the same setup and `B42_RUN_MODE=interactive`
+- When the owner types a line into the run pane
+- Then the fake echoes it, and the run is stored as typed into
+
 Scenario: added by the guide alone
 
 - Given the commit that added `fake` by `docs/how-to/add-an-agent-cli.md`
@@ -114,9 +125,10 @@ Scenario: added by the guide alone
 
 Scenario: a CLI with fewer capabilities still runs
 
-- Given `fake` has no interactive mode and no usage readings
+- Given Codex, which has no live chat yet and is billed per token
 - When a step is routed to it with `B42_RUN_MODE=interactive`
-- Then it runs headless, its pane follows it, and no plan window holds it
+- Then it runs headless, its pane follows it and says it is read only
+- And no plan window holds it, and its money budget still applies
 
 Scenario: the lock-in check
 

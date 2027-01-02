@@ -8,7 +8,7 @@ use crate::revert::LiveReverter;
 use anyhow::Result;
 use async_trait::async_trait;
 use b42_auto::undo::{MergedPull, Revert, Reverter};
-use b42_bug::ports::{CodeHost, RepoRef, Undo};
+use b42_bug::ports::{CodeHost, IssueForge, RepoRef, Undo};
 use b42_bug::{Lane, Outcome};
 use b42_runner::DockerCli;
 use b42_runner::runtime::{ContainerRuntime, container_name};
@@ -129,12 +129,7 @@ impl Undo for LiveUndo {
     }
 
     async fn reopen_issue(&self, repo: &RepoRef, issue: i32) -> Result<()> {
-        let path = format!("repos/{}/issues/{issue}", repo.github);
-        self.github
-            .gh
-            .api("PATCH", &path, &[("state", "open")])
-            .await?;
-        Ok(())
+        self.github.reopen(repo, issue).await
     }
 
     async fn remove_container(&self, run: &str) -> Result<()> {
