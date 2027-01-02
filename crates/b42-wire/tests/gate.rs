@@ -245,9 +245,14 @@ async fn world(stories: &[&str], registry: Registry) -> World {
         pool: db.pool.clone(),
         ticks: Mutex::default(),
     });
+    let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        s.files
+            .insert("docs/features/3/feature.md".into(), "# Export\n".into());
+    });
     let sched = Scheduler::new(
         db.pool.clone(),
-        Arc::new(Fake::default()),
+        fake,
         Arc::new(FakeDesign::default()),
         stepper.clone(),
         WINDOW_PU,

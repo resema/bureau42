@@ -381,7 +381,11 @@ async fn f188_the_choice_does_not_hold_while_the_bug_has_a_running_run() {
         .unwrap();
     assert!(holds(&db).await, "an ended run does not count");
     run(&db, 1, "reproduce", "running", None).await;
-    assert!(holds(&db).await, "a run of another bug does not count");
+    assert!(!holds(&db).await, "feature runs start meanwhile");
+    assert!(
+        first::holds_bugs(&db.pool).await.unwrap(),
+        "other bugs stay held"
+    );
     db.drop().await;
 }
 

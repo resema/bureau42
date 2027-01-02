@@ -1062,7 +1062,10 @@ mod runner_limit {
         let o = run(&w, &rt, codex().as_ref(), asks).await.unwrap();
         assert_eq!(o.status, "succeeded");
         assert_eq!(rt.specs.lock().unwrap()[0].session_id, None);
-        assert_eq!(session(o.run_id).await, None);
+        assert_eq!(
+            session(o.run_id).await.as_deref(),
+            Some("0199a213-81c0-7800-8aa1-bbab2a035a53")
+        );
 
         // Claude can, and the spec does not ask.
         let rt = claude_stream();
