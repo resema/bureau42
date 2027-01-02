@@ -241,6 +241,7 @@ impl ContainerRuntime for DockerCli {
         // `rm -f` of a missing container fails; that is fine.
         Command::new("docker")
             .args(["rm", "-f", name])
+            .kill_on_drop(true)
             .output()
             .await
             .context("cannot run `docker rm`")?;
@@ -265,6 +266,8 @@ impl ContainerRuntime for DockerCli {
                 .args(Self::args(spec, interactive))
                 .env(&spec.token_env, spec.token.expose())
                 .stdin(std::process::Stdio::null())
+                // A start given up on at the step limit must not go on (#469).
+                .kill_on_drop(true)
                 .output()
                 .await
                 .context("cannot start `docker run`")?;
@@ -324,6 +327,7 @@ impl DockerRun {
     async fn docker(&self, args: &[&str]) -> Result<std::process::Output> {
         Command::new("docker")
             .args(args)
+            .kill_on_drop(true)
             .output()
             .await
             .with_context(|| format!("cannot run `docker {}`", args.first().unwrap_or(&"")))

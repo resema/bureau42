@@ -1,11 +1,13 @@
 //! One step run: clone, hash, record, run the container, meter it, collect the result.
 
+use crate::deadline::Deadline;
 use crate::error::RunnerError;
 use crate::permission::PermissionWatch;
 use crate::plan_usage;
 use crate::rate_limits::RateLimitWatch;
 use crate::runtime::{
-    ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource, container_name,
+    ContainerExit, ContainerRuntime, ContainerSpec, RunMode, RunningContainer, Secret, TokenSource,
+    container_name,
 };
 use crate::session::SessionTail;
 use crate::spec::{Step, StepSpec};
@@ -69,6 +71,31 @@ impl StepOutcome {
     /// the run's checks refuse it (ADR-0035 point 6).
     pub fn proposal(&self) -> Option<&str> {
         self.proposal.as_deref()
+    }
+}
+
+/// How long a call that ends a run or cleans up after it may take before it is given up
+/// on (#469). ASSUMPTION: 30 s.
+const END_GRACE: Duration = Duration::from_secs(30);
+
+/// `kill` or `remove`, given up on after [`END_GRACE`]: false then.
+async fn end_call(call: impl Future<Output = Result<()>>) -> Result<bool> {
+    match Deadline::new(END_GRACE).bound(call).await {
+        Some(done) => done.map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// Remove by name the container of a run one of whose calls was given up on. A failure does
+/// not change how the run ended.
+async fn remove_abandoned<R: ContainerRuntime>(runtime: &R, name: &str) {
+    match Deadline::new(END_GRACE)
+        .bound(runtime.remove_container(name))
+        .await
+    {
+        Some(Ok(())) => {}
+        Some(Err(e)) => eprintln!("b42: cannot remove the container {name}: {e:#}"),
+        None => eprintln!("b42: removing the container {name} did not answer"),
     }
 }
 
@@ -710,8 +737,21 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let transcript_path = run_dir.join("transcript.jsonl");
     let mut transcript = std::fs::File::create(&transcript_path)?;
     let t0 = Instant::now();
-    let mut running = runtime.start_in(&container, mode).await?;
+    // The step limit counts from here, the start included (#469).
+    let deadline = Deadline::new(spec.wall_timeout);
+    let Some(running) = deadline.bound(runtime.start_in(&container, mode)).await else {
+        // The container may still come up.
+        remove_abandoned(runtime, &container.name).await;
+        anyhow::bail!(
+            "the step limit of {:?} passed while the container was starting: \
+             the container runtime did not answer",
+            spec.wall_timeout
+        );
+    };
+    let mut running = running?;
     *started = true;
+    // A call to the container was given up on: it is removed by name.
+    let mut abandoned = false;
 
     let mut decoder = agent.decoder();
     let mut reason: Option<&str> = None;
@@ -720,8 +760,6 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     let mut restriction_kept = false;
     // Set when the CLI said the usage limit is hit; inside, the reset time it named.
     let mut limit: Option<Option<ResetClock>> = None;
-    let deadline = tokio::time::sleep(spec.wall_timeout);
-    tokio::pin!(deadline);
     if mode == RunMode::Interactive {
         // Interactive: tail the session JSONL; the run is over when the last turn ended, no
         // background command runs (#168) and nothing new arrived for the grace (a typed line
@@ -745,14 +783,19 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         'run: loop {
             tokio::select! {
                 biased;
-                () = &mut deadline => {
-                    running.kill().await?;
+                () = deadline.passed() => {
+                    abandoned |= !end_call(running.kill()).await?;
                     reason = Some("timeout");
                     break;
                 }
                 () = tokio::time::sleep(poll) => {}
             }
-            let alive = running.is_running().await?;
+            let Some(alive) = deadline.bound(running.is_running()).await else {
+                abandoned = true;
+                reason = Some("timeout");
+                break;
+            };
+            let alive = alive?;
             if let Some(p) = &mut perms {
                 p.poll(pool).await?;
             }
@@ -800,12 +843,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 }
                 // Claude Code would wait for the reset until the step limit (#159).
                 if limit.is_some() {
-                    running.kill().await?;
+                    abandoned |= !end_call(running.kill()).await?;
                     reason = Some("usage-limit");
                     break 'run;
                 }
                 if usage.total_tokens() > spec.budget_tokens {
-                    running.kill().await?;
+                    abandoned |= !end_call(running.kill()).await?;
                     reason = Some("budget");
                     break 'run;
                 }
@@ -814,7 +857,13 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                 break;
             }
             if turn_ended && background.is_empty() && last_new.elapsed() >= spec.idle_grace {
-                running.stop().await?;
+                let ends_by = deadline.at_least(END_GRACE);
+                let Some(stopped) = ends_by.bound(running.stop()).await else {
+                    abandoned = true;
+                    reason = Some("timeout");
+                    break;
+                };
+                stopped?;
                 stopped_idle = true;
                 // One more pass picks up what was written while it stopped.
                 over = true;
@@ -831,8 +880,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         loop {
             tokio::select! {
                 biased;
-                () = &mut deadline => {
-                    running.kill().await?;
+                () = deadline.passed() => {
+                    abandoned |= !end_call(running.kill()).await?;
                     reason = Some("timeout");
                     break;
                 }
@@ -856,12 +905,12 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
                             }
                         }
                         if limit.is_some() {
-                            running.kill().await?;
+                            abandoned |= !end_call(running.kill()).await?;
                             reason = Some("usage-limit");
                             break;
                         }
                         if usage.total_tokens() > spec.budget_tokens {
-                            running.kill().await?;
+                            abandoned |= !end_call(running.kill()).await?;
                             reason = Some("budget");
                             break;
                         }
@@ -871,8 +920,29 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
         }
     }
     transcript.flush()?;
-    let exit = running.wait().await?;
-    let _ = running.remove().await;
+    if abandoned {
+        remove_abandoned(runtime, &container.name).await;
+    }
+    // A run that ended by itself has until its step limit to report its exit.
+    let ends_by = match reason {
+        Some(_) => Deadline::new(END_GRACE),
+        None => deadline.at_least(END_GRACE),
+    };
+    let (exit, waited) = match ends_by.bound(running.wait()).await {
+        Some(exit) => (exit?, true),
+        None => {
+            reason.get_or_insert("timeout");
+            let unknown = ContainerExit {
+                code: -1,
+                stderr_tail: String::new(),
+            };
+            (unknown, false)
+        }
+    };
+    let removed = matches!(end_call(running.remove()).await, Ok(true));
+    if !waited || !removed {
+        remove_abandoned(runtime, &container.name).await;
+    }
     let wall_s = t0.elapsed().as_secs_f64();
     // A container we stopped after the idle grace exits non-zero (SIGTERM); that is not an error.
     if reason.is_none() && exit.code != 0 && !stopped_idle {

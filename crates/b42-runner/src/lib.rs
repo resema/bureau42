@@ -2,6 +2,7 @@
 //! `b42_agent::AgentCli` the caller passes; the runner knows no CLI.
 
 pub mod cli;
+pub mod deadline;
 pub mod error;
 pub mod fake;
 pub mod follow;
