@@ -9,17 +9,19 @@
   it before.
 - SYS-220 to SYS-226 are each built by a story; SYS-112 (amended) too.
 - `lane-tasks` is the last story and holds the acceptance tests (`f441.rs`).
-- Rerun: the four stories keep their ids and numbers. `run-slot` gained one
-  changed test that the earlier plan missed, in
-  `crates/b42-wire/tests/agent.rs`:
-  `a_running_codex_run_is_estimated_and_holds_no_claude_run`. It starts a
-  Claude run beside a running Codex run of the same bug.
+- Rerun: the four stories keep their ids and numbers. As the owner's note
+  asks, `run-slot` gained two changed tests and their files, each named
+  `parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_once`,
+  in `plan_login.rs` and `plan_login_kimi.rs` of `crates/b42-wire/tests/`.
+  Each starts three runs of one bug at once; they change to three bugs and
+  show the same about the plan window. The rest of the cut is unchanged.
 - No code, requirement, arc42, ADR or feature text changed. Nothing was run;
   the list of existing tests that change is from reading the code.
 
 ## Assumptions
 
-- ASSUMPTION: every item under "Assumptions" in `feature.md` and in ADR-0083.
+- ASSUMPTION: every item under "Assumptions" in `feature.md` that ADR-0083
+  does not settle.
 - ASSUMPTION: in `lane-tasks`, no other step task starts while the chosen
   bug's task is going and the choice still names it. ADR-0083 only says the
   chosen bug comes first; tasks started together would ask in any order.
@@ -32,6 +34,8 @@
 - "Feature, cap of 2" (2027-01-01 ~22:45 CET, relayed by Claude, issue #441).
 - A bug put first that waits for a bug slot holds only other bugs' runs, not
   feature runs (2027-01-02, relayed by Claude, #442).
+- ADR-0083 is approved as written; this rerun is only for the open check
+  finding on the two plan login tests (owner's note, relayed by Claude).
 
 ## Next
 
