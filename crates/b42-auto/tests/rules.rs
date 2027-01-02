@@ -1,7 +1,8 @@
 //! F179 story `rules`: what the fixed rules leave with the owner (SYS-93, SYS-94). No database.
 
 use b42_auto::rules::{
-    Case, Change, ChangedFile, Changes, Rule, data_loss_files, holds, protected_files,
+    Case, Change, ChangedFile, Changes, Rule, adr_or_str_files, data_loss_files, holds,
+    protected_files,
 };
 use std::collections::BTreeSet;
 
@@ -468,6 +469,7 @@ fn f179_the_rule_lists_differ_from_ask_only_as_intended() {
     let rules: BTreeSet<&str> = protected_files()
         .iter()
         .chain(data_loss_files())
+        .chain(adr_or_str_files())
         .copied()
         .collect();
 

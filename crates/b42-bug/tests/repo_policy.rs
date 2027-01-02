@@ -28,6 +28,35 @@ fn files() -> Vec<String> {
 }
 
 #[test]
+fn sys221_bug_cap_is_two_when_bureau42_toml_has_none() {
+    assert_eq!(Policy::from_toml(None).unwrap().bug_cap(), 2);
+    assert_eq!(
+        Policy::from_toml(Some("story_cap = 4")).unwrap().bug_cap(),
+        2
+    );
+}
+
+#[test]
+fn sys221_bug_cap_is_read_from_bureau42_toml() {
+    for cap in [1, 2, 5] {
+        let toml = format!("bug_cap = {cap}");
+        let p = Policy::from_toml(Some(&toml)).unwrap();
+        assert_eq!(p.bug_cap(), cap, "{toml}");
+    }
+    // Separate from `story_cap`.
+    let p = Policy::from_toml(Some("bug_cap = 5\nstory_cap = 1")).unwrap();
+    assert_eq!((p.bug_cap(), p.story_cap), (5, 1));
+}
+
+#[test]
+fn sys221_bug_cap_below_one_or_not_a_whole_number_is_refused() {
+    for bad in ["0", "-1", "1.5", "2.0", "\"2\"", "true", "[2]"] {
+        let toml = format!("bug_cap = {bad}");
+        assert!(Policy::from_toml(Some(&toml)).is_err(), "{toml}");
+    }
+}
+
+#[test]
 fn sys62_the_repositorys_own_policy_parses_and_every_glob_matches() {
     let toml = std::fs::read_to_string(root().join("bureau42.toml")).unwrap();
     let p = Policy::from_toml(Some(&toml)).unwrap();

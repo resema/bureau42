@@ -31,6 +31,11 @@ pub const DEFAULT_STORY_CAP: usize = 3;
 /// `feature_cap` in `bureau42.toml` overrides it.
 pub const DEFAULT_FEATURE_CAP: usize = 2;
 
+/// ASSUMPTION (#441): at most 2 bug agent steps run at once per repository; the
+/// owner has not confirmed the default or the key. `bug_cap` in
+/// `bureau42.toml` overrides it.
+pub const DEFAULT_BUG_CAP: usize = 2;
+
 pub const DEFAULT_CI_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Deserialize, Default)]
@@ -44,6 +49,7 @@ struct RawConfig {
     ci_timeout_minutes: Option<u64>,
     story_cap: Option<usize>,
     feature_cap: Option<usize>,
+    bug_cap: Option<usize>,
     image: Option<String>,
     allow: Option<Vec<String>>,
     acceptance: Option<String>,
@@ -63,6 +69,8 @@ pub struct Policy {
     pub story_cap: usize,
     /// The lane claims from `next` while fewer features are in `now`.
     pub feature_cap: usize,
+    /// Read through [`Policy::bug_cap`].
+    bug_cap: usize,
     pub test_paths: Vec<String>,
     pub never: Vec<String>,
     /// The agent image of the repository's runs; `None`: the runner's own.
@@ -95,6 +103,11 @@ fn globs(patterns: &[String], fold: bool) -> Result<GlobSet> {
 }
 
 impl Policy {
+    /// SYS-221: most bug agent steps at once per repository.
+    pub fn bug_cap(&self) -> usize {
+        self.bug_cap
+    }
+
     /// `toml` is the content of `bureau42.toml`, `None` when the repo has none.
     pub fn from_toml(toml: Option<&str>) -> Result<Policy> {
         let raw: RawConfig = match toml {
@@ -114,6 +127,8 @@ impl Policy {
             feature_cap >= 1,
             "feature_cap in bureau42.toml must be at least 1"
         );
+        let bug_cap = raw.bug_cap.unwrap_or(DEFAULT_BUG_CAP);
+        anyhow::ensure!(bug_cap >= 1, "bug_cap in bureau42.toml must be at least 1");
         let never = raw.never.unwrap_or_default();
         let ask = raw.ask.unwrap_or_default();
         if let Some(image) = &raw.image {
@@ -162,6 +177,7 @@ impl Policy {
                 .map_or(DEFAULT_CI_TIMEOUT, |m| Duration::from_secs(m * 60)),
             story_cap,
             feature_cap,
+            bug_cap,
             tests: globs(&test_paths, false)?,
             never_set: globs(&never, true)?,
             ask_set: globs(&ask, true)?,

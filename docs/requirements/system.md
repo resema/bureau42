@@ -1153,6 +1153,12 @@ IF `b42 bug start` names no recorded bug, more than one, or a bug that has no
 agent step ahead or has one running, THEN THE SYSTEM SHALL say why, change
 nothing and end with a non-zero exit code. (StR-41.)
 
+`b42 bug start` also takes a dropped bug whose issue is open: THE SYSTEM SHALL
+put it back into the lane, keeping its branch and its red and green commits,
+and then put it first. IF the issue of a dropped bug is closed, THEN THE SYSTEM
+SHALL refuse with `reopen issue #N first`. (Owner, Inbox item 730, #456.
+`ASSUMPTION`: an issue whose state cannot be read counts as open.)
+
 ### SYS-112 The first bug's step starts before any other
 
 WHILE the next agent step of the bug put first is ready to start, THE SYSTEM
@@ -1161,9 +1167,10 @@ started, and SHALL let runs in flight finish. (StR-41. `ASSUMPTION`: the hold
 over all lanes and repositories; none while the bug waits for CI. The step
 itself starts only when SYS-38 allows.)
 
-Exception: WHILE that step waits only for another bug's running step of its
-repository, THE SYSTEM SHALL start the runs of features, and SHALL start no run
-of another bug. (`ASSUMPTION`, owner 2027-01-01, #442.)
+Exception: WHILE that step waits only because all `bug_cap` bug slots of its
+repository are taken, THE SYSTEM SHALL start the runs of features, and SHALL
+start no run of another bug. (`ASSUMPTION`, owner 2027-01-01, #442; the cap:
+owner, 2027-01-02, relayed by Claude, #441.)
 
 ### SYS-113 Say that the first bug waits
 
@@ -1664,3 +1671,58 @@ THE SYSTEM SHALL run the `decide` step on Claude whatever CLI is chosen.
 
 WHEN a step of a bug starts, THE SYSTEM SHALL use the bug's chosen CLI, else
 the CLI the settings give the step. (StR-141.)
+
+## Feature 441: bug steps side by side
+
+From [the feature](../features/441/feature.md). SYS-38, SYS-64, SYS-110,
+SYS-111, SYS-113 to SYS-115 and SYS-171 hold as before. "Bug step" is a
+reproduce or fix run of the bug lane, and a "bug slot" is room for one under the
+cap (`ASSUMPTION`).
+
+### SYS-220 Bug steps run side by side
+
+WHEN a bug has a step due while a bug slot of its repository is free, THE SYSTEM
+SHALL start that step by the daemon's next pass in which SYS-38, a deploy's hold
+(SYS-64), a pause (SYS-171), a bug put first (SYS-112) and any other hold allow,
+without waiting for the bug steps in flight to end. (StR-151. `ASSUMPTION`: "by
+the next pass".)
+
+### SYS-221 The bug cap
+
+THE SYSTEM SHALL run at most `bug_cap` bug steps at once per repository,
+counting every agent run of the bug lane in any state of its bug, a merge of the
+default branch and an approved test change included, where `bug_cap` is a whole
+number of at least 1 in the repository's `bureau42.toml` and 2 when the key is
+absent. (StR-151. `ASSUMPTION`: which runs count, the key name, the default and
+the least value.)
+
+### SYS-222 One step per bug
+
+THE SYSTEM SHALL NOT run two steps of the same bug at once. (StR-151.)
+
+### SYS-223 Bug steps leave the pool free
+
+WHILE a bug step is in flight, THE SYSTEM SHALL hold no connection of the
+daemon's pool for the length of that step. (StR-151, #423. `ASSUMPTION`.)
+
+### SYS-224 The first bug takes a free slot
+
+WHEN the owner puts a bug first while a bug slot of its repository is free, THE
+SYSTEM SHALL start its step by the daemon's next pass in which SYS-38 and the
+other holds allow, without waiting for another bug's step to end. (StR-41,
+StR-151. `ASSUMPTION`: "by the next pass".)
+
+### SYS-225 The first bug waits for a slot
+
+WHILE no other wait applies to the bug put first, THE SYSTEM SHALL name another
+bug's step as what it waits for only when no bug slot of its repository is free.
+(StR-41, StR-151. `ASSUMPTION`.)
+
+### SYS-226 What the first bug holds beside running bug steps
+
+WHILE the next agent step of the bug put first is ready to start, THE SYSTEM
+SHALL hold the runs of features as well as of other bugs as long as a bug slot
+of its repository is free, other bug steps running or not, and only the runs of
+other bugs once all `bug_cap` slots are taken. (StR-41, StR-151. The second
+case: owner, 2027-01-02, relayed by Claude, #442. `ASSUMPTION`: the first
+case.)
