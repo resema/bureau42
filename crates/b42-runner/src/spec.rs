@@ -7,10 +7,6 @@ use std::time::Duration;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 pub const DEFAULT_BUDGET_TOKENS: u64 = 5_000_000;
-/// The Check step reads and reports, it writes no code: a smaller budget than the other steps
-/// (ADR-0011). ASSUMPTION: the ADR guesses a Check run costs about a third of a Shape run (0.06
-/// pu against 0.19 pu); 2 000 000 tokens is that guess with room; measure it on the demo.
-pub const CHECK_BUDGET_TOKENS: u64 = 2_000_000;
 
 /// Appended to every prompt: where the context is and what to do with the result.
 pub const PROMPT_FOOTER: &str = "\n\nRead every file in /context (/context/*.md) first. \

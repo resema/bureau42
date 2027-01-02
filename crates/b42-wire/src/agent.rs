@@ -288,11 +288,6 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
         }
         spec.budget_tokens = self.budget_tokens;
         spec.story_id = req.story_id.clone();
-        if req.step == p::Step::Check {
-            spec.budget_tokens = spec
-                .budget_tokens
-                .min(b42_runner::spec::CHECK_BUDGET_TOKENS);
-        }
         spec.wall_timeout = self.timeout;
         spec.pack = req.context_pack.iter().cloned().collect();
         let repo_url = format!("{}/{}.git", self.git_base, req.repo.github);
@@ -389,7 +384,7 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                     p::FailReason::Budget,
                     format!(
                         "token budget of {} used up ({} tokens)",
-                        self.budget_tokens,
+                        run.spec.budget_tokens,
                         o.usage.total_tokens()
                     ),
                 ),
