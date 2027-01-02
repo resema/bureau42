@@ -93,6 +93,19 @@ const RETRY: &str = "retry";
 const DROP: &str = "drop";
 const DROPPED: &str = "dropped";
 const SEND_BACK: &str = "send back";
+/// Run the failed CI of the merge commit again (bug #448).
+const RERUN: &str = "rerun";
+/// What `bugs.input` starts with after `rerun`. The failure that was answered follows until CI
+/// is seen pending: until then the same failure is the old result, not the rerun's.
+const RERUNNING: &str = "rerun of main's CI\n";
+
+/// The text of a red CI on the default branch at the merge commit.
+fn main_failure(merge: &str, failed: &[FailedTest], log: &str) -> String {
+    format!(
+        "CI on main failed at {merge}.\n\n{}",
+        failure_text(failed, log)
+    )
+}
 
 /// What a fix changed: the commit subjects and the files, for the note that closes the issue.
 fn fix_summary(commits: &[CommitInfo]) -> String {
@@ -318,8 +331,14 @@ impl Lane {
         if let Some(why) = conflict {
             let text =
                 format!("Undo of decision {decision}: the change does not apply again.\n\n{why}");
-            self.raise_with(bug, State::Red, "undo needs manual completion", text, false)
-                .await?;
+            self.raise_with(
+                bug,
+                State::Red,
+                "undo needs manual completion",
+                text,
+                &[DROP],
+            )
+            .await?;
             return Ok(());
         }
         // Whether the judged head is the reproduce commit alone, with no fix on it.
@@ -426,7 +445,7 @@ impl Lane {
             State::Green => self.open_pr(&mut bug, &repo).await?,
             State::Queued => self.queued(&mut bug, &repo).await?,
             State::Done => Outcome::Stopped,
-            State::Exception => self.exception(&mut bug).await?,
+            State::Exception => self.exception(&mut bug, &repo).await?,
         };
         store::save(&self.pool, &bug).await?;
         Ok(out)
@@ -497,24 +516,34 @@ impl Lane {
         title: &str,
         text: String,
     ) -> Result<Outcome> {
-        self.raise_with(bug, resume, title, text, true).await
+        self.raise_with(bug, resume, title, text, &[RETRY, DROP])
+            .await
     }
 
-    /// `raise`; without `retry` the only option is `drop`.
+    /// `raise` with the given options.
     async fn raise_with(
         &self,
         bug: &mut Bug,
         resume: State,
         title: &str,
         text: String,
-        retry: bool,
+        options: &[&str],
     ) -> Result<Outcome> {
         let n = bug.issue_number;
-        let retry_line = if retry {
-            format!("- {RETRY}: run the step again with the error text above as new input\n")
-        } else {
-            String::new()
-        };
+        let lines: String = options
+            .iter()
+            .map(|&o| {
+                let does = match o {
+                    RETRY => "run the step again with the error text above as new input",
+                    RERUN => {
+                        "run the failed CI on main again; the bug is done when CI is green. No \
+                         step runs again"
+                    }
+                    _ => "leave the bug stopped, nothing more runs",
+                };
+                format!("- {o}: {does}\n")
+            })
+            .collect();
         let rerun = if bug.retries > 0 {
             " after one automatic rerun"
         } else {
@@ -535,11 +564,10 @@ impl Lane {
             "Bug #{n} \"{}\" stopped.\n\n{unmet}\
              What happened: {title}.\n\n\
              What was tried: the work of the `{}` state ran{rerun}. The error text:\n\n{text}\n\n\
-             What each option does:\n{retry_line}- {DROP}: leave the bug stopped, nothing more runs\n",
+             What each option does:\n{lines}",
             bug.title,
             resume.as_str()
         );
-        let options: &[&str] = if retry { &[RETRY, DROP] } else { &[DROP] };
         let id = self
             .ports
             .inbox
@@ -1517,6 +1545,40 @@ impl Lane {
         Ok(Outcome::Advanced)
     }
 
+    /// Whether every failed test of CI on main is one the fix did not add or change: it is in
+    /// the report of the commit before the merge (else of the reproduce base), and in no file
+    /// of the pull request. What cannot be told is not untouched.
+    async fn only_untouched_tests(
+        &self,
+        bug: &Bug,
+        repo: &RepoRef,
+        merge: &str,
+        failed: &[FailedTest],
+    ) -> Result<bool> {
+        let Some(pr) = bug.pr_number else {
+            return Ok(false);
+        };
+        if failed.is_empty() {
+            return Ok(false);
+        }
+        let parent = self.ports.code.parent_sha(repo, merge).await?;
+        let mut report = self.ports.code.test_report(repo, &parent).await?;
+        if !matches!(report, Report::Cases(_))
+            && let Some(base) = &bug.base_sha
+        {
+            report = self.ports.code.test_report(repo, base).await?;
+        }
+        let Report::Cases(before) = report else {
+            return Ok(false);
+        };
+        let changed = self.ports.code.pr_files(repo, pr).await?;
+        Ok(failed.iter().all(|t| {
+            !t.classname.is_empty()
+                && !testid::is_added(&t.classname, &t.name, &before)
+                && !changed.iter().any(|f| testid::holds(f, &t.classname))
+        }))
+    }
+
     // queued: wait for the merge, then for CI on main, then close (SYS-6, SYS-7).
     async fn queued(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         if let Some(merge) = bug.merge_sha.clone() {
@@ -1529,15 +1591,26 @@ impl Lane {
                     self.ci_not_started(bug, repo, &merge, &url, &reason).await
                 }
                 CiStatus::Pending => {
+                    let rerun = bug
+                        .input
+                        .as_deref()
+                        .is_some_and(|i| i.starts_with(RERUNNING));
+                    if rerun {
+                        // The rerun is on its way: the next failure is its own.
+                        bug.input = Some(RERUNNING.into());
+                    }
                     if !self.ci_wait_expired(bug, repo, &merge).await? {
                         return Ok(Outcome::Waiting);
                     }
+                    bug.input = None;
                     // The fix is merged: no step to retry.
                     let text = format!("timed out waiting for CI on main at {merge}");
-                    self.raise_with(bug, State::Red, "CI did not finish on main", text, false)
+                    let options: &[&str] = if rerun { &[RERUN, DROP] } else { &[DROP] };
+                    self.raise_with(bug, State::Red, "CI did not finish on main", text, options)
                         .await
                 }
                 CiStatus::Success { .. } => {
+                    bug.input = None;
                     let comment = format!(
                         "Fixed (merged as {}, pull request #{}). {}{}",
                         merge.chars().take(7).collect::<String>(),
@@ -1559,17 +1632,30 @@ impl Lane {
                     Ok(Outcome::Stopped)
                 }
                 CiStatus::Failure { failed, log, .. } => {
-                    let text = format!(
-                        "CI on main failed at {merge}.\n\n{}",
-                        failure_text(&failed, &log)
-                    );
-                    // The fix is merged: running a step again makes no sense.
+                    let text = main_failure(&merge, &failed, &log);
+                    let old = bug.input.as_deref().and_then(|i| i.strip_prefix(RERUNNING));
+                    if old == Some(text.as_str())
+                        && !self.ci_wait_expired(bug, repo, &merge).await?
+                    {
+                        return Ok(Outcome::Waiting);
+                    }
+                    // The fix is merged: running a step again makes no sense. CI may run
+                    // again when the red is not on a test of the fix (bug #448).
+                    let options: &[&str] = if self
+                        .only_untouched_tests(bug, repo, &merge, &failed)
+                        .await?
+                    {
+                        &[RERUN, DROP]
+                    } else {
+                        &[DROP]
+                    };
+                    bug.input = None;
                     self.raise_with(
                         bug,
                         State::Red,
                         "CI red on main after the merge",
                         text,
-                        false,
+                        options,
                     )
                     .await
                 }
@@ -1646,7 +1732,7 @@ impl Lane {
     }
 
     // exception: wait for the answer (SYS-8).
-    async fn exception(&self, bug: &mut Bug) -> Result<Outcome> {
+    async fn exception(&self, bug: &mut Bug, repo: &RepoRef) -> Result<Outcome> {
         if bug.dropped() {
             return Ok(Outcome::Stopped);
         }
@@ -1676,8 +1762,33 @@ impl Lane {
                 bug.set_state(State::parse(&resume)?);
                 Ok(Outcome::Advanced)
             }
+            RERUN => {
+                let Some(merge) = bug.merge_sha.clone() else {
+                    return Ok(Outcome::Waiting);
+                };
+                self.ports.code.restart_ci(repo, &merge).await?;
+                // The wait for the rerun starts now.
+                self.ci_waits
+                    .lock()
+                    .unwrap()
+                    .remove(&(bug.id, merge.clone()));
+                bug.input = Some(format!("{RERUNNING}{}", bug.detail));
+                // The note that closes the issue quotes the detail.
+                bug.detail = "CI on main did not pass at first and was run again.".into();
+                bug.resume_state = None;
+                bug.inbox_item_id = None;
+                bug.set_state(State::Queued);
+                Ok(Outcome::Advanced)
+            }
             DROP => {
-                bug.detail = DROPPED.into();
+                // A merged fix stays visible. `dropped: ...` still counts as dropped.
+                bug.detail = match &bug.merge_sha {
+                    None => DROPPED.into(),
+                    Some(_) if bug.detail.starts_with("timed out") => {
+                        "dropped: fix merged; dropped after CI on main did not finish".into()
+                    }
+                    Some(_) => "dropped: fix merged; dropped after a red main".into(),
+                };
                 bug.resume_state = None;
                 Ok(Outcome::Stopped)
             }

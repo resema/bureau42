@@ -212,6 +212,81 @@ async fn f188_a_finished_bug_is_refused() {
     db.drop().await;
 }
 
+/// #456: `bug start` is the owner's way out of `dropped`; the bug is back in the
+/// lane and keeps its branch and red commit.
+#[tokio::test]
+async fn bug456_bug_start_puts_a_dropped_bug_back_into_the_lane() {
+    let db = Db::new().await;
+    db.reading(10.0).await;
+    sqlx::query(
+        "update bugs set state = 'exception', detail = 'dropped', \
+         branch = 'bug/1', red_sha = 'redsha' where issue_number = 1",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    db.start(&["1"]);
+
+    let (state, detail, branch, red): (String, String, Option<String>, Option<String>) =
+        sqlx::query_as("select state, detail, branch, red_sha from bugs where issue_number = 1")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(
+        state != "exception" && state != "done",
+        "not back in the lane: {state} {detail}"
+    );
+    assert_eq!(branch.as_deref(), Some("bug/1"));
+    assert_eq!(red.as_deref(), Some("redsha"));
+    db.drop().await;
+}
+
+/// #456: the next tick would drop a bug with a closed issue again, so `bug
+/// start` asks for the issue to be reopened first.
+#[tokio::test]
+async fn bug456_bug_start_refuses_a_dropped_bug_whose_issue_is_closed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let db = Db::new().await;
+    db.reading(10.0).await;
+    sqlx::query("update bugs set state = 'exception', detail = 'dropped' where issue_number = 1")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // A fake `gh`: issue #1 of `o/demo` is closed.
+    let gh = tempfile::tempdir().unwrap();
+    let bin = gh.path().join("gh");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\ncase \"$*\" in *repos/o/demo/issues/1*) echo '{\"state\":\"closed\"}';; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        gh.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let before = db.snapshot().await;
+
+    let o = Command::new(env!("CARGO_BIN_EXE_b42"))
+        .args(["bug", "start", "1"])
+        .env("PATH", path)
+        .env("B42_DATABASE_URL", &db.schema.url)
+        .env("B42_DB_KEYCHAIN_ITEM", "bureau42-test-absent")
+        .env("B42_CONFIG", "/nonexistent/b42-bug-start.toml")
+        .env_remove("B42_PLAN_WINDOW_PU")
+        .output()
+        .unwrap();
+
+    assert!(!o.status.success(), "{o:?}");
+    let why = String::from_utf8_lossy(&o.stderr);
+    assert!(why.contains("reopen issue #1 first"), "{why}");
+    assert_eq!(db.snapshot().await, before);
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn f188_an_unknown_number_is_refused() {
     let db = Db::new().await;

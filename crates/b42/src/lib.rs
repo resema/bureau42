@@ -15,6 +15,7 @@ pub mod pause;
 pub mod rehearsal;
 pub mod release;
 pub mod report;
+pub mod restart;
 pub mod seeds;
 pub mod status;
 pub mod stuck;
