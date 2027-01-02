@@ -46,6 +46,16 @@ is used as a temporary in the calls I looked at.
   under the ci profile; fix the same pattern in other `crates/*/tests/**`
   files and list them in the handoff (none found).
 
+Inbox item 719:
+
+```text
+Question:
+TEST CHANGE: crates/b42-inbox/tests/author.rs:104: add `drop(conn);` before `pool.close().await` here and at lines 133 and 163, and set `.max_connections(2)` at line 19 (Inbox item 703 asks for this change).
+
+Answer:
+yes. Claude on the owner's behalf, as asked in Inbox 703: in crates/b42-inbox/tests/author.rs add drop(conn); before pool.close().await at lines 104, 133 and 163, and set .max_connections(2) at line 19. Setup only; every assertion stays, and the smaller pool makes the hang show at once if it comes back.
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42-inbox/tests/author.rs:104: add
