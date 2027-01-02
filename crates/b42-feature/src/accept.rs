@@ -42,13 +42,17 @@
 //! own on the default branch; the acceptance test stays on the unmerged `accept/<n>`. A second
 //! red round is an Inbox exception, and so is a bug the owner dropped.
 
-use crate::ports::{read_answer, sent_back};
+use crate::ports::{UndoHost, read_answer, sent_back};
 use crate::sched::AcceptStepper;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
 use crate::store as feature_store;
-use crate::story::failure_text;
+use crate::story::{
+    Carrier, Undone, asked_retry, failure_text, revert_merged, undone, undone_stories,
+};
 use anyhow::{Context, Result};
+use b42_auto::classify::Thing;
+use b42_auto::undo::{self, MergedPull, Work as UndoWork, carry};
 use b42_bug::ci_outage;
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -373,6 +377,170 @@ pub struct AcceptLane {
     /// When each (feature, commit) was first seen waiting for CI. Lost on a restart, which only
     /// restarts the wait.
     ci_waits: Mutex<HashMap<(i64, String), Instant>>,
+    /// Without it an open undo only holds the lane.
+    undo: Option<Arc<dyn UndoHost>>,
+}
+
+impl AcceptLane {
+    /// The lane with what it needs to carry out an undo (ADR-0034).
+    pub fn with_undo(self, undo: Arc<dyn UndoHost>) -> AcceptLane {
+        AcceptLane {
+            undo: Some(undo),
+            ..self
+        }
+    }
+}
+
+// An open undo of an Accept `retry` (ADR-0034).
+impl AcceptLane {
+    /// One tick of the undo of `decision`, as the story lane's.
+    async fn carry_undo(&self, f: &feature_store::Feature, decision: i64) -> Result<Outcome> {
+        let Some(host) = self.undo.as_deref() else {
+            return Ok(Outcome::Waiting);
+        };
+        let repo = self.repo(f.repo_id).await?;
+        let d = undone(&self.pool, decision).await?;
+        let carrier = Carrier { host, repo: &repo };
+        let mut work = UndoWork::default();
+        let rewind = if d.reverting {
+            revert_merged(&self.pool, repo.id, decision).await?
+        } else {
+            work = self.stop_for_undo(f.id, decision).await?;
+            work.merged.is_empty()
+        };
+        if rewind
+            && f.state()? != State::Dropped
+            && let Some(mut a) = get(&self.pool, f.id).await?
+        {
+            self.rewind(&mut a, f, &repo, host, &d).await?;
+        }
+        carry(&self.pool, repo.id, decision, &work, &carrier, &carrier).await?;
+        Ok(if rewind {
+            Outcome::Advanced
+        } else {
+            Outcome::Waiting
+        })
+    }
+
+    async fn stop_for_undo(&self, feature_id: i64, decision: i64) -> Result<UndoWork> {
+        let Some(a) = get(&self.pool, feature_id).await? else {
+            return Ok(UndoWork::default());
+        };
+        let cancelled: Option<(Option<i64>,)> = sqlx::query_as(
+            "update queue_entries set state = 'cancelled', detail = $2, updated_at = now() \
+             where id = $1 and state in ('queued', 'updating', 'checking') returning ask_item_id",
+        )
+        .bind(a.queue_entry_id)
+        .bind(format!("stopped by undo of decision {decision}"))
+        .fetch_optional(&self.pool)
+        .await?;
+        if cancelled.is_some() {
+            sqlx::query("update accepts set queue_entry_id = null where feature_id = $1")
+                .bind(feature_id)
+                .execute(&self.pool)
+                .await?;
+        }
+        // Read after the stop: it cannot be merged any more.
+        let merged: Option<String> = sqlx::query_scalar(
+            "select coalesce(a.merge_sha, e.merged_sha) from accepts a \
+             left join queue_entries e on e.id = a.queue_entry_id and e.state = 'merged' \
+             where a.feature_id = $1",
+        )
+        .bind(feature_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(UndoWork {
+            items: [a.inbox_item_id, cancelled.and_then(|c| c.0)]
+                .into_iter()
+                .flatten()
+                .collect(),
+            merged: a
+                .pr_number
+                .zip(merged)
+                .map(|(number, sha)| MergedPull { number, sha })
+                .into_iter()
+                .collect(),
+            ..UndoWork::default()
+        })
+    }
+
+    /// Put the branch back, ask about the exception again and make an `accepted` feature
+    /// `built`. This is no move of [`crate::state::allowed`].
+    async fn rewind(
+        &self,
+        a: &mut AcceptRow,
+        f: &feature_store::Feature,
+        repo: &RepoRef,
+        host: &dyn UndoHost,
+        d: &Undone,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            d.item_case == RETRY,
+            "the Accept lane cannot undo a `{}` decision",
+            d.item_case
+        );
+        let n = f.issue_number;
+        let asked = asked_retry(&d.asked)?;
+        let mut resume = asked.resume.to_owned();
+        let mut note = format!("bureau42's decision {} was undone.", d.number);
+        if d.reverting {
+            // The merged pull request cannot be used again: Accept writes its tests anew.
+            resume = state::READY.into();
+            a.branch = None;
+            a.pr_number = None;
+            a.head_sha = None;
+            a.ci_url = None;
+            a.merge_sha = None;
+            a.test_files.clear();
+        } else {
+            match (&d.head, &a.branch) {
+                (Some(head), Some(br)) => host.restore_branch(repo, br, head).await?,
+                (Some(_), None) => {}
+                (None, _) => {
+                    note.push_str(" No head was recorded, so the branch stays as it is.");
+                }
+            }
+        }
+        a.queue_entry_id = None;
+        a.retries = 0;
+        a.queue_retries = 0;
+        a.red_rounds = 0;
+        a.bug_issues.clear();
+        a.input = None;
+        a.detail = asked.text.to_owned();
+        let id = self
+            .ports
+            .inbox
+            .raise(
+                "exception",
+                &format!("feature #{n} acceptance"),
+                asked.title,
+                &format!("{note}\n\n{}", asked.body),
+                &[RETRY, DROP],
+            )
+            .await?;
+        a.inbox_item_id = Some(id);
+        a.resume_state = Some(resume);
+        a.state = state::EXCEPTION.into();
+        save(&self.pool, a).await?;
+        if d.reverting {
+            // The issue is to be closed again when the feature is accepted again.
+            sqlx::query(
+                "update accepts set accepted_at = null, issue_closed = false \
+                 where feature_id = $1",
+            )
+            .bind(f.id)
+            .execute(&self.pool)
+            .await?;
+        }
+        sqlx::query("update features set state = $2 where id = $1 and state = $3")
+            .bind(f.id)
+            .bind(State::Built.as_str())
+            .bind(State::Accepted.as_str())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
@@ -388,6 +556,7 @@ impl AcceptLane {
             pool,
             ports,
             forge,
+            undo: None,
             now: Arc::new(Instant::now),
             ci_waits: Mutex::new(HashMap::new()),
         }
@@ -454,6 +623,14 @@ impl AcceptLane {
         let mut f = feature_store::get(&self.pool, feature_id)
             .await?
             .with_context(|| format!("no feature {feature_id}"))?;
+        // Before the state: an undo reaches an `accepted` feature too.
+        if let Some(decision) = undo::open(&self.pool, &Thing::Acceptance(feature_id)).await? {
+            return self.carry_undo(&f, decision).await;
+        }
+        // No Accept step and no merge while a story of the feature is being undone.
+        if !undone_stories(&self.pool, feature_id).await?.is_empty() {
+            return Ok(Outcome::Waiting);
+        }
         if f.state()? != State::Built {
             return Ok(Outcome::Stopped);
         }
