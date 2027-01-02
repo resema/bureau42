@@ -29,7 +29,15 @@
 
 ## Owner answers
 
-none
+Inbox item 730:
+
+```text
+Question:
+Should `b42 bug start` on a dropped bug put it back at once (what the test expects), or should the way back be another one, such as reopening its Inbox decision?
+
+Answer:
+Claude on the owner's behalf: yes, b42 bug start on a dropped bug puts it back at once, as your test expects. Re-record it in the command before it calls choose, so f188_a_bug_in_exception_is_refused_also_a_dropped_one and the Plan tab (SYS-116/117) stay as they are. Keep branch, red_sha and green_sha. Amend SYS-111 to say bug start also takes a dropped bug whose issue is open. A dropped bug whose issue is closed: refuse with 'reopen issue #N first' (one test for it). Leave b42 adopt and the check over every exception detail out of this fix; note them in the PR as follow-ups.
+```
 
 ## Next
 
