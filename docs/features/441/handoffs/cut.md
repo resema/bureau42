@@ -9,6 +9,11 @@
   it before.
 - SYS-220 to SYS-226 are each built by a story; SYS-112 (amended) too.
 - `lane-tasks` is the last story and holds the acceptance tests (`f441.rs`).
+- Rerun: the four stories keep their ids and numbers. `run-slot` gained one
+  changed test that the earlier plan missed, in
+  `crates/b42-wire/tests/agent.rs`:
+  `a_running_codex_run_is_estimated_and_holds_no_claude_run`. It starts a
+  Claude run beside a running Codex run of the same bug.
 - No code, requirement, arc42, ADR or feature text changed. Nothing was run;
   the list of existing tests that change is from reading the code.
 
@@ -25,6 +30,8 @@
 ## Owner answers
 
 - "Feature, cap of 2" (2027-01-01 ~22:45 CET, relayed by Claude, issue #441).
+- A bug put first that waits for a bug slot holds only other bugs' runs, not
+  feature runs (2027-01-02, relayed by Claude, #442).
 
 ## Next
 

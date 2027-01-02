@@ -74,6 +74,7 @@ paths = [
 ]
 changes_tests = [
     "crates/b42-runner/tests/runner.rs::run_cli_codex_runs_take_nothing_from_claudes_window",
+    "crates/b42-wire/tests/agent.rs::a_running_codex_run_is_estimated_and_holds_no_claude_run",
 ]
 spec = """
 A `StepSpec` says whether the run takes a bug slot; `agent.rs` sets it for
@@ -90,6 +91,8 @@ third bug's run refused at cap 2 and started after one ends, cap 1, a second
 run of one bug refused, a manual run not counted, a refused run of the chosen
 bug keeping the choice, and of two reservations for one last slot only one
 recorded.
+The two changed tests start a run beside a `running` one of the same bug: put
+the run in flight on another bug, and keep what they show about the window.
 """
 
 [[story]]
