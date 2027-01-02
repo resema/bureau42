@@ -1,10 +1,10 @@
 //! One pass of auto mode (F179 story `pass`).
 
-use crate::classify::{Case, Class, Classified, Thing, classify};
+use crate::classify::{Case, Class, Classified, Thing, classify_linked};
 use crate::rules::{self, Changes};
 use crate::switch;
 use anyhow::{Result, anyhow, bail};
-use b42_inbox::store::{self, Item, SEND_BACK};
+use b42_inbox::store::{self, ANSWER, Item, SEND_BACK};
 use b42_store::hold;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
@@ -110,7 +110,7 @@ pub async fn pass<A: Decider, G: GitHub, B: RunningBuild>(
     // An undo must not consume one of the three slots on every pass.
     let mut ready = Vec::new();
     for item in open {
-        let class = classify(db, item.id).await;
+        let class = classify_linked(db, item.id).await;
         if let Ok(Class::Case(c)) = &class
             && crate::undo::open(db, &c.thing).await?.is_some()
         {
@@ -134,30 +134,41 @@ pub async fn pass<A: Decider, G: GitHub, B: RunningBuild>(
     first.and(second).and(third)
 }
 
+/// What an item is judged for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Purpose {
+    /// The pass, which writes the answer in this period.
+    Pass { period: i64 },
+    /// The replay, which writes nothing: what only guards a write is left out (an undone
+    /// decision, the once-only limits of a period, the head of the branch), and a marked
+    /// question, which stands in no file, is judged too.
+    Replay,
+}
+
 /// What one pass does with one item.
-enum Verdict {
+pub(crate) enum Verdict {
     Answer(Box<Decision>),
     /// Left to the owner, and why.
     Left(String),
-    /// Nothing is written, so a later pass takes the item again.
-    Later,
+    /// Not judged, and why: nothing is written, so a later pass takes the item again.
+    Later(String),
 }
 
 /// An answer that passed the gate, and its record.
-struct Decision {
-    case: Case,
-    thing: String,
-    asked: String,
-    answer: String,
-    note: Option<String>,
-    why: String,
-    undo: String,
-    critical: bool,
+pub(crate) struct Decision {
+    pub(crate) case: Case,
+    pub(crate) thing: String,
+    pub(crate) asked: String,
+    pub(crate) answer: String,
+    pub(crate) note: Option<String>,
+    pub(crate) why: String,
+    pub(crate) undo: String,
+    pub(crate) critical: bool,
     /// The judged head. For a `retry` no diff is judged: it is the head of the branch before
     /// the rerun, where an undo puts the branch back to (SYS-98).
-    head: Option<String>,
-    fingerprint: Option<String>,
-    run: Option<i64>,
+    pub(crate) head: Option<String>,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) run: Option<i64>,
 }
 
 async fn take_item<A: Decider, G: GitHub, B: RunningBuild>(
@@ -169,7 +180,8 @@ async fn take_item<A: Decider, G: GitHub, B: RunningBuild>(
     (item, class): (Item, Result<Class>),
 ) -> Result<()> {
     let id = item.id;
-    let verdict = judge(db, agent, github, build, period, item, class)
+    let purpose = Purpose::Pass { period };
+    let verdict = judge(db, agent, github, build, purpose, item, class)
         .await
         .unwrap_or_else(|e| Verdict::Left(format!("{e:#}")));
     match verdict {
@@ -178,17 +190,18 @@ async fn take_item<A: Decider, G: GitHub, B: RunningBuild>(
             Err(e) => leave(db, id, period, &format!("{e:#}")).await,
         },
         Verdict::Left(why) => leave(db, id, period, &why).await,
-        Verdict::Later => Ok(()),
+        Verdict::Later(_) => Ok(()),
     }
 }
 
-/// Classify, apply what needs no agent, run the agent and gate its proposal.
-async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
+/// The judging of one item, which writes nothing: take its class, apply what needs no agent,
+/// run the agent and gate its proposal.
+pub(crate) async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     db: &PgPool,
     agent: &A,
     github: &G,
     build: &B,
-    period: i64,
+    purpose: Purpose,
     item: Item,
     class: Result<Class>,
 ) -> Result<Verdict> {
@@ -198,11 +211,13 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     };
     let case = classified.case;
     let thing = thing_text(&classified.thing);
-    if crate::undo::undone(db, &thing).await? {
-        return Ok(Verdict::Left(UNDONE.to_owned()));
-    }
-    if let Some(why) = used_up(db, period, case, &thing).await? {
-        return Ok(Verdict::Left(why.to_owned()));
+    if let Purpose::Pass { period } = purpose {
+        if crate::undo::undone(db, &thing).await? {
+            return Ok(Verdict::Left(UNDONE.to_owned()));
+        }
+        if let Some(why) = used_up(db, period, case, &thing).await? {
+            return Ok(Verdict::Left(why.to_owned()));
+        }
     }
 
     let mut own_repository = true;
@@ -228,20 +243,26 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     };
 
     let ruled = match (case, &classified.thing) {
-        (Case::Intent, _) => rules::Case::Intent,
-        (Case::Cut, _) => rules::Case::Cut,
+        (Case::Intent, _) => Some(rules::Case::Intent),
+        (Case::Cut, _) => Some(rules::Case::Cut),
         (Case::OpenQuestion, Thing::Question { path, .. }) => {
-            rules::Case::Question { file: path.clone() }
+            Some(rules::Case::Question { file: path.clone() })
         }
-        (Case::ProtectedPath, _) => rules::Case::ProtectedPath,
-        (Case::Deploy, _) => rules::Case::Deploy,
-        (Case::Retry, _) => rules::Case::Retry,
-        (Case::Permission, _) => rules::Case::Permission,
-        (Case::OpenQuestion, _) => bail!("an open question without its file"),
+        (Case::ProtectedPath, _) => Some(rules::Case::ProtectedPath),
+        (Case::Deploy, _) => Some(rules::Case::Deploy),
+        (Case::Retry, _) => Some(rules::Case::Retry),
+        (Case::Permission, _) => Some(rules::Case::Permission),
+        // A marked question: no file that its answer changes, so no rule over files.
+        (Case::OpenQuestion, _) => match purpose {
+            Purpose::Pass { .. } => bail!("an open question without its file"),
+            Purpose::Replay => None,
+        },
     };
-    let held = rules::holds(&ruled, own_repository, diff.as_ref().map(|d| &d.changes));
-    if !held.is_empty() {
-        return Ok(Verdict::Left(format!("the rules leave it: {held:?}")));
+    if let Some(ruled) = ruled {
+        let held = rules::holds(&ruled, own_repository, diff.as_ref().map(|d| &d.changes));
+        if !held.is_empty() {
+            return Ok(Verdict::Left(format!("the rules leave it: {held:?}")));
+        }
     }
     // More than MAX_DIFF characters: there is one at that index.
     if diff
@@ -266,24 +287,28 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
     };
     let (text, run) = match agent.decide(&request).await? {
         Outcome::Proposal { text, run } => (text, run),
-        Outcome::Refused(_) => return Ok(Verdict::Later),
+        Outcome::Refused(why) => {
+            return Ok(Verdict::Later(format!("the run was refused: {why}")));
+        }
     };
     let proposal = match gate(&request.classified, &text) {
         Ok(proposal) => proposal,
         Err(why) => return Ok(Verdict::Left(why)),
     };
 
-    if let (Case::Intent | Case::Cut, Some(judged)) = (case, &head)
+    let writes = matches!(purpose, Purpose::Pass { .. });
+    if writes
+        && let (Case::Intent | Case::Cut, Some(judged)) = (case, &head)
         && github
             .head(request.item.id, &request.classified.thing)
             .await?
             != *judged
     {
-        return Ok(Verdict::Later);
+        return Ok(Verdict::Later("the head moved during the run".into()));
     }
     // Undo of a retry (SYS-98): the rerun moves the branch, so its head is read before the
     // answer is written.
-    if case == Case::Retry {
+    if writes && case == Case::Retry {
         head = github
             .branch_head(request.item.id, &request.classified.thing)
             .await?;
@@ -308,7 +333,7 @@ async fn judge<A: Decider, G: GitHub, B: RunningBuild>(
 /// A proposal that may be written.
 struct Proposal {
     answer: String,
-    /// Only with `send back` and `deny`.
+    /// Only with `send back`, `deny` and the `answer` of a free-text question.
     note: Option<String>,
     why: String,
     undo: String,
@@ -347,7 +372,8 @@ fn gate(classified: &Classified, text: &str) -> Result<Proposal, String> {
     {
         return Err("a change of an ADR or StR is not ruled out".into());
     }
-    let note = if answer == SEND_BACK || answer == "deny" {
+    // `answer` is the option of a free-text question: its note is the answer.
+    let note = if [SEND_BACK, "deny", ANSWER].contains(&answer) {
         Some(words("note").ok_or_else(|| format!("`{answer}` has no note"))?)
     } else {
         None
@@ -389,7 +415,7 @@ fn added_to_undo(case: Case, answer: &str, before: Option<&str>) -> String {
 }
 
 /// `item_case` of a record.
-fn case_text(case: Case) -> &'static str {
+pub(crate) fn case_text(case: Case) -> &'static str {
     match case {
         Case::Intent => "intent",
         Case::Cut => "cut",

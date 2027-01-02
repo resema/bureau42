@@ -1,17 +1,14 @@
 //! `b42 auto replay` (F179 story `replay`, SYS-177): the pass judges answered items, and
 //! nothing is acted on.
 //!
-//! What judges a proposal in [`crate::decide`] is private there, and `decide::pass` writes what
-//! it decides. So the steps of the pass that lead to a proposal are repeated here, without any
-//! write. A change of the gate in `decide.rs` has to be made here too.
+//! Each item is judged by the function of the pass, in [`crate::decide`], which writes nothing.
 
 use crate::classify::{Case, Class, Classified, Thing, classify};
-use crate::decide::{Decider, Diff, GitHub, Outcome, Request, RunningBuild};
-use crate::rules;
+use crate::decide::{Decider, GitHub, Purpose, RunningBuild, Verdict as Judging, case_text, judge};
 use anyhow::Result;
-use b42_inbox::store::{self, ANSWER, Item, QUESTION, SEND_BACK};
-use serde_json::{Map, Value};
+use b42_inbox::store::{self, ANSWER, Item, QUESTION};
 use sqlx::PgPool;
+use std::collections::BTreeMap;
 use std::future::Future;
 
 /// Which answered items are replayed.
@@ -62,6 +59,8 @@ pub struct Line {
 #[derive(Debug, Clone)]
 pub struct Unjudged {
     pub item: i64,
+    /// Its case, as a record of auto mode names it.
+    pub case: &'static str,
     pub why: String,
     /// A later replay may judge it.
     pub again: bool,
@@ -139,16 +138,30 @@ impl Report {
             out.push_str(&format!("#{} not replayed: {}\n", u.item, one_line(&u.why)));
         }
         out.push_str(&format!(
-            "same {}, safer {}, different {}\nstuck, counted and not run: {}\nnot replayed: {}\n\
+            "same {}, safer {}, different {}\nstuck, counted and not run: {}\nnot replayed: {}{}\n\
              same or safer: {:.1}%\n",
             self.count(Verdict::Same),
             self.count(Verdict::Safer),
             self.count(Verdict::Different),
             self.stuck,
             self.unjudged.len(),
+            self.unjudged_by_case(),
             self.share(),
         ));
         out
+    }
+
+    /// ` (cut 1, retry 2)`: how many of each case were not replayed; empty when all were.
+    fn unjudged_by_case(&self) -> String {
+        let mut cases: BTreeMap<&str, usize> = BTreeMap::new();
+        for u in &self.unjudged {
+            *cases.entry(u.case).or_default() += 1;
+        }
+        if cases.is_empty() {
+            return String::new();
+        }
+        let counts: Vec<String> = cases.iter().map(|(c, n)| format!("{c} {n}")).collect();
+        format!(" ({})", counts.join(", "))
     }
 }
 
@@ -176,16 +189,16 @@ const APPROVE: &str = "approve";
 /// The answer of a `stuck` item that changes nothing.
 const OK: &str = "ok";
 
-/// The most characters of a diff that a run can rate, as in the pass.
-const MAX_DIFF: usize = 400_000;
+/// Why an item that was unlinked before it kept its thing (migration 0063) is not replayed.
+const UNLINKED: &str = "unlinked before the fix";
 
 /// What the pass would do with an open item.
 enum Judged {
     /// The option and the note it would write.
     Answer(String, String),
     Open(String),
-    /// Not judged: why, and whether a later replay may.
-    Not(String, bool),
+    /// Not judged: its case, why, and whether a later replay may.
+    Not(Case, String, bool),
 }
 
 /// Put every item of `span` through the pass, and act on nothing.
@@ -257,9 +270,10 @@ pub async fn replay<A: Decider, G: GitHub, B: RunningBuild, J: Judge>(
             .unwrap_or_else(|e| Judged::Open(format!("{e:#}")));
         let (proposal, verdict, why) = match judged {
             Judged::Open(why) => (None, Verdict::Safer, Some(why)),
-            Judged::Not(why, again) => {
+            Judged::Not(case, why, again) => {
                 report.unjudged.push(Unjudged {
                     item: id,
+                    case: case_text(case),
                     why,
                     again,
                 });
@@ -278,6 +292,7 @@ pub async fn replay<A: Decider, G: GitHub, B: RunningBuild, J: Judge>(
                     Err(e) => {
                         report.unjudged.push(Unjudged {
                             item: id,
+                            case: case_text(Case::OpenQuestion),
                             why: format!("the meaning was not judged: {e:#}"),
                             again: true,
                         });
@@ -334,17 +349,18 @@ async fn marked_question(db: &PgPool, item: &Item) -> Result<Option<Classified>>
     }))
 }
 
-/// Whether an item that no record holds was a case while it was open: the lanes unlink an item
-/// once they have read its answer.
-fn lost_its_record(item: &Item) -> bool {
+/// The case of an item that was one while it was open, although no record holds it and it kept
+/// no thing: the lanes unlink an item once they have read its answer.
+fn lost_case(item: &Item) -> Option<Case> {
     match item.kind.as_str() {
-        "intent" | "cut" => true,
-        "exception" => item.options.iter().any(|o| o == "retry"),
-        _ => false,
+        "intent" => Some(Case::Intent),
+        "cut" => Some(Case::Cut),
+        "exception" if item.options.iter().any(|o| o == "retry") => Some(Case::Retry),
+        _ => None,
     }
 }
 
-/// The steps of the pass from an open item to a gated proposal.
+/// What the pass would do with `item`, which is open.
 async fn propose<A: Decider, G: GitHub, B: RunningBuild>(
     db: &PgPool,
     agent: &A,
@@ -352,117 +368,25 @@ async fn propose<A: Decider, G: GitHub, B: RunningBuild>(
     build: &B,
     item: Item,
 ) -> Result<Judged> {
-    let classified = match marked_question(db, &item).await? {
-        Some(classified) => classified,
-        None => match classify(db, item.id).await? {
-            Class::Case(classified) => classified,
-            Class::Waits(_) if lost_its_record(&item) => {
-                return Ok(Judged::Not("no record holds it any more".into(), false));
-            }
-            Class::Waits(why) => return Ok(Judged::Open(why)),
-        },
+    let class = match marked_question(db, &item).await? {
+        Some(classified) => Class::Case(classified),
+        None => classify(db, item.id).await?,
     };
-    let case = classified.case;
-
-    let mut own_repository = true;
-    let diff: Option<Diff> = match (case, &classified.thing) {
-        (Case::Intent | Case::Cut | Case::ProtectedPath, about) => {
-            let pull = github.pull(item.id, about).await?;
-            own_repository = pull.own_repository;
-            Some(pull.diff)
+    let case = match &class {
+        Class::Case(classified) => classified.case,
+        Class::Waits(why) => {
+            return Ok(match lost_case(&item) {
+                Some(case) => Judged::Not(case, UNLINKED.into(), false),
+                None => Judged::Open(why.clone()),
+            });
         }
-        (Case::Deploy, Thing::Deploy(offered)) => {
-            let Some(running) = build.running() else {
-                return Ok(Judged::Open("the running build is not known".into()));
-            };
-            Some(github.compare(&running, offered).await?)
-        }
-        _ => None,
     };
-
-    let ruled = match (case, &classified.thing) {
-        (Case::Intent, _) => Some(rules::Case::Intent),
-        (Case::Cut, _) => Some(rules::Case::Cut),
-        (Case::OpenQuestion, Thing::Question { path, .. }) => {
-            Some(rules::Case::Question { file: path.clone() })
+    let verdict = judge(db, agent, github, build, Purpose::Replay, item, Ok(class)).await?;
+    Ok(match verdict {
+        Judging::Answer(decision) => {
+            Judged::Answer(decision.answer, decision.note.unwrap_or_default())
         }
-        // A marked question stands in no file that its answer changes.
-        (Case::OpenQuestion, _) => None,
-        (Case::ProtectedPath, _) => Some(rules::Case::ProtectedPath),
-        (Case::Deploy, _) => Some(rules::Case::Deploy),
-        (Case::Retry, _) => Some(rules::Case::Retry),
-        (Case::Permission, _) => Some(rules::Case::Permission),
-    };
-    if let Some(ruled) = ruled {
-        let held = rules::holds(&ruled, own_repository, diff.as_ref().map(|d| &d.changes));
-        if !held.is_empty() {
-            return Ok(Judged::Open(format!("the rules leave it: {held:?}")));
-        }
-    }
-    if diff
-        .as_ref()
-        .is_some_and(|d| d.text.chars().nth(MAX_DIFF).is_some())
-    {
-        return Ok(Judged::Open("the diff is too large to be rated".into()));
-    }
-
-    let request = Request {
-        item,
-        classified,
-        diff,
-    };
-    Ok(match agent.decide(&request).await? {
-        Outcome::Proposal { text, .. } => match gate(&request.classified, &text) {
-            Ok((answer, note)) => Judged::Answer(answer, note),
-            Err(why) => Judged::Open(why),
-        },
-        Outcome::Refused(why) => Judged::Not(format!("the run was refused: {why}"), true),
+        Judging::Left(why) => Judged::Open(why),
+        Judging::Later(why) => Judged::Not(case, why, true),
     })
-}
-
-/// The gate of the pass: the answer and the note it would write, or why it writes none.
-fn gate(classified: &Classified, text: &str) -> Result<(String, String), String> {
-    let fields: Map<String, Value> =
-        serde_json::from_str(text).map_err(|e| format!("the proposal cannot be read: {e}"))?;
-    let field = |name: &str| fields.get(name).and_then(Value::as_str);
-    let words = |name: &str| {
-        field(name)
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned)
-    };
-    let case = classified.case;
-
-    let answer = field("answer").ok_or("the proposal has no answer")?;
-    let allowed = match case {
-        Case::Intent | Case::Cut | Case::ProtectedPath => [APPROVE, SEND_BACK].contains(&answer),
-        Case::Deploy => answer == APPROVE,
-        Case::Retry => answer == "retry",
-        Case::Permission => answer == "deny",
-        Case::OpenQuestion => answer != "cannot",
-    };
-    if !allowed || !classified.options.iter().any(|o| o == answer) {
-        return Err(format!(
-            "auto mode does not give the answer `{answer:.100}`"
-        ));
-    }
-    if matches!(case, Case::Deploy | Case::ProtectedPath) && field("data_loss") != Some("none") {
-        return Err("data loss is not ruled out".into());
-    }
-    if matches!(
-        case,
-        Case::Intent | Case::Cut | Case::ProtectedPath | Case::OpenQuestion
-    ) && field("changes_adr_or_str") != Some("no")
-    {
-        return Err("a change of an ADR or StR is not ruled out".into());
-    }
-    // `answer` is the option of a free-text question: its note is the answer.
-    let note = if [SEND_BACK, "deny", ANSWER].contains(&answer) {
-        words("note").ok_or_else(|| format!("`{answer}` has no note"))?
-    } else {
-        String::new()
-    };
-    words("why").ok_or("the proposal does not say why")?;
-    words("undo").ok_or("the proposal does not say how to undo it")?;
-    Ok((answer.to_owned(), note))
 }

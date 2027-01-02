@@ -164,7 +164,7 @@ pub fn follow_command(b42: &Path, run_id: i64) -> String {
 }
 
 /// What an interactive run's pane runs (ADR-0009): wait for the run's container, then attach to
-/// its Claude session. ASSUMPTION: detach keys ctrl-] (the default ctrl-p ctrl-q would eat
+/// its live chat. ASSUMPTION: detach keys ctrl-] (the default ctrl-p ctrl-q would eat
 /// ctrl-p in Claude's input).
 pub fn attach_command(run_id: i64) -> String {
     let name = format!("b42-run-{run_id}");
@@ -933,10 +933,10 @@ pub async fn running_runs(pool: &PgPool) -> Result<Vec<i64>> {
     .await?)
 }
 
-/// Running runs that are interactive (they have a Claude session id).
+/// Running runs that are stored as interactive (ADR-0069).
 pub async fn interactive_runs(pool: &PgPool) -> Result<Vec<i64>> {
     Ok(sqlx::query_scalar(
-        "select id from step_runs where status = 'running' and session_id is not null \
+        "select id from step_runs where status = 'running' and interactive \
          and story_id is null order by id",
     )
     .fetch_all(pool)

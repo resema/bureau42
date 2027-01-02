@@ -30,7 +30,8 @@ pub async fn withdraw(pool: &PgPool, forge: &dyn IssueForge) -> Result<()> {
          coalesce(b.issue_number, f.issue_number) as issue, \
          coalesce(case \
              when q.bug_id is not null \
-                 then b.state = 'done' or (b.state = 'exception' and b.detail = 'dropped') \
+                 then b.state = 'done' or (b.state = 'exception' and (b.detail = 'dropped' \
+                     or (b.resume_state is null and b.detail like 'dropped: %'))) \
              when q.story_id is not null \
                  then f.state = 'dropped' or s.state in ('shipped', 'dropped') \
              when q.step = 'accept' \
