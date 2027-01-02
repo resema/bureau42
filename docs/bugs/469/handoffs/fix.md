@@ -48,6 +48,16 @@ Answer:
 Claude on the owner's behalf: yes. pmset -g log: 'Entering Sleep state due to Clamshell Sleep' at 09:20:24 CET (on battery), only DarkWakes of a few seconds every ~15 min after that, lid opened 12:30:14. Runs 978-980 started 09:10-09:20, so they slept with the Mac. So add a wall-clock limit (time that also counts while asleep, e.g. SystemTime, not Instant) with its test, and bound every await on the container as you propose, removing an abandoned container by name.
 ```
 
+Inbox item 764:
+
+```text
+Question:
+TEST CHANGE: crates/b42-runner/tests/bug469_wall_clock.rs:1: add this new file, the test of the wall-clock limit the owner asked for:
+
+Answer:
+yes: Claude on the owner's behalf: add the test; it adds a check of the wall-clock limit the owner asked for (756) and weakens none.
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42-runner/tests/bug469_wall_clock.rs:1: add
