@@ -1,0 +1,142 @@
+[[story]]
+id = "cap-data"
+n = 1
+builds = ["SYS-221"]
+title = "Read bug_cap and store the cap and the bug slots"
+after = []
+paths = [
+    "crates/b42-bug/src/policy.rs",
+    "crates/b42-bug/tests/repo_policy.rs",
+    "crates/b42-store/src/slots.rs",
+    "crates/b42-store/src/lib.rs",
+    "crates/b42-store/migrations/*.sql",
+    "crates/b42-store/tests/slots.rs",
+    "crates/b42-store/tests/schema.rs",
+]
+spec = """
+`Policy` reads `bug_cap` from `bureau42.toml`: 2 when absent, refused below 1
+or when not a whole number, as `story_cap` (ASSUMPTION: key and default). One
+migration with the next free number adds `repos.bug_cap` (2 until written) and
+`step_runs.bug_slot` (false by default). New `b42_store::slots` (ADR-0083,
+arc42 05 "Bug slots"): write a repository's cap, read it, count its slots
+taken (rows `running` with `bug_slot`, of bugs of that repository), and say
+whether a slot is free, on a connection or transaction the caller gives.
+Done when tests show the parsing, the defaults and the count: ended runs, runs
+without `bug_slot` and other repositories' runs do not count.
+"""
+
+[[story]]
+id = "run-slot"
+n = 3
+builds = ["SYS-221", "SYS-222"]
+title = "Take a bug slot where a bug lane's run is recorded"
+after = ["cap-data"]
+paths = [
+    "crates/b42-runner/src/runner.rs",
+    "crates/b42-runner/src/spec.rs",
+    "crates/b42-runner/src/error.rs",
+    "crates/b42-runner/tests/bug_slot.rs",
+    "crates/b42-runner/tests/runner.rs",
+    "crates/b42-runner/tests/first_bug.rs",
+    "crates/b42-wire/src/agent.rs",
+    "crates/b42-wire/src/auto.rs",
+    "crates/b42-wire/tests/agent.rs",
+    "crates/b42-wire/tests/plan_login.rs",
+    "crates/b42-wire/tests/plan_login_kimi.rs",
+]
+changes_tests = [
+    "crates/b42-runner/tests/runner.rs::run_cli_codex_runs_take_nothing_from_claudes_window",
+    "crates/b42-runner/tests/first_bug.rs::f188_the_chosen_bugs_run_is_recorded_the_choice_is_gone_and_the_others_start",
+    "crates/b42-wire/tests/agent.rs::a_running_codex_run_is_estimated_and_holds_no_claude_run",
+    "crates/b42-wire/tests/plan_login.rs::parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_once",
+    "crates/b42-wire/tests/plan_login_kimi.rs::parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_once",
+]
+spec = """
+A `StepSpec` says whether the run takes a bug slot; `agent.rs` sets it for
+every bug lane run (reproduce, fix, merge of the default branch, approved test
+change), never for a feature's. `b42 step run` and the deciding run take none.
+`run_step` records such a run with `bug_slot` only while the repository has a
+free slot, and refuses any run of a bug that has a run `running`, by hand too
+(ASSUMPTION). Both are judged early before cloning and again in the
+reservation's transaction under the plan window's lock, after the plan window
+or budget, so those refusals keep their errors. In `agent.rs` both refusals
+are waits (`PlanWindowHeld`): no run row, failure, retry or Inbox item.
+Done when tests with the real `run_step` and a fake container runtime show: a
+third bug's run refused at cap 2 and started after one ends, cap 1, a second
+run of one bug refused, a manual run not counted, a refused run of the chosen
+bug keeping the choice, and of two reservations for one last slot only one
+recorded.
+The changed tests in `runner.rs` and `agent.rs` start a run beside a `running`
+one of the same bug: put the run in flight on another bug, and keep what they
+show about the window. Those in `plan_login.rs` and `plan_login_kimi.rs` start
+three runs of one bug at once: give each run its own bug, and keep what they
+show about the plan window. The changed test in `first_bug.rs` runs the other
+bug while it has a run `running`: set the repository's `bug_cap` to 1 and the
+row in flight to `bug_slot`, so that the feature run before the chosen bug's
+run starts because no slot is free, and end the row in flight, after showing
+it was not touched, before the other bug's run.
+"""
+
+[[story]]
+id = "lane-tasks"
+n = 4
+builds = [
+    "SYS-112",
+    "SYS-220",
+    "SYS-221",
+    "SYS-222",
+    "SYS-223",
+    "SYS-224",
+    "SYS-225",
+    "SYS-226",
+]
+title = "Run up to bug_cap bug steps side by side in the bug lane"
+after = ["run-slot"]
+paths = [
+    "crates/b42-wire/src/daemon.rs",
+    "crates/b42-bug/src/lane.rs",
+    "crates/b42-store/src/first.rs",
+    "crates/b42-store/tests/first.rs",
+    "crates/b42-runner/tests/first_bug.rs",
+    "crates/b42-wire/tests/daemon.rs",
+    "crates/b42-wire/tests/bug_slots.rs",
+    "crates/b42-wire/tests/bug423.rs",
+    "crates/b42-wire/tests/first_lane.rs",
+    "crates/b42-acceptance/tests/f441.rs",
+    "crates/b42-acceptance/Cargo.toml",
+    "Cargo.lock",
+]
+changes_tests = [
+    "crates/b42-wire/tests/daemon.rs::bug143_a_new_issue_is_recorded_while_a_step_of_the_repo_runs",
+    "crates/b42-store/tests/first.rs::f188_the_choice_does_not_hold_while_the_bug_has_a_running_run",
+    "crates/b42-store/tests/first.rs::f188_it_waits_for_the_running_step_of_another_bug_of_its_repository",
+    "crates/b42-runner/tests/first_bug.rs::a_bug_put_first_holds_no_story_run_while_another_bugs_step_runs",
+]
+spec = """
+The lane run works in rounds as in arc42 06 "Bug steps run side by side": a
+round at its start, at each daemon pass and when a step task ends. A tick that
+may run an agent step gets a task of its own (spawned, in a `JoinSet`), at most
+`bug_cap` at once, the chosen bug first, then by age; other ticks run in the
+round. The lane reads `bug_cap` from the default branch and writes
+`repos.bug_cap` before it starts a step; if it cannot be read it goes by the
+stored value. No pooled connection or transaction stays open across a run.
+No two tasks for one bug; the lane run waits for every task, also after an
+error. ASSUMPTION: while the chosen bug's task is going and the choice still
+names it, no other task starts, so its step is asked for first (the existing
+`first_lane.rs` tests stay as they are and green). Update the module comment.
+With the lane side by side, the bug put first is judged by slots (ADR-0083
+decision 5): `first::holds` (feature runs) holds while the chosen bug is
+`recorded` or `red`, has no run `running` and its repository has a free slot
+by `slots`, other bug steps running or not; with all `repos.bug_cap` slots
+taken it does not. `holds_bugs` stays. `waits_for` names `Wait::OtherBug` only
+when no slot is free; the other waits and their order stay. Only a `running`
+row with `bug_slot` takes a slot.
+Done when every scenario of the acceptance demo in `feature.md` passes in
+`f441.rs`, and tests show: a slot that frees is used while the other step goes
+on, two long steps of one repository leave the pool free (#423), and
+`bug_cap = 1` runs one bug step at a time. Store tests and `run_step` tests,
+with slots set by SQL, show: one slot of two taken holds a story run and names
+no other bug; both taken lets the story run start, still refuses another bug's
+run and keeps the choice. The changed tests never record a second run of a bug
+that has a run `running` (SYS-222).
+"""

@@ -410,10 +410,11 @@ owner      b42            Postgres            feature lanes     bug lane
    a failing intake cannot leave it unticked.
 4. Recording its run deletes the choice. The others start as before.
 
-A lane run of that repository that is in another bug's step finishes it first.
-The chosen bug is taken on the next lane run at the latest. Until that step
-ends, the choice holds no feature's run, only those of other bugs
-(`ASSUMPTION`, owner 2027-01-01, #442).
+With a free bug slot, other bug steps of the repository do not delay it: the
+next round of the bug lane starts it (see "Bug steps run side by side"). With
+all slots taken it waits for the first to free and stops none. Meanwhile the
+choice holds no feature's run, only those of other bugs (owner, 2027-01-02,
+relayed by Claude, #442; ADR-0083).
 
 ## The chosen bug waits for CI
 
@@ -427,6 +428,48 @@ The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
 `done` (its test is green already) or `exception`, or the tick failed for
 another reason than a wait, as with an unreadable `bureau42.toml`. The bug
 lane deletes the choice and the daemon log says which bug and why.
+
+## Bug steps run side by side (#441)
+
+```text
+daemon pass     bug lane              step tasks            Postgres
+     |-- wake ----->|-- write bug_cap ------------------------->|
+     |              |-- start #1 -------->|-- record, slot 1 -->|
+     |              |-- start #2 -------->|-- record, slot 2 -->|
+     |-- wake ----->|   #3 has no slot    |                     |
+     |              |<-- #1 ends ---------|                     |
+     |              |-- start #3 -------->|-- record, slot ---->|
+```
+
+The lane run of a repository works in rounds, under its lane lock as before. A
+round starts when the lane run starts, at each daemon pass and when a step task
+ends.
+
+1. If the chosen bug is of this repository and can run no step any more, delete
+   the choice.
+2. Take the chosen bug, if it is of this repository and has no task, and tick
+   it as in step 5 or 6. This comes before intake.
+3. Intake. A failed intake is logged and the round goes on
+   (`ASSUMPTION`).
+4. Take the other open bugs that have no task, by age.
+5. A tick that may run an agent step gets a task of its own, while fewer than
+   `bug_cap` tasks are going. It may run one when the bug has no undo to carry
+   out and is `recorded`, `red`, `queued` with neither a queue entry nor a merge
+   commit, or `green` with a test change pending. Before the first such task of
+   a round, read `bug_cap` and write it to `repos.bug_cap`.
+6. Every other tick runs in the round itself.
+
+A task does one tick and ends. A bug whose tick did not advance is not ticked
+again before the next daemon pass, and a bug gets at most 8 ticks between two
+passes, so a waiting or failing bug cannot spin. A bug has at most one task, and
+only a bug without one is ticked, so its steps never overlap (SYS-222). The lane
+run ends when no task is going and no bug is left to tick. It waits for every
+task, also after an error; none is cut off in the middle of a tick.
+
+If `bug_cap` cannot be read, the lane goes by `repos.bug_cap` and the tick fails
+as it does today. The number of tasks only keeps the order; the bound is the
+slot, judged in `run_step`. A task can outlive its run by the push of its
+result, so the next step can start a moment after the slot is free.
 
 ## A step run starts on its CLI (F190)
 
@@ -462,8 +505,9 @@ pass         lane or scheduler        runner                  Postgres
  |                |                       |-- insert, run ------->|
 ```
 
-The bug sweep goes on to the next bug after a wait. A lane still runs one agent
-step at a time, so a running step there delays the next one of either CLI.
+The bug lane goes on to the next bug after a wait. It runs up to `bug_cap`
+steps side by side (see "Bug steps run side by side"), so running steps delay
+the next bug step, of either CLI, only when all bug slots are taken.
 
 ## The scheduler starts stories
 
@@ -625,13 +669,17 @@ no longer lists, as for any thing that cleared.
 
 ## A step runs on the routed CLI (#230)
 
-All of this is `ASSUMPTION`.
+The owner, 2026-12-28 (ADR-0079): "the run pane is the live agent chat in the
+container, typed into directly, for every agent; no vendor lock-in". All else
+here is `ASSUMPTION`.
 
 1. The lane's step is routed to an adapter with its model and effort, from the
    settings or the adapter's defaults.
 2. The runner sets the mode: interactive only if it is asked for and the
-   adapter can, else headless. For an adapter without interactive mode that is
-   no error (SYS-164).
+   adapter can, else headless. Headless is a fallback for an adapter that has
+   no live chat yet, and no error (SYS-164). The deciding run stays headless
+   (ADR-0036). The mode is stored in `step_runs.interactive`; the runtime is
+   told it, and runner and panes read it, never the presence of a session id.
 3. It judges the holds. A CLI billed per token is judged by its money budget
    (F190). Another one is judged by its own plan window if it has usage
    readings, else by neither (ADR-0070). Deploy hold, a bug put first and this
@@ -639,12 +687,15 @@ All of this is `ASSUMPTION`.
 4. It records the run with agent, mode and, if the adapter takes one, a chosen
    session id. It builds `Launch`; allowed hosts come from the adapter
    (F184 dropped by the owner, 2026-12-30; not built).
-5. Headless: it reads standard output through the decoder. A `Session` event
-   fills the row's session id if it has none.
-6. Interactive: it reads the file `transcript` names. Without a chosen id the
-   adapter finds the session in the run's own home, which holds only that one.
-   Permission requests are watched only if the adapter has prompts, status
-   line readings only if it names a file.
+5. Headless: it reads standard output through the decoder. The run pane
+   follows it. For an adapter with no live chat the pane's first line says so,
+   and that the view is read only.
+6. Interactive: the run pane attaches to the container, and the runner reads
+   the file `transcript` names. Without a chosen id the adapter finds the
+   session in the run's own home, which holds only that one. Permission
+   requests are watched only if the adapter has prompts, status line readings
+   only if it names a file. In either mode a `Session` event fills the row's
+   session id if it has none.
 7. It ends the run. A billed run records its dollars as F190 does.
    `plan_usage` is null for it and without usage readings.
 

@@ -99,7 +99,7 @@ pub async fn load_wanted(pool: &PgPool) -> Result<Vec<Want>> {
     for f in &features {
         let id: i64 = f.try_get("id")?;
         let runs = sqlx::query(
-            "select id, status, session_id is not null as interactive, \
+            "select id, status, interactive, \
                     ended_at is not null and ended_at > now() - make_interval(mins => $2) \
                         as recent \
              from step_runs where feature_id = $1 and story_id is not null order by id",
