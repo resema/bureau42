@@ -65,8 +65,9 @@ const ADR_OR_STR_FILES: &[&str] = &[
 
 const MIGRATION_FILES: &[&str] = &["crates/*/migrations/**"];
 
-/// Every glob of `ask` in `bureau42.toml` (owner, 2026-12-30): auto mode never approves a change
-/// to a protected path, its own rules included.
+/// Every glob of `ask` in `bureau42.toml` (owner, 2026-12-30) but the ADRs and the stakeholder
+/// requirements, which wait under their own rule (`ADR_OR_STR_FILES`): auto mode never approves a
+/// change to a protected path, its own rules included.
 const PROTECTED_FILES: &[&str] = &[
     // CI, the policy and the rules for agents.
     "bureau42.toml",
