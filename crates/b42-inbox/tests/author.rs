@@ -16,7 +16,7 @@ impl Notifier for Quiet {
 async fn setup() -> (TestSchema, PgPool) {
     let schema = TestSchema::create("inbox_author").await;
     let pool = PgPoolOptions::new()
-        .max_connections(3)
+        .max_connections(2)
         .connect(&schema.url)
         .await
         .unwrap();
@@ -101,6 +101,7 @@ async fn sys95_sys10_an_answer_carries_its_author_and_the_first_one_wins() {
         row(&pool, b).await,
         (Some("approve".into()), None, "owner".into(), true)
     );
+    drop(conn);
     pool.close().await;
 }
 
@@ -130,6 +131,7 @@ async fn sys95_bureau42_answers_under_the_same_rules_as_the_owner() {
         .unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(row(&pool, id).await.0, None);
+    drop(conn);
     pool.close().await;
 }
 
@@ -160,6 +162,7 @@ async fn sys95_an_item_view_says_who_answered() {
     assert!(!line(a).contains("the owner"), "{}", line(a));
     assert!(line(b).contains("the owner"), "{}", line(b));
     assert!(!line(b).contains("bureau42"), "{}", line(b));
+    drop(conn);
     pool.close().await;
 }
 
