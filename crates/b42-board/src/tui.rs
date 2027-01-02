@@ -25,6 +25,28 @@ use std::time::{Duration, Instant};
 
 pub const REFRESH: Duration = Duration::from_secs(2);
 
+/// How the message of a failed refresh begins; the next good one takes it away.
+pub(crate) const REFRESH_FAILED: &str = "refresh failed";
+
+/// What a pane says when a load failed at `at` (`HH:MM`).
+fn refresh_failed(at: &str, error: &anyhow::Error) -> String {
+    format!("{REFRESH_FAILED} at {at}: {error:#}")
+}
+
+/// The time now as `HH:MM` in the host time zone. Not asked of the database:
+/// that is what may be out of reach.
+fn clock() -> String {
+    // SAFETY: `time` accepts a null pointer, `localtime_r` gets two valid
+    // ones, and `tm` is plain data for which all zeroes is a value.
+    let tm = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
+    format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
+}
+
 /// What the loop needs of a pane.
 pub trait Pane {
     type Data;
@@ -317,7 +339,7 @@ fn event_loop<P: Pane>(
         if last.elapsed() >= REFRESH {
             match load() {
                 Ok(d) => pane.set_data(d),
-                Err(e) => pane.set_error(Some(format!("refresh failed: {e:#}"))),
+                Err(e) => pane.set_error(Some(refresh_failed(&clock(), &e))),
             }
             last = Instant::now();
         }
@@ -353,6 +375,28 @@ mod tests {
     use crate::{demo, plan_render, prs_render, render, steps_render};
 
     const SIZES: [(u16, u16); 2] = [(60, 30), (40, 30)];
+
+    #[test]
+    fn a_failed_refresh_says_when() {
+        let error = anyhow::anyhow!("pool timed out");
+        assert_eq!(
+            super::refresh_failed("16:25", &error),
+            "refresh failed at 16:25: pool timed out"
+        );
+        let now = super::clock();
+        assert_eq!(now.len(), 5, "{now}");
+        assert_eq!(&now[2..3], ":", "{now}");
+    }
+
+    #[test]
+    fn a_good_refresh_takes_the_failure_off_the_prs_pane() {
+        use super::Pane;
+        let mut app = crate::prs::PrsApp::new(demo::prs());
+        Pane::set_error(&mut app, Some("refresh failed at 16:25: timeout".into()));
+        assert!(app.message.is_some());
+        Pane::set_data(&mut app, demo::prs());
+        assert_eq!(app.message, None);
+    }
 
     #[test]
     fn shift_j_and_k_scroll_while_lowercase_j_and_k_select() {
