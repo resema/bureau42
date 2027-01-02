@@ -2,32 +2,26 @@
 
 ## State
 
-- Reproduced in `crates/b42-wire/tests/bug464.rs`. With a step budget of
-  8,000,000, a Check run that uses 2,126,207 tokens fails with "token budget
-  of 8000000 used up (2126207 tokens)", the text of Inbox 740.
-- Cause: `AgentRunner::execute_past` (`crates/b42-wire/src/agent.rs`) caps the
-  Check step at `CHECK_BUDGET_TOKENS` (2,000,000, `b42-runner/src/spec.rs`).
-  The runner refuses on that cap, but the message prints
-  `self.budget_tokens`, the uncapped budget of the other steps.
-- So the usage number is right and the budget number is wrong. The 2,000,000
-  budget really was used up.
-- `a_check_step_over_its_budget_is_refused_naming_that_budget` fails.
-- `a_check_step_below_its_budget_is_not_refused` passes.
-- `-p b42-wire -p b42d -p b42-acceptance`: 291 tests, 290 passed, only the
-  new failing one failed. It needed `cargo build --workspace` first.
-- Clippy on the new test and `cargo fmt --all --check` are clean.
-- `CARGO_HOME` (`/home/claude/.cargo`) was not readable, so cargo ran with
-  `CARGO_HOME=/tmp/cargo-home`.
-- The bug is not fixed.
+- Changed `crates/b42-wire/tests/bug464.rs` as approved in inbox item 751,
+  and nothing else in the code:
+  - The import of `CHECK_BUDGET_TOKENS` is dropped.
+  - The below-budget test uses `STEP_BUDGET - 1`.
+  - The over-budget test uses 8,126,207 tokens and expects "token budget of
+    8000000 used up (8126207 tokens)".
+  - The comment at lines 1-2 no longer speaks of a smaller Check budget.
+- The fix is already in this tree (see `fix.md`). Both tests in `bug464`
+  pass, and `cargo fmt --all --check` is clean.
+- Not run: the rest of the workspace tests, and clippy.
+- Cargo ran with `CARGO_HOME=/tmp/cargo-home`.
+- The file has two tests: 7,999,999 tokens (not refused) and 8,126,207
+  (refused). The answer on 751 speaks of "all three checks: below, just
+  below, and over". No test uses the reported 2,126,207 tokens any more. I
+  added none, as only the listed changes were asked for.
 
 ## Assumptions
 
-- ASSUMPTION: the run behind Inbox 740 had a step budget of 8,000,000, as the
-  message says, and the Check cap of 2,000,000 applied.
-- ASSUMPTION: the Check cap stays, so "its budget" in the expected behaviour
-  means 2,000,000. The test expects that number in the message.
-- ASSUMPTION: a test through `AgentRunner` with a fake container counts as the
-  "unit test" the issue asks for; the message is built there.
+- ASSUMPTION: "use 8,126,207 tokens" and the expected text are meant as
+  literals in the test, not built from `STEP_BUDGET`.
 
 ## Owner answers
 
@@ -35,21 +29,39 @@ Inbox item 743:
 
 ```text
 Question:
-Should the Check step keep its cap of 2,000,000 tokens? A run with 2,126,207 was over it and the cut went to you unchecked. Options: keep it (only the message is fixed), raise it, or let Check use the step budget (8,000,000). The last two change the expected number in the test.
+Should the Check step keep its cap of 2,000,000 tokens? A run with
+2,126,207 was over it and the cut went to you unchecked. Options: keep it
+(only the message is fixed), raise it, or let Check use the step budget
+(8,000,000). The last two change the expected number in the test.
 
 Answer:
-Owner (relayed by Claude), 2027-01-02: Check uses the step budget (8,000,000), the same as every other step. Remove the separate CHECK_BUDGET_TOKENS cap (and its ASSUMPTION), and update the test's expected number. Also fix the message to name the budget the run was held to. Why: 11 of 92 Check runs in 14 days were refused at 2 M (max 2.15 M) and went to the owner unchecked.
+Owner (relayed by Claude), 2027-01-02: Check uses the step budget
+(8,000,000), the same as every other step. Remove the separate
+CHECK_BUDGET_TOKENS cap (and its ASSUMPTION), and update the test's
+expected number. Also fix the message to name the budget the run was held
+to. Why: 11 of 92 Check runs in 14 days were refused at 2 M (max 2.15 M)
+and went to the owner unchecked.
+```
+
+Inbox item 751:
+
+```text
+Question:
+TEST CHANGE: crates/b42-wire/tests/bug464.rs:9: drop the import of
+`CHECK_BUDGET_TOKENS`; at line 75 use `STEP_BUDGET - 1`; at line 81 use
+8,126,207 tokens; at line 86 expect "token budget of 8000000 used up
+(8126207 tokens)"; reword the comment at lines 1-2, as Check has no smaller
+budget any more. The usage has to change too: with only the expected number
+updated, 2,126,207 tokens is under the budget and nothing is refused.
+
+Answer:
+yes: Claude on the owner's behalf: change the test as proposed. It follows
+the owner's answer on 743 (Check uses the 8,000,000 step budget) and keeps
+all three checks: below, just below, and over the budget with the message
+naming the budget held to.
 ```
 
 ## Next
 
-- Fix: name the budget the run was held to (`spec.budget_tokens` after the
-  cap) in the message, not `self.budget_tokens`.
-- `Usage::total_tokens` counts cache reads and writes too, so 2,000,000 is
-  reached sooner than input plus output alone would suggest.
-- ADR-0011 gives Check "its own token budget" without a number. The 2,000,000
-  is marked `ASSUMPTION` in `spec.rs`, to be measured.
-- QUESTION: Should the Check step keep its cap of 2,000,000 tokens? A run
-  with 2,126,207 was over it and the cut went to you unchecked. Options: keep
-  it (only the message is fixed), raise it, or let Check use the step budget
-  (8,000,000). The last two change the expected number in the test.
+- No code change is left for the Fix step from this test change: `bug464`
+  compiles and passes against the fix already made.

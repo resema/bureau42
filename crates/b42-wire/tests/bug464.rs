@@ -1,12 +1,11 @@
-//! #464: a Check step over its own, smaller budget was reported with the budget of the other
-//! steps ("token budget of 8000000 used up (2126207 tokens)").
+//! #464: a Check step is held to the step budget, like every other step, and a refusal names
+//! the budget the run was held to.
 
 mod common;
 
 use b42_agent_claude::ClaudeAgent;
 use b42_bug::ports::*;
 use b42_runner::fake::{FakeRuntime, FakeToken};
-use b42_runner::spec::CHECK_BUDGET_TOKENS;
 use b42_wire::agent::AgentRunner;
 use common::*;
 use std::sync::Arc;
@@ -72,18 +71,18 @@ async fn check_using(name: &str, tokens: u64) -> StepStatus {
 
 #[tokio::test]
 async fn a_check_step_below_its_budget_is_not_refused() {
-    let status = check_using("bug464-below", CHECK_BUDGET_TOKENS - 1).await;
+    let status = check_using("bug464-below", STEP_BUDGET - 1).await;
     assert_eq!(status, StepStatus::Succeeded);
 }
 
 #[tokio::test]
 async fn a_check_step_over_its_budget_is_refused_naming_that_budget() {
-    let status = check_using("bug464-above", 2_126_207).await;
+    let status = check_using("bug464-above", 8_126_207).await;
     assert_eq!(
         status,
         StepStatus::Failed {
             reason: FailReason::Budget,
-            detail: format!("token budget of {CHECK_BUDGET_TOKENS} used up (2126207 tokens)"),
+            detail: "token budget of 8000000 used up (8126207 tokens)".into(),
         }
     );
 }
