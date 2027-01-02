@@ -215,6 +215,29 @@ pub fn commit_infos(dir: &Path, commits: &[b42_runner::Commit]) -> Result<Vec<p:
         .collect()
 }
 
+/// How many other runs overlapped the ended run `run_id`, and for how many seconds of it at
+/// least one of them ran. A row that never got an end counts only while it is `running`.
+async fn beside(pool: &PgPool, run_id: i64) -> sqlx::Result<(i64, f64)> {
+    sqlx::query_as(
+        "with me as ( \
+             select id, tstzrange(started_at, ended_at) as span from step_runs where id = $1 \
+         ), others as ( \
+             select tstzrange(s.started_at, coalesce(s.ended_at, \
+                        case when s.status = 'running' then 'infinity' else s.started_at end)) \
+                    * me.span as span \
+             from step_runs s, me where s.id <> me.id \
+         ) \
+         select count(*), coalesce(( \
+             select sum(extract(epoch from upper(u) - lower(u))) \
+             from unnest((select range_agg(span) from others)) as u \
+         ), 0)::float8 \
+         from others where not isempty(span)",
+    )
+    .bind(run_id)
+    .fetch_one(pool)
+    .await
+}
+
 impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
     /// Run one step with this runtime (the trait impl below fixes Docker).
     pub async fn execute(&self, req: &p::StepRequest) -> Result<p::StepResult> {
@@ -370,10 +393,29 @@ impl<R: ContainerRuntime, T: TokenSource> AgentRunner<R, T> {
                         o.usage.total_tokens()
                     ),
                 ),
-                Some("timeout") => (
-                    p::FailReason::Timeout,
-                    format!("the step ran longer than {} s", self.timeout.as_secs()),
-                ),
+                Some("timeout") => {
+                    // #459: what is needed to tell why, before anyone changes the limit.
+                    let committed = if o.commits.is_empty() {
+                        "it had not committed"
+                    } else {
+                        "it had committed"
+                    };
+                    // A failed read must not lose the timeout itself.
+                    let beside = match beside(&self.pool, o.run_id).await {
+                        Ok((0, _)) => "no other run ran beside it".to_owned(),
+                        Ok((runs, secs)) => format!(
+                            "other runs beside it: {runs}, for {secs:.0} s of its time in total"
+                        ),
+                        Err(e) => format!("the runs beside it could not be read: {e}"),
+                    };
+                    (
+                        p::FailReason::Timeout,
+                        format!(
+                            "the step ran longer than {} s; {committed}; {beside}",
+                            self.timeout.as_secs()
+                        ),
+                    )
+                }
                 _ => (
                     p::FailReason::AgentError,
                     match &o.agent_error {
