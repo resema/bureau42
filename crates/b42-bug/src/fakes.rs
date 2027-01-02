@@ -213,6 +213,8 @@ pub struct FakeState {
     pub main_ci: CiStatus,
     /// `main_ci_status` of one sha, where it differs from `main_ci`.
     pub main_ci_at: HashMap<String, CiStatus>,
+    /// The sha of every `restart_ci`, in order.
+    pub restarted: Vec<String>,
     /// The JUnit cases of every green run; `None`: there is no report.
     pub ci_cases: Option<Vec<TestCase>>,
     /// [`CodeHost::test_report`] of one sha. Without an entry: the tests of `main_suite`, plus
@@ -293,6 +295,7 @@ impl Default for Fake {
                 ci: HashMap::new(),
                 main_ci: ci_green(),
                 main_ci_at: HashMap::new(),
+                restarted: vec![],
                 ci_cases: None,
                 reports: HashMap::new(),
                 main_suite: Vec::new(),
@@ -652,6 +655,11 @@ impl CodeHost for Fake {
 
     async fn main_ci_status(&self, _repo: &RepoRef, sha: &str) -> Result<CiStatus> {
         Ok(self.with(|s| s.main_ci_at.get(sha).unwrap_or(&s.main_ci).clone()))
+    }
+
+    async fn restart_ci(&self, _repo: &RepoRef, sha: &str) -> Result<()> {
+        self.with(|s| s.restarted.push(sha.into()));
+        Ok(())
     }
 }
 
