@@ -223,6 +223,8 @@ struct Calls {
 #[derive(Default)]
 struct FakeUndo {
     calls: Mutex<Calls>,
+    /// The files a re-apply leaves in conflict; none: it applies.
+    conflicts: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -270,6 +272,9 @@ impl UndoHost for FakeUndo {
             .unwrap()
             .reapplied
             .push((branch.into(), head.into()));
+        if let Some(files) = self.conflicts.lock().unwrap().as_deref() {
+            anyhow::bail!("Conflict in: {files}");
+        }
         Ok(())
     }
 }
@@ -977,6 +982,42 @@ async fn f179_undo_of_a_story_retry_merged_reverts_what_the_rerun_merged_and_ask
 
     w.build_asked_again(first).await;
     assert_eq!(w.story("writer").await.merge_sha, None);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn bug461_a_conflicting_reapply_is_asked_once_and_not_retried() {
+    let w = world("building").await;
+    let decision = open_undo_before_button(&w).await;
+    *w.undo.conflicts.lock().unwrap() = Some(CODE_FILE.into());
+    // The revert is published, then merged.
+    w.settle().await;
+    assert_eq!(w.undo_state(decision).await, "reverting");
+    sqlx::query("update queue_entries set state = 'merged', merged_sha = $2 where branch = $1")
+        .bind(format!("undo/{decision}"))
+        .bind(merge_sha(REVERT_PR))
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+
+    // A tick that fails is tried again on the next pass, as the daemon does.
+    for _ in 0..10 {
+        let _ = w.lane.tick(w.feature, "writer").await;
+    }
+
+    assert_eq!(
+        w.undo.calls.lock().unwrap().reapplied.len(),
+        1,
+        "the re-apply is not tried again while the question is open"
+    );
+    let items = w.open_items().await;
+    assert_eq!(items.len(), 1, "one item is raised");
+    let item = &items[0];
+    assert_eq!(item.kind, "exception");
+    let text = format!("{}\n{}", item.title, item.body);
+    for named in ["writer", BRANCH, CODE_FILE] {
+        assert!(text.contains(named), "{named} is not named: {text}");
+    }
     w.db.drop().await;
 }
 
