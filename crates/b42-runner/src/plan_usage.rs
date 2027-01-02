@@ -22,13 +22,25 @@ pub enum Refresh {
     Failed(String),
 }
 
+/// Whether the runs of `agent` are held by a plan window of its own: it has usage readings and
+/// a query to read them with, is not billed per token (that is asked first) and does not count
+/// its runs instead.
+pub fn has_window(agent: &dyn AgentCli) -> bool {
+    let caps = agent.capabilities();
+    agent.run_window().is_none()
+        && !caps.billed_per_token
+        && caps.usage_readings
+        && agent.usage_query().is_some()
+}
+
 /// Ask for the usage when it is due. One caller at a time, so an expired reading is read once.
 pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
     let Some(query) = agent.usage_query() else {
         return Ok(Refresh::NotDue);
     };
+    let id = agent.id().0;
     let mut tx = pool.begin().await?;
-    if !usage::read_due(&mut tx).await? {
+    if !usage::read_due_for(&mut tx, id).await? {
         return Ok(Refresh::NotDue);
     }
     let read = match ask(&query, TIMEOUT).await {
@@ -36,7 +48,7 @@ pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
             // A savepoint: a reading that cannot be stored (an unknown time zone) leaves the
             // transaction usable for the reason.
             let mut save = tx.begin().await?;
-            match record(&mut save, &u).await {
+            match record(&mut save, id, &u).await {
                 Ok(()) => save.commit().await.map_err(Into::into),
                 Err(e) => {
                     save.rollback().await?;
@@ -50,7 +62,7 @@ pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
         Ok(()) => Refresh::Read,
         Err(e) => {
             let why = format!("{e:#}");
-            usage::record_read_failure(&mut tx, &why).await?;
+            usage::record_read_failure_for(&mut tx, id, &why).await?;
             Refresh::Failed(why)
         }
     };
@@ -59,14 +71,14 @@ pub async fn refresh(pool: &PgPool, agent: &dyn AgentCli) -> Result<Refresh> {
 }
 
 /// Record what was read as a reading, like one of a run.
-async fn record(conn: &mut PgConnection, u: &PlanUsage) -> Result<()> {
+async fn record(conn: &mut PgConnection, agent: &str, u: &PlanUsage) -> Result<()> {
     let now = usage::db_now(conn).await?;
     let seven_day = match &u.seven_day {
         Some(w) => Some(limit(conn, w).await?),
         None => None,
     };
     if !u.five_hour.resets.is_named() {
-        return usage::record_unused_reading(conn, now, seven_day).await;
+        return usage::record_unused_reading_for(conn, agent, now, seven_day).await;
     }
     let five_hour = limit(conn, &u.five_hour).await?;
     // A time already past would leave no current reading, and every pass would ask again.
@@ -79,7 +91,7 @@ async fn record(conn: &mut PgConnection, u: &PlanUsage) -> Result<()> {
         five_hour: Some(five_hour),
         seven_day,
     };
-    usage::record_reading_on(conn, None, &reading).await
+    usage::record_reading_on_for(conn, agent, &reading).await
 }
 
 async fn limit(conn: &mut PgConnection, w: &UsageWindow) -> Result<RawLimit> {

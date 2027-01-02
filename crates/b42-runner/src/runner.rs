@@ -166,6 +166,7 @@ pub fn refused(g: usage::Guard) -> anyhow::Error {
         return RunnerError::UsageLimit(hold).into();
     }
     RunnerError::UsageGuard {
+        agent: g.window.agent.clone(),
         used_pu: g.window.used_pu,
         window_pu: g.window.window_pu,
         share: g.window.share(),
@@ -284,10 +285,11 @@ fn spent_usd(price: Option<Price>, usage: &Usage) -> Option<f64> {
     })
 }
 
-/// `run_step` with the plan window size given (SYS-38). A CLI billed per token asks only its
-/// budget, not the plan window ([`RunnerError::Budget`], SYS-120); for the others, with no
-/// current reading of the plan usage it is read first ([`plan_usage::refresh`]). A window that the runs in flight and this
-/// one would take to its limit (85 % by default) or more, or one that cannot be read, refuses
+/// `run_step` with the plan window size given (SYS-38). A limit the run's CLI reported holds its
+/// runs ([`RunnerError::UsageLimit`]). A CLI billed per token then asks only its budget, not a
+/// plan window ([`RunnerError::Budget`], SYS-120); one without usage readings asks neither. For
+/// the others, with no current reading of their plan usage it is read first
+/// ([`plan_usage::refresh`]). A window that the runs in flight and this one would take to its limit (85 % by default) or more, or one that cannot be read, refuses
 /// the run with [`RunnerError::UsageGuard`] ([`usage::guard`]): before anything is cloned, and
 /// again, atomically, when the run is recorded. Runs already in flight are not touched.
 pub async fn run_step_with_window<R: ContainerRuntime, T: TokenSource>(
@@ -345,27 +347,34 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     judge_first(&mut *pool.acquire().await?, &req.spec, waiting_first).await?;
     let window = agent.run_window();
     let billed = window.is_none() && agent.capabilities().billed_per_token;
-    if billed {
-        let mut tx = pool.begin().await?;
-        let early = judge_budget(&mut tx, agent, &req.spec).await?;
-        tx.rollback().await?;
-        // A step that ran before may have this very input: the clone tells, and that refusal
-        // comes before the budget's.
-        if let budget::Judgment::Wait(why) = early
-            && !ran_before(pool, &req.spec).await?
-        {
-            return Err(RunnerError::Budget(why).into());
-        }
-    } else if let Some(limit) = window {
-        if let Some(why) = usage::judge_runs(&mut *pool.begin().await?, agent.id().0, limit).await?
-        {
-            return Err(RunnerError::Budget(why).into());
-        }
-    } else {
+    let id = agent.id().0;
+    let read = plan_usage::has_window(agent);
+    if read {
         plan_usage::refresh(pool, agent).await?;
-        let early = usage::guard(&mut *pool.begin().await?, window_pu, step).await?;
+        let early = usage::guard_for(&mut *pool.begin().await?, id, window_pu, step).await?;
         if early.held() {
             return Err(refused(early));
+        }
+    } else {
+        if let Some(limit) = window
+            && let Some(why) = usage::judge_runs(&mut *pool.begin().await?, id, limit).await?
+        {
+            return Err(RunnerError::Budget(why).into());
+        }
+        if let Some(hold) = usage::limit_hold_for(pool, id).await? {
+            return Err(RunnerError::UsageLimit(hold).into());
+        }
+        if billed {
+            let mut tx = pool.begin().await?;
+            let early = judge_budget(&mut tx, agent, &req.spec).await?;
+            tx.rollback().await?;
+            // A step that ran before may have this very input: the clone tells, and that
+            // refusal comes before the budget's.
+            if let budget::Judgment::Wait(why) = early
+                && !ran_before(pool, &req.spec).await?
+            {
+                return Err(RunnerError::Budget(why).into());
+            }
         }
     }
     // SYS-9 A: what the owner typed into the latest run of this step is part of this run's
@@ -446,9 +455,18 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
     };
     // The row is the run's reservation: judged and written in one transaction.
     let mut tx = pool.begin().await?;
-    // The budget or the guard, for a billed or another CLI. A billed run gets its price and
-    // the spend expected of it.
-    let room: Result<Option<(Price, f64)>> = if billed {
+    // A reported limit, then the budget or the guard. A billed run gets its price and the spend
+    // expected of it.
+    let limited = if read {
+        Ok(None)
+    } else {
+        usage::limit_guard(&mut tx, id).await
+    };
+    let room: Result<Option<(Price, f64)>> = if let Err(e) = limited {
+        Err(e)
+    } else if let Ok(Some(hold)) = limited {
+        Err(RunnerError::UsageLimit(hold).into())
+    } else if billed {
         match judge_budget(&mut tx, agent, spec).await {
             Ok(budget::Judgment::Start {
                 price,
@@ -474,12 +492,14 @@ async fn run_judged<R: ContainerRuntime, T: TokenSource>(
             Ok(Some(why)) => Err(RunnerError::Budget(why).into()),
             Err(e) => Err(e),
         }
-    } else {
-        match usage::guard(&mut tx, window_pu, step).await {
+    } else if read {
+        match usage::guard_for(&mut tx, id, window_pu, step).await {
             Ok(g) if !g.held() => Ok(None),
             Ok(g) => Err(refused(g)),
             Err(e) => Err(e),
         }
+    } else {
+        Ok(None)
     };
     // Both take the lock a deploy sets its hold under, a pause is set under, and
     // `first::choose` its choice: read all after it.
@@ -740,7 +760,7 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
             .then(|| PermissionWatch::new(agent, run_id, &home_dir));
         let mut rates = agent
             .plan_reading_file()
-            .filter(|_| caps.usage_readings)
+            .filter(|_| caps.usage_readings && !caps.billed_per_token)
             .map(|f| RateLimitWatch::new(run_id, &home_dir, f));
         'run: loop {
             tokio::select! {
@@ -934,7 +954,8 @@ async fn execute<R: ContainerRuntime, T: TokenSource>(
     .bind(usage.output as i64)
     .bind(usage.cache_read as i64)
     .bind(usage.cache_write as i64)
-    .bind(usage.plan_usage)
+    // Null, not 0, for a run that counts in no plan window.
+    .bind(plan_usage::has_window(agent).then_some(usage.plan_usage))
     .bind(wall_s)
     .bind(spent_usd(price, usage))
     .execute(pool)

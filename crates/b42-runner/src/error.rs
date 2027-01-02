@@ -1,6 +1,6 @@
 //! Errors the runner reports on purpose.
 
-use b42_store::usage::{LimitHold, Source, WeekHold};
+use b42_store::usage::{CLAUDE, LimitHold, Source, WeekHold};
 
 /// A refusal or failure with a stable meaning for callers.
 #[derive(Debug, thiserror::Error)]
@@ -22,21 +22,24 @@ pub enum RunnerError {
     /// F188: a bug put first holds every other run; no run starts, nothing is recorded.
     #[error("waiting: bug #{issue} of {repo} is put first")]
     BugFirst { repo: String, issue: i32 },
-    /// #159: a run hit Claude's usage limit; no run starts until the hold ends.
+    /// #159: a run of this agent hit its usage limit; none of its runs starts until the hold
+    /// ends.
     #[error("waiting: {0}")]
     UsageLimit(LimitHold),
     /// SYS-120: the budget of a CLI billed per token has no room, or its price is missing; no
     /// run starts, nothing is recorded. The text is the budget's reason.
     #[error("{0}")]
     Budget(String),
-    /// SYS-38: the 5 h or the seven day window is at its limit (85 % by default) or more, or the
-    /// usage cannot be read; no run starts, nothing is recorded. The share is always Claude
-    /// Code's own figure.
+    /// SYS-38: the 5 h or the seven day window of the agent is at its limit (85 % by default) or
+    /// more, or its usage cannot be read; no run starts, nothing is recorded. The share is always
+    /// the CLI's own figure.
     #[error("{}", match week {
-        Some(week) => week_text(week, *limit),
-        None => usage_guard_text(*share, *basis, unread.as_deref(), *reserved, *limit, frees_at.as_deref()),
+        Some(week) => week_text(agent, week, *limit),
+        None => usage_guard_text(agent, *share, *basis, unread.as_deref(), *reserved, *limit, frees_at.as_deref()),
     })]
     UsageGuard {
+        /// The id of the agent whose window it is.
+        agent: String,
         /// See `PlanWindow::used_pu`.
         used_pu: f64,
         window_pu: f64,
@@ -55,15 +58,30 @@ pub enum RunnerError {
     },
 }
 
-fn week_text(week: &WeekHold, limit: f64) -> String {
+/// `agent's `, to name another agent than Claude before "plan"; Claude's texts stay as they were.
+fn of(agent: &str) -> String {
+    if agent == CLAUDE {
+        String::new()
+    } else {
+        format!("{agent}'s ")
+    }
+}
+
+fn week_text(agent: &str, week: &WeekHold, limit: f64) -> String {
+    let whose = if agent == CLAUDE {
+        String::new()
+    } else {
+        format!("{agent}: ")
+    };
     format!(
-        "waiting: {week}, new runs wait from {:.0} %; frees from {}",
+        "waiting: {whose}{week}, new runs wait from {:.0} %; frees from {}",
         limit * 100.0,
         week.frees_at
     )
 }
 
 fn usage_guard_text(
+    agent: &str,
     share: f64,
     source: Source,
     unread: Option<&str>,
@@ -73,7 +91,12 @@ fn usage_guard_text(
 ) -> String {
     if source == Source::Unread {
         return format!(
-            "waiting: the plan usage cannot be read ({}), no new run starts",
+            "waiting: {} plan usage cannot be read ({}), no new run starts",
+            if agent == CLAUDE {
+                "the".to_owned()
+            } else {
+                format!("{agent}'s")
+            },
             unread.unwrap_or("no current reading")
         );
     }
@@ -86,9 +109,10 @@ fn usage_guard_text(
         String::new()
     };
     format!(
-        "waiting: plan window at {:.0} % ({}){expected}, new runs wait from {:.0} %{}",
+        "waiting: {}plan window at {:.0} % ({}){expected}, new runs wait from {:.0} %{}",
+        of(agent),
         share * 100.0,
-        source.label(),
+        if agent == CLAUDE { source.label() } else { agent },
         limit * 100.0,
         frees_at.map_or(String::new(), |t| format!("; frees from {t}"))
     )
