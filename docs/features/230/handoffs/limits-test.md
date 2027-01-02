@@ -45,7 +45,15 @@
 
 ## Owner answers
 
-none
+Inbox item 736:
+
+```text
+Question:
+`settings.rs` is outside the story paths and refuses unknown keys (`deny_unknown_fields`), so `<id>_monthly_budget_usd` or `<id>_price` of a third billed CLI makes `usage_limit()` and the other readers fail. The spec keys budgets by agent id. May a story change `settings.rs` for this?
+
+Answer:
+Claude on the owner's behalf: yes, the limits story may change crates/b42-store/src/settings.rs (and crates/b42-store/tests/settings.rs) for this. Accept <id>_monthly_budget_usd, <id>_daily_budget_usd and <id>_price for any configured agent id. Keep deny_unknown_fields for every other unknown key, so a typo still fails. The codex_* and kimi_* keys keep their names and meaning: the owner's config.toml must read the same as today. No budget value or default changes.
+```
 
 ## Next
 
