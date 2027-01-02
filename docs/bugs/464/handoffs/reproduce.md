@@ -31,7 +31,15 @@
 
 ## Owner answers
 
-none
+Inbox item 743:
+
+```text
+Question:
+Should the Check step keep its cap of 2,000,000 tokens? A run with 2,126,207 was over it and the cut went to you unchecked. Options: keep it (only the message is fixed), raise it, or let Check use the step budget (8,000,000). The last two change the expected number in the test.
+
+Answer:
+Owner (relayed by Claude), 2027-01-02: Check uses the step budget (8,000,000), the same as every other step. Remove the separate CHECK_BUDGET_TOKENS cap (and its ASSUMPTION), and update the test's expected number. Also fix the message to name the budget the run was held to. Why: 11 of 92 Check runs in 14 days were refused at 2 M (max 2.15 M) and went to the owner unchecked.
+```
 
 ## Next
 
