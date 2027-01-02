@@ -1,6 +1,10 @@
 //! The story scheduler of G3 (SYS-37, SYS-38, SYS-41). Plain daemon code, no LLM (RC4).
 //!
 //! Per repository and daemon pass, for each feature in `planned` or `building`:
+//! - first the rows are checked (#387): the feature's `feature.md` is on the default branch, and
+//!   every `satisfied` story has a succeeded Test run in `step_runs` or the handoff its Test run
+//!   left. Else one Inbox item asks the owner, and the feature keeps its state and starts
+//!   nothing until the answer;
 //! - a `planned` feature with stories becomes `building`;
 //! - a `waiting` story becomes `ready` when every `after` story is `shipped` or `satisfied`
 //!   (ASSUMPTION, owner's decision 24 Dec: `satisfied` is a story whose behaviour was already on
@@ -64,6 +68,7 @@ use crate::ports::StepGate;
 use crate::shape::{DROP, Outcome, RETRY};
 use crate::state::State;
 use crate::store::{self, Feature};
+use crate::story::{stories_after, undone_stories};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use b42_bug::policy::Policy;
@@ -84,6 +89,12 @@ pub const WAITING: &str = "waiting";
 pub const DROPPED: &str = "dropped";
 /// The answer that builds a feature without its dropped stories (#155).
 pub const GO_ON_WITHOUT: &str = "go on without";
+/// The answers about rows that no step wrote (#387, ASSUMPTION: their names). `accept` lets them
+/// stand; `reset` puts the unrun `satisfied` stories back to `waiting`; `check again`, offered
+/// when only the spec is missing, looks at the default branch once more.
+pub const ACCEPT_ROWS: &str = "accept";
+pub const RESET_ROWS: &str = "reset";
+pub const CHECK_AGAIN: &str = "check again";
 
 /// A tick that keeps advancing stops after this many, until the next pass.
 const MAX_TICKS_PER_STORY: usize = 8;
@@ -256,6 +267,12 @@ impl Scheduler {
         }
     }
 
+    /// Drive the stories with `stepper` instead. Call before the first pass.
+    pub fn with_stepper(mut self, stepper: Arc<dyn StoryStepper>) -> Scheduler {
+        self.stepper = stepper;
+        self
+    }
+
     /// Also drive the Accept step of `built` features (G4 B2).
     pub fn with_acceptor(mut self, acceptor: Arc<dyn AcceptStepper>) -> Scheduler {
         self.acceptor = Some(acceptor);
@@ -316,10 +333,14 @@ impl Scheduler {
         let Some(acceptor) = &self.acceptor else {
             return Ok(());
         };
+        // Also every feature whose Accept step has an open undo (ADR-0034).
         let ids: Vec<i64> = sqlx::query_scalar(
             "select f.id from features f left join accepts a on a.feature_id = f.id \
              where f.repo_id = $1 and (f.state = 'built' or (f.state = 'accepted' \
-             and a.pr_number is not null and not a.issue_closed)) order by f.id",
+             and a.pr_number is not null and not a.issue_closed) or exists \
+             (select 1 from auto_undos u join auto_decisions d on d.number = u.decision \
+             where u.state in ('requested', 'reverting') \
+             and d.thing = 'acceptance ' || f.id)) order by f.id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
@@ -352,9 +373,13 @@ impl Scheduler {
         .bind(repo_id)
         .execute(&self.pool)
         .await?;
+        // Also every feature with an open undo of a story (ADR-0034), in any state.
         let ids: Vec<i64> = sqlx::query_scalar(
-            "select id from features where repo_id = $1 and state in ('planned', 'building') \
-             order by id",
+            "select id from features f where repo_id = $1 and (state in ('planned', 'building') \
+             or exists (select 1 from stories s join auto_decisions d \
+             on d.thing = 'story ' || s.feature_id || '/' || s.story_id \
+             join auto_undos u on u.decision = d.number \
+             where s.feature_id = f.id and u.state in ('requested', 'reverting'))) order by id",
         )
         .bind(repo_id)
         .fetch_all(&self.pool)
@@ -459,9 +484,11 @@ impl Scheduler {
     ) -> Result<()> {
         let mut f = store::get(&self.pool, id).await?.context("no feature")?;
         let mut stories = self.stories(id).await?;
-        if stories.is_empty() {
+        if stories.is_empty() || !self.rows_hold(&f, repo).await? {
             return Ok(());
         }
+        // A `reset` may just have changed them.
+        stories = self.stories(id).await?;
         if f.state()? == State::Planned {
             f.transition(State::Building)?;
             store::save(&self.pool, &f).await?;
@@ -475,6 +502,31 @@ impl Scheduler {
                     m,
                 )
                 .await;
+        }
+
+        // An open undo is the story lane's in place of its next tick, and takes no slot. The
+        // stories after it start nothing and merge nothing (ADR-0034).
+        let undone = undone_stories(&self.pool, id).await?;
+        let held_back: HashSet<String> = stories_after(&self.pool, id, &undone)
+            .await?
+            .into_iter()
+            .collect();
+        for story in &undone {
+            if let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(story.clone()))) {
+                tokio::spawn(drive_undo(self.stepper.clone(), claim));
+            }
+        }
+        if !matches!(f.state()?, State::Planned | State::Building) {
+            return Ok(());
+        }
+        // A queued one is ticked, which takes it out of the queue.
+        for s in stories
+            .iter()
+            .filter(|s| s.state == "queued" && held_back.contains(&s.id))
+        {
+            if let Some(_claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
+                tick(self.stepper.as_ref(), id, &s.id).await;
+            }
         }
 
         // No lane ticks a `satisfied` story: settle its questions here.
@@ -493,7 +545,7 @@ impl Scheduler {
             .map(|s| s.id.clone())
             .collect();
         for s in stories.iter_mut().filter(|s| s.state == WAITING) {
-            if s.after.iter().all(|a| shipped.contains(a)) {
+            if !held_back.contains(&s.id) && s.after.iter().all(|a| shipped.contains(a)) {
                 sqlx::query(
                     "update stories set state = $3 where feature_id = $1 and story_id = $2",
                 )
@@ -506,13 +558,14 @@ impl Scheduler {
             }
         }
 
-        if stories.iter().all(StoryRow::done) {
+        if undone.is_empty() && stories.iter().all(StoryRow::done) {
             return self.built(&mut f, repo).await;
         }
 
         // A story is dropped and no other can move on: every unfinished one waits for it.
         // A story may also wait for an answer: then nothing is stuck yet.
-        let stuck = stories.iter().any(|s| s.state == DROPPED)
+        let stuck = undone.is_empty()
+            && stories.iter().any(|s| s.state == DROPPED)
             && !stories.iter().any(|s| s.unsettled)
             && stories
                 .iter()
@@ -524,7 +577,10 @@ impl Scheduler {
         // Exceptions first: this tick runs no agent, it takes the owner's answer. A retry puts
         // the story back into a state that is driven (or started, under the cap) below.
         let mut answered = false;
-        for s in stories.iter().filter(|s| s.state == "exception") {
+        for s in stories
+            .iter()
+            .filter(|s| s.state == "exception" && !undone.contains(&s.id))
+        {
             let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                 continue;
             };
@@ -552,7 +608,8 @@ impl Scheduler {
             matches!(
                 s.state.as_str(),
                 "testing" | "building" | "green" | "queued"
-            )
+            ) && !undone.contains(&s.id)
+                && !held_back.contains(&s.id)
         }) {
             if let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) {
                 match s.refused_at {
@@ -572,7 +629,9 @@ impl Scheduler {
         if self.stepper.enabled() {
             // Once the cap is reached, the younger stories wait too: none overtakes.
             let mut full = false;
-            for s in stories.iter().filter(|s| s.state == READY) {
+            for s in stories.iter().filter(|s| {
+                s.state == READY && !undone.contains(&s.id) && !held_back.contains(&s.id)
+            }) {
                 let Some(claim) = Claim::new(&self.live, repo.id, (id, Some(s.id.clone()))) else {
                     continue;
                 };
@@ -598,6 +657,163 @@ impl Scheduler {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Whether the rows of a `planned` or `building` feature can be what a step wrote (#387).
+    /// If not, the owner is asked once, and nothing is done with the feature until the answer.
+    async fn rows_hold(&self, f: &Feature, repo: &RepoRef) -> Result<bool> {
+        let item: Option<i64> =
+            sqlx::query_scalar("select rows_item_id from features where id = $1")
+                .bind(f.id)
+                .fetch_one(&self.pool)
+                .await?;
+        if let Some(item) = item {
+            let Some(a) = self.inbox.answer(item).await? else {
+                return Ok(false);
+            };
+            self.answer_rows(f, repo, &a.option).await?;
+        }
+        let no_spec = self.spec_missing(f, repo).await?;
+        let unrun = self.unrun_satisfied(f.id).await?;
+        if !no_spec && unrun.is_empty() {
+            return Ok(true);
+        }
+        self.ask_about_rows(f, repo, no_spec, &unrun).await?;
+        Ok(false)
+    }
+
+    /// The feature's spec is not on the default branch, and the owner has not accepted that.
+    async fn spec_missing(&self, f: &Feature, repo: &RepoRef) -> Result<bool> {
+        let accepted: bool = sqlx::query_scalar("select spec_accepted from features where id = $1")
+            .bind(f.id)
+            .fetch_one(&self.pool)
+            .await?;
+        if accepted {
+            return Ok(false);
+        }
+        let spec = self
+            .code
+            .read_file(repo, &repo.default_branch, &spec_path(f.issue_number))
+            .await?;
+        Ok(spec.is_none())
+    }
+
+    /// The `satisfied` stories that no Test run stands behind.
+    async fn unrun_satisfied(&self, feature_id: i64) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "select s.story_id from stories s where s.feature_id = $1 and s.state = $2 \
+             and not s.run_accepted and s.handoff_step is distinct from 'test' \
+             and not exists (select 1 from step_runs r where r.feature_id = s.feature_id \
+             and r.story_id = s.story_id and r.step = 'test' and r.status = 'succeeded') \
+             order by s.position",
+        )
+        .bind(feature_id)
+        .bind(SATISFIED)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    async fn ask_about_rows(
+        &self,
+        f: &Feature,
+        repo: &RepoRef,
+        no_spec: bool,
+        unrun: &[String],
+    ) -> Result<()> {
+        let n = f.issue_number;
+        let mut found = String::new();
+        if no_spec {
+            found.push_str(&format!(
+                "- it is {}, but {} is not on {}\n",
+                f.state,
+                spec_path(n),
+                repo.default_branch
+            ));
+        }
+        if !unrun.is_empty() {
+            found.push_str(&format!(
+                "- satisfied, but no Test run stands behind them: {}\n",
+                unrun.join(", ")
+            ));
+        }
+        let (again, does) = if unrun.is_empty() {
+            (CHECK_AGAIN, "look for the spec once more".to_owned())
+        } else {
+            (
+                RESET_ROWS,
+                "these stories are waiting again, so that a Test run judges them".to_owned(),
+            )
+        };
+        let body = format!(
+            "Feature F{n} \"{}\" is held: it has rows that no step wrote.\n\n\
+             {found}\n\
+             Its state was probably changed by hand. It stays as it is and nothing of it starts \
+             until you answer.\n\n\
+             What each option does:\n\
+             - {again}: {does}\n\
+             - {ACCEPT_ROWS}: what is listed above stands, and the feature goes on\n",
+            f.title
+        );
+        let id = self
+            .inbox
+            .raise(
+                "exception",
+                &format!("feature #{n}"),
+                &format!("F{n}: rows that no step wrote"),
+                &body,
+                &[again, ACCEPT_ROWS],
+            )
+            .await?;
+        sqlx::query("update features set rows_item_id = $2 where id = $1")
+            .bind(f.id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Act on the owner's answer about the rows, and forget the item.
+    async fn answer_rows(&self, f: &Feature, repo: &RepoRef, option: &str) -> Result<()> {
+        match option {
+            ACCEPT_ROWS => {
+                let no_spec = self.spec_missing(f, repo).await?;
+                let unrun = self.unrun_satisfied(f.id).await?;
+                sqlx::query(
+                    "update features set spec_accepted = spec_accepted or $2 where id = $1",
+                )
+                .bind(f.id)
+                .bind(no_spec)
+                .execute(&self.pool)
+                .await?;
+                sqlx::query(
+                    "update stories set run_accepted = true \
+                     where feature_id = $1 and story_id = any($2)",
+                )
+                .bind(f.id)
+                .bind(&unrun)
+                .execute(&self.pool)
+                .await?;
+            }
+            RESET_ROWS => {
+                let unrun = self.unrun_satisfied(f.id).await?;
+                sqlx::query(
+                    "update stories set state = $3, shipped_at = null \
+                     where feature_id = $1 and story_id = any($2)",
+                )
+                .bind(f.id)
+                .bind(&unrun)
+                .bind(WAITING)
+                .execute(&self.pool)
+                .await?;
+            }
+            CHECK_AGAIN => {}
+            other => anyhow::bail!("unknown answer {other:?} about the rows of a feature"),
+        }
+        sqlx::query("update features set rows_item_id = null where id = $1")
+            .bind(f.id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -797,6 +1013,11 @@ impl Scheduler {
     }
 }
 
+/// The spec of feature issue `n`, on the default branch.
+fn spec_path(n: i32) -> String {
+    format!("docs/features/{n}/feature.md")
+}
+
 /// One tick of one story. An error is logged and gives `None`; the story keeps its state (the
 /// stepper raises its own exceptions).
 async fn tick(stepper: &dyn StoryStepper, feature_id: i64, story_id: &str) -> Option<Outcome> {
@@ -857,6 +1078,18 @@ async fn drive(stepper: Arc<dyn StoryStepper>, slots: Arc<Slots>, claim: Claim) 
                 eprintln!("b42d: story {feature_id}/{story_id}: {e:#}");
                 break;
             }
+        }
+    }
+}
+
+/// Tick a story with an open undo until it stops advancing. An undo runs no step.
+async fn drive_undo(stepper: Arc<dyn StoryStepper>, claim: Claim) {
+    let (feature_id, Some(story_id)) = &claim.job else {
+        return;
+    };
+    for _ in 0..MAX_TICKS_PER_STORY {
+        if tick(stepper.as_ref(), *feature_id, story_id).await != Some(Outcome::Advanced) {
+            break;
         }
     }
 }

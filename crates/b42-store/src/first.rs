@@ -145,8 +145,24 @@ pub async fn delete<'e>(db: impl PgExecutor<'e>) -> Result<()> {
     Ok(())
 }
 
-/// Whether there is a choice and it holds other runs.
+/// Whether there is a choice and it holds the runs of features. Not while another bug's step
+/// runs in the chosen bug's repository: the bug lane runs one step at a time, so no run of a
+/// feature takes the chosen bug's turn (#442).
 pub async fn holds<'e>(db: impl PgExecutor<'e>) -> Result<bool> {
+    sqlx::query_scalar(
+        "select exists (select 1 from bug_first f join bugs b on b.id = f.bug_id \
+         where b.state in ('recorded', 'red') \
+           and not exists (select 1 from step_runs s join bugs r on r.id = s.bug_id \
+                           where s.status = 'running' and r.repo_id = b.repo_id))",
+    )
+    .fetch_one(db)
+    .await
+    .context("cannot read whether the chosen bug holds")
+}
+
+/// Whether there is a choice and it holds the runs of other bugs: also while it waits for the
+/// bug lane, so that its step is the next bug step to start.
+pub async fn holds_bugs<'e>(db: impl PgExecutor<'e>) -> Result<bool> {
     sqlx::query_scalar(
         "select exists (select 1 from bug_first f join bugs b on b.id = f.bug_id \
          where b.state in ('recorded', 'red') \

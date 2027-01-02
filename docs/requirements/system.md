@@ -1161,6 +1161,10 @@ started, and SHALL let runs in flight finish. (StR-41. `ASSUMPTION`: the hold
 over all lanes and repositories; none while the bug waits for CI. The step
 itself starts only when SYS-38 allows.)
 
+Exception: WHILE that step waits only for another bug's running step of its
+repository, THE SYSTEM SHALL start the runs of features, and SHALL start no run
+of another bug. (`ASSUMPTION`, owner 2027-01-01, #442.)
+
 ### SYS-113 Say that the first bug waits
 
 WHEN the owner puts a bug first while no run may start, THE SYSTEM SHALL say

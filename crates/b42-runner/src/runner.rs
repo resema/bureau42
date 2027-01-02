@@ -208,7 +208,14 @@ async fn judge_first(
     {
         return Ok(true);
     }
-    if waiting != Some(chosen.bug_id) && first::holds(&mut *conn).await? {
+    if waiting == Some(chosen.bug_id) {
+        return Ok(false);
+    }
+    let held = match spec.feature_id {
+        Some(_) => first::holds(&mut *conn).await?,
+        None => first::holds_bugs(&mut *conn).await?,
+    };
+    if held {
         return Err(RunnerError::BugFirst {
             repo: chosen.repo,
             issue: chosen.issue,

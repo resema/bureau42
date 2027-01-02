@@ -141,13 +141,15 @@ pub async fn clear_live_state(pool: &PgPool, repo: &str) -> Result<()> {
            and not exists (select 1 from bugs o join repos q on q.id = o.repo_id \
                            where o.issue_number = b.issue_number and q.github <> $1)",
         "with repo as (select id from repos where github = $1), \
-         feats as (select id, inbox_item_id from features where repo_id in (select id from repo)), \
+         feats as (select id, inbox_item_id, rows_item_id from features \
+                   where repo_id in (select id from repo)), \
          decisions as (delete from decision_items where repo_id in (select id from repo) \
                        returning inbox_item_id) \
          delete from inbox_items where repo_id in (select id from repo) or id in ( \
              select inbox_item_id from decisions \
              union all select inbox_item_id from bugs where repo_id in (select id from repo) \
              union all select inbox_item_id from feats \
+             union all select rows_item_id from feats \
              union all select inbox_item_id from stories \
                  where feature_id in (select id from feats) \
              union all select inbox_item_id from accepts \
