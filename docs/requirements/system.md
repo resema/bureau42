@@ -1698,3 +1698,12 @@ StR-151. `ASSUMPTION`: "by the next pass".)
 WHILE no other wait applies to the bug put first, THE SYSTEM SHALL name another
 bug's step as what it waits for only when no bug slot of its repository is free.
 (StR-41, StR-151. `ASSUMPTION`.)
+
+### SYS-226 What the first bug holds beside running bug steps
+
+WHILE the next agent step of the bug put first is ready to start, THE SYSTEM
+SHALL hold the runs of features as well as of other bugs as long as a bug slot
+of its repository is free, other bug steps running or not, and only the runs of
+other bugs once all `bug_cap` slots are taken. (StR-41, StR-151. The second
+case: owner, 2027-01-02, relayed by Claude, #442. `ASSUMPTION`: the first
+case.)

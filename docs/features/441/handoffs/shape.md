@@ -2,7 +2,7 @@
 
 ## State
 
-- Written: `docs/features/441/feature.md`, StR-151 and SYS-220 to SYS-225.
+- Written: `docs/features/441/feature.md`, StR-151 and SYS-220 to SYS-226.
   No code, test, ADR or arc42 change.
 - Rerun after the Check step: SYS-220 now excepts the holds (pause, deploy and
   the others), and the demo of a bug put first pauses bureau42, so that the free
@@ -10,6 +10,9 @@
 - Rerun after the owner's note of 2027-01-02: corrected the assumption on what a
   bug put first holds while it waits for a bug slot. Only `feature.md` and this
   handoff changed; no requirement did.
+- Rerun after a second Check finding: SYS-226, one assumption and two demo
+  scenarios now say what a bug put first holds while another bug runs and a slot
+  is still free (feature runs too).
 - This branch does not have that change yet: ADR-0043 here is not amended, and
   SYS-112 here still says "of any bug or feature". PR #451 and #442 were not
   read.
@@ -22,6 +25,10 @@
 ## Assumptions
 
 - ASSUMPTION: every item under "Assumptions" in `feature.md`.
+- ASSUMPTION: the Check step (bureau42, not the owner) quotes ADR-0043 on the
+  default branch: "its repository has a run `running`, it holds the runs of
+  other bugs only, not those of features". It also names an exception in SYS-112
+  there. Neither text is on this branch, so neither was compared.
 - ASSUMPTION: StR-151's reason (a long step should not keep the next bug
   waiting) is taken from the issue's description, not from owner words. The
   owner has since accepted StR-151; its text is left as it was.
@@ -46,6 +53,11 @@ For the design and build steps:
   ends (SYS-224).
 - Build on PR #451's ADR-0043. Check there that SYS-112's words, "of any bug or
   feature", are covered for a bug that waits for a slot.
+- ADR-0043's condition must change with this feature: feature runs go on only
+  once all `bug_cap` slots of the repository are taken, not as soon as one of
+  its runs is `running` (SYS-226). The code that decides the hold needs the cap
+  too, and today's rule in `main` must change with it. Check SYS-112's
+  exception against SYS-226.
 - `behind` in `crates/b42-store/src/first.rs` reports `Wait::OtherBug` for any
   running step of another bug. It needs the cap, which comes from
   `bureau42.toml`; the store does not read that today (SYS-225).

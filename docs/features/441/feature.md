@@ -25,10 +25,17 @@ Reuses: StR-41, SYS-38, SYS-64, SYS-110, SYS-112, SYS-114, SYS-115, SYS-171
   size stays as it is.
 - ASSUMPTION: "at once" means by the daemon's next pass, not within the command
   `b42 bug start`.
+- ASSUMPTION: while a bug slot is free, a bug put first with its step ready
+  holds feature runs (stories, Shape, Accept) as well as other bugs' runs, even
+  while another bug step of its repository is running, so that no feature run
+  takes the plan window before it (SYS-226).
 - ASSUMPTION: when both slots are taken, a bug put first waits for the first one
   to free and stops no step in flight. What it holds meanwhile is decided, not
   assumed: only other bugs' runs, not feature runs (stories, Shape, Accept).
   (Owner, 2027-01-02, relayed by Claude; #442; ADR-0043 as amended by PR #451.)
+- ASSUMPTION: ADR-0043 changes with this feature. Its exception for feature runs
+  applies once all bug slots of the repository are taken, no longer as soon as
+  one run of the repository is `running`.
 - ASSUMPTION: a free slot goes to the bug put first, else to the oldest recorded
   bug with a step due.
 - ASSUMPTION: lowering `bug_cap` stops no step in flight.
@@ -53,6 +60,18 @@ Scenario: A bug put first takes the free slot
 - Given one bug step running, then `b42 pause`, then two new `bug` issues
 - When both are `recorded`, run `b42 bug start` on the newer, then `b42 resume`
 - Then the newer's step starts beside the first, and the older stays `recorded`
+
+Scenario: A free slot: the bug put first goes before features
+
+- Given one bug step running, then `b42 pause`, a ready story and a new bug
+- When you run `b42 bug start` on the new bug, then `b42 resume`
+- Then the new bug's reproduce run is recorded before any story run
+
+Scenario: No free slot: features go on
+
+- Given two bug steps running, a ready story and a third, `recorded` bug
+- When you run `b42 bug start` on it while the plan window has room
+- Then the story's run starts and the board still names the third bug as first
 
 Scenario: A cap of one
 
