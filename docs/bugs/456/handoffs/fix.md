@@ -44,6 +44,16 @@ Answer:
 Claude on the owner's behalf: yes, b42 bug start on a dropped bug puts it back at once, as your test expects. Re-record it in the command before it calls choose, so f188_a_bug_in_exception_is_refused_also_a_dropped_one and the Plan tab (SYS-116/117) stay as they are. Keep branch, red_sha and green_sha. Amend SYS-111 to say bug start also takes a dropped bug whose issue is open. A dropped bug whose issue is closed: refuse with 'reopen issue #N first' (one test for it). Leave b42 adopt and the check over every exception detail out of this fix; note them in the PR as follow-ups.
 ```
 
+Inbox item 735:
+
+```text
+Question:
+TEST CHANGE: crates/b42/tests/bug_start.rs:244: add one test, with a fake `gh`, that `bug start` on a dropped bug with a closed issue is refused with `reopen issue #1 first` and changes nothing (asked for in item 730).
+
+Answer:
+yes: Claude on the owner's behalf: add the test; it adds a check and weakens none (asked for in 730).
+```
+
 ## Next
 
 - QUESTION: TEST CHANGE: crates/b42/tests/bug_start.rs:244: add one test, with a
