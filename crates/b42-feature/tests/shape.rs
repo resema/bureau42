@@ -1,5 +1,6 @@
 mod common;
 
+use b42_auto::classify::{Case, Class, Classified, Thing, classify};
 use b42_bug::fakes::{Fake, StepScript, commit};
 use b42_bug::ports::{FailReason, Step, StepRequest};
 use b42_feature::fakes::FakeDesign;
@@ -444,6 +445,36 @@ async fn sys19_approve_moves_the_feature_to_intent_ok() {
     assert_eq!(w.feature().await.state().unwrap(), State::Designed);
     assert_eq!(w.runs().len(), 2);
     assert_eq!(w.design.of_kind("intent").len(), 1);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn bug425_an_answered_intent_item_keeps_its_case() {
+    let w = world().await;
+    // The row of the fake inbox's first item, there before the lane raises it.
+    let row: i64 = sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, body, options) \
+         values ('intent', 'feature #3', 't', 'b', '{approve,send back,drop}') returning id",
+    )
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    w.script(good());
+    w.drive().await;
+    let item = w.design.of_kind("intent")[0];
+    assert_eq!(item, row);
+    let expected = Class::Case(Classified {
+        case: Case::Intent,
+        thing: Thing::Feature(w.id),
+        options: ["approve", "send back", "drop"].map(String::from).to_vec(),
+    });
+    assert_eq!(classify(&w.db.pool, item).await.unwrap(), expected);
+
+    w.design.answer(item, "approve", None);
+    assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Advanced);
+
+    // A replay asks what the answered item was about.
+    assert_eq!(classify(&w.db.pool, item).await.unwrap(), expected);
     w.db.drop().await;
 }
 

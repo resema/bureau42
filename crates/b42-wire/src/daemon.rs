@@ -8,7 +8,7 @@ use crate::revert::LiveReverter;
 use anyhow::Result;
 use async_trait::async_trait;
 use b42_auto::undo::{MergedPull, Revert, Reverter};
-use b42_bug::ports::{CodeHost, RepoRef, Undo};
+use b42_bug::ports::{CodeHost, IssueForge, RepoRef, Undo};
 use b42_bug::{Lane, Outcome};
 use b42_runner::DockerCli;
 use b42_runner::runtime::{ContainerRuntime, container_name};
@@ -129,12 +129,7 @@ impl Undo for LiveUndo {
     }
 
     async fn reopen_issue(&self, repo: &RepoRef, issue: i32) -> Result<()> {
-        let path = format!("repos/{}/issues/{issue}", repo.github);
-        self.github
-            .gh
-            .api("PATCH", &path, &[("state", "open")])
-            .await?;
-        Ok(())
+        self.github.reopen(repo, issue).await
     }
 
     async fn remove_container(&self, run: &str) -> Result<()> {
@@ -394,7 +389,8 @@ async fn tick_first(pool: &PgPool, lane: &Lane, repo: i64, claims: &Claims) -> R
 async fn stopped(pool: &PgPool, id: i64) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "select case when state = 'done' then 'done'
-                     when state = 'exception' and detail = 'dropped' then 'dropped'
+                     when state = 'exception' and (detail = 'dropped'
+                         or (resume_state is null and detail like 'dropped: %')) then 'dropped'
                      when state = 'exception' then 'exception' end
          from bugs where id = $1",
     )

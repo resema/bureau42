@@ -388,6 +388,12 @@ impl FeatureLane {
             }
         }
 
+        // #438: every rewind leaves `accepted`, so the issue Accept closed is open again. Before
+        // the state is saved: a failed call is tried again.
+        if f.state()? == State::Accepted {
+            self.ports.forge.reopen(repo, n).await?;
+        }
+
         f.inbox_item_id = None;
         f.queue_entry_id = None;
         f.retries = 0;

@@ -235,7 +235,8 @@ pub(crate) async fn ask(
         "The pull request \"{}\" ({}) is green and changes protected paths. It merges only on \
          your word.\n\nhttps://github.com/{github}/pull/{pr}\n\nProtected paths touched:\n{}\n\
          Summary:\n{}\n\n{warning}What each option does:\n\
-         - {APPROVE}: merge it; a later change to these files asks again\n\
+         - {APPROVE}: merge it; a later change to these files, on the branch or from main, \
+         asks again\n\
          - {SEND_BACK}: your note goes back to the step as new input\n\
          - {DROP}: close the pull request\n",
         info.title,

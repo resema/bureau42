@@ -48,6 +48,8 @@ fn proposal(answer: &str) -> Value {
 enum Reply {
     Json(Value),
     Fail,
+    /// The usage guard refuses the run.
+    Refused,
 }
 
 /// The deciding run: what it says of each item; an item it was not told of fails the test.
@@ -80,6 +82,7 @@ impl Decider for Agent {
                 run: None,
             }),
             Some(Reply::Fail) => anyhow::bail!("the run failed"),
+            Some(Reply::Refused) => Ok(Outcome::Refused("the usage limit".into())),
             None => panic!("no reply for item {}", request.item.id),
         }
     }
@@ -802,4 +805,90 @@ async fn f179_replay_a_critical_item_approved_against_the_record_sets_the_exit_c
         "{report:?}"
     );
     assert_eq!(report.exit_code(None, &[]), 0);
+}
+
+// ---- unlinked items (#425) ----
+
+#[tokio::test]
+async fn bug425_replay_an_item_unlinked_before_the_fix_is_counted_and_not_run() {
+    let db = Db::new().await;
+    // As the old rows are: no record holds them and they kept no thing.
+    let intent = db.item("intent", "a feature", GATE).await;
+    let cut = db.item("cut", "a feature", GATE).await;
+    let retry = db.item("exception", "a bug", RETRY).await;
+    let second = db.item("exception", "a bug", RETRY).await;
+    db.answered(intent, "approve", None, INSIDE).await;
+    db.answered(cut, "approve", None, INSIDE).await;
+    db.answered(retry, "retry", None, INSIDE).await;
+    db.answered(second, "drop", None, INSIDE).await;
+
+    let report = db.replay(&Agent::default()).await;
+
+    assert!(report.lines.is_empty(), "{report:?}");
+    let unjudged: Vec<(i64, &str, &str, bool)> = report
+        .unjudged
+        .iter()
+        .map(|u| (u.item, u.case, u.why.as_str(), u.again))
+        .collect();
+    let why = "unlinked before the fix";
+    assert_eq!(
+        unjudged,
+        [
+            (intent, "intent", why, false),
+            (cut, "cut", why, false),
+            (retry, "retry", why, false),
+            (second, "retry", why, false),
+        ]
+    );
+    let text = report.render();
+    assert!(
+        text.contains(&format!("#{intent} not replayed: {why}\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nnot replayed: 4 (cut 1, intent 1, retry 2)\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn bug425_replay_runs_an_item_that_its_record_unlinked() {
+    let db = Db::new().await;
+    let intent = db.intent("approve").await;
+    let retry = db.retry("retry").await;
+    // As the lanes do once they have read the answer.
+    for table in ["features", "bugs"] {
+        sqlx::query(&format!("update {table} set inbox_item_id = null"))
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let mut agent = Agent::default();
+    agent.says(intent, "approve");
+    agent.says(retry, "retry");
+
+    let report = db.replay(&agent).await;
+
+    assert_eq!(agent.asked(), [intent, retry]);
+    assert_eq!(line(&report, intent).verdict, Verdict::Same, "{report:?}");
+    assert_eq!(line(&report, retry).verdict, Verdict::Same, "{report:?}");
+    assert!(report.unjudged.is_empty(), "{report:?}");
+}
+
+#[tokio::test]
+async fn bug425_replay_a_refused_run_is_not_judged() {
+    let db = Db::new().await;
+    let item = db.intent("approve").await;
+    let mut agent = Agent::default();
+    agent.replies.insert(item, Reply::Refused);
+
+    let report = db.replay(&agent).await;
+
+    assert!(report.lines.is_empty(), "{report:?}");
+    assert_eq!(report.unjudged.len(), 1, "{report:?}");
+    let unjudged = &report.unjudged[0];
+    assert_eq!(unjudged.case, "intent");
+    assert_eq!(unjudged.why, "the run was refused: the usage limit");
+    assert!(unjudged.again);
+    assert_eq!(report.exit_code(Some(0), &[]), 1);
 }
