@@ -1,6 +1,10 @@
 //! The story scheduler of G3 (SYS-37, SYS-38, SYS-41). Plain daemon code, no LLM (RC4).
 //!
 //! Per repository and daemon pass, for each feature in `planned` or `building`:
+//! - first the rows are checked (#387): the feature's `feature.md` is on the default branch, and
+//!   every `satisfied` story has a succeeded Test run in `step_runs` or the handoff its Test run
+//!   left. Else one Inbox item asks the owner, and the feature keeps its state and starts
+//!   nothing until the answer;
 //! - a `planned` feature with stories becomes `building`;
 //! - a `waiting` story becomes `ready` when every `after` story is `shipped` or `satisfied`
 //!   (ASSUMPTION, owner's decision 24 Dec: `satisfied` is a story whose behaviour was already on
@@ -84,6 +88,12 @@ pub const WAITING: &str = "waiting";
 pub const DROPPED: &str = "dropped";
 /// The answer that builds a feature without its dropped stories (#155).
 pub const GO_ON_WITHOUT: &str = "go on without";
+/// The answers about rows that no step wrote (#387, ASSUMPTION: their names). `accept` lets them
+/// stand; `reset` puts the unrun `satisfied` stories back to `waiting`; `check again`, offered
+/// when only the spec is missing, looks at the default branch once more.
+pub const ACCEPT_ROWS: &str = "accept";
+pub const RESET_ROWS: &str = "reset";
+pub const CHECK_AGAIN: &str = "check again";
 
 /// A tick that keeps advancing stops after this many, until the next pass.
 const MAX_TICKS_PER_STORY: usize = 8;
@@ -459,9 +469,11 @@ impl Scheduler {
     ) -> Result<()> {
         let mut f = store::get(&self.pool, id).await?.context("no feature")?;
         let mut stories = self.stories(id).await?;
-        if stories.is_empty() {
+        if stories.is_empty() || !self.rows_hold(&f, repo).await? {
             return Ok(());
         }
+        // A `reset` may just have changed them.
+        stories = self.stories(id).await?;
         if f.state()? == State::Planned {
             f.transition(State::Building)?;
             store::save(&self.pool, &f).await?;
@@ -598,6 +610,163 @@ impl Scheduler {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Whether the rows of a `planned` or `building` feature can be what a step wrote (#387).
+    /// If not, the owner is asked once, and nothing is done with the feature until the answer.
+    async fn rows_hold(&self, f: &Feature, repo: &RepoRef) -> Result<bool> {
+        let item: Option<i64> =
+            sqlx::query_scalar("select rows_item_id from features where id = $1")
+                .bind(f.id)
+                .fetch_one(&self.pool)
+                .await?;
+        if let Some(item) = item {
+            let Some(a) = self.inbox.answer(item).await? else {
+                return Ok(false);
+            };
+            self.answer_rows(f, repo, &a.option).await?;
+        }
+        let no_spec = self.spec_missing(f, repo).await?;
+        let unrun = self.unrun_satisfied(f.id).await?;
+        if !no_spec && unrun.is_empty() {
+            return Ok(true);
+        }
+        self.ask_about_rows(f, repo, no_spec, &unrun).await?;
+        Ok(false)
+    }
+
+    /// The feature's spec is not on the default branch, and the owner has not accepted that.
+    async fn spec_missing(&self, f: &Feature, repo: &RepoRef) -> Result<bool> {
+        let accepted: bool = sqlx::query_scalar("select spec_accepted from features where id = $1")
+            .bind(f.id)
+            .fetch_one(&self.pool)
+            .await?;
+        if accepted {
+            return Ok(false);
+        }
+        let spec = self
+            .code
+            .read_file(repo, &repo.default_branch, &spec_path(f.issue_number))
+            .await?;
+        Ok(spec.is_none())
+    }
+
+    /// The `satisfied` stories that no Test run stands behind.
+    async fn unrun_satisfied(&self, feature_id: i64) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "select s.story_id from stories s where s.feature_id = $1 and s.state = $2 \
+             and not s.run_accepted and s.handoff_step is distinct from 'test' \
+             and not exists (select 1 from step_runs r where r.feature_id = s.feature_id \
+             and r.story_id = s.story_id and r.step = 'test' and r.status = 'succeeded') \
+             order by s.position",
+        )
+        .bind(feature_id)
+        .bind(SATISFIED)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    async fn ask_about_rows(
+        &self,
+        f: &Feature,
+        repo: &RepoRef,
+        no_spec: bool,
+        unrun: &[String],
+    ) -> Result<()> {
+        let n = f.issue_number;
+        let mut found = String::new();
+        if no_spec {
+            found.push_str(&format!(
+                "- it is {}, but {} is not on {}\n",
+                f.state,
+                spec_path(n),
+                repo.default_branch
+            ));
+        }
+        if !unrun.is_empty() {
+            found.push_str(&format!(
+                "- satisfied, but no Test run stands behind them: {}\n",
+                unrun.join(", ")
+            ));
+        }
+        let (again, does) = if unrun.is_empty() {
+            (CHECK_AGAIN, "look for the spec once more".to_owned())
+        } else {
+            (
+                RESET_ROWS,
+                "these stories are waiting again, so that a Test run judges them".to_owned(),
+            )
+        };
+        let body = format!(
+            "Feature F{n} \"{}\" is held: it has rows that no step wrote.\n\n\
+             {found}\n\
+             Its state was probably changed by hand. It stays as it is and nothing of it starts \
+             until you answer.\n\n\
+             What each option does:\n\
+             - {again}: {does}\n\
+             - {ACCEPT_ROWS}: what is listed above stands, and the feature goes on\n",
+            f.title
+        );
+        let id = self
+            .inbox
+            .raise(
+                "exception",
+                &format!("feature #{n}"),
+                &format!("F{n}: rows that no step wrote"),
+                &body,
+                &[again, ACCEPT_ROWS],
+            )
+            .await?;
+        sqlx::query("update features set rows_item_id = $2 where id = $1")
+            .bind(f.id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Act on the owner's answer about the rows, and forget the item.
+    async fn answer_rows(&self, f: &Feature, repo: &RepoRef, option: &str) -> Result<()> {
+        match option {
+            ACCEPT_ROWS => {
+                let no_spec = self.spec_missing(f, repo).await?;
+                let unrun = self.unrun_satisfied(f.id).await?;
+                sqlx::query(
+                    "update features set spec_accepted = spec_accepted or $2 where id = $1",
+                )
+                .bind(f.id)
+                .bind(no_spec)
+                .execute(&self.pool)
+                .await?;
+                sqlx::query(
+                    "update stories set run_accepted = true \
+                     where feature_id = $1 and story_id = any($2)",
+                )
+                .bind(f.id)
+                .bind(&unrun)
+                .execute(&self.pool)
+                .await?;
+            }
+            RESET_ROWS => {
+                let unrun = self.unrun_satisfied(f.id).await?;
+                sqlx::query(
+                    "update stories set state = $3, shipped_at = null \
+                     where feature_id = $1 and story_id = any($2)",
+                )
+                .bind(f.id)
+                .bind(&unrun)
+                .bind(WAITING)
+                .execute(&self.pool)
+                .await?;
+            }
+            CHECK_AGAIN => {}
+            other => anyhow::bail!("unknown answer {other:?} about the rows of a feature"),
+        }
+        sqlx::query("update features set rows_item_id = null where id = $1")
+            .bind(f.id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -795,6 +964,11 @@ impl Scheduler {
         f.transition(State::Exception)?;
         store::save(&self.pool, f).await
     }
+}
+
+/// The spec of feature issue `n`, on the default branch.
+fn spec_path(n: i32) -> String {
+    format!("docs/features/{n}/feature.md")
 }
 
 /// One tick of one story. An error is logged and gives `None`; the story keeps its state (the

@@ -87,13 +87,14 @@ async fn world(stories: &[&str]) -> World {
         run_to: Mutex::new("testing"),
         gate: Mutex::default(),
     });
-    let sched = Scheduler::new(
-        db.pool.clone(),
-        Arc::new(Fake::default()),
-        design.clone(),
-        stepper.clone(),
-        2.0,
-    );
+    let fake = Arc::new(Fake::default());
+    fake.with(|s| {
+        for n in [3, 4] {
+            let path = format!("docs/features/{n}/feature.md");
+            s.files.insert(path, "# Export\n".into());
+        }
+    });
+    let sched = Scheduler::new(db.pool.clone(), fake, design.clone(), stepper.clone(), 2.0);
     let w = World {
         db,
         design,
