@@ -1153,6 +1153,12 @@ IF `b42 bug start` names no recorded bug, more than one, or a bug that has no
 agent step ahead or has one running, THEN THE SYSTEM SHALL say why, change
 nothing and end with a non-zero exit code. (StR-41.)
 
+`b42 bug start` also takes a dropped bug whose issue is open: THE SYSTEM SHALL
+put it back into the lane, keeping its branch and its red and green commits,
+and then put it first. IF the issue of a dropped bug is closed, THEN THE SYSTEM
+SHALL refuse with `reopen issue #N first`. (Owner, Inbox item 730, #456.
+`ASSUMPTION`: an issue whose state cannot be read counts as open.)
+
 ### SYS-112 The first bug's step starts before any other
 
 WHILE the next agent step of the bug put first is ready to start, THE SYSTEM
