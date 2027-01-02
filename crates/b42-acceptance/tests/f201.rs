@@ -67,7 +67,11 @@ impl World {
         .await
         .unwrap();
         let fake = Arc::new(Fake::default());
-        fake.with(|s| s.main_suite = vec![passing("tests.test_old", "test_old")]);
+        fake.with(|s| {
+            s.main_suite = vec![passing("tests.test_old", "test_old")];
+            s.files
+                .insert("docs/features/5/feature.md".into(), "# Export\n".into());
+        });
         let runner = Arc::new(Runner {
             fake: fake.clone(),
             handoff_at_fix: Mutex::new(None),

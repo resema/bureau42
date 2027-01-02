@@ -381,6 +381,10 @@ mod accept {
             git_base: format!("file://{}", dir.path().display()),
         }));
         let github = Arc::new(b42_bug::fakes::Fake::default());
+        github.with(|s| {
+            s.files
+                .insert("docs/features/10/feature.md".into(), "# F\n".into());
+        });
         let design = Arc::new(b42_feature::fakes::FakeDesign::default());
         let bugs = BugLoop::new(
             pool.clone(),

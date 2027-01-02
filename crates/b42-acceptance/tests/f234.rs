@@ -232,9 +232,15 @@ impl World {
             runs: files.path().join("runs"),
             runtime: FakeRuntime::with_lines(vec!["usage m1 1 1".into()]),
         });
+        // A planned feature has its spec on main.
+        let fake = Arc::new(Fake::default());
+        fake.with(|s| {
+            s.files
+                .insert("docs/features/1/feature.md".into(), "# A feature\n".into());
+        });
         let scheduler = Scheduler::new(
             pool.clone(),
-            Arc::new(Fake::default()),
+            fake,
             Arc::new(FakeDesign::default()),
             stepper.clone(),
             b42_store::usage::DEFAULT_WINDOW_PU,
