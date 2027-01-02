@@ -4,8 +4,11 @@
 //! runs in flight is counted against the five hour window only (`ASSUMPTION`).
 //! What is already used is never estimated (owner decision, 2026-12-26).
 //!
-//! The window is Claude's: of `step_runs`, only the rows with `agent = 'claude'` are read here
-//! (#190), for the usage recorded, expected and in flight and for the hold of a hit limit.
+//! Every window and hold is one agent's (F230): of `step_runs` and of the readings, only the
+//! rows of that agent are read, for the usage recorded, expected and in flight and for the hold
+//! of a hit limit. The functions without an agent are Claude's ([`CLAUDE`]). A CLI billed per
+//! token or without usage readings has no window, only the hold of a limit it reported
+//! ([`limit_guard`]).
 //!
 //! Readings come from two places, both in `plan_usage_readings`. Claude Code reports
 //! `rate_limits` to the status line of an interactive session and the runner records each change
@@ -40,6 +43,9 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
+
+/// The id of the agent whose window the functions without an agent read.
+pub const CLAUDE: &str = "claude";
 
 /// The plan's usage window, in hours.
 pub const WINDOW_HOURS: i32 = 5;
@@ -139,7 +145,9 @@ pub struct Limit {
 /// The plan window as of now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanWindow {
-    /// Recorded usage of the Claude step runs started in the last five hours, in pu. Not the usage
+    /// The id of the agent whose window this is.
+    pub agent: String,
+    /// Recorded usage of the agent's step runs started in the last five hours, in pu. Not the usage
     /// of the window, and nothing is judged by it.
     pub used_pu: f64,
     /// The window size in pu, to convert the usage expected of runs.
@@ -161,7 +169,7 @@ pub struct PlanWindow {
     pub seven_day: Option<Limit>,
     /// Without a valid reading: why the last try to read the usage failed, when it did.
     pub unread: Option<String>,
-    /// Set while a run that hit Claude's usage limit holds new runs.
+    /// Set while a run that hit the agent's usage limit holds its new runs.
     pub usage_limit: Option<LimitHold>,
 }
 
@@ -189,28 +197,47 @@ impl std::fmt::Display for WeekHold {
     }
 }
 
-/// New runs wait because a run hit Claude's usage limit (#159).
+/// New runs of an agent wait because one of its runs hit the usage limit (#159, F230).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LimitHold {
+    /// The id of the agent.
+    pub agent: String,
     /// When new runs start again, at the latest: `HH:MM` in the host's time zone.
     pub until: String,
-    /// Whether `until` is the reset time Claude named.
+    /// Whether `until` is the reset time the CLI named.
     pub reset_read: bool,
+}
+
+/// `agent` with a capital first letter, for messages ("codex" -> "Codex").
+fn named(agent: &str) -> String {
+    let mut chars = agent.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
 }
 
 impl std::fmt::Display for LimitHold {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = named(&self.agent);
         if self.reset_read {
             write!(
                 f,
-                "Claude's usage limit was hit, new runs wait for the reset at {}",
+                "{name}'s usage limit was hit, new runs wait for the reset at {}",
+                self.until
+            )
+        } else if self.agent == CLAUDE {
+            write!(
+                f,
+                "{name}'s usage limit was hit and its reset time cannot be read, new runs wait \
+                 for the next usage reading, at the latest until {}",
                 self.until
             )
         } else {
             write!(
                 f,
-                "Claude's usage limit was hit and its reset time cannot be read, new runs wait \
-                 for the next usage reading, at the latest until {}",
+                "{name}'s usage limit was hit and its reset time cannot be read, new runs wait, \
+                 at the latest until {}",
                 self.until
             )
         }
@@ -221,6 +248,7 @@ impl PlanWindow {
     /// A window with no valid reading.
     pub fn unread(used_pu: f64, window_pu: f64) -> PlanWindow {
         PlanWindow {
+            agent: CLAUDE.into(),
             used_pu,
             window_pu,
             limit: GUARD_SHARE,
@@ -338,7 +366,8 @@ pub fn parse_reading_file(text: &str) -> Option<Reading> {
     parse_status(v.get("status")?, at)
 }
 
-/// Record a reading (a row of `plan_usage_readings`), for the run it came from.
+/// Record a reading (a row of `plan_usage_readings`), for the run it came from: it is that
+/// run's agent's; without a run, Claude's.
 pub async fn record_reading(pool: &PgPool, run_id: Option<i64>, r: &Reading) -> Result<()> {
     record_reading_on(&mut *pool.acquire().await?, run_id, r).await
 }
@@ -350,7 +379,17 @@ pub async fn record_reading_on(
     r: &Reading,
 ) -> Result<()> {
     let five_hour = r.five_hour.map(|l| (l.pct, Some(l.resets_at)));
-    insert_reading(conn, run_id, r.at, five_hour, r.seven_day).await
+    insert_reading(conn, None, run_id, r.at, five_hour, r.seven_day).await
+}
+
+/// [`record_reading_on`] for a reading of `agent`'s usage that no run reported.
+pub async fn record_reading_on_for(
+    conn: &mut PgConnection,
+    agent: &str,
+    r: &Reading,
+) -> Result<()> {
+    let five_hour = r.five_hour.map(|l| (l.pct, Some(l.resets_at)));
+    insert_reading(conn, Some(agent), None, r.at, five_hour, r.seven_day).await
 }
 
 /// Record a reading of a 5 h window nothing is used of yet: 0 %, with no reset time (#208).
@@ -359,11 +398,22 @@ pub async fn record_unused_reading(
     at: i64,
     seven_day: Option<RawLimit>,
 ) -> Result<()> {
-    insert_reading(conn, None, at, Some((0.0, None)), seven_day).await
+    record_unused_reading_for(conn, CLAUDE, at, seven_day).await
+}
+
+/// [`record_unused_reading`] of `agent`'s window.
+pub async fn record_unused_reading_for(
+    conn: &mut PgConnection,
+    agent: &str,
+    at: i64,
+    seven_day: Option<RawLimit>,
+) -> Result<()> {
+    insert_reading(conn, Some(agent), None, at, Some((0.0, None)), seven_day).await
 }
 
 async fn insert_reading(
     conn: &mut PgConnection,
+    agent: Option<&str>,
     run_id: Option<i64>,
     at: i64,
     five_hour: Option<(f64, Option<i64>)>,
@@ -371,8 +421,11 @@ async fn insert_reading(
 ) -> Result<()> {
     sqlx::query(
         "insert into plan_usage_readings \
-             (at, five_hour_pct, five_hour_resets_at, seven_day_pct, seven_day_resets_at, run_id) \
-         values (to_timestamp($1::float8), $2, to_timestamp($3::float8), $4, to_timestamp($5::float8), $6)",
+             (at, five_hour_pct, five_hour_resets_at, seven_day_pct, seven_day_resets_at, run_id, \
+              agent) \
+         values (to_timestamp($1::float8), $2, to_timestamp($3::float8), $4, \
+                 to_timestamp($5::float8), $6, \
+                 coalesce($7, (select agent from step_runs where id = $6), 'claude'))",
     )
     .bind(at as f64)
     .bind(five_hour.map(|(pct, _)| pct))
@@ -380,6 +433,7 @@ async fn insert_reading(
     .bind(seven_day.map(|l| l.pct))
     .bind(seven_day.map(|l| l.resets_at as f64))
     .bind(run_id)
+    .bind(agent)
     .execute(&mut *conn)
     .await
     .context("cannot record the plan usage reading")?;
@@ -408,13 +462,20 @@ async fn prune_on(conn: &mut PgConnection) -> Result<u64> {
 /// transaction keeps until it ends: read and record in it, so that one expired reading is read
 /// once.
 pub async fn read_due(conn: &mut PgConnection) -> Result<bool> {
+    read_due_for(conn, CLAUDE).await
+}
+
+/// [`read_due`] of `agent`'s usage, with a lock of its own.
+pub async fn read_due_for(conn: &mut PgConnection, agent: &str) -> Result<bool> {
     sqlx::query(
-        "select pg_advisory_xact_lock(hashtextextended(current_schema() || ':plan-usage', 0))",
+        "select pg_advisory_xact_lock(\
+             hashtextextended(current_schema() || ':plan-usage:' || $1, 0))",
     )
+    .bind(agent)
     .execute(&mut *conn)
     .await
     .context("cannot lock the plan usage")?;
-    if newest_valid(conn, "five_hour", "HH24:MI", READ_ANEW_MINUTES)
+    if newest_valid(conn, agent, "five_hour", "HH24:MI", READ_ANEW_MINUTES)
         .await?
         .is_some()
     {
@@ -422,8 +483,10 @@ pub async fn read_due(conn: &mut PgConnection) -> Result<bool> {
     }
     let failed_lately: bool = sqlx::query_scalar(&format!(
         "select exists (select 1 from plan_usage_readings where read_error is not null \
+             and agent = $1 \
              and at > clock_timestamp() - interval '{READ_RETRY_SECONDS} seconds')"
     ))
+    .bind(agent)
     .fetch_one(conn)
     .await
     .context("cannot read the plan usage readings")?;
@@ -432,8 +495,21 @@ pub async fn read_due(conn: &mut PgConnection) -> Result<bool> {
 
 /// Record that the usage could not be read, and why.
 pub async fn record_read_failure(conn: &mut PgConnection, why: &str) -> Result<()> {
-    sqlx::query("insert into plan_usage_readings (at, read_error) values (clock_timestamp(), $1)")
+    record_read_failure_for(conn, CLAUDE, why).await
+}
+
+/// [`record_read_failure`] of `agent`'s usage.
+pub async fn record_read_failure_for(
+    conn: &mut PgConnection,
+    agent: &str,
+    why: &str,
+) -> Result<()> {
+    sqlx::query(
+        "insert into plan_usage_readings (at, read_error, agent) \
+         values (clock_timestamp(), $1, $2)",
+    )
         .bind(why)
+        .bind(agent)
         .execute(&mut *conn)
         .await
         .context("cannot record the failed read of the plan usage")?;
@@ -481,6 +557,7 @@ pub async fn reset_epoch(
 /// reset time.
 async fn newest_valid(
     conn: &mut PgConnection,
+    agent: &str,
     window: &str,
     format: &str,
     max_age: i32,
@@ -491,13 +568,14 @@ async fn newest_valid(
                 '{format}'), \
                 floor(extract(epoch from {window}_resets_at))::bigint \
          from plan_usage_readings \
-         where {window}_pct is not null \
+         where agent = $2 and {window}_pct is not null \
            and ({window}_resets_at > now() \
                 or ({window}_resets_at is null and {window}_pct = 0)) \
            and at > now() - interval '{max_age} minutes' \
          order by at desc, id desc limit 1"
     ))
     .bind(crate::heartbeat::local_zone())
+    .bind(agent)
     .fetch_optional(conn)
     .await
     .context("cannot read the plan usage readings")
@@ -507,24 +585,37 @@ async fn newest_valid(
 /// (not reset, not older than [`READING_TTL_MINUTES`]), else none. It reads nothing from
 /// Claude Code.
 pub async fn plan_window(pool: &PgPool, window_pu: f64) -> Result<PlanWindow> {
-    window_on(&mut *pool.acquire().await?, window_pu, READING_TTL_MINUTES).await
+    plan_window_for(pool, CLAUDE, window_pu).await
+}
+
+/// [`plan_window`] of `agent`.
+pub async fn plan_window_for(pool: &PgPool, agent: &str, window_pu: f64) -> Result<PlanWindow> {
+    let conn = &mut *pool.acquire().await?;
+    window_on(conn, agent, window_pu, READING_TTL_MINUTES).await
 }
 
 /// [`plan_window`] with readings of at most `max_age` minutes.
-async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Result<PlanWindow> {
+async fn window_on(
+    conn: &mut PgConnection,
+    agent: &str,
+    window_pu: f64,
+    max_age: i32,
+) -> Result<PlanWindow> {
     let used_pu: f64 = sqlx::query_scalar(&format!(
         "select coalesce(sum(plan_usage), 0)::float8 from step_runs \
-         where agent = 'claude' and started_at > now() - interval '{WINDOW_HOURS} hours'"
+         where agent = $1 and started_at > now() - interval '{WINDOW_HOURS} hours'"
     ))
+    .bind(agent)
     .fetch_one(&mut *conn)
     .await
     .context("cannot read the plan window")?;
     let mut w = PlanWindow::unread(used_pu, window_pu);
+    w.agent = agent.into();
     w.limit = crate::settings::usage_limit()?.unwrap_or(GUARD_SHARE);
     // The reset times of what holds new runs: the hold ends with the latest.
     let mut holds: Vec<(i64, String)> = Vec::new();
     if let Some((pct, Some(frees_at), Some(resets_at))) =
-        newest_valid(conn, "seven_day", "Dy HH24:MI", max_age).await?
+        newest_valid(conn, agent, "seven_day", "Dy HH24:MI", max_age).await?
     {
         if pct / 100.0 >= w.limit {
             holds.push((resets_at, frees_at.clone()));
@@ -532,7 +623,7 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Res
         w.seven_day = Some(Limit { pct, frees_at });
     }
     if let Some((pct, frees_at, resets_at)) =
-        newest_valid(conn, "five_hour", "HH24:MI", max_age).await?
+        newest_valid(conn, agent, "five_hour", "HH24:MI", max_age).await?
     {
         w.source = Source::Claude;
         w.claude_pct = Some(pct);
@@ -545,15 +636,16 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Res
         // A reading newer than the failure clears its reason.
         w.unread = sqlx::query_scalar(
             "select read_error from plan_usage_readings \
-             where five_hour_pct is not null or read_error is not null \
+             where agent = $1 and (five_hour_pct is not null or read_error is not null) \
              order by at desc, id desc limit 1",
         )
+        .bind(agent)
         .fetch_optional(&mut *conn)
         .await
         .context("cannot read the plan usage readings")?
         .flatten();
     }
-    if let Some((hold, ends_at)) = limit_hold_on(conn).await? {
+    if let Some((hold, ends_at)) = limit_hold_on(conn, agent).await? {
         holds.push((ends_at, hold.until.clone()));
         w.usage_limit = Some(hold);
     }
@@ -565,12 +657,38 @@ async fn window_on(conn: &mut PgConnection, window_pu: f64, max_age: i32) -> Res
 
 /// The hold a run that hit Claude's usage limit puts on new runs, if it still stands.
 pub async fn limit_hold(pool: &PgPool) -> Result<Option<LimitHold>> {
-    let hold = limit_hold_on(&mut *pool.acquire().await?).await?;
+    limit_hold_for(pool, CLAUDE).await
+}
+
+/// [`limit_hold`] of `agent`. Without a reset time read and without readings of its own, the
+/// hold lasts [`READING_TTL_MINUTES`].
+pub async fn limit_hold_for(pool: &PgPool, agent: &str) -> Result<Option<LimitHold>> {
+    let hold = limit_hold_on(&mut *pool.acquire().await?, agent).await?;
     Ok(hold.map(|(hold, _)| hold))
 }
 
+/// [`limit_hold_for`] for the run that is about to be recorded in `conn`'s transaction: it takes
+/// the plan window's lock, as [`guard`] does. The admission of a run without a plan window.
+pub async fn limit_guard(conn: &mut PgConnection, agent: &str) -> Result<Option<LimitHold>> {
+    lock_window(conn).await?;
+    Ok(limit_hold_on(conn, agent).await?.map(|(hold, _)| hold))
+}
+
+async fn lock_window(conn: &mut PgConnection) -> Result<()> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended(current_schema() || ':plan-window', 0))",
+    )
+    .execute(conn)
+    .await
+    .context("cannot lock the plan window")?;
+    Ok(())
+}
+
 /// The hold and when it ends, in Unix seconds.
-async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<(LimitHold, i64)>> {
+async fn limit_hold_on(
+    conn: &mut PgConnection,
+    agent: &str,
+) -> Result<Option<(LimitHold, i64)>> {
     let row: Option<(String, bool, i64)> = sqlx::query_as(&format!(
         "select to_char(until at time zone \
                     coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
@@ -579,20 +697,31 @@ async fn limit_hold_on(conn: &mut PgConnection) -> Result<Option<(LimitHold, i64
                                r.ended_at + interval '{READING_TTL_MINUTES} minutes') as until, \
                       r.limit_reset_at is not null as reset_read \
                from step_runs r \
-               where r.agent = 'claude' and r.exit_reason = 'usage-limit' \
+               where r.agent = $2 and r.exit_reason = 'usage-limit' \
                  and (r.limit_reset_at is not null or not exists ( \
                       select 1 from plan_usage_readings p \
-                      where p.five_hour_pct is not null \
+                      where p.agent = r.agent and p.five_hour_pct is not null \
                         and (p.five_hour_resets_at > now() \
                              or (p.five_hour_resets_at is null and p.five_hour_pct = 0)) \
                         and p.at > r.ended_at))) held \
          where until > now() order by until desc limit 1"
     ))
     .bind(crate::heartbeat::local_zone())
+    .bind(agent)
     .fetch_optional(conn)
     .await
     .context("cannot read the usage limit hold")?;
-    Ok(row.map(|(until, reset_read, ends_at)| (LimitHold { until, reset_read }, ends_at)))
+    Ok(row.map(|(until, reset_read, ends_at)| {
+        let agent = agent.to_owned();
+        (
+            LimitHold {
+                agent,
+                until,
+                reset_read,
+            },
+            ends_at,
+        )
+    }))
 }
 
 /// Keep the reset time a run's usage limit message named: the next `hour:minute` in `zone`. It
@@ -655,31 +784,37 @@ impl Guard {
 /// until it ends: record the run (`status = 'running'`) in that transaction, so no second
 /// caller can take the same room.
 pub async fn guard(conn: &mut PgConnection, window_pu: f64, step: &str) -> Result<Guard> {
-    sqlx::query(
-        "select pg_advisory_xact_lock(hashtextextended(current_schema() || ':plan-window', 0))",
-    )
-    .execute(&mut *conn)
-    .await
-    .context("cannot lock the plan window")?;
-    let window = window_on(conn, window_pu, START_READING_MINUTES).await?;
+    guard_for(conn, CLAUDE, window_pu, step).await
+}
+
+/// [`guard`] of a new run of `agent`, by its own readings, runs and expected usage.
+pub async fn guard_for(
+    conn: &mut PgConnection,
+    agent: &str,
+    window_pu: f64,
+    step: &str,
+) -> Result<Guard> {
+    lock_window(conn).await?;
+    let window = window_on(conn, agent, window_pu, START_READING_MINUTES).await?;
     let (in_flight, in_flight_pu, next_pu): (i64, f64, f64) = sqlx::query_as(&format!(
         "with expected as ( \
              select step, percentile_cont($1) within group (order by plan_usage::float8) as pu \
              from (select step, plan_usage, \
                           row_number() over (partition by step order by id desc) as n \
                    from step_runs \
-                   where agent = 'claude' and status <> 'running' and plan_usage > 0) latest \
+                   where agent = $5 and status <> 'running' and plan_usage > 0) latest \
              where n <= $2 group by step) \
          select count(r.id), coalesce(sum(coalesce(e.pu, $3)), 0)::float8, \
                 coalesce((select pu from expected where step = $4), $3)::float8 \
          from step_runs r left join expected e on e.step = r.step \
-         where r.agent = 'claude' and r.status = 'running' \
+         where r.agent = $5 and r.status = 'running' \
            and r.started_at > now() - interval '{IN_FLIGHT_MINUTES} minutes'"
     ))
     .bind(EXPECT_QUANTILE)
     .bind(EXPECT_RUNS)
     .bind(FALLBACK_RUN_PU)
     .bind(step)
+    .bind(agent)
     .fetch_one(&mut *conn)
     .await
     .context("cannot read the runs in flight")?;

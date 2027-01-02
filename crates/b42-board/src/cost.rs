@@ -717,6 +717,7 @@ mod tests {
     fn bug159_the_line_names_a_hit_usage_limit_with_and_without_a_reading() {
         let hold = |mut w: PlanWindow| {
             w.usage_limit = Some(b42_store::usage::LimitHold {
+                agent: "claude".into(),
                 until: "22:00".into(),
                 reset_read: true,
             });
