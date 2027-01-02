@@ -13,14 +13,16 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 pub struct SessionTail<'a> {
     agent: &'a dyn AgentCli,
     home_dir: PathBuf,
-    session: SessionRef,
+    session: Option<SessionRef>,
     path: Option<PathBuf>,
     offset: u64,
     partial: String,
 }
 
 impl<'a> SessionTail<'a> {
-    pub fn new(agent: &'a dyn AgentCli, home_dir: &Path, session: SessionRef) -> Self {
+    /// `session` is `None` when no id was chosen: the adapter then finds the only session of
+    /// the run's own home.
+    pub fn new(agent: &'a dyn AgentCli, home_dir: &Path, session: Option<SessionRef>) -> Self {
         SessionTail {
             agent,
             home_dir: home_dir.to_owned(),
@@ -33,7 +35,7 @@ impl<'a> SessionTail<'a> {
 
     pub fn poll(&mut self) -> std::io::Result<Vec<String>> {
         if self.path.is_none() {
-            self.path = self.agent.transcript(&self.home_dir, Some(&self.session));
+            self.path = self.agent.transcript(&self.home_dir, self.session.as_ref());
         }
         let Some(path) = &self.path else {
             return Ok(vec![]);
