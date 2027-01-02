@@ -19,6 +19,7 @@ b42-queue.workspace = true
 b42-inbox.workspace = true
 b42-board.workspace = true
 b42-store.workspace = true
+b42-wire.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
