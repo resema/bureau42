@@ -17,7 +17,7 @@
   replayed, with the reason "unlinked before the fix".
 - The report counts the items not replayed per case, for example
   `not replayed: 4 (cut 1, intent 1, retry 2)` (Inbox 665, 678).
-- `0063_item_thing.sql` is unchanged.
+- `0064_item_thing.sql` is unchanged.
 - New tests in `crates/b42-auto/tests/replay.rs`, added lines only: an old
   unlinked item, an item unlinked after the fix, and a refused run.
 - `cargo nextest run --profile ci` with `-p` for `b42-auto`, `b42`,
@@ -41,7 +41,7 @@
 
 - Send-back of the pull request: make `replay.rs` use `classify` and `judge`
   with no second gate, add the reason "unlinked before the fix" with a test,
-  and keep `0063_item_thing.sql` as it is.
+  and keep `0064_item_thing.sql` as it is.
 - Inbox 665: print the count of items not replayed per case.
 - Inbox 677: `story/179/replay` (PR #427) merges first, and `replay.rs` is not
   copied into this branch.

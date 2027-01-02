@@ -6,7 +6,7 @@
 - One conflict, `Decision` in `crates/b42-auto/src/decide.rs`. It keeps the
   `pub(crate)` fields of the fix and the doc comment on `head` from main.
 - Main has `0062_rate_limit.sql`, so the fix's migration is now
-  `0063_item_thing.sql` (Inbox 699). The comment in `classify.rs` says 0063.
+  `0064_item_thing.sql` (Inbox 699). The comment in `classify.rs` says 0063.
 - The test command passes: 2218 tests passed, 4 skipped. The preset
   `CARGO_HOME` was not writable, so it ran with `CARGO_HOME=/tmp/cargo-home`.
 - Bug #425 is not finished. `replay.rs` is on this branch now, but it still has
@@ -28,7 +28,7 @@
 - Inbox 678: items unlinked before the fix are not replayed. They count as
   "not replayed" with the reason "unlinked before the fix".
 - Inbox 699: finish #425 in this bug. Merge `origin/main` first, keep the pass
-  on `classify_linked`, and renumber the migration to `0063_item_thing.sql`.
+  on `classify_linked`, and renumber the migration to `0064_item_thing.sql`.
 
 ## Next
 
