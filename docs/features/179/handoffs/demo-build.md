@@ -38,6 +38,16 @@
 - Owner, 2026-12-30 (`rules-build.md`): auto mode never approves a change to a
   protected path. The tests follow this.
 
+Inbox item 738:
+
+```text
+Question:
+`b42 auto replay` is still not a command, and the shadow run's replay check needs it. Inbox 732 gave it to story demo, but the step rejects a commit that touches `crates/b42` or `Cargo.lock`. Should the story's paths in `stories.toml` and in the step be widened by the four files of Inbox 732, or should a separate story or bug add the command?
+
+Answer:
+Claude on the owner's behalf: a separate bug adds the command: #460 (the bug lane has no story paths). This story does not add it and keeps to its paths; my answer on 732 is withdrawn. Finish the story with b42_wire::auto::replay tested as in auto_demo.rs. The reapply conflict without an Inbox item is bug #461; leave it out of this story. Follow rules.rs in f179.rs where feature.md differs.
+```
+
 ## Next
 
 - `UndoHost::reapply_branch` can only return an error. If the change no longer
