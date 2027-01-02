@@ -15,9 +15,15 @@ Reuses: StR-41, SYS-38, SYS-64, SYS-110, SYS-112, SYS-114, SYS-115, SYS-171
 - ASSUMPTION: the key is `bug_cap` in the repository's `bureau42.toml`, read
   from its default branch like `story_cap`. A value that is not a whole number
   of at least 1 is refused, as for `story_cap`. `bug_cap = 1` gives one bug step
-  at a time, as today.
-- ASSUMPTION: a bug agent step is a reproduce or a fix run of the bug lane.
-  Waiting for CI, the merge queue, an undo or the owner takes no bug slot.
+  at a time. That is stricter than today, where a merge or test-change run can
+  start beside another bug step.
+- ASSUMPTION: a bug agent step is any agent run of the bug lane: reproduce, fix,
+  the run that merges the default branch into a bug branch, and the run that
+  makes an approved test change. Each takes a bug slot and stays under
+  `bug_cap`, whatever state its bug is in when it starts (`queued` and `green`
+  included).
+- ASSUMPTION: waiting for CI, the merge queue, an undo or the owner takes no bug
+  slot.
 - ASSUMPTION: the cap is per repository and separate from `story_cap`. There is
   no new cap over all repositories.
 - ASSUMPTION: "counts against the daemon's pool" means that a step in flight

@@ -1678,10 +1678,12 @@ the next pass".)
 
 ### SYS-221 The bug cap
 
-THE SYSTEM SHALL run at most `bug_cap` bug steps at once per repository, where
-`bug_cap` is a whole number of at least 1 in the repository's `bureau42.toml`
-and 2 when the key is absent. (StR-151. `ASSUMPTION`: the key name, the default
-and the least value.)
+THE SYSTEM SHALL run at most `bug_cap` bug steps at once per repository,
+counting every agent run of the bug lane in any state of its bug, a merge of the
+default branch and an approved test change included, where `bug_cap` is a whole
+number of at least 1 in the repository's `bureau42.toml` and 2 when the key is
+absent. (StR-151. `ASSUMPTION`: which runs count, the key name, the default and
+the least value.)
 
 ### SYS-222 One step per bug
 

@@ -4,7 +4,10 @@
 
 - Written: `docs/features/441/feature.md`, StR-151 and SYS-220 to SYS-226.
   This feature's own commits change no code, test, ADR or arc42 text.
-- Latest rerun (owner's note on the check, 2027-01-02): `main` is merged into
+- Latest rerun (Check finding, 2027-01-02): corrected the claim that
+  `bug_cap = 1` behaves as today. SYS-221 and `feature.md` now count merge and
+  test-change runs against `bug_cap`, in any state of the bug.
+- Earlier rerun (owner's note on the check, 2027-01-02): `main` is merged into
   the branch. SYS-112's exception now applies only when all `bug_cap` slots of
   the repository are taken. The intro of the feature's section in `system.md`
   no longer says that SYS-112 holds as before. This edits an existing entry, on
@@ -22,8 +25,11 @@
   features start as soon as another bug of the repository has a run `running`.
   That is today's rule for one slot. It differs from SYS-112 and SYS-226 as
   written here until this feature is built.
-- Today `lane_locked` in `crates/b42-wire/src/daemon.rs` runs the agent steps in
-  one sweep, one at a time. The polls beside it stop before an agent step.
+- Today `lane_locked` in `crates/b42-wire/src/daemon.rs` runs a sweep, which
+  runs agent steps one at a time, and polls beside it. The polls stop only
+  before `recorded` and `red` bugs (`step_next`). So they can start a merge run
+  (`queued`, no queue entry) or an approved test change (`green`) beside the
+  sweep's step (`merge_main`, `open_pr` in `crates/b42-bug/src/lane.rs`).
 - `Claims` in the same file already lets only one task tick a bug.
 - `bug_cap` does not exist. `story_cap` is read in
   `crates/b42-bug/src/policy.rs`.
@@ -31,6 +37,8 @@
 ## Assumptions
 
 - ASSUMPTION: every item under "Assumptions" in `feature.md`.
+- ASSUMPTION: merge and test-change runs take a bug slot (bureau42's Check step;
+  not confirmed by the owner).
 - ASSUMPTION: StR-151's reason (a long step should not keep the next bug
   waiting) is taken from the issue's description, not from owner words. The
   owner has since accepted StR-151; its text is left as it was.
@@ -54,6 +62,9 @@
 ## Next
 
 For the design and build steps:
+
+- The cap must be checked where a run starts, not by the bug's state:
+  `step_next` misses merge runs and test changes from `green` (SYS-221).
 
 - A bug put first that waits for a bug slot holds other bugs' runs only, not
   feature runs (owner; #442; PR #451). Today `tick_first` runs only at the start
