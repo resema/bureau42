@@ -4,18 +4,21 @@
 
 - No code changed. The check and its test are the Test step's file,
   `crates/b42-agents/tests/names.rs`, which is also the only story path. Build
-  may not touch it, so this commit holds only this handoff.
+  may not touch it, so the Build commits hold only this handoff.
 - The failing test is still red:
   `the_lock_in_check_names_file_and_crate_and_passes_on_the_workspace`.
   It reports `crates/b42-auto/src/rules.rs:113` and `:114`, both
-  `b42-agent-claude`, and nothing else.
+  `b42-agent-claude`, and nothing else. The CI failure given to this attempt
+  shows the same two lines.
 - The made-up trees and the contract test check come before that assertion in
   the same test, so they pass.
-- `cargo nextest run -p b42-agents --profile ci`: 19 passed, 1 failed (the
+- Run again in this attempt:
+  `cargo nextest run -p b42-agents --profile ci`: 19 passed, 1 failed (the
   one above). No crate changed, so no dependent crate was tested.
 - `CARGO_HOME=/tmp/cargo-home` was needed, as the set cargo home is not
   writable.
-- Bug #480 is not in this clone: `rules.rs` still names the crate.
+- The fix from bug #480 is not in this branch: `rules.rs` still names the
+  crate. This clone has no `main` ref, so whether #480 is merged is not known.
 
 ## Assumptions
 
@@ -41,7 +44,8 @@ it passes without a change here.
 ## Next
 
 - CI job `rust` on this branch stays red until #480 is on `main` and this
-  branch includes it. This is expected, per inbox item 757.
+  branch includes it. This is expected, per inbox item 757. Another Build
+  attempt before then cannot turn it green.
 - After that, rebase on `main` and run
   `cargo nextest run -p b42-agents --profile ci`. If the test still fails,
   the output names the file, line and crate.
