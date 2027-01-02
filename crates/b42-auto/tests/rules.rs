@@ -353,6 +353,22 @@ fn f179_a_protected_path_merge_of_other_files_in_the_own_repository_is_not_held(
     assert_eq!(own(Case::ProtectedPath, &files), set(&[]));
 }
 
+/// Bug #480 (owner, 2027-01-02): every adapter's launch and permission files are protected, not
+/// only those of one adapter. `new` stands for an adapter that is not there yet.
+#[test]
+fn f179_the_launch_and_permission_files_of_every_adapter_are_protected() {
+    let mut unprotected = Vec::new();
+    for adapter in ["claude", "codex", "kimi", "new"] {
+        for file in ["launch.rs", "permission.rs"] {
+            let path = format!("crates/b42-agent-{adapter}/src/{file}");
+            if !own(Case::ProtectedPath, &[modified(&path)]).contains(&Rule::ProtectedFile) {
+                unprotected.push(path);
+            }
+        }
+    }
+    assert_eq!(unprotected, Vec::<String>::new());
+}
+
 #[test]
 fn f179_a_protected_path_merge_in_another_repository_waits() {
     let changes = list(&[modified("crates/b42-queue/src/engine.rs")]);
