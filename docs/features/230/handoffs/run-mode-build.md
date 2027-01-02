@@ -5,7 +5,7 @@
 - Docs: ADR-0079 (live chat for every agent, with what limits a CLI that
   allows every tool), "Amended by" in ADR-0009, arc42 6, SYS-164, SYS-166 and
   the line above SYS-160, and `feature.md`.
-- Migration `0063_run_mode.sql` adds `step_runs.interactive`; old rows with a
+- Migration `0064_run_mode.sql` adds `step_runs.interactive`; old rows with a
   session id are true.
 - The runner decides the mode once, stores it and gives it to the runtime with
   `start_in`. An id is chosen only for an interactive run of an adapter that
