@@ -808,7 +808,9 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             b42_runner::cli::run(*args, route.agent.as_ref()).await
         }
         Command::Step(StepCommand::Follow { run_id }) => {
-            b42_runner::follow::run(b42_agents::recorded_agent, run_id).await
+            // The adapter of the run's row, whatever the settings route the step to now.
+            b42_runner::follow::run(|recorded| b42_agents::recorded_agent(recorded).ok(), run_id)
+                .await
         }
         Command::Up { attach } => up(attach),
         Command::Down => {
