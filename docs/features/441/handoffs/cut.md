@@ -2,19 +2,16 @@
 
 ## State
 
-- Wrote `docs/features/441/stories.toml` with four stories, built one after
-  the other: `cap-data`, `first-slots`, `run-slot`, `lane-tasks`.
-- No two run side by side: once `run-slot` refuses a second run of a bug, an
-  existing test in `first_bug.rs` would fail unless `first-slots` has changed
-  it before.
+- `docs/features/441/stories.toml` has three stories, built one after the
+  other: `cap-data` (F441.1), `run-slot` (F441.3), `lane-tasks` (F441.4).
+- Rerun for the check finding on the story order: `first-slots` (F441.2) is
+  folded into `lane-tasks`, so `first::holds` and `waits_for` change in the
+  story that makes the lane run steps side by side. Number 2 is not used again.
+- `run-slot` now changes the `first_bug.rs` test that records a second run of
+  a bug with a `running` row. Its changed form holds before and after
+  `lane-tasks`.
 - SYS-220 to SYS-226 are each built by a story; SYS-112 (amended) too.
 - `lane-tasks` is the last story and holds the acceptance tests (`f441.rs`).
-- Rerun: the four stories keep their ids and numbers. As the owner's note
-  asks, `run-slot` gained two changed tests and their files, each named
-  `parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_once`,
-  in `plan_login.rs` and `plan_login_kimi.rs` of `crates/b42-wire/tests/`.
-  Each starts three runs of one bug at once; they change to three bugs and
-  show the same about the plan window. The rest of the cut is unchanged.
 - No code, requirement, arc42, ADR or feature text changed. Nothing was run;
   the list of existing tests that change is from reading the code.
 
@@ -34,17 +31,12 @@
 - "Feature, cap of 2" (2027-01-01 ~22:45 CET, relayed by Claude, issue #441).
 - A bug put first that waits for a bug slot holds only other bugs' runs, not
   feature runs (2027-01-02, relayed by Claude, #442).
-- ADR-0083 is approved as written; this rerun is only for the open check
-  finding on the two plan login tests (owner's note, relayed by Claude).
+- ADR-0083 is approved as written (owner's note on an earlier rerun, relayed
+  by Claude).
 
 ## Next
 
-- For Test and Build: this test in `crates/b42-wire/tests/daemon.rs` asserts
-  one step at a time with no `bug_cap`, so it changes in `lane-tasks`:
-  `bug143_a_new_issue_is_recorded_while_a_step_of_the_repo_runs`.
-- If each story is merged to `main` on its own: from `first-slots` until
-  `lane-tasks`, a bug put first holds feature runs while another bug's step
-  runs, although the lane still runs one step at a time. That is the delay
-  #442 removed, back for that time.
+- For Test and Build: `run-slot` and `lane-tasks` both change tests in
+  `crates/b42-runner/tests/first_bug.rs`, each a different one.
 - `docs/features/188/feature.md` still states the one-slot rule; no story
   edits it.
