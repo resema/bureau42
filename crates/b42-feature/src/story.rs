@@ -44,10 +44,13 @@
 //! ([`question::gate`]); CI waits and queue polls go on. Later runs get the answers in their pack.
 
 use crate::names;
-use crate::ports::{DesignHost, FeatureInbox, holds_retry_note, read_answer, sent_back};
+use crate::ports::{DesignHost, FeatureInbox, UndoHost, holds_retry_note, read_answer, sent_back};
 use crate::shape::{DROP, Outcome, RETRY};
+use crate::state::State;
 use crate::store as feature_store;
 use anyhow::{Context, Result};
+use b42_auto::classify::Thing;
+use b42_auto::undo::{self, Containers, MergedPull, Revert, Reverter, Work as UndoWork, carry};
 use b42_bug::ci_outage;
 use b42_bug::handoff::{self, Work};
 use b42_bug::playbook;
@@ -870,6 +873,495 @@ pub fn check_resolve(
     check_story_paths(policy, paths, commits)
 }
 
+impl StoryLane {
+    /// The lane with what it needs to carry out an undo (ADR-0034).
+    pub fn with_undo(self, undo: Arc<dyn UndoHost>) -> StoryLane {
+        StoryLane {
+            undo: Some(undo),
+            ..self
+        }
+    }
+}
+
+// An open undo of a story (ADR-0034).
+
+/// `UndoHost` as the ports of `b42_auto::undo::carry`.
+pub(crate) struct Carrier<'a> {
+    pub(crate) host: &'a dyn UndoHost,
+    pub(crate) repo: &'a RepoRef,
+}
+
+impl Reverter for Carrier<'_> {
+    async fn revert(&self, decision: i64, merged: &[MergedPull]) -> Result<Revert> {
+        self.host.revert(self.repo, decision, merged).await
+    }
+}
+
+impl Containers for Carrier<'_> {
+    async fn remove(&self, container: &str) -> Result<()> {
+        self.host.remove_container(container).await
+    }
+}
+
+/// The record of an undone decision.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Undone {
+    pub(crate) number: i64,
+    pub(crate) item_case: String,
+    pub(crate) answer: String,
+    /// The title and the body of the judged item.
+    pub(crate) asked: String,
+    /// The judged head. For a `retry` it is the head before the rerun, and null when none was
+    /// recorded.
+    pub(crate) head: Option<String>,
+    /// The revert is published: something was merged.
+    pub(crate) reverting: bool,
+}
+
+pub(crate) async fn undone(pool: &PgPool, decision: i64) -> Result<Undone> {
+    Ok(sqlx::query_as(
+        "select d.number, d.item_case, d.answer, d.asked, d.head, \
+         u.revert_pr is not null as reverting \
+         from auto_decisions d join auto_undos u on u.decision = d.number where d.number = $1",
+    )
+    .bind(decision)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Whether the queue has merged the revert of `decision`.
+pub(crate) async fn revert_merged(pool: &PgPool, repo: i64, decision: i64) -> Result<bool> {
+    let state: Option<String> = sqlx::query_scalar(
+        "select state from queue_entries where repo_id = $1 and branch = $2 \
+         order by id desc limit 1",
+    )
+    .bind(repo)
+    .bind(format!("undo/{decision}"))
+    .fetch_optional(pool)
+    .await?;
+    Ok(state.as_deref() == Some("merged"))
+}
+
+pub(crate) async fn entry_merged(pool: &PgPool, entry: Option<i64>) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from queue_entries where id = $1 and state = 'merged')",
+    )
+    .bind(entry)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// The recorded item of a `retry`, taken apart to be asked again.
+pub(crate) struct AskedRetry<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    /// The state whose work had stopped.
+    pub(crate) resume: &'a str,
+    /// From the error text to the options.
+    pub(crate) text: &'a str,
+}
+
+pub(crate) fn asked_retry(asked: &str) -> Result<AskedRetry<'_>> {
+    let (title, body) = asked
+        .split_once("\n\n")
+        .context("the record of the retry has no body")?;
+    let resume = body
+        .split_once("What was tried: the work of the `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .context("the record of the retry names no state")?
+        .0;
+    let text = body
+        .split_once("The error text:\n\n")
+        .and_then(|(_, rest)| rest.split_once("\n\nWhat each option does:"))
+        .map_or("", |(text, _)| text);
+    Ok(AskedRetry {
+        title,
+        body,
+        resume,
+        text,
+    })
+}
+
+/// The stories of the feature that have an open undo.
+pub(crate) async fn undone_stories(pool: &PgPool, feature_id: i64) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "select s.story_id from stories s where s.feature_id = $1 and exists \
+         (select 1 from auto_undos u join auto_decisions d on d.number = u.decision \
+          where u.state in ('requested', 'reverting') \
+          and d.thing = 'story ' || s.feature_id || '/' || s.story_id) \
+         order by s.position",
+    )
+    .bind(feature_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The stories that come after one of `roots`, directly or through others.
+pub(crate) async fn stories_after(
+    pool: &PgPool,
+    feature_id: i64,
+    roots: &[String],
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "with recursive d(story_id) as ( \
+           select story_id from stories where feature_id = $1 and after && $2 \
+           union \
+           select s.story_id from stories s join d on d.story_id = any(s.after) \
+           where s.feature_id = $1) \
+         select story_id from d",
+    )
+    .bind(feature_id)
+    .bind(roots)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Cancel the queue entries in flight of the named stories, and with `accept` that of the
+/// feature's Accept step. Their rows forget the entry, so that none of them is taken for a
+/// failed one. Returns the items the queue asked about them.
+async fn cancel_entries(
+    pool: &PgPool,
+    feature_id: i64,
+    stories: &[String],
+    accept: bool,
+    reason: &str,
+) -> Result<Vec<i64>> {
+    let cancelled: Vec<(i64, Option<i64>)> = sqlx::query_as(
+        "update queue_entries set state = 'cancelled', detail = $4, updated_at = now() \
+         where state in ('queued', 'updating', 'checking') and id in ( \
+           select queue_entry_id from stories where feature_id = $1 and story_id = any($2) \
+           union all select queue_entry_id from accepts where feature_id = $1 and $3) \
+         returning id, ask_item_id",
+    )
+    .bind(feature_id)
+    .bind(stories)
+    .bind(accept)
+    .bind(reason)
+    .fetch_all(pool)
+    .await?;
+    let ids: Vec<i64> = cancelled.iter().map(|c| c.0).collect();
+    for table in ["stories", "accepts"] {
+        sqlx::query(&format!(
+            "update {table} set queue_entry_id = null \
+             where feature_id = $1 and queue_entry_id = any($2)"
+        ))
+        .bind(feature_id)
+        .bind(&ids)
+        .execute(pool)
+        .await?;
+    }
+    Ok(cancelled.into_iter().filter_map(|c| c.1).collect())
+}
+
+/// The first letter in upper case.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| {
+        c.to_uppercase().chain(chars).collect::<String>()
+    })
+}
+
+impl Undone {
+    /// A `retry` or a `send back` takes back only what its rerun did; the approval of a
+    /// protected path also takes back the shipped stories after it.
+    fn own_only(&self) -> bool {
+        self.item_case == RETRY || self.answer == "send back"
+    }
+}
+
+impl StoryLane {
+    /// A story after one with an open undo neither runs a step nor merges.
+    async fn hold(&self, feature_id: i64, story_id: &str) -> Result<bool> {
+        let roots = undone_stories(&self.pool, feature_id).await?;
+        if roots.is_empty() {
+            return Ok(false);
+        }
+        let after = stories_after(&self.pool, feature_id, &roots).await?;
+        if !after.iter().any(|a| a == story_id) {
+            return Ok(false);
+        }
+        let own = [story_id.to_owned()];
+        let reason = "stopped: it comes after a story with an open undo";
+        let items = cancel_entries(&self.pool, feature_id, &own, false, reason).await?;
+        sqlx::query(
+            "update inbox_items set options = array_append(options, 'cancelled'), \
+             answer = 'cancelled', answered_at = now(), answered_by = 'bureau42', note = $2 \
+             where answer is null and id = any($1)",
+        )
+        .bind(&items)
+        .bind(reason)
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
+    /// One tick of the undo of `decision`: stop, revert what was merged, then go back to the
+    /// state that asks. The undo is marked done last, so a failed step is tried again.
+    async fn carry_undo(
+        &self,
+        feature: &feature_store::Feature,
+        story_id: &str,
+        repo: &RepoRef,
+        decision: i64,
+    ) -> Result<Outcome> {
+        let Some(host) = self.undo.as_deref() else {
+            return Ok(Outcome::Waiting);
+        };
+        let d = undone(&self.pool, decision).await?;
+        let carrier = Carrier { host, repo };
+        let mut work = UndoWork::default();
+        let rewind = if d.reverting {
+            revert_merged(&self.pool, repo.id, decision).await?
+        } else {
+            work = self.stop_for_undo(feature.id, story_id, &d).await?;
+            work.merged.is_empty()
+        };
+        if rewind {
+            let mut s = get(&self.pool, feature.id, story_id)
+                .await?
+                .with_context(|| format!("no story {story_id} in feature {}", feature.id))?;
+            if s.state != state::DROPPED && feature.state()? != State::Dropped {
+                self.rewind(&mut s, feature, repo, host, &d).await?;
+            }
+        }
+        carry(&self.pool, repo.id, decision, &work, &carrier, &carrier).await?;
+        Ok(if rewind {
+            Outcome::Advanced
+        } else {
+            Outcome::Waiting
+        })
+    }
+
+    /// Cancel what is queued of the story, of those after it and of Accept. Returns the items
+    /// `carry` is to close and what is to be reverted, oldest first.
+    async fn stop_for_undo(&self, feature_id: i64, story_id: &str, d: &Undone) -> Result<UndoWork> {
+        let own = vec![story_id.to_owned()];
+        let after = stories_after(&self.pool, feature_id, &own).await?;
+        let all = [own.clone(), after].concat();
+        let reason = format!("stopped by undo of decision {}", d.number);
+        let mut items = cancel_entries(&self.pool, feature_id, &all, true, &reason).await?;
+        // Read after the stop: none of them can be merged any more.
+        let scope = if d.own_only() { &own } else { &all };
+        let merged: Vec<(i32, String)> = sqlx::query_as(
+            "select s.pr_number, coalesce(s.merge_sha, e.merged_sha) from stories s \
+             left join queue_entries e on e.id = s.queue_entry_id and e.state = 'merged' \
+             where s.feature_id = $1 and s.story_id = any($2) and s.pr_number is not null \
+             and coalesce(s.merge_sha, e.merged_sha) is not null \
+             order by coalesce(e.updated_at, s.shipped_at), s.position",
+        )
+        .bind(feature_id)
+        .bind(scope)
+        .fetch_all(&self.pool)
+        .await?;
+        // A revert resets the stories after this one and the Accept step: close their items too.
+        let closing = if merged.is_empty() { &own } else { &all };
+        let asked: Vec<i64> = sqlx::query_scalar(
+            "select inbox_item_id from stories where feature_id = $1 and story_id = any($2) \
+             and inbox_item_id is not null \
+             union all select inbox_item_id from accepts \
+             where feature_id = $1 and $3 and inbox_item_id is not null",
+        )
+        .bind(feature_id)
+        .bind(closing)
+        .bind(!merged.is_empty())
+        .fetch_all(&self.pool)
+        .await?;
+        items.extend(asked);
+        Ok(UndoWork {
+            items,
+            merged: merged
+                .into_iter()
+                .map(|(number, sha)| MergedPull { number, sha })
+                .collect(),
+            ..UndoWork::default()
+        })
+    }
+
+    /// Put the branch back and go back to the state that asks.
+    async fn rewind(
+        &self,
+        s: &mut StoryRow,
+        f: &feature_store::Feature,
+        repo: &RepoRef,
+        host: &dyn UndoHost,
+        d: &Undone,
+    ) -> Result<()> {
+        let n = f.issue_number;
+        // A story that is rewound already has no merge left, so a second try opens no third
+        // pull request.
+        let merged = d.reverting
+            && (s.merge_sha.is_some() || entry_merged(&self.pool, s.queue_entry_id).await?);
+        if d.reverting {
+            self.reset_after(s, repo, d).await?;
+        }
+        if merged {
+            s.pr_number = None;
+            s.merge_sha = None;
+            sqlx::query(
+                "update stories set shipped_at = null where feature_id = $1 and story_id = $2",
+            )
+            .bind(s.feature_id)
+            .bind(&s.story_id)
+            .execute(&self.pool)
+            .await?;
+        }
+        s.queue_entry_id = None;
+        s.retries = 0;
+        s.resolves = 0;
+        s.input = None;
+        s.detail.clear();
+        s.inbox_item_id = None;
+        s.resume_state = None;
+
+        match d.item_case.as_str() {
+            // The queue asks about the protected paths of the new entry.
+            "protected-path" => {
+                s.green_sha = d.head.clone();
+                s.state = state::GREEN.into();
+                match (&d.head, s.branch.clone()) {
+                    (Some(head), Some(br)) if merged => {
+                        host.reapply_branch(repo, &br, head).await?;
+                        self.open_pr(s, repo, n, &f.title).await?;
+                    }
+                    (Some(head), Some(br)) if !d.reverting => {
+                        host.restore_branch(repo, &br, head).await?;
+                    }
+                    // Nothing to apply again: the story starts over.
+                    _ if merged => s.state = state::READY.into(),
+                    _ => {}
+                }
+            }
+            RETRY => {
+                let asked = asked_retry(&d.asked)?;
+                let mut resume = asked.resume.to_owned();
+                let mut note = format!("bureau42's decision {} was undone.", d.number);
+                match (&d.head, s.branch.clone()) {
+                    (Some(head), Some(br)) if merged => {
+                        host.reapply_branch(repo, &br, head).await?;
+                        if resume == state::QUEUED {
+                            s.green_sha = Some(head.clone());
+                            self.open_pr(s, repo, n, &f.title).await?;
+                        }
+                    }
+                    (Some(head), Some(br)) if !d.reverting => {
+                        host.restore_branch(repo, &br, head).await?;
+                    }
+                    (None, _) if merged => {
+                        resume = state::READY.into();
+                        note.push_str(
+                            " No head was recorded, so the branch was not rebuilt: `retry` starts \
+                             the story over.",
+                        );
+                    }
+                    (None, _) => {
+                        note.push_str(" No head was recorded, so the branch stays as it is.");
+                    }
+                    _ => {}
+                }
+                if resume != state::QUEUED {
+                    s.green_sha = None;
+                    s.green_ci_url = None;
+                }
+                // The last paragraph is the warning about `drop`.
+                s.detail = asked
+                    .text
+                    .rsplit_once("\n\n")
+                    .map_or(asked.text, |(text, _)| text)
+                    .to_owned();
+                let what = asked.title.split_once(": ").map_or(asked.title, |t| t.1);
+                let id = self
+                    .ports
+                    .inbox
+                    .raise(
+                        "exception",
+                        &Self::subject(n, s),
+                        &format!(
+                            "{}: {}",
+                            names::story(n, s.n, &s.story_id),
+                            capitalized(what)
+                        ),
+                        &format!("{note}\n\n{}", asked.body),
+                        &[RETRY, DROP],
+                    )
+                    .await?;
+                s.inbox_item_id = Some(id);
+                s.resume_state = Some(resume);
+                s.state = state::EXCEPTION.into();
+            }
+            other => anyhow::bail!("the story lane cannot undo a `{other}` decision"),
+        }
+        save(&self.pool, s).await?;
+        self.reopen_feature(f, repo).await
+    }
+
+    /// The revert took the story's change off the default branch: what was started on top of it
+    /// waits again. For a `retry` and a `send back` a shipped story stays shipped.
+    async fn reset_after(&self, s: &StoryRow, repo: &RepoRef, d: &Undone) -> Result<()> {
+        let after =
+            stories_after(&self.pool, s.feature_id, std::slice::from_ref(&s.story_id)).await?;
+        const RESET: &str = "s.feature_id = $1 and s.story_id = any($2) \
+             and s.state not in ('waiting', 'dropped') and not ($3 and \
+             (s.state in ('shipped', 'satisfied') or exists (select 1 from queue_entries e \
+              where e.id = s.queue_entry_id and e.state = 'merged')))";
+        let open: Vec<i32> = sqlx::query_scalar(&format!(
+            "select s.pr_number from stories s where {RESET} \
+             and s.pr_number is not null and s.merge_sha is null"
+        ))
+        .bind(s.feature_id)
+        .bind(&after)
+        .bind(d.own_only())
+        .fetch_all(&self.pool)
+        .await?;
+        for pr in open {
+            let comment = format!("stopped by undo of decision {}", d.number);
+            self.ports.host.close_pr(repo, pr, &comment).await?;
+        }
+        sqlx::query(&format!(
+            "update stories s set state = 'waiting', branch = null, pr_number = null, \
+             red_sha = null, green_sha = null, red_ci_url = null, green_ci_url = null, \
+             inbox_item_id = null, retries = 0, input = null, resume_state = null, \
+             test_files = '{{}}', test_ids = '{{}}', failing_tests = '{{}}', detail = '', \
+             queue_entry_id = null, resolves = 0, merge_sha = null, shipped_at = null \
+             where {RESET}"
+        ))
+        .bind(s.feature_id)
+        .bind(&after)
+        .bind(d.own_only())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// A `built` or `accepted` feature with a rewound story is `building` again; its Accept
+    /// step runs anew once it is `built`. This is no move of [`crate::state::allowed`].
+    async fn reopen_feature(&self, f: &feature_store::Feature, repo: &RepoRef) -> Result<()> {
+        if !matches!(f.state()?, State::Built | State::Accepted) {
+            return Ok(());
+        }
+        let open: Option<i32> = sqlx::query_scalar(
+            "select pr_number from accepts where feature_id = $1 and merge_sha is null \
+             and pr_number is not null",
+        )
+        .bind(f.id)
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(pr) = open {
+            let comment = "A story of the feature was undone.";
+            self.ports.host.close_pr(repo, pr, comment).await?;
+        }
+        sqlx::query("delete from accepts where feature_id = $1")
+            .bind(f.id)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("update features set state = $2, built_at = null where id = $1")
+            .bind(f.id)
+            .bind(State::Building.as_str())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
 /// B1's scheduler drives the lane through this: a thin adapter over [`StoryLane::tick`].
 #[async_trait::async_trait]
 impl crate::sched::StoryStepper for StoryLane {
@@ -902,6 +1394,8 @@ pub struct StoryLane {
     /// When each (feature, story, commit) was first seen waiting for CI. Lost on a restart,
     /// which only restarts the wait.
     ci_waits: Mutex<HashMap<(i64, String, String), Instant>>,
+    /// Without it an open undo only holds the story.
+    undo: Option<Arc<dyn UndoHost>>,
 }
 
 impl StoryLane {
@@ -909,6 +1403,7 @@ impl StoryLane {
         StoryLane {
             pool,
             ports,
+            undo: None,
             now: Arc::new(Instant::now),
             ci_waits: Mutex::new(HashMap::new()),
         }
@@ -1005,6 +1500,17 @@ impl StoryLane {
             .with_context(|| format!("no feature {feature_id}"))?;
         let repo = self.repo(f.repo_id).await?;
         let n = f.issue_number;
+        // Before the state: an undo reaches a story in any state, and holds those after it.
+        let thing = Thing::Story {
+            feature: feature_id,
+            story: story_id.to_owned(),
+        };
+        if let Some(decision) = undo::open(&self.pool, &thing).await? {
+            return self.carry_undo(&f, story_id, &repo, decision).await;
+        }
+        if self.hold(feature_id, story_id).await? {
+            return Ok(Outcome::Waiting);
+        }
         // Gated: the states whose next unit is Test, Build, Resolve or queueing.
         let gated = match s.state.as_str() {
             state::READY | state::GREEN => true,

@@ -225,25 +225,28 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
         .unwrap();
         ids.push(id);
     }
-    // Story runs of feature 4: running (interactive), ended 2 min ago, ended 40 min ago, and a
-    // feature run (no story) that is not this module's.
-    for (story, status, session, ago) in [
-        (Some("a"), "running", Some("s"), None),
-        (Some("a"), "succeeded", None, Some(2)),
-        (Some("b"), "succeeded", None, Some(40)),
-        (None, "running", None, None),
+    // Story runs of feature 4: running interactive without a session id, running headless with
+    // a reported one, ended 2 min ago, ended 40 min ago, and a feature run (no story) that is
+    // not this module's.
+    for (story, status, interactive, session, ago) in [
+        (Some("a"), "running", true, None, None),
+        (Some("c"), "running", false, Some("reported"), None),
+        (Some("a"), "succeeded", false, None, Some(2)),
+        (Some("b"), "succeeded", false, None, Some(40)),
+        (None, "running", false, None, None),
     ] {
         sqlx::query(
             "insert into step_runs (feature_id, story_id, step, input_hash, status, model, \
-                                    session_id, ended_at) \
+                                    session_id, ended_at, interactive) \
              values ($1, $2, 'test', gen_random_uuid()::text, $3, 'm', $4, \
-                     now() - make_interval(mins => $5))",
+                     now() - make_interval(mins => $5), $6)",
         )
         .bind(ids[0])
         .bind(story)
         .bind(status)
         .bind(session)
         .bind(ago)
+        .bind(interactive)
         .execute(&db.pool)
         .await
         .unwrap();
@@ -257,8 +260,8 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
         names,
         vec![("demo F4", true), ("demo F5", false), ("demo F8", false)]
     );
-    assert_eq!(wants[0].running.len(), 1);
-    assert_eq!(wants[0].interactive, wants[0].running);
+    assert_eq!(wants[0].running.len(), 2);
+    assert_eq!(wants[0].interactive, wants[0].running[..1]);
     assert_eq!(
         wants[0].recent.len(),
         1,
@@ -274,4 +277,92 @@ async fn sys42_the_store_decides_who_is_wanted_building_or_built_within_10_minut
             <= 1
     );
     let _ = Herdr::at;
+}
+
+/// A running run of `bug` or of a story of `feature`; its id.
+async fn running_run(
+    db: &TestDb,
+    feature: Option<i64>,
+    interactive: bool,
+    session: Option<&str>,
+) -> i64 {
+    let bug: i64 = sqlx::query_scalar("select id from bugs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "insert into step_runs (bug_id, feature_id, story_id, step, input_hash, status, model, \
+                                interactive, session_id) \
+         values (case when $1::bigint is null then $2::bigint end, $1, \
+                 case when $1::bigint is null then null else 'a' end, 'test', \
+                 gen_random_uuid()::text, 'running', 'm', $3, $4) returning id",
+    )
+    .bind(feature)
+    .bind(bug)
+    .bind(interactive)
+    .bind(session)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+/// Some call typed `command` into a pane.
+fn typed(calls: &[String], command: &str) -> bool {
+    calls
+        .iter()
+        .any(|c| c.contains("pane run ") && c.ends_with(command))
+}
+
+#[tokio::test]
+async fn the_pane_of_an_interactive_story_run_without_a_session_id_attaches_and_a_headless_one_follows()
+ {
+    let db = test_db().await;
+    let feature: i64 = sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title, state) \
+         select id, 4, 't', 'building' from repos returning id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let chat = running_run(&db, Some(feature), true, None).await;
+    let headless = running_run(&db, Some(feature), false, Some("reported")).await;
+
+    let wants = feature_ws::load_wanted(&db.pool).await.unwrap();
+    assert_eq!(wants[0].running, [chat, headless]);
+    assert_eq!(wants[0].interactive, [chat]);
+
+    let root = tmp("ws-mode");
+    let panes = r#"{"result":{"panes":[{"pane_id":"w9:p1","label":"rail"},{"pane_id":"w9:p3","label":"runs"},{"pane_id":"w9:p4","label":"spec"}]}}"#;
+    let f = fake_ws(&root, WS, panes);
+    reconcile(&f.herdr, &wants, &b42()).unwrap();
+    let calls = f.calls();
+    let attach = b42_herdr::panes::attach_command(chat);
+    let follow = b42_herdr::panes::follow_command(&b42(), headless);
+    assert!(typed(&calls, &attach), "{calls:?}");
+    assert!(typed(&calls, &follow), "{calls:?}");
+}
+
+#[tokio::test]
+async fn the_pane_of_an_interactive_bug_run_without_a_session_id_attaches_and_a_headless_one_follows()
+ {
+    let db = test_db().await;
+    let chat = running_run(&db, None, true, None).await;
+    let headless = running_run(&db, None, false, Some("reported")).await;
+    assert_eq!(
+        b42_herdr::panes::interactive_runs(&db.pool).await.unwrap(),
+        [chat]
+    );
+
+    let root = tmp("runs-mode");
+    let panes = r#"{"result":{"panes":[{"pane_id":"w2:p9","label":"runs","tab_id":"w2:t2"}]}}"#;
+    let f = fake(&root, WORKSPACES, panes, true);
+    std::fs::write(root.join("tabs.json"), TABS_WITH_RUNS).unwrap();
+    b42_herdr::panes::sync(&f.herdr, &db.pool, &b42())
+        .await
+        .unwrap();
+    let calls = f.calls();
+    let attach = b42_herdr::panes::attach_command(chat);
+    let follow = b42_herdr::panes::follow_command(&b42(), headless);
+    assert!(typed(&calls, &attach), "{calls:?}");
+    assert!(typed(&calls, &follow), "{calls:?}");
 }
