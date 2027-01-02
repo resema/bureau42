@@ -276,7 +276,10 @@ async fn sys8_red_main_after_the_merge_offers_only_drop() {
     // dropping it ends the bug
     w.fake.with(|f| f.answers.insert(1, "drop".into()));
     assert_eq!(w.drive(id).await, Outcome::Stopped);
-    assert_eq!(w.bug(id).await.detail, "dropped");
+    assert_eq!(
+        w.bug(id).await.detail,
+        "dropped: fix merged; dropped after a red main"
+    );
     w.db.drop().await;
 }
 

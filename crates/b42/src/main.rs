@@ -808,7 +808,9 @@ async fn run(cli: Cli) -> anyhow::Result<i32> {
             b42_runner::cli::run(*args, route.agent.as_ref()).await
         }
         Command::Step(StepCommand::Follow { run_id }) => {
-            b42_runner::follow::run(b42_agents::recorded_agent, run_id).await
+            // The adapter of the run's row, whatever the settings route the step to now.
+            b42_runner::follow::run(|recorded| b42_agents::recorded_agent(recorded).ok(), run_id)
+                .await
         }
         Command::Up { attach } => up(attach),
         Command::Down => {
@@ -924,6 +926,8 @@ async fn start_bug(pool: &sqlx::PgPool, issue: i32, repo: Option<&str>) -> anyho
     use b42_store::{first, usage};
     // Before the choice: a bad window size must change nothing.
     let window_pu = usage::window_pu_from_env()?;
+    // A dropped bug is recorded again first: `choose` refuses it (#456).
+    b42::restart::dropped_bug(pool, issue, repo).await?;
     let bug = first::choose(pool, issue, repo).await?;
     // Said before the wait is read: the choice is recorded even if that read fails.
     println!("bug {}#{} is first", bug.repo, bug.issue);

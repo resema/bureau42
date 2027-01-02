@@ -65,8 +65,9 @@ const ADR_OR_STR_FILES: &[&str] = &[
 
 const MIGRATION_FILES: &[&str] = &["crates/*/migrations/**"];
 
-/// Every glob of `ask` in `bureau42.toml` (owner, 2026-12-30): auto mode never approves a change
-/// to a protected path, its own rules included.
+/// Every glob of `ask` in `bureau42.toml` (owner, 2026-12-30) but the ADRs and the stakeholder
+/// requirements, which wait under their own rule (`ADR_OR_STR_FILES`): auto mode never approves a
+/// change to a protected path, its own rules included.
 const PROTECTED_FILES: &[&str] = &[
     // CI, the policy and the rules for agents.
     "bureau42.toml",
@@ -192,6 +193,12 @@ pub fn holds(case: &Case, own_repository: bool, changes: Option<&Changes>) -> BT
 /// The protected files, as globs.
 pub fn protected_files() -> &'static [&'static str] {
     PROTECTED_FILES
+}
+
+/// The ADRs and the stakeholder requirements, as globs: a change to one waits for the owner
+/// under its own rule, `AdrOrStr`.
+pub fn adr_or_str_files() -> &'static [&'static str] {
+    ADR_OR_STR_FILES
 }
 
 /// The files whose change is a high risk of losing data, as globs. Migrations are not listed:
