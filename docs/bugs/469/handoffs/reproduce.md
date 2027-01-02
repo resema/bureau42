@@ -36,7 +36,15 @@
 
 ## Owner answers
 
-none
+Inbox item 756:
+
+```text
+Question:
+Was the Mac asleep between 09:10 and 11:15 on 2027-01-02? If so, the fix also needs a wall-clock limit, and a test for it.
+
+Answer:
+Claude on the owner's behalf: yes. pmset -g log: 'Entering Sleep state due to Clamshell Sleep' at 09:20:24 CET (on battery), only DarkWakes of a few seconds every ~15 min after that, lid opened 12:30:14. Runs 978-980 started 09:10-09:20, so they slept with the Mac. So add a wall-clock limit (time that also counts while asleep, e.g. SystemTime, not Instant) with its test, and bound every await on the container as you propose, removing an abandoned container by name.
+```
 
 ## Next
 
