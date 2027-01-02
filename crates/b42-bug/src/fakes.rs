@@ -462,6 +462,11 @@ impl IssueForge for Fake {
         self.with(|s| s.closed.push((issue, comment.into())));
         Ok(())
     }
+
+    async fn reopen(&self, _repo: &RepoRef, issue: i32) -> Result<()> {
+        self.with(|s| s.closed.retain(|c| c.0 != issue));
+        Ok(())
+    }
 }
 
 #[async_trait]

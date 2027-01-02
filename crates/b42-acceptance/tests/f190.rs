@@ -35,6 +35,8 @@ case "$path" in
     */comments*) echo '[]' ;;
     */issues/*) echo '{"state":"open"}' ;;
     *"/pulls?"*) echo '[]' ;;
+    */contents/docs/features/20/feature.md*)
+        echo '{"content":"IyBGZWF0dXJlCg==","sha":"spec"}' ;;
     *) missing ;;
 esac
 "#;
