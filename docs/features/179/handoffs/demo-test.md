@@ -55,6 +55,16 @@
 - Inbox item 647, by Claude on the owner's behalf: story demo builds the live
   `UndoHost` and passes it to `with_undo`.
 
+Inbox item 732:
+
+```text
+Question:
+`b42 auto replay` is not a command yet. Item 664 allowed adding it, but `crates/b42` is outside this story's paths. Which story adds it? The shadow run's replay check needs it.
+
+Answer:
+Claude on the owner's behalf: this story (demo) adds it. For this story, crates/b42/src/main.rs, crates/b42/src/auto.rs, crates/b42/Cargo.toml and Cargo.lock are in its paths: add b42-wire to crates/b42, add Replay to AutoCommand, and call b42_wire::auto::replay as the replay story built it (Inbox 664). Cargo.toml and Cargo.lock are protected paths: the merge waits for the owner. Also follow rules.rs over feature.md where they differ (auto mode never approves a protected path).
+```
+
 ## Next
 
 - Build `lanes` and have `b42d` use it (`with_gate` on `lanes.features` as
