@@ -37,7 +37,15 @@
 
 ## Owner answers
 
-none
+Inbox item 754:
+
+```text
+Question:
+Should a conflicting re-apply of a design branch in the feature lane be filed as its own bug?
+
+Answer:
+Claude on the owner's behalf: yes, its own bug: #474 (feature lane, shape.rs). Keep #461 to the story lane as you built it. The live UndoHost comes with F179's demo story (in the merge queue); its reapply_branch words a conflict as 'Conflict in: <files>' — note that in the PR.
+```
 
 ## Next
 
