@@ -35,7 +35,15 @@
 
 ## Owner answers
 
-none
+Inbox item 757:
+
+```text
+Question:
+May this story also change `crates/b42-auto/src/rules.rs`? The check fails on its lines 113 and 114, which protect two Claude adapter files. Proposed: write them as `crates/b42-agent-*/src/launch.rs` and `crates/b42-agent-*/src/permission.rs`. That names no crate and also protects these files of the other adapters. It changes auto mode's own rules. The other way is an exemption for `rules.rs` in the check, which departs from the spec and changes the new test.
+
+Answer:
+Owner (relayed by Claude), 2027-01-02: 'Glob it in a bug PR'. This story does NOT change rules.rs (an answer cannot add paths to a story). Bug #480 changes rules.rs and bureau42.toml's ask to crates/b42-agent-*/src/launch.rs and permission.rs; the owner approves that merge. Keep the spec and the test as they are: the test stays red on rules.rs:113-114 until #480 is on main, then it passes without a change here.
+```
 
 ## Next
 
