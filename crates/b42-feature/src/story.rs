@@ -903,6 +903,16 @@ impl Containers for Carrier<'_> {
     }
 }
 
+/// The files of a re-apply that failed on a conflict, as the port words it; `None` for any
+/// other failure.
+fn conflicting_files(e: &anyhow::Error) -> Option<String> {
+    e.chain().find_map(|c| {
+        c.to_string()
+            .strip_prefix("Conflict in: ")
+            .map(str::to_owned)
+    })
+}
+
 /// The record of an undone decision.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Undone {
@@ -1213,14 +1223,36 @@ impl StoryLane {
         s.inbox_item_id = None;
         s.resume_state = None;
 
+        // #461: a change that conflicts with the default branch is asked about, not tried again.
+        if merged
+            && matches!(d.item_case.as_str(), "protected-path" | RETRY)
+            && let (Some(head), Some(br)) = (&d.head, s.branch.clone())
+            && let Err(e) = host.reapply_branch(repo, &br, head).await
+        {
+            let Some(files) = conflicting_files(&e) else {
+                return Err(e);
+            };
+            s.green_sha = None;
+            s.green_ci_url = None;
+            let text = format!(
+                "The undo of decision {} reverted the story's change. The change of commit \
+                 {head} on branch `{br}` does not apply again.\n\nConflicting files:\n{files}\n\n\
+                 `{RETRY}` starts the story over and replaces the branch; `{DROP}` deletes it.",
+                d.number
+            );
+            let title = "the change does not apply again after the undo";
+            self.raise(s, n, state::READY, title, text).await?;
+            save(&self.pool, s).await?;
+            return self.reopen_feature(f, repo).await;
+        }
+
         match d.item_case.as_str() {
             // The queue asks about the protected paths of the new entry.
             "protected-path" => {
                 s.green_sha = d.head.clone();
                 s.state = state::GREEN.into();
                 match (&d.head, s.branch.clone()) {
-                    (Some(head), Some(br)) if merged => {
-                        host.reapply_branch(repo, &br, head).await?;
+                    (Some(_), Some(_)) if merged => {
                         self.open_pr(s, repo, n, &f.title).await?;
                     }
                     (Some(head), Some(br)) if !d.reverting => {
@@ -1236,8 +1268,7 @@ impl StoryLane {
                 let mut resume = asked.resume.to_owned();
                 let mut note = format!("bureau42's decision {} was undone.", d.number);
                 match (&d.head, s.branch.clone()) {
-                    (Some(head), Some(br)) if merged => {
-                        host.reapply_branch(repo, &br, head).await?;
+                    (Some(head), Some(_)) if merged => {
                         if resume == state::QUEUED {
                             s.green_sha = Some(head.clone());
                             self.open_pr(s, repo, n, &f.title).await?;
