@@ -30,6 +30,8 @@ It also holds the blocks of feature #234 (ADR-0073), at the end.
 
 It also holds the blocks of feature #230 (ADR-0068 to ADR-0070), at the end.
 
+And it holds the blocks of feature #441 (ADR-0083), at the end.
+
 ## Stuck look and observer
 
 ```text
@@ -396,7 +398,8 @@ applies (`ASSUMPTION`):
    the window alone is at the limit; with no time when only the runs in flight
    leave no room;
 6. CI, while the bug is `reproducing`;
-7. the running step of another bug of its repository;
+7. the running step of another bug of its repository, only while all its bug
+   slots are taken (ADR-0083);
 8. nothing: it starts on the daemon's next pass.
 
 If the window cannot be judged at all, as with an invalid settings file, that
@@ -780,3 +783,37 @@ script among the crate's test fixtures, copied into `images/agent-fake`. The
 script writes a file, the handoff its prompt names, commits and prints JSONL
 with token usage. What else a step demands, such as a failing test for
 Reproduce, it takes from the prompt too.
+
+## Bug slots (#441)
+
+```text
+b42-bug      policy.rs: `bug_cap`, default 2, at least 1
+             lane.rs: reads the cap of a repository for the daemon
+b42-store    slots.rs: write the cap, count the slots taken; first.rs: holds
+             and what it waits for ask it; one migration (next free number)
+b42-runner   runner.rs: refuses a bug run without a free slot, or of a bug
+             with a run `running`
+b42-wire     agent.rs: a bug lane's run takes a slot, the refusals are waits;
+             daemon.rs: one task per tick that may run a step
+```
+
+| Block | Does | Writes |
+| --- | --- | --- |
+| Slots (`slots`) | the cap of a repository, its slots taken | `repos.bug_cap` |
+| Runner | judges the slot where the run is recorded | `step_runs.bug_slot` |
+| Bug lane (`daemon`) | reads `bug_cap`, gives free slots to bugs | through `slots` |
+| First (`first`) | holds features while a slot is free | as before |
+| Board, `b42 bug start` | name the wait | nothing |
+
+No new crate, dependency or process. The feature lanes do not change.
+
+### Data of the bug slots
+
+| Table and column | Holds |
+| --- | --- |
+| `repos.bug_cap` | the cap as the bug lane last read it; 2 until then |
+| `step_runs.bug_slot` | true for a run the bug lane recorded; else false |
+
+A slot is taken while its row is `running`. Waiting for CI, the merge queue, an
+undo or the owner has no such row (`ASSUMPTION`). A run of `b42 step run` and a
+deciding run of auto mode have `bug_slot` false.

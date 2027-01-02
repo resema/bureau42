@@ -410,10 +410,11 @@ owner      b42            Postgres            feature lanes     bug lane
    a failing intake cannot leave it unticked.
 4. Recording its run deletes the choice. The others start as before.
 
-A lane run of that repository that is in another bug's step finishes it first.
-The chosen bug is taken on the next lane run at the latest. Until that step
-ends, the choice holds no feature's run, only those of other bugs
-(`ASSUMPTION`, owner 2027-01-01, #442).
+With a free bug slot, other bug steps of the repository do not delay it: the
+next round of the bug lane starts it (see "Bug steps run side by side"). With
+all slots taken it waits for the first to free and stops none. Meanwhile the
+choice holds no feature's run, only those of other bugs (owner, 2027-01-02,
+relayed by Claude, #442; ADR-0083).
 
 ## The chosen bug waits for CI
 
@@ -427,6 +428,45 @@ The tick of a chosen `recorded` or `red` bug ends without a run: the bug became
 `done` (its test is green already) or `exception`, or the tick failed for
 another reason than a wait, as with an unreadable `bureau42.toml`. The bug
 lane deletes the choice and the daemon log says which bug and why.
+
+## Bug steps run side by side (#441)
+
+```text
+daemon pass     bug lane              step tasks            Postgres
+     |-- wake ----->|-- write bug_cap ------------------------->|
+     |              |-- start #1 -------->|-- record, slot 1 -->|
+     |              |-- start #2 -------->|-- record, slot 2 -->|
+     |-- wake ----->|   #3 has no slot    |                     |
+     |              |<-- #1 ends ---------|                     |
+     |              |-- start #3 -------->|-- record, slot ---->|
+```
+
+The lane run of a repository works in rounds, under its lane lock as before. A
+round starts when the lane run starts, at each daemon pass and when a step task
+ends.
+
+1. If the chosen bug is of this repository and can run no step any more, delete
+   the choice.
+2. Intake.
+3. Take the open bugs that have no task: the chosen one first, then by age.
+4. A tick that may run an agent step gets a task of its own, while fewer than
+   `bug_cap` tasks are going. It may run one when the bug has no undo to carry
+   out and is `recorded`, `red`, `queued` with neither a queue entry nor a merge
+   commit, or `green` with a test change pending. Before the first such task of
+   a round, read `bug_cap` and write it to `repos.bug_cap`.
+5. Every other tick runs in the round itself.
+
+A task does one tick and ends. A bug whose tick did not advance is not ticked
+again before the next daemon pass, and a bug gets at most 8 ticks between two
+passes, so a waiting or failing bug cannot spin. A bug has at most one task, and
+only a bug without one is ticked, so its steps never overlap (SYS-222). The lane
+run ends when no task is going and no bug is left to tick. It waits for every
+task, also after an error; none is cut off in the middle of a tick.
+
+If `bug_cap` cannot be read, the lane goes by `repos.bug_cap` and the tick fails
+as it does today. The number of tasks only keeps the order; the bound is the
+slot, judged in `run_step`. A task can outlive its run by the push of its
+result, so the next step can start a moment after the slot is free.
 
 ## A step run starts on its CLI (F190)
 
