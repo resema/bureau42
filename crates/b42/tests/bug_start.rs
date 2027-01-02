@@ -212,6 +212,36 @@ async fn f188_a_finished_bug_is_refused() {
     db.drop().await;
 }
 
+/// #456: `bug start` is the owner's way out of `dropped`; the bug is back in the
+/// lane and keeps its branch and red commit.
+#[tokio::test]
+async fn bug456_bug_start_puts_a_dropped_bug_back_into_the_lane() {
+    let db = Db::new().await;
+    db.reading(10.0).await;
+    sqlx::query(
+        "update bugs set state = 'exception', detail = 'dropped', \
+         branch = 'bug/1', red_sha = 'redsha' where issue_number = 1",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    db.start(&["1"]);
+
+    let (state, detail, branch, red): (String, String, Option<String>, Option<String>) =
+        sqlx::query_as("select state, detail, branch, red_sha from bugs where issue_number = 1")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert!(
+        state != "exception" && state != "done",
+        "not back in the lane: {state} {detail}"
+    );
+    assert_eq!(branch.as_deref(), Some("bug/1"));
+    assert_eq!(red.as_deref(), Some("redsha"));
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn f188_an_unknown_number_is_refused() {
     let db = Db::new().await;
