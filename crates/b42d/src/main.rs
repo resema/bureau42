@@ -265,22 +265,16 @@ async fn run() -> anyhow::Result<()> {
 
     let notifier = Arc::new(b42_inbox::HerdrNotifier::from_env());
     let ports = b42_wire::live_ports(pool.clone(), notifier, &agents)?;
-    let bugs =
-        b42_wire::daemon::BugLoop::new(pool.clone(), b42_bug::Lane::new(pool.clone(), ports));
-
-    let features = b42_wire::features::FeatureLoop::new(
+    let feature_ports = b42_wire::live_feature_ports(
         pool.clone(),
-        b42_feature::FeatureLane::new(
-            pool.clone(),
-            b42_wire::live_feature_ports(
-                pool.clone(),
-                Arc::new(b42_inbox::HerdrNotifier::from_env()),
-                &agents,
-            )?,
-        ),
-    )
+        Arc::new(b42_inbox::HerdrNotifier::from_env()),
+        &agents,
+    )?;
+    let git_base = b42_wire::github::GitHub::default().git_base;
+    let b42_wire::daemon::Lanes { bugs, features } =
+        b42_wire::daemon::lanes(pool.clone(), ports, feature_ports, &git_base);
     // #190: the story scheduler asks per step, by the CLI the step is routed to.
-    .with_gate(Arc::new(b42_wire::gate::RegistryGate::from_env(
+    let features = features.with_gate(Arc::new(b42_wire::gate::RegistryGate::from_env(
         pool.clone(),
         agents.clone(),
     )));

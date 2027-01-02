@@ -3,13 +3,17 @@
 //! queue loop nor another repository. While a step runs, each further pass
 //! wakes the runner to record new issues and move its other bugs on.
 
+use crate::features::FeatureLoop;
+use crate::gh::Gh;
 use crate::github::GitHub;
 use crate::revert::LiveReverter;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use async_trait::async_trait;
 use b42_auto::undo::{MergedPull, Revert, Reverter};
 use b42_bug::ports::{CodeHost, RepoRef, Undo};
 use b42_bug::{Lane, Outcome};
+use b42_feature::FeatureLane;
+use b42_feature::ports::UndoHost;
 use b42_runner::DockerCli;
 use b42_runner::runtime::{ContainerRuntime, container_name};
 use b42_runner::workspace::{self, git};
@@ -25,7 +29,8 @@ const UNDOING: &str = "(coalesce(b.input, '') like 'undo of decision %' or exist
     select 1 from auto_undos u join auto_decisions d on d.number = u.decision
     where u.state in ('requested', 'reverting') and d.thing = 'bug ' || b.id))";
 
-/// The undo port of the daemon: git through the lane's code host, GitHub and Docker.
+/// The undo port of the daemon, for the bug lane ([`Undo`]) and the feature lanes
+/// ([`UndoHost`]): git through the lane's code host, GitHub and Docker.
 struct LiveUndo {
     pool: PgPool,
     code: Arc<dyn CodeHost>,
@@ -144,10 +149,57 @@ impl Undo for LiveUndo {
     }
 }
 
+/// The merge commit on the checked-out default branch that first brought `head` in. The
+/// queue merges with merge commits, so the judged head stays in the history.
+fn merge_of(dir: &Path, head: &str) -> Result<String> {
+    let not_head = format!("^{head}");
+    let line = git(
+        dir,
+        &["rev-list", "--first-parent", "--reverse", "HEAD", &not_head],
+    )?;
+    for commit in line.lines() {
+        // Status 1 is "not an ancestor"; a real failure shows again in the next git call.
+        if git(dir, &["merge-base", "--is-ancestor", head, commit]).is_ok() {
+            return Ok(commit.to_owned());
+        }
+    }
+    bail!("no merge of {head} is on the default branch")
+}
+
+#[async_trait]
+impl UndoHost for LiveUndo {
+    async fn revert(&self, repo: &RepoRef, decision: i64, merged: &[MergedPull]) -> Result<Revert> {
+        Undo::revert(self, repo, decision, merged).await
+    }
+
+    async fn remove_container(&self, run: &str) -> Result<()> {
+        Undo::remove_container(self, run).await
+    }
+
+    async fn restore_branch(&self, repo: &RepoRef, branch: &str, head: &str) -> Result<()> {
+        self.put_back(repo, branch, head).await
+    }
+
+    async fn reapply_branch(&self, repo: &RepoRef, branch: &str, head: &str) -> Result<()> {
+        let url = self.url(repo);
+        let base = repo.default_branch.clone();
+        let judged = head.to_owned();
+        let merge = tokio::task::spawn_blocking(move || {
+            let dir = full_clone(&url, &base, &base)?;
+            merge_of(dir.path(), &judged)
+        })
+        .await??;
+        match self.reapply(repo, head, &merge, branch).await? {
+            Ok(_) => Ok(()),
+            Err(why) => bail!("cannot apply the change of {head} again: {why}"),
+        }
+    }
+}
+
 /// The lanes of the daemon, wired as `b42d` runs them.
 pub struct Lanes {
     pub bugs: BugLoop,
-    pub features: crate::features::FeatureLoop,
+    pub features: FeatureLoop,
 }
 
 /// Build the lanes on these ports, each with what it needs to carry out an undo (ADR-0034).
@@ -159,7 +211,21 @@ pub fn lanes(
     feature: b42_feature::Ports,
     git_base: &str,
 ) -> Lanes {
-    todo!()
+    let undo = |code: &Arc<dyn CodeHost>| {
+        Arc::new(LiveUndo {
+            pool: pool.clone(),
+            code: code.clone(),
+            github: GitHub::new(Gh::default(), git_base),
+        })
+    };
+    let bug_undo = undo(&bug.code);
+    let feature_undo = undo(&feature.code);
+    let bug_lane = Lane::new(pool.clone(), bug).with_undo(bug_undo);
+    let feature_lane = FeatureLane::new(pool.clone(), feature).with_undo(feature_undo.clone());
+    Lanes {
+        bugs: BugLoop::new(pool.clone(), bug_lane),
+        features: FeatureLoop::new(pool.clone(), feature_lane).with_undo(feature_undo),
+    }
 }
 
 /// Advisory lock of a repository's lane. The namespaces (`:bug`, `:feature`)
