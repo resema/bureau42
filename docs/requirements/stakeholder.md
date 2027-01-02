@@ -193,3 +193,12 @@ StR-51, StR-52.)
 cli's. I should be configurable per run. Such that this agent can trigger
 claude all the time, while another agent can use codex or kimi". (Owner,
 2027-01-01, issue #407.)
+
+## Feature 441. Bug steps side by side
+
+### StR-151 Work on more than one bug at a time
+
+The owner has bureau42 work on several bugs of one repository at once, up to a
+cap of 2, so that one long bug step does not keep the next bug waiting. (Owner,
+2027-01-01, relayed by Claude: "Feature, cap of 2", issue #441.
+`ASSUMPTION`: the reason.)
