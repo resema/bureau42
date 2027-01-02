@@ -15,6 +15,7 @@ pub mod refs;
 pub mod rotate;
 pub mod settings;
 pub mod shipped;
+pub mod slots;
 pub mod unsaved;
 pub mod usage;
 

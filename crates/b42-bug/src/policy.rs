@@ -95,6 +95,11 @@ fn globs(patterns: &[String], fold: bool) -> Result<GlobSet> {
 }
 
 impl Policy {
+    /// SYS-221: most bug agent steps at once per repository.
+    pub fn bug_cap(&self) -> usize {
+        todo!()
+    }
+
     /// `toml` is the content of `bureau42.toml`, `None` when the repo has none.
     pub fn from_toml(toml: Option<&str>) -> Result<Policy> {
         let raw: RawConfig = match toml {
