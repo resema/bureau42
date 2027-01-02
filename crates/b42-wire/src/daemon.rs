@@ -144,6 +144,24 @@ impl Undo for LiveUndo {
     }
 }
 
+/// The lanes of the daemon, wired as `b42d` runs them.
+pub struct Lanes {
+    pub bugs: BugLoop,
+    pub features: crate::features::FeatureLoop,
+}
+
+/// Build the lanes on these ports, each with what it needs to carry out an undo (ADR-0034).
+/// The undo clones `<git_base>/<owner/name>.git`, and pushes and opens pull requests through
+/// the lane's code port.
+pub fn lanes(
+    pool: PgPool,
+    bug: b42_bug::Ports,
+    feature: b42_feature::Ports,
+    git_base: &str,
+) -> Lanes {
+    todo!()
+}
+
 /// Advisory lock of a repository's lane. The namespaces (`:bug`, `:feature`)
 /// differ from each other and from the merge queue's (`:queue`).
 fn lock_key(ns: &str) -> String {
