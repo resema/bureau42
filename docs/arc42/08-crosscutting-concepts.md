@@ -332,6 +332,25 @@ queue starts no entry under them. Only the bug put first, the plan window and
 the usage limit leave the merge queue alone. A manual `b42 step run` is a run
 like any other (`ASSUMPTION`).
 
+A bug lane's run is also held while its repository has no free bug slot, and any
+run of a bug while that bug has a run `running` (ADR-0083). A manual run takes
+no slot (`ASSUMPTION`).
+
+## Bug steps side by side (#441)
+
+- Each step reserves its run through `run_step`, so SYS-38 counts every run in
+  flight, whatever its repository. There is no cap over all repositories
+  (`ASSUMPTION`).
+- A step in flight holds no connection of the pool: the lane lock and the mark
+  of an unsaved step are connections of their own (#423). The pool's size stays
+  (`ASSUMPTION`). A tick never keeps a connection or a transaction open across
+  a run.
+- Each step task has its own clone, run folder and container, and saves only
+  its own bug's row.
+- A fake `StepRunner` passes by the reservation. A test of the slot runs the
+  real `run_step` with a fake container runtime on a `TestSchema`; a test of the
+  order may use a fake that blocks until the test lets it go.
+
 ## A bug put first
 
 - The command and the key are the owner's writes, made directly like the other
@@ -356,7 +375,7 @@ like any other (`ASSUMPTION`).
 | Plan window, unreadable usage, hit usage limit | yes | no |
 | Codex month or day budget, missing price | no | yes |
 | Deploy hold, same input, invalid settings file | yes | yes |
-| `story_cap`, one step per bug or feature lane | yes | yes |
+| `story_cap`, `bug_cap`, one step per feature lane | yes | yes |
 
 `story_cap` bounds the story runs going on. A story that only waits to Build
 does not count, whatever it waits for: `building`, `green_sha` empty, no run
