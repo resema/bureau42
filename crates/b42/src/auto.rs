@@ -1,10 +1,14 @@
-//! `b42 auto on|off|review|keep|undo` (F179): the switch, the lists, the review.
+//! `b42 auto on|off|review|keep|undo|replay` (F179): the switch, the lists, the review,
+//! the replay.
 
 use crate::{Refused, refuse};
 use anyhow::Result;
+use b42_agents::Registry;
+use b42_auto::replay::Span;
 use b42_auto::review::{self, Decision, Review};
 use b42_auto::switch;
 use b42_inbox::{Author, author_words};
+use b42_wire::auto::{DecidingRun, LiveGitHub, ReleasedBuild};
 use clap::Subcommand;
 use sqlx::PgPool;
 use std::time::Duration;
@@ -29,6 +33,24 @@ pub enum AutoCommand {
     Keep { n: i64 },
     /// Ask to undo decision <N>
     Undo { n: i64 },
+    /// Judge the owner's answered items again, and act on nothing
+    Replay {
+        /// Items answered at or after this time (`2026-12-30T00:00:00Z`)
+        #[arg(long, value_name = "TIME")]
+        since: String,
+        /// Items answered at or before this time; else up to now
+        #[arg(long, value_name = "TIME")]
+        until: Option<String>,
+        /// Only these items of the span
+        #[arg(long = "item", value_name = "ID", num_args = 1..)]
+        items: Vec<i64>,
+        /// Exit with 1 when the share of same or safer is below this
+        #[arg(long, value_name = "PERCENT")]
+        bar: Option<u32>,
+        /// Exit with 1 when one of these is approved and was not, or the other way round
+        #[arg(long, value_name = "ID", num_args = 1..)]
+        critical: Vec<i64>,
+    },
 }
 
 pub async fn command(command: AutoCommand) -> Result<i32> {
@@ -62,8 +84,37 @@ pub async fn command(command: AutoCommand) -> Result<i32> {
             review::undo(&connect().await?, n).await.map_err(refusal)?;
             println!("undo of decision {n} is requested");
         }
+        AutoCommand::Replay {
+            since,
+            until,
+            items,
+            bar,
+            critical,
+        } => {
+            let span = Span {
+                since,
+                until,
+                items,
+            };
+            return replay(&span, bar, &critical).await;
+        }
     }
     Ok(0)
+}
+
+/// The replay with the live ports of the daemon. Docker, the Keychain and GitHub are only
+/// reached when an item needs them.
+async fn replay(span: &Span, bar: Option<u32>, critical: &[i64]) -> Result<i32> {
+    let pool = connect().await?;
+    let run = DecidingRun::from_env(pool.clone(), &Registry::from_env()?)?;
+    let github = LiveGitHub {
+        pool,
+        gh: b42_wire::gh::Gh::default(),
+        self_repo: run.self_repo.clone(),
+    };
+    let report = b42_wire::auto::replay(&run, &github, &ReleasedBuild, span).await?;
+    print!("{}", report.render());
+    Ok(report.exit_code(bar, critical))
 }
 
 async fn connect() -> Result<PgPool> {
