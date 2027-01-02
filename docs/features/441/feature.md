@@ -26,8 +26,9 @@ Reuses: StR-41, SYS-38, SYS-64, SYS-110, SYS-112, SYS-114, SYS-115, SYS-171
 - ASSUMPTION: "at once" means by the daemon's next pass, not within the command
   `b42 bug start`.
 - ASSUMPTION: when both slots are taken, a bug put first waits for the first one
-  to free and stops no step in flight. Meanwhile it holds every other run, as
-  ADR-0043 says.
+  to free and stops no step in flight. What it holds meanwhile is decided, not
+  assumed: only other bugs' runs, not feature runs (stories, Shape, Accept).
+  (Owner, 2027-01-02, relayed by Claude; #442; ADR-0043 as amended by PR #451.)
 - ASSUMPTION: a free slot goes to the bug put first, else to the oldest recorded
   bug with a step due.
 - ASSUMPTION: lowering `bug_cap` stops no step in flight.
