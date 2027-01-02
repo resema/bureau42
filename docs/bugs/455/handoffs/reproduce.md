@@ -35,6 +35,16 @@
 
 - From the issue: "owner, 2027-01-02, relayed by Claude: restart bug #221".
 
+Inbox item 733:
+
+```text
+Question:
+The grace does not help a run that has not committed by the limit. Should #455 also cover those (a longer limit, fewer runs at once, or measured step durations first), or should that be a separate issue?
+
+Answer:
+Claude on the owner's behalf: separate issue. #455 covers only the grace for a step that has committed by the limit: reuse ddc0aad's runner code for both deadline branches (interactive and headless), leave its playbook changes out. Runs that have not committed by the limit are #459 (measure first).
+```
+
 ## Next
 
 - The 11 timeouts were not examined: `step_runs` and the transcripts were not
