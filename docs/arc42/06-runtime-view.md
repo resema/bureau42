@@ -447,14 +447,17 @@ ends.
 
 1. If the chosen bug is of this repository and can run no step any more, delete
    the choice.
-2. Intake.
-3. Take the open bugs that have no task: the chosen one first, then by age.
-4. A tick that may run an agent step gets a task of its own, while fewer than
+2. Take the chosen bug, if it is of this repository and has no task, and tick
+   it as in step 5 or 6. This comes before intake.
+3. Intake. A failed intake is logged and the round goes on
+   (`ASSUMPTION`).
+4. Take the other open bugs that have no task, by age.
+5. A tick that may run an agent step gets a task of its own, while fewer than
    `bug_cap` tasks are going. It may run one when the bug has no undo to carry
    out and is `recorded`, `red`, `queued` with neither a queue entry nor a merge
    commit, or `green` with a test change pending. Before the first such task of
    a round, read `bug_cap` and write it to `repos.bug_cap`.
-5. Every other tick runs in the round itself.
+6. Every other tick runs in the round itself.
 
 A task does one tick and ends. A bug whose tick did not advance is not ticked
 again before the next daemon pass, and a bug gets at most 8 ticks between two
@@ -502,8 +505,9 @@ pass         lane or scheduler        runner                  Postgres
  |                |                       |-- insert, run ------->|
 ```
 
-The bug sweep goes on to the next bug after a wait. A lane still runs one agent
-step at a time, so a running step there delays the next one of either CLI.
+The bug lane goes on to the next bug after a wait. It runs up to `bug_cap`
+steps side by side (see "Bug steps run side by side"), so running steps delay
+the next bug step, of either CLI, only when all bug slots are taken.
 
 ## The scheduler starts stories
 

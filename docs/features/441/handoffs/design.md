@@ -8,6 +8,9 @@
 - Changed arc42 05 (a "Bug slots" block; wait 7 of a chosen bug), 06 (the bug
   put first; new "Bug steps run side by side") and 08 (holds; new "Bug steps
   side by side"; one table row).
+- After the Check step's findings, arc42 06 was corrected: a round takes the
+  chosen bug before intake, as the older scenario and arc42 05 say, and the
+  F190 paragraph no longer says the bug lane runs one step at a time.
 - Sections 3, 4, 7 and 9's other ADRs are unchanged. No code, requirement or
   feature document changed. Nothing was run; this is from reading the code.
 - The owner's note approves the intent: the ADR-0043 change follows the #442
@@ -25,6 +28,8 @@
 - ASSUMPTION: the cap is copied to `repos.bug_cap`, so it can lag behind
   `bureau42.toml` until the lane next has a step due.
 - ASSUMPTION: the names `repos.bug_cap`, `step_runs.bug_slot` and `slots.rs`.
+- ASSUMPTION: a failed intake is logged and the round goes on. Today it ends
+  the sweep after the chosen bug; only the poll logs it and goes on.
 - ASSUMPTION: the note's words reach this step as "Claude on the owner's
   behalf"; it is taken as the correction, not as owner words.
 
