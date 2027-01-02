@@ -2,49 +2,39 @@
 
 ## State
 
-- Reproduced. Added `crates/b42-bug/tests/bug448.rs` with two tests. In both,
-  the fix is merged and main's CI is red only on `tests.test_other::test_c`,
-  which the fix did not add or change.
-- `bug448_red_main_on_an_untouched_test_offers_a_rerun_and_ends_done_when_green`
-  fails: the Inbox item offers only `["drop"]`.
-- `bug448_dropping_after_a_red_main_does_not_hide_that_the_fix_is_merged`
-  fails: the bug stays `exception` with detail `dropped`, though `merge_sha`
-  is set.
-- Ran `cargo nextest run` with `--profile ci --no-fail-fast` for `b42-bug`,
-  `b42`, `b42-board`, `b42-acceptance`, `b42-feature`, `b42-wire`, `b42d` and
-  `b42-queue`, after `cargo build --workspace`: 1528 run, 1526 passed, 2
-  failed (the new ones).
-- `/home/claude/.cargo` was not writable, so the cargo commands ran with
-  `CARGO_HOME=/tmp/cargo-home`.
-- The product code is unchanged.
+- Made the approved test change in `crates/b42-bug/tests/lane.rs`:
+  `sys8_red_main_after_the_merge_offers_only_drop` now expects the detail
+  `dropped: fix merged; dropped after a red main`.
+- Ran `cargo nextest run -p b42-bug --profile ci --no-fail-fast` with
+  `CARGO_HOME=/tmp/cargo-home`: 197 run, 197 passed. The rest of the
+  workspace was not run in this step.
+- The two reproducing tests stay in `crates/b42-bug/tests/bug448.rs`.
+- The further test change that inbox item 720 approves is not made: this step
+  was limited to `lane.rs`. So no committed test covers the rerun path.
 
 ## Assumptions
 
-- ASSUMPTION: the new option is named `rerun` or `retry`. The first test
-  accepts either.
-- ASSUMPTION: "live" needs no check of its own in the lane. The tests treat
-  green CI on main after the rerun as enough for `done`.
-- ASSUMPTION: a dropped bug carries "fix merged; dropped after a red main" in
-  its `detail`. The second test also passes if the bug ends `done` instead.
-- ASSUMPTION: the `drop` on Inbox 697 that the issue describes, given on the
-  owner's behalf, is not an owner answer and decides nothing here.
+- ASSUMPTION: the limit to `lane.rs` in this step's task holds over the
+  approval to add a test to `bug448.rs`. That test is left for a later step.
 
 ## Owner answers
 
-none
+Inbox item 720, answered by Claude on the owner's behalf:
+
+```text
+yes. Claude on the owner's behalf: at crates/b42-bug/tests/lane.rs:278 expect
+'dropped: fix merged; dropped after a red main'. It checks a more precise text
+than before, nothing less. Also: the rerun path (old red result, second red
+after a rerun, CI timeout, drop, the restart_ci call) has no committed test,
+only your temporary one. Commit that temporary test in
+crates/b42-bug/tests/bug448.rs as a further test change; this answer approves
+it, since it only adds checks.
+```
 
 ## Next
 
-- The existing test `sys8_red_main_after_the_merge_offers_only_drop`
-  (`crates/b42-bug/tests/lane.rs`) is red on `tests.x::test_y`, which its fix
-  did not touch, and asserts that `drop` is the only option. It contradicts
-  this bug, so the fix has to change it. A red main on the fix's own test
-  (`test_zero_discount`) would keep its meaning.
-- The rerun should call `CodeHost::restart_ci` for the merge commit. No test
-  checks that call: the fake does not record it. The fix step should cover
-  it, and also that the old red result is not read again as the rerun's.
-- `Bug::dropped()` (`store.rs`) and the query in `b42-board/src/db.rs` match
-  the detail `dropped` or `dropped: ...`. A new detail text must still count
-  as dropped in both.
-- No test covers what the board shows, or bug #403, which is already stuck.
-- The flaky test itself is #440.
+- Still open from item 720: commit a test in
+  `crates/b42-bug/tests/bug448.rs` for the old red result, a second red after
+  a rerun, the CI timeout, the drop and the `restart_ci` call. It is approved.
+- The temporary test that the Fix handoff mentions was never committed and is
+  not in `bug448.rs`, so it may have to be written again.
