@@ -257,6 +257,11 @@ pub trait IssueForge: Send + Sync {
     async fn close_once(&self, repo: &RepoRef, issue: i32, comment: &str) -> Result<()> {
         self.close(repo, issue, comment).await
     }
+    /// Open a closed issue again; an open one stays open. A forge that cannot returns an
+    /// error.
+    async fn reopen(&self, _repo: &RepoRef, _issue: i32) -> Result<()> {
+        anyhow::bail!("this forge cannot reopen an issue")
+    }
     /// Whether the issue is closed. A forge that cannot tell says it is not.
     async fn issue_closed(&self, _repo: &RepoRef, _issue: i32) -> Result<bool> {
         Ok(false)

@@ -580,6 +580,12 @@ impl IssueForge for GitHub {
         }
     }
 
+    async fn reopen(&self, repo: &RepoRef, issue: i32) -> Result<()> {
+        let path = format!("repos/{}/issues/{issue}", repo.github);
+        self.api("PATCH", &path, &[("state", "open")]).await?;
+        Ok(())
+    }
+
     async fn issue_closed(&self, repo: &RepoRef, issue: i32) -> Result<bool> {
         let v = self
             .api("GET", &format!("repos/{}/issues/{issue}", repo.github), &[])
