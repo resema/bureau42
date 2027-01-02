@@ -7,10 +7,12 @@
 - The runner asks: reported limit, then budget (billed) or own window.
 - `b42d` reads every routed CLI with its own window; `plan_agent()` is gone.
 - `HoldGate` (wire `routing.rs`) is the daemon's gate, by the routed agent.
-- Passed: tests of `b42-store` (before the later parts, unchanged since),
-  `b42-runner`, `b42-wire`, `b42d`. `b42-agents` passed before the last fix.
-- Not run here: `b42`, `b42-board`, `b42-feature`, acceptance; CI does.
-- `CARGO_HOME` of the step was not readable; tests used `/tmp/cargo-home`.
+- CI rejected the first commit; its log excerpt points at
+  `cargo fmt --check`. The code is now formatted, with no other code change.
+- Passed after that: `cargo fmt --check`, clippy with `-D warnings`, the
+  doctests, and 2040 tests (2 skipped) of `b42-store`, every crate that
+  depends on it and `b42-inbox`.
+- `CARGO_HOME` of the step was not writable; cargo used `/tmp/cargo-home`.
 
 ## Assumptions
 

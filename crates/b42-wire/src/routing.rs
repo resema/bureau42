@@ -62,10 +62,12 @@ impl HoldGate {
             return Ok(None);
         }
         let model = route.model.as_deref().filter(|m| !m.is_empty());
-        Ok(match budget::judge_billed(&mut tx, id, name, model).await? {
-            budget::Judgment::Start { .. } => None,
-            budget::Judgment::Wait(why) => Some(RunnerError::Budget(why).to_string()),
-        })
+        Ok(
+            match budget::judge_billed(&mut tx, id, name, model).await? {
+                budget::Judgment::Start { .. } => None,
+                budget::Judgment::Wait(why) => Some(RunnerError::Budget(why).to_string()),
+            },
+        )
     }
 }
 

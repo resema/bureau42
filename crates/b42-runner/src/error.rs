@@ -112,7 +112,11 @@ fn usage_guard_text(
         "waiting: {}plan window at {:.0} % ({}){expected}, new runs wait from {:.0} %{}",
         of(agent),
         share * 100.0,
-        if agent == CLAUDE { source.label() } else { agent },
+        if agent == CLAUDE {
+            source.label()
+        } else {
+            agent
+        },
         limit * 100.0,
         frees_at.map_or(String::new(), |t| format!("; frees from {t}"))
     )

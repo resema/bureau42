@@ -429,7 +429,11 @@ async fn insert_reading(
     )
     .bind(at as f64)
     .bind(five_hour.map(|(pct, _)| pct))
-    .bind(five_hour.and_then(|(_, resets_at)| resets_at).map(|t| t as f64))
+    .bind(
+        five_hour
+            .and_then(|(_, resets_at)| resets_at)
+            .map(|t| t as f64),
+    )
     .bind(seven_day.map(|l| l.pct))
     .bind(seven_day.map(|l| l.resets_at as f64))
     .bind(run_id)
@@ -508,11 +512,11 @@ pub async fn record_read_failure_for(
         "insert into plan_usage_readings (at, read_error, agent) \
          values (clock_timestamp(), $1, $2)",
     )
-        .bind(why)
-        .bind(agent)
-        .execute(&mut *conn)
-        .await
-        .context("cannot record the failed read of the plan usage")?;
+    .bind(why)
+    .bind(agent)
+    .execute(&mut *conn)
+    .await
+    .context("cannot record the failed read of the plan usage")?;
     prune_on(conn).await?;
     Ok(())
 }
@@ -685,10 +689,7 @@ async fn lock_window(conn: &mut PgConnection) -> Result<()> {
 }
 
 /// The hold and when it ends, in Unix seconds.
-async fn limit_hold_on(
-    conn: &mut PgConnection,
-    agent: &str,
-) -> Result<Option<(LimitHold, i64)>> {
+async fn limit_hold_on(conn: &mut PgConnection, agent: &str) -> Result<Option<(LimitHold, i64)>> {
     let row: Option<(String, bool, i64)> = sqlx::query_as(&format!(
         "select to_char(until at time zone \
                     coalesce((select name from pg_timezone_names where name = $1), 'UTC'), \
