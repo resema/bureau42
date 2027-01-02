@@ -85,7 +85,11 @@ async fn world(stories: &[&str]) -> World {
         .unwrap();
     }
     let fake = Arc::new(Fake::default());
-    fake.with(|s| s.config = Some("story_cap = 1\n".into()));
+    fake.with(|s| {
+        s.config = Some("story_cap = 1\n".into());
+        s.files
+            .insert("docs/features/3/feature.md".into(), "# Export\n".into());
+    });
     let stepper = Arc::new(Unpriced::default());
     let sched = Scheduler::new(
         pool.clone(),
