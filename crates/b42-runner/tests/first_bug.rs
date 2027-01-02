@@ -295,10 +295,12 @@ async fn f188_a_choice_made_after_the_clone_is_seen_when_the_run_is_reserved() {
 #[tokio::test]
 async fn f188_the_chosen_bugs_run_is_recorded_the_choice_is_gone_and_the_others_start() {
     let w = world().await;
-    // A run already in flight is not touched.
+    // A run already in flight is not touched. It takes the only bug slot, so the
+    // chosen bug holds no feature run.
+    w.exec("update repos set bug_cap = 1").await;
     sqlx::query(
-        "insert into step_runs (bug_id, step, input_hash, status) \
-         values ($1, 'fix', 'in-flight', 'running')",
+        "insert into step_runs (bug_id, step, input_hash, status, bug_slot) \
+         values ($1, 'fix', 'in-flight', 'running', true)",
     )
     .bind(w.other)
     .execute(&w.db.pool)
@@ -323,7 +325,16 @@ async fn f188_the_chosen_bugs_run_is_recorded_the_choice_is_gone_and_the_others_
             .unwrap();
     assert_eq!(in_flight, "running");
 
-    w.run(w.reproduce(w.other)).await.unwrap();
+    // One bug runs one step at a time (SYS-222): the run in flight ends first.
+    w.exec("update step_runs set status = 'succeeded' where input_hash = 'in-flight'")
+        .await;
+    let other = w.run(w.reproduce(w.other).taking_bug_slot()).await.unwrap();
+    let slot: bool = sqlx::query_scalar("select bug_slot from step_runs where id = $1")
+        .bind(other.run_id)
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+    assert!(slot, "the run took no bug slot");
     let again = StepSpec::for_feature(Step::Shape, w.feature, "shape it again");
     w.run(again).await.unwrap();
     assert_eq!(w.rt.starts(), 4);

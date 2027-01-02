@@ -706,18 +706,27 @@ async fn run_cli_codex_runs_take_nothing_from_claudes_window() {
     let db = test_db_unread().await;
     // Just under the limit of 85 %: one more run in flight would hold the next one.
     b42_testdb::seed_usage_reading(&db.pool, 84.0).await;
+    // On another bug: one bug runs one step at a time (SYS-222).
+    let other: i64 = sqlx::query_scalar(
+        "insert into bugs (repo_id, issue_number, title, state) \
+         select repo_id, 2, 't', 'recorded' from bugs where id = $1 returning id",
+    )
+    .bind(db.bug_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
     sqlx::query(
         "insert into step_runs (bug_id, step, input_hash, status, agent) \
          values ($1, 'reproduce', 'codex', 'running', 'codex')",
     )
-    .bind(db.bug_id)
+    .bind(other)
     .execute(&db.pool)
     .await
     .unwrap();
     let (_r, url, _) = remote();
     let runs = tempfile::tempdir().unwrap();
     let rt = FakeRuntime::with_lines(fixture_lines());
-    let spec = StepSpec::new(Step::Fix, db.bug_id, "p");
+    let spec = StepSpec::new(Step::Fix, db.bug_id, "p").taking_bug_slot();
     let o = run_step_with_window(
         &db.pool,
         &rt,
@@ -729,4 +738,10 @@ async fn run_cli_codex_runs_take_nothing_from_claudes_window() {
     .await
     .unwrap();
     assert_eq!((o.status.as_str(), rt.starts()), ("succeeded", 1));
+    let slot: bool = sqlx::query_scalar("select bug_slot from step_runs where id = $1")
+        .bind(o.run_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(slot, "the run took no bug slot");
 }

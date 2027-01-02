@@ -238,6 +238,120 @@ async fn f188_a_run_held_by_a_bug_put_first_is_a_wait_not_a_failed_run() {
     w.db.drop().await;
 }
 
+const DONE: &str = r#"{"type":"result","subtype":"success"}"#;
+
+/// A feature of the world's repository.
+async fn feature(w: &World) -> i64 {
+    sqlx::query_scalar(
+        "insert into features (repo_id, issue_number, title, body, state) \
+         values ($1, 9, 't', 'b', 'cut-ok') returning id",
+    )
+    .bind(w.req.repo.id)
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap()
+}
+
+/// `bug_slot` of the latest run.
+async fn latest_slot(w: &World) -> bool {
+    sqlx::query_scalar("select bug_slot from step_runs order by id desc limit 1")
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sys221_every_bug_lane_run_takes_a_slot_and_no_feature_run_does() {
+    let mut w = world("agent-slot").await;
+    let rt = FakeRuntime::with_lines(vec![DONE.into()]);
+    let r = runner(&w, rt.clone());
+    let bug_runs = [
+        ("reproduce", Step::Reproduce, None),
+        ("fix", Step::Fix, None),
+        ("merge of the default branch", Step::Fix, Some("main")),
+        ("approved test change", Step::Reproduce, None),
+    ];
+    for (name, step, merge) in bug_runs {
+        w.req.step = step;
+        w.req.prompt = name.into();
+        w.req.merge_branch = merge.map(str::to_owned);
+        let res = r.execute(&w.req).await.unwrap();
+        assert_eq!(res.status, StepStatus::Succeeded, "{name}");
+        assert!(latest_slot(&w).await, "{name} took no bug slot");
+    }
+    w.req.bug_id = feature(&w).await;
+    w.req.merge_branch = None;
+    for step in [Step::Shape, Step::Rebase, Step::Test, Step::Build] {
+        w.req.step = step;
+        w.req.prompt = format!("{step:?}");
+        let res = r.execute(&w.req).await.unwrap();
+        assert_eq!(res.status, StepStatus::Succeeded, "{step:?}");
+        assert!(!latest_slot(&w).await, "{step:?} took a bug slot");
+    }
+    w.db.drop().await;
+}
+
+/// The step is a wait: no run, failure or Inbox item.
+async fn assert_wait(w: &World, rt: &FakeRuntime, runs_before: i64) {
+    let err = match runner(w, rt.clone()).execute(&w.req).await {
+        Ok(res) => panic!("expected a wait, got {:?}", res.status),
+        Err(e) => e,
+    };
+    assert!(err.downcast_ref::<PlanWindowHeld>().is_some(), "{err:#}");
+    assert_eq!(rt.starts(), 0);
+    let (runs, items): (i64, i64) = sqlx::query_as(
+        "select (select count(*) from step_runs), (select count(*) from inbox_items)",
+    )
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    assert_eq!((runs, items), (runs_before, 0));
+}
+
+#[tokio::test]
+async fn sys221_no_free_bug_slot_is_a_wait_not_a_failed_run() {
+    let mut w = world("agent-no-slot").await;
+    sqlx::query("update repos set bug_cap = 1")
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "with b as (insert into bugs (repo_id, issue_number, title, state) \
+             values ($1, 8, 't', 'recorded') returning id) \
+         insert into step_runs (bug_id, step, input_hash, status, bug_slot) \
+         select id, 'fix', 'going', 'running', true from b",
+    )
+    .bind(w.req.repo.id)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    let rt = FakeRuntime::with_lines(vec![DONE.into()]);
+    assert_wait(&w, &rt, 1).await;
+
+    // A feature's step needs no slot.
+    w.req.bug_id = feature(&w).await;
+    w.req.step = Step::Shape;
+    let res = runner(&w, rt).execute(&w.req).await.unwrap();
+    assert_eq!(res.status, StepStatus::Succeeded);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn sys222_a_second_run_of_one_bug_is_a_wait_not_a_failed_run() {
+    let w = world("agent-second").await;
+    sqlx::query(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         values ($1, 'fix', 'going', 'running')",
+    )
+    .bind(w.req.bug_id)
+    .execute(&w.db.pool)
+    .await
+    .unwrap();
+    let rt = FakeRuntime::with_lines(vec![DONE.into()]);
+    assert_wait(&w, &rt, 1).await;
+    w.db.drop().await;
+}
+
 #[test]
 fn parse_show_reads_files_from_headers_and_added_lines_from_hunks() {
     let text = "\
@@ -818,7 +932,17 @@ mod runner_limit {
             ..Default::default()
         };
         hanging.lines = vec![];
-        let mut first = codex_spec(&w, b42_runner::Step::Reproduce);
+        // The run in flight is another bug's: one bug runs one step at a time.
+        let other: i64 = sqlx::query_scalar(
+            "insert into bugs (repo_id, issue_number, title, state) \
+             values ($1, 8, 't', 'recorded') returning id",
+        )
+        .bind(w.req.repo.id)
+        .fetch_one(&w.db.pool)
+        .await
+        .unwrap();
+        let mut first = codex_spec(&w, b42_runner::Step::Reproduce).taking_bug_slot();
+        first.bug_id = other;
         first.wall_timeout = Duration::from_secs(5);
         let codex = codex();
         let running = run(&w, &hanging, codex.as_ref(), first);
@@ -838,7 +962,8 @@ mod runner_limit {
             .await
             .unwrap();
             let rt = claude_stream();
-            let claude = run(&w, &rt, &ClaudeAgent, spec(&w, b42_runner::Step::Fix, None)).await;
+            let fix = spec(&w, b42_runner::Step::Fix, None).taking_bug_slot();
+            let claude = run(&w, &rt, &ClaudeAgent, fix).await;
             (seen, claude.map(|o| o.status), rt.starts())
         };
         let (_, (seen, claude, claude_starts)) = tokio::join!(running, beside);
@@ -846,6 +971,11 @@ mod runner_limit {
         assert_usd(seen.1, 3.0);
         assert!(seen.2, "the expected spend is not marked estimated");
         assert_eq!((claude.unwrap().as_str(), claude_starts), ("succeeded", 1));
+        let slots: i64 = sqlx::query_scalar("select count(*) from step_runs where bug_slot")
+            .fetch_one(&w.db.pool)
+            .await
+            .unwrap();
+        assert_eq!(slots, 2, "both bug runs take a slot");
         w.db.drop().await;
     }
 

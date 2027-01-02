@@ -42,8 +42,12 @@ async fn parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_o
     unsafe { std::env::set_var("KIMI_CODE_HOME", home.path()) };
     let db = common::TestDb::migrated().await;
     let repo = db.repo("demo", "o/r").await;
-    let id=sqlx::query_scalar("insert into bugs(repo_id,issue_number,title,state) values ($1,1,'t','recorded') returning id")
-        .bind(repo).fetch_one(&db.pool).await.unwrap();
+    // A bug for each run: one bug runs one step at a time.
+    let mut ids = [0_i64; 3];
+    for (issue, id) in (1..).zip(&mut ids) {
+        *id = sqlx::query_scalar("insert into bugs(repo_id,issue_number,title,state) values ($1,$2,'t','recorded') returning id")
+            .bind(repo).bind(issue).fetch_one(&db.pool).await.unwrap();
+    }
     let registry = Registry::from_table(
         AgentTable::parse(
             "[agent]\ndefault='kimi'\n[agent.login.kimi]\nauth='plan'\nruns=2\nhours=5",
@@ -57,19 +61,24 @@ async fn parallel_plan_runs_share_only_the_host_read_and_reserve_the_last_slot_o
     let root = common::tmp("plan-kimi");
     let (base, _, _) = common::remote_and_clone(&root);
     let rt = FakeRuntime::with_lines(vec![r#"{"message":"access-secret"}"#.into()]);
-    let run = |prompt: &str| RunRequest {
-        spec: StepSpec::new(RunStep::Reproduce, id, prompt),
+    let run = |id: i64, prompt: &str| RunRequest {
+        spec: StepSpec::new(RunStep::Reproduce, id, prompt).taking_bug_slot(),
         repo_url: format!("{base}/o/r.git"),
         base_branch: "main".into(),
         merge_branch: None,
         image: "fake".into(),
         runs_dir: root.join("runs"),
     };
-    let (a, b, c) = (run("a"), run("b"), run("c"));
+    let (a, b, c) = (run(ids[0], "a"), run(ids[1], "b"), run(ids[2], "c"));
     let start = |req| run_step_with_window(&db.pool, &rt, &NoApiKey, agent.as_ref(), req, 1.0);
     let (a, b, c) = tokio::join!(start(&a), start(&b), start(&c));
     let results = [a, b, c];
     assert_eq!(rt.starts(), 2, "{results:?}");
+    let slots: i64 = sqlx::query_scalar("select count(*) from step_runs where bug_slot")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(slots, 2, "both recorded runs take a bug slot");
     let wait = gate.waits(Step::Reproduce).await.unwrap().unwrap();
     assert!(wait.contains("kimi plan"), "{wait}");
     for result in results {

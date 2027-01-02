@@ -226,6 +226,13 @@ impl StepSpec {
     }
 }
 
+impl StepSpec {
+    /// The same step as a bug lane's run: it takes a bug slot (ADR-0083).
+    pub fn taking_bug_slot(self) -> Self {
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
