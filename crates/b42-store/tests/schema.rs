@@ -1138,3 +1138,44 @@ async fn f179_a_record_stays_after_its_item_and_its_run_are_deleted() {
     }
     db.drop().await;
 }
+
+#[tokio::test]
+async fn sys221_a_repository_has_a_bug_cap_of_two_until_written() {
+    let db = TestDb::migrated().await;
+    db.exec(REPO).await.unwrap();
+    let cap: i64 = sqlx::query_scalar("select bug_cap::bigint from repos")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(cap, 2);
+    let error = db
+        .exec("update repos set bug_cap = null")
+        .await
+        .expect_err("bug_cap is not null");
+    let code = error.as_database_error().and_then(|e| e.code());
+    assert_eq!(code.as_deref(), Some("23502"), "{error}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn sys221_a_step_run_takes_no_bug_slot_by_default() {
+    let db = with_bug().await;
+    db.exec(
+        "insert into step_runs (bug_id, step, input_hash, status) \
+         select id, 'fix', 'h', 'running' from bugs",
+    )
+    .await
+    .unwrap();
+    let slot: bool = sqlx::query_scalar("select bug_slot from step_runs")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(!slot);
+    let error = db
+        .exec("update step_runs set bug_slot = null")
+        .await
+        .expect_err("bug_slot is not null");
+    let code = error.as_database_error().and_then(|e| e.code());
+    assert_eq!(code.as_deref(), Some("23502"), "{error}");
+    db.drop().await;
+}

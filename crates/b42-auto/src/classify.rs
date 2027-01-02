@@ -55,15 +55,30 @@ pub enum Class {
 }
 
 /// What the item with this id is, from the record that holds it, never from its title or body.
+/// An item that its record unlinked is what it was about then, so that a replay can judge it.
 pub async fn classify(db: &PgPool, item: i64) -> Result<Class> {
+    classified_by(db, item, true).await
+}
+
+/// As [`classify`], but only from a record that holds the item now: the pass must not answer
+/// an open item that nothing reads any more.
+pub(crate) async fn classify_linked(db: &PgPool, item: i64) -> Result<Class> {
+    classified_by(db, item, false).await
+}
+
+async fn classified_by(db: &PgPool, item: i64, unlinked_too: bool) -> Result<Class> {
     let (kind, subject, options): (String, String, Vec<String>) =
         sqlx::query_as("select kind, subject, options from inbox_items where id = $1")
             .bind(item)
             .fetch_one(db)
             .await?;
     let found = match kind.as_str() {
-        "intent" => feature(db, item).await?.map(|t| (Case::Intent, t)),
-        "cut" => feature(db, item).await?.map(|t| (Case::Cut, t)),
+        "intent" => asked_feature(db, item, unlinked_too)
+            .await?
+            .map(|t| (Case::Intent, t)),
+        "cut" => asked_feature(db, item, unlinked_too)
+            .await?
+            .map(|t| (Case::Cut, t)),
         "decision" => {
             if on_undo_or_keep(db, item).await? {
                 return Ok(waits("its pull request is on an `undo/` or `keep/` branch"));
@@ -87,7 +102,11 @@ pub async fn classify(db: &PgPool, item: i64) -> Result<Class> {
                         .map(|t| (Case::ProtectedPath, t))
                 }
                 None if options.iter().any(|o| o == RETRY) => {
-                    retried(db, item).await?.map(|t| (Case::Retry, t))
+                    let mut thing = retried(db, item).await?;
+                    if thing.is_none() && unlinked_too {
+                        thing = kept(db, item).await?;
+                    }
+                    thing.map(|t| (Case::Retry, t))
                 }
                 None => None,
             }
@@ -124,6 +143,33 @@ async fn feature(db: &PgPool, item: i64) -> Result<Option<Thing>> {
         .fetch_optional(db)
         .await?;
     Ok(id.map(Thing::Feature))
+}
+
+/// The feature of an `intent` or `cut` item.
+async fn asked_feature(db: &PgPool, item: i64, unlinked_too: bool) -> Result<Option<Thing>> {
+    let mut thing = feature(db, item).await?;
+    if thing.is_none() && unlinked_too {
+        thing = kept(db, item)
+            .await?
+            .filter(|t| matches!(t, Thing::Feature(_)));
+    }
+    Ok(thing)
+}
+
+/// What the item kept when its record unlinked it (migration 0063).
+async fn kept(db: &PgPool, item: i64) -> Result<Option<Thing>> {
+    let (kind, id, story): (Option<String>, Option<i64>, Option<String>) =
+        sqlx::query_as("select thing_kind, thing_id, thing_story from inbox_items where id = $1")
+            .bind(item)
+            .fetch_one(db)
+            .await?;
+    Ok(match (kind.as_deref(), id, story) {
+        (Some("bug"), Some(id), _) => Some(Thing::Bug(id)),
+        (Some("feature"), Some(id), _) => Some(Thing::Feature(id)),
+        (Some("story"), Some(feature), Some(story)) => Some(Thing::Story { feature, story }),
+        (Some("accept"), Some(id), _) => Some(Thing::Acceptance(id)),
+        _ => None,
+    })
 }
 
 /// The open question of a decision pull request that this item asks.

@@ -1,5 +1,6 @@
 mod common;
 
+use b42_auto::classify::{Case, Class, Classified, Thing, classify};
 use b42_bug::fakes::{Fake, StepScript, commit};
 use b42_bug::ports::{FailReason, QueueEntryState, QueueState, Step, StepRequest};
 use b42_feature::cut::load_stories;
@@ -399,6 +400,37 @@ async fn sys23_approve_moves_to_cut_ok() {
     let f = w.feature().await;
     assert_eq!(f.state().unwrap(), State::CutOk);
     assert_eq!(f.inbox_item_id, None);
+    w.db.drop().await;
+}
+
+#[tokio::test]
+async fn bug425_an_answered_cut_item_keeps_its_case() {
+    let w = world().await;
+    // The row of the fake inbox's first item, there before the lane raises it.
+    let row: i64 = sqlx::query_scalar(
+        "insert into inbox_items (kind, subject, title, body, options) \
+         values ('cut', 'feature #3', 't', 'b', '{approve,send back,drop}') returning id",
+    )
+    .fetch_one(&w.db.pool)
+    .await
+    .unwrap();
+    w.fake.with(|s| s.pr_files.push(ADR.into()));
+    w.script(good());
+    w.drive().await;
+    let item = w.design.of_kind("cut")[0];
+    assert_eq!(item, row);
+    let expected = Class::Case(Classified {
+        case: Case::Cut,
+        thing: Thing::Feature(w.id),
+        options: ["approve", "send back", "drop"].map(String::from).to_vec(),
+    });
+    assert_eq!(classify(&w.db.pool, item).await.unwrap(), expected);
+
+    w.design.answer(item, "approve", None);
+    assert_eq!(w.lane.tick(w.id).await.unwrap(), Outcome::Advanced);
+
+    // A replay asks what the answered item was about.
+    assert_eq!(classify(&w.db.pool, item).await.unwrap(), expected);
     w.db.drop().await;
 }
 

@@ -139,6 +139,7 @@ dependencies = [
  "b42-runner",
  "b42-store",
  "b42-testdb",
+ "b42-wire",
  "clap",
  "libc",
  "serde",
