@@ -1161,9 +1161,10 @@ started, and SHALL let runs in flight finish. (StR-41. `ASSUMPTION`: the hold
 over all lanes and repositories; none while the bug waits for CI. The step
 itself starts only when SYS-38 allows.)
 
-Exception: WHILE that step waits only for another bug's running step of its
-repository, THE SYSTEM SHALL start the runs of features, and SHALL start no run
-of another bug. (`ASSUMPTION`, owner 2027-01-01, #442.)
+Exception: WHILE that step waits only because all `bug_cap` bug slots of its
+repository are taken, THE SYSTEM SHALL start the runs of features, and SHALL
+start no run of another bug. (`ASSUMPTION`, owner 2027-01-01, #442; the cap:
+owner, 2027-01-02, relayed by Claude, #441.)
 
 ### SYS-113 Say that the first bug waits
 
@@ -1662,9 +1663,10 @@ the CLI the settings give the step. (StR-141.)
 
 ## Feature 441: bug steps side by side
 
-From [the feature](../features/441/feature.md). SYS-38, SYS-64, SYS-110 to
-SYS-115 and SYS-171 hold as before. "Bug step" is a reproduce or fix run of the
-bug lane, and a "bug slot" is room for one under the cap (`ASSUMPTION`).
+From [the feature](../features/441/feature.md). SYS-38, SYS-64, SYS-110,
+SYS-111, SYS-113 to SYS-115 and SYS-171 hold as before. "Bug step" is a
+reproduce or fix run of the bug lane, and a "bug slot" is room for one under the
+cap (`ASSUMPTION`).
 
 ### SYS-220 Bug steps run side by side
 
