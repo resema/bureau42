@@ -194,6 +194,12 @@ pub fn protected_files() -> &'static [&'static str] {
     PROTECTED_FILES
 }
 
+/// The ADRs and the stakeholder requirements, as globs: a change to one waits for the owner
+/// under its own rule, `AdrOrStr`.
+pub fn adr_or_str_files() -> &'static [&'static str] {
+    ADR_OR_STR_FILES
+}
+
 /// The files whose change is a high risk of losing data, as globs. Migrations are not listed:
 /// their content is judged.
 pub fn data_loss_files() -> &'static [&'static str] {
