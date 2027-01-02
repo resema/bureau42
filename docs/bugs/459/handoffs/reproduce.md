@@ -37,7 +37,15 @@
 
 ## Owner answers
 
-none
+Inbox item 737:
+
+```text
+Question:
+Who runs that measurement? The choice between a longer limit per step kind, fewer runs at once and smaller stories waits for its result.
+
+Answer:
+Claude on the owner's behalf: this step runs it, read-only: step_runs (wall_s, exit_reason, started_at/ended_at overlap) and the transcripts of the timed-out runs of the last 7 days. For each: committed by the limit or not, the same step's length when it succeeded, runs at once. Put the table in the handoff and the issue. Then build the smallest fix it supports; a longer limit per step kind is fine, and fewer runs at once or a split of a story goes to the owner first (cost and plan).
+```
 
 ## Next
 
