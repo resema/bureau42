@@ -458,6 +458,9 @@ impl App {
     /// New data from a refresh; the selection stays on its item, else inside
     /// the list.
     pub fn set_data(&mut self, data: BoardView) {
+        // A good refresh ends a failed one; other messages wait for a key.
+        self.message
+            .take_if(|m| m.starts_with(crate::tui::REFRESH_FAILED));
         self.data = data;
         if let Some(s) = self.shared.as_mut() {
             s.pull();
